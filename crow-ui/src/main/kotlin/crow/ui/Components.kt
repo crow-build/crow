@@ -27,6 +27,7 @@ import crow.signals.untrackOr
 import crow.ui.node.LNode
 import crow.ui.node.TextNode
 import crow.ui.node.TextNodeStyle
+import crow.ui.node.discardLayers
 import crow.ui.node.hostLastInteractionUptimeMillis
 import kotlin.jvm.JvmInline
 
@@ -132,9 +133,12 @@ internal constructor(
     internal val parentNode: LNode
         get() = parent
 
-    /** Every node this region's content placed in its parent, including nested regions'. */
+    /** Every non-anchor node this region's content placed in its parent, including nested regions'. */
     internal fun collectNodes(out: ArrayList<LNode>) {
-        for (i in 0 until nodes.size) out.add(nodes[i])
+        for (i in 0 until nodes.size) {
+            val n = nodes[i]
+            if (!n.isAnchor) out.add(n)
+        }
         for (i in 0 until children.size) children[i].collectNodes(out)
     }
 
@@ -153,7 +157,10 @@ internal constructor(
         while (children.isNotEmpty()) {
             children.removeAt(children.lastIndex).clear()
         }
-        for (node in nodes) parent.remove(node)
+        for (node in nodes) {
+            parent.remove(node)
+            node.discardLayers()
+        }
         nodes.clear()
     }
 
@@ -598,7 +605,7 @@ public fun Text(
 @PublishedApi
 internal fun bindContentColor(node: TextNode) {
     val content = LocalContentColor.current ?: return
-    renderEffect({ content.value }) { c, _ -> node.setContentColor(c) }
+    bindInt(crow.signals.IntProp { content.value }, node, TextNode.SLOT_CONTENT_COLOR)
 }
 
 /**

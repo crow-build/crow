@@ -24,6 +24,10 @@ import kotlin.math.roundToInt
  *   [IMAGE], or [TEXT_FIELD].
  */
 public open class LNode(@JvmField public val kind: Int) : IntBindable {
+    init {
+        activeMountProbe?.onNodeCreated(this)
+    }
+
     /** Parent in the render tree, or `null` for the root or an unattached node. */
     public var parent: LNode? = null
         internal set
@@ -130,7 +134,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /** Position among the parent's children (locates draw chunks). */
     internal var indexInParent: Int = 0
 
-    internal fun ext(): NodeExt = ext ?: NodeExt().also { ext = it }
+    internal fun ext(): NodeExt =
+        ext ?: NodeExt().also {
+            ext = it
+            activeMountProbe?.onNodeExtAllocated(this)
+        }
 
     /**
      * The window insets this node's modifiers pad it by, as a `WindowInsetsType` mask, so inset
@@ -355,8 +363,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Links this node to its unstyled component's [interaction] so accessibility and focus follow
      * disabled state.
      */
-    internal fun setInteraction(interaction: crow.style.Interaction) {
+    internal fun setInteraction(
+        interaction: crow.style.Interaction,
+        feedInput: Boolean = false,
+    ) {
         val e = ext()
+        if (feedInput) e.feedsInteraction = true
         val prev = e.interaction
         if (prev === interaction) return
         prev?.detachAccessibilityNode(this)
@@ -1750,10 +1762,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal val contentInsetLeft: Int
         get() {
-            val e = ext ?: return paddingLeft
-            val chain = e.layoutChain ?: return e.marginLeft + paddingLeft
-            val b = e.stageBounds ?: return 0
-            return b[chain.size * 4]
+            val e = ext
+            val chain = e?.layoutChain
+            if (chain != null) {
+                val b = e.stageBounds ?: return 0
+                return b[chain.size * 4]
+            }
+            val pl = if (has(F_PADDING_RELATIVE) && effectiveRtl()) paddingRight else paddingLeft
+            return if (e == null) pl else marginLeft + pl
         }
 
     internal val contentInsetTop: Int
@@ -1766,10 +1782,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal val contentInsetRight: Int
         get() {
-            val e = ext ?: return paddingRight
-            val chain = e.layoutChain ?: return e.marginRight + paddingRight
-            val b = e.stageBounds ?: return 0
-            return measuredWidth - b[chain.size * 4 + 2]
+            val e = ext
+            val chain = e?.layoutChain
+            if (chain != null) {
+                val b = e.stageBounds ?: return 0
+                return measuredWidth - b[chain.size * 4 + 2]
+            }
+            val pr = if (has(F_PADDING_RELATIVE) && effectiveRtl()) paddingLeft else paddingRight
+            return if (e == null) pr else marginRight + pr
         }
 
     internal val contentInsetBottom: Int
@@ -1787,6 +1807,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (has(F_BOX)) return
         set(F_BOX, true)
         if (paddingLeft or paddingTop or paddingRight or paddingBottom != 0) {
+            val rel = has(F_PADDING_RELATIVE)
+            if (rel) set(F_PADDING_RELATIVE, false)
+            if (rel && paddingLeft != paddingRight) set(F_MARGIN_RELATIVE, true)
             addMargin(paddingLeft, paddingTop, paddingRight, paddingBottom)
             paddingLeft = 0
             paddingTop = 0
@@ -1811,6 +1834,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             chain.add(LayoutOp.Pad(left, top, right, bottom))
             return
         }
+        if (left != right && has(F_PADDING_RELATIVE)) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain().add(LayoutOp.Pad(left, top, right, bottom))
+            return
+        }
         paddingLeft += left
         paddingTop += top
         paddingRight += right
@@ -1819,9 +1847,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /**
      * Adds logical [start]/[end] padding (in pixels) at the current position in the modifier chain.
-     * Symmetric horizontal padding (`start == end`) stays on the zero-allocation flat fast path;
-     * asymmetric horizontal padding promotes to the layout chain so [start] and [end] resolve
-     * against [effectiveRtl] at layout time and flip automatically on live direction changes.
+     * Keeps single-stage logical padding on the zero-allocation flat fast path (flipping
+     * `paddingLeft`/`paddingRight` against [effectiveRtl] on read), promoting to the layout chain
+     * only when mixed with physical asymmetric padding, dynamic padding, or a prior clip.
      */
     internal fun addRelativePadding(start: Int, top: Int, end: Int, bottom: Int) {
         if (start == 0 && top == 0 && end == 0 && bottom == 0) return
@@ -1834,8 +1862,18 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             existing.add(LayoutOp.Pad(start, top, end, bottom, relative = true))
             return
         }
-        if (!has(F_BOX)) establishBox()
-        promoteToLayoutChain().add(LayoutOp.Pad(start, top, end, bottom, relative = true))
+        val hasPhysicalAsym = !has(F_PADDING_RELATIVE) && paddingLeft != paddingRight
+        val hasDynInSlot = ext?.dynamicPaddings?.any { !it.inMargin } == true
+        if (hasPhysicalAsym || hasDynInSlot || has(F_CLIP)) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain().add(LayoutOp.Pad(start, top, end, bottom, relative = true))
+            return
+        }
+        set(F_PADDING_RELATIVE, true)
+        paddingLeft += start
+        paddingTop += top
+        paddingRight += end
+        paddingBottom += bottom
     }
 
     /**
@@ -2001,6 +2039,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * chain; [DynamicPadding.set] triggers a layout pass.
      */
     public fun addDynamicPadding(): DynamicPadding {
+        if (has(F_PADDING_RELATIVE) && ext?.layoutChain == null) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain()
+        }
         val e = ext()
         val chain = e.layoutChain
         val pad = DynamicPadding(this, inMargin = false, inChain = chain != null, relative = false)
@@ -2057,6 +2099,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         e.layoutChain?.let {
             return it
         }
+        activeMountProbe?.onLayoutChainPromoted(this)
         val chain = ArrayList<LayoutOp>(4)
 
         // Separate static margins/paddings from dynamic ones (which already added their current
@@ -2090,8 +2133,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val staticMT = e.marginTop - dynMT
         val staticMR = e.marginRight - dynMR
         val staticMB = e.marginBottom - dynMB
+        val marginRelative = has(F_MARGIN_RELATIVE)
+        if (marginRelative) set(F_MARGIN_RELATIVE, false)
         if ((staticML or staticMT or staticMR or staticMB) != 0) {
-            chain.add(LayoutOp.Pad(staticML, staticMT, staticMR, staticMB))
+            chain.add(LayoutOp.Pad(staticML, staticMT, staticMR, staticMB, relative = marginRelative))
         }
         if (dyns != null) {
             for (i in 0 until dyns.size) {
@@ -2136,8 +2181,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val staticPT = paddingTop - dynPT
         val staticPR = paddingRight - dynPR
         val staticPB = paddingBottom - dynPB
+        val padRelative = has(F_PADDING_RELATIVE)
+        if (padRelative) set(F_PADDING_RELATIVE, false)
         if ((staticPL or staticPT or staticPR or staticPB) != 0) {
-            chain.add(LayoutOp.Pad(staticPL, staticPT, staticPR, staticPB))
+            chain.add(LayoutOp.Pad(staticPL, staticPT, staticPR, staticPB, relative = padRelative))
         }
         if (dyns != null) {
             for (i in 0 until dyns.size) {
@@ -2307,6 +2354,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     copyResolvedRadii(src, effectiveRtl(), outRadii)
                     return
                 }
+                val u = e?.uniformCornerRadius ?: 0f
+                if (u > 0f) {
+                    for (i in 0 until 8) outRadii[i] = u
+                    return
+                }
             }
         }
         for (i in 0 until 8) outRadii[i] = 0f
@@ -2338,13 +2390,19 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     internal val marginLeft: Int
-        get() = ext?.marginLeft ?: 0
+        get() {
+            val e = ext ?: return 0
+            return if (has(F_MARGIN_RELATIVE) && effectiveRtl()) e.marginRight else e.marginLeft
+        }
 
     internal val marginTop: Int
         get() = ext?.marginTop ?: 0
 
     internal val marginRight: Int
-        get() = ext?.marginRight ?: 0
+        get() {
+            val e = ext ?: return 0
+            return if (has(F_MARGIN_RELATIVE) && effectiveRtl()) e.marginLeft else e.marginRight
+        }
 
     internal val marginBottom: Int
         get() = ext?.marginBottom ?: 0
@@ -2359,17 +2417,24 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         bottomLeft: Float,
     ) {
         backgroundShape = SHAPE_ROUNDED
-        ext().cornerRadii =
-            floatArrayOf(
-                topLeft,
-                topLeft,
-                topRight,
-                topRight,
-                bottomRight,
-                bottomRight,
-                bottomLeft,
-                bottomLeft,
-            )
+        val e = ext()
+        if (topLeft == topRight && topRight == bottomRight && bottomRight == bottomLeft) {
+            e.uniformCornerRadius = topLeft
+            e.cornerRadii = null
+        } else {
+            e.uniformCornerRadius = 0f
+            e.cornerRadii =
+                floatArrayOf(
+                    topLeft,
+                    topLeft,
+                    topRight,
+                    topRight,
+                    bottomRight,
+                    bottomRight,
+                    bottomLeft,
+                    bottomLeft,
+                )
+        }
         invalidateDraw()
     }
 
@@ -2699,17 +2764,13 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     private fun queuePlaced() {
-        if (!has(F_PLACED_QUEUED)) {
-            set(F_PLACED_QUEUED, true)
-            pendingPlaced.add(this)
-        }
+        for (i in 0 until pendingPlaced.size) if (pendingPlaced[i] === this) return
+        pendingPlaced.add(this)
     }
 
     private fun queueGlobalPosition() {
-        if (!has(F_GLOBAL_POS_QUEUED)) {
-            set(F_GLOBAL_POS_QUEUED, true)
-            pendingGlobalPos.add(this)
-        }
+        for (i in 0 until pendingGlobalPos.size) if (pendingGlobalPos[i] === this) return
+        pendingGlobalPos.add(this)
     }
 
     /**
@@ -2909,6 +2970,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Resolves effective RTL: nearest explicit direction up the tree, else the host's direction.
      */
     internal fun effectiveRtl(): Boolean {
+        if (currentMeasureNode === this) return currentMeasureRtl == 1
+        if (currentPlaceNode === this) return currentPlaceRtl
+        return resolveEffectiveRtl()
+    }
+
+    private fun resolveEffectiveRtl(): Boolean {
         var cur: LNode? = this
         while (cur != null) {
             if (cur.has(F_DIR_EXPLICIT)) return cur.ext?.explicitRtl == true
@@ -3177,13 +3244,15 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** Requests a redraw without re-measuring (draw-phase change). */
     public fun invalidateDraw() {
-        val e = ext()
-        if (e.layer != null) {
+        val e = ext
+        if (e != null && e.layer != null) {
             // Only this layer is re-recorded; the host's recording, which draws it, stays valid.
             markLayerDirty(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
             return
         }
-        if (++e.contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) set(F_PROMOTE, true)
+        if (has(F_DRAWN) && ++ext().contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) {
+            set(F_PROMOTE, true)
+        }
         invalidateEnclosing(this)
     }
 
@@ -3655,11 +3724,22 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         localX: Float = Float.NaN,
         localY: Float = Float.NaN,
     ) {
+        val e = ext ?: return
         if (pressed && localX.isFinite() && localY.isFinite()) {
-            ext?.interactionState?.setPendingPressPoint(localX, localY)
+            e.interactionState?.setPendingPressPoint(localX, localY)
         }
-        ext?.onPressedChanged?.let { cb -> invokeHandler { cb(pressed) } }
-        val extras = ext?.extraPressedChanged ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(
+                        crow.style.Interaction.PRESSED,
+                        pressed && !inter.peek(crow.style.Interaction.DISABLED),
+                    )
+                }
+            }
+        }
+        e.onPressedChanged?.let { cb -> invokeHandler { cb(pressed) } }
+        val extras = e.extraPressedChanged ?: return
         for (i in extras.indices.reversed()) {
             val cb = extras.getOrNull(i) ?: continue
             invokeHandler { cb(pressed) }
@@ -3689,12 +3769,26 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         return { ext?.onHoveredChanged?.remove(bound) }
     }
 
-    /** Whether something listens for hover on this node ([addOnHoveredChanged]). */
+    /** Whether something listens for hover on this node ([addOnHoveredChanged] or interaction). */
     internal val hasHoverListeners: Boolean
-        get() = ext?.onHoveredChanged?.isNotEmpty() == true
+        get() {
+            val e = ext ?: return false
+            return e.feedsInteraction || e.onHoveredChanged?.isNotEmpty() == true
+        }
 
     internal fun notifyHovered(hovered: Boolean) {
-        val list = ext?.onHoveredChanged ?: return
+        val e = ext ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(
+                        crow.style.Interaction.HOVERED,
+                        hovered && !inter.peek(crow.style.Interaction.DISABLED),
+                    )
+                }
+            }
+        }
+        val list = e.onHoveredChanged ?: return
         for (i in list.indices.reversed()) {
             val cb = list.getOrNull(i) ?: continue
             invokeHandler { cb(hovered) }
@@ -3728,7 +3822,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     internal fun notifyFocused(focused: Boolean, visible: Boolean) {
-        val list = ext?.onFocusChanged ?: return
+        val e = ext ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(crow.style.Interaction.FOCUSED, focused)
+                    inter.set(crow.style.Interaction.FOCUS_VISIBLE, focused && visible)
+                }
+            }
+        }
+        val list = e.onFocusChanged ?: return
         for (i in list.indices.reversed()) {
             val listener = list.getOrNull(i) ?: continue
             invokeHandler { listener(focused, visible) }
@@ -3902,9 +4005,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** This node's own drawing changed; marks the smallest recording containing it dirty. */
     private fun contentChanged(): PlatformHost? {
-        val e = ext()
-        if (e.layer != null) return markLayerDirty(this)
-        if (++e.contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) set(F_PROMOTE, true)
+        val e = ext
+        if (e != null && e.layer != null) return markLayerDirty(this)
+        if (has(F_DRAWN) && ++ext().contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) {
+            set(F_PROMOTE, true)
+        }
         return markEnclosingDirty(this)
     }
 
@@ -4071,6 +4176,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             measuredHeight = 0
             return
         }
+        activeMountProbe?.onMeasureEntered(this)
         ext?.measureHooks?.let { hooks -> for (i in hooks.indices) hooks[i]() }
         val chain = ext?.layoutChain
         if (chain == null) {
@@ -4086,6 +4192,17 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 maxHeight == lastMaxHeight &&
                 exactWidth == has(F_LAST_EXACT)
         if (!has(F_LAYOUT_DIRTY) && sameConstraints) return
+        activeMountProbe?.onMeasureExecuted(this)
+        val prevMeasureNode = currentMeasureNode
+        val prevMeasureRtl = currentMeasureRtl
+        val rtlForSelf =
+            when {
+                has(F_DIR_EXPLICIT) -> if (ext?.explicitRtl == true) 1 else 0
+                prevMeasureRtl >= 0 -> prevMeasureRtl
+                else -> if (resolveEffectiveRtl()) 1 else 0
+            }
+        currentMeasureNode = this
+        currentMeasureRtl = rtlForSelf
         measuringDepth++
         val prevWidth = measuredWidth
         val prevHeight = measuredHeight
@@ -4102,13 +4219,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 // ext is non-null because chain was read from ext?.layoutChain above.
                 measureChain(ext!!, chain, maxWidth, maxHeight, exactWidth)
             } else {
-                measureBox(
-                    boxMax(maxWidth, marginLeft + marginRight),
-                    boxMax(maxHeight, marginTop + marginBottom),
-                    exactWidth,
-                )
-                measuredWidth += marginLeft + marginRight
-                measuredHeight += marginTop + marginBottom
+                val e = ext
+                if (e == null) {
+                    measureBox(maxWidth, maxHeight, exactWidth)
+                } else {
+                    val mh = e.marginLeft + e.marginRight
+                    val mv = e.marginTop + e.marginBottom
+                    measureBox(
+                        boxMax(maxWidth, mh),
+                        boxMax(maxHeight, mv),
+                        exactWidth,
+                    )
+                    measuredWidth += mh
+                    measuredHeight += mv
+                }
             }
             noteSizeMeasured()
             measured() // before hiding: hidden content still learns its real size (images start
@@ -4136,6 +4260,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
         } finally {
             measuringDepth--
+            currentMeasureNode = prevMeasureNode
+            currentMeasureRtl = prevMeasureRtl
         }
     }
 
@@ -4550,9 +4676,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val e = ext
         val dirty = e?.dirtyChildren
         if (isLinear && e != null && has(F_CHILDREN_CLEAN) && dirty != null) {
-            for (c in dirty) c.collectTextToShape(out)
+            for (i in 0 until dirty.size) dirty[i].collectTextToShape(out)
         } else {
-            children?.let { for (c in it) c.collectTextToShape(out) }
+            val list = children ?: return
+            for (i in 0 until list.size) list[i].collectTextToShape(out)
         }
     }
 
@@ -4631,7 +4758,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             SCROLL ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         // (maxHeight is bounded here: see measure's check for scroll containers.)
                         c.measure(childMaxW, INFINITE)
                         w = max(w, c.measuredWidth)
@@ -4639,7 +4767,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
             HSCROLL ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         // (maxWidth is bounded here: see measure's check for scroll containers.)
                         c.measure(INFINITE, childMaxH)
                         w += c.measuredWidth
@@ -4647,7 +4776,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
             else ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         c.measure(childMaxW, childMaxH)
                         w = max(w, c.measuredWidth)
                         h = max(h, c.measuredHeight)
@@ -4714,16 +4844,21 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         // Gaps (spacedBy) come out of the height first, so weighted children share what is left.
         // Region anchors and hidden/dormant children take no space and contribute no gaps.
         val spacing = ext?.spacing ?: 0
-        var visibleCount = 0
-        if (list != null) {
-            for (c in list) if (!c.isExcludedFromArrangement) visibleCount++
+        var gaps = 0
+        if (spacing != 0 && list != null) {
+            var visibleCount = 0
+            for (i in 0 until list.size) {
+                if (!list[i].isExcludedFromArrangement) visibleCount++
+            }
+            gaps = spacing * maxOf(0, visibleCount - 1)
         }
-        val gaps = spacing * maxOf(0, visibleCount - 1)
         var used = gaps
         var w = 0
         var totalWeight = 0f
         if (list != null) {
-            for (c in list) {
+            val size = list.size
+            for (i in 0 until size) {
+                val c = list[i]
                 val cw = effectiveColumnWeight(c, maxHeight)
                 if (cw > 0f) {
                     totalWeight += cw
@@ -4737,7 +4872,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             if (totalWeight > 0f) {
                 val remaining = max(0, maxHeight - used)
-                for (c in list) {
+                for (i in 0 until size) {
+                    val c = list[i]
                     val cw = effectiveColumnWeight(c, maxHeight)
                     if (cw <= 0f) continue
                     c.measure(maxWidth, (remaining * (cw / totalWeight)).toInt())
@@ -4757,16 +4893,23 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     private fun measureRow(list: ArrayList<LNode>?, maxWidth: Int, maxHeight: Int) {
         // Gaps (spacedBy) come out of the width first, so weighted children share what is left.
         // Region anchors and hidden/dormant children take no space and contribute no gaps.
-        var visibleCount = 0
-        if (list != null) {
-            for (c in list) if (!c.isAnchor && !c.has(F_HIDDEN) && !c.has(F_DORMANT)) visibleCount++
+        val spacing = ext?.spacing ?: 0
+        var gaps = 0
+        if (spacing != 0 && list != null) {
+            var visibleCount = 0
+            for (i in 0 until list.size) {
+                val c = list[i]
+                if (!c.isAnchor && !c.has(F_HIDDEN) && !c.has(F_DORMANT)) visibleCount++
+            }
+            gaps = spacing * maxOf(0, visibleCount - 1)
         }
-        val gaps = (ext?.spacing ?: 0) * maxOf(0, visibleCount - 1)
         var used = gaps
         var totalWeight = 0f
         var h = 0
         if (list != null) {
-            for (c in list) {
+            val size = list.size
+            for (i in 0 until size) {
+                val c = list[i]
                 if (
                     c.weight > 0f &&
                         maxWidth != INFINITE &&
@@ -4786,7 +4929,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             if (totalWeight > 0f) {
                 val remaining = max(0, maxWidth - used)
-                for (c in list) {
+                for (i in 0 until size) {
+                    val c = list[i]
                     if (c.weight <= 0f || c.isAnchor || c.has(F_HIDDEN) || c.has(F_DORMANT))
                         continue
                     c.measure(
@@ -4831,6 +4975,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     private fun queryIntrinsic(horizontal: Boolean, max: Boolean, crossMax: Int): Int {
         if (has(F_DORMANT) || has(F_HIDDEN) || isAnchor) return 0
+        activeMountProbe?.onIntrinsicQuery(this)
         val cross = if (crossMax == INFINITE) INFINITE else max(0, crossMax)
         val slot = (if (horizontal) 0 else 2) + (if (max) 1 else 0)
         val clean = !has(F_LAYOUT_DIRTY)
@@ -5198,11 +5343,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     internal fun placeInternal(parentRtl: Boolean) {
         val rtl = if (has(F_DIR_EXPLICIT)) ext?.explicitRtl == true else parentRtl
         placingDepth++
+        val prevNode = currentPlaceNode
         val prevRtl = currentPlaceRtl
+        currentPlaceNode = this
         currentPlaceRtl = rtl
         try {
             if (!has(F_NEEDS_PLACE)) return
             set(F_NEEDS_PLACE, false)
+            activeMountProbe?.onPlaceExecuted(this)
             if (!has(F_DORMANT)) {
                 val eSelf = ext
                 if (eSelf != null) {
@@ -5210,13 +5358,21 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     if (eSelf.onGloballyPositioned != null) queueGlobalPosition()
                 }
             }
+            val list = children
+            if (
+                list == null &&
+                    !placesOwnChildren &&
+                    !has(F_SCROLL_VERTICAL) &&
+                    !has(F_SCROLL_HORIZONTAL)
+            ) {
+                return
+            }
             val left = contentInsetLeft
             val top = contentInsetTop
             val right = contentInsetRight
             val bottom = contentInsetBottom
             val innerW = measuredWidth - left - right
             val innerH = measuredHeight - top - bottom
-            val list = children
             if (list == null) {
                 if (placesOwnChildren) placeCustomChildren(left, top)
             } else
@@ -5224,23 +5380,31 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     ROW -> {
                         val e = ext
                         val spacing = e?.spacing ?: 0
-                        var visibleCount = 0
-                        var used = 0
-                        for (c in list) {
-                            if (!c.isExcludedFromArrangement) {
-                                visibleCount++
-                                used += c.measuredWidth
-                            }
-                        }
-                        used += spacing * maxOf(0, visibleCount - 1)
-                        val free = maxOf(0, innerW - used)
-                        val n = visibleCount
                         val arrangement = e?.arrangement ?: ARRANGE_START
-                        val lead = arrangeLead(arrangement, free, n)
-                        val between = arrangeBetween(arrangement, free, n)
+                        val lead: Int
+                        val between: Int
+                        if (arrangement == ARRANGE_START) {
+                            lead = 0
+                            between = 0
+                        } else {
+                            var visibleCount = 0
+                            var used = 0
+                            for (i in 0 until list.size) {
+                                val c = list[i]
+                                if (!c.isExcludedFromArrangement) {
+                                    visibleCount++
+                                    used += c.measuredWidth
+                                }
+                            }
+                            used += spacing * maxOf(0, visibleCount - 1)
+                            val free = maxOf(0, innerW - used)
+                            lead = arrangeLead(arrangement, free, visibleCount)
+                            between = arrangeBetween(arrangement, free, visibleCount)
+                        }
                         var cx = if (rtl) left + innerW - lead else left + lead
                         var placedVisible = 0
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             if (c.isExcludedFromArrangement) {
                                 c.moveTo(cx, top)
                                 c.placeInternal(rtl)
@@ -5267,23 +5431,31 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     COLUMN -> {
                         val e = ext
                         val spacing = e?.spacing ?: 0
-                        var visibleCount = 0
-                        var used = 0
-                        for (c in list) {
-                            if (!c.isExcludedFromArrangement) {
-                                visibleCount++
-                                used += c.measuredHeight
-                            }
-                        }
-                        used += spacing * maxOf(0, visibleCount - 1)
-                        val free = maxOf(0, innerH - used)
-                        val n = visibleCount
                         val arrangement = e?.arrangement ?: ARRANGE_START
-                        val lead = arrangeLead(arrangement, free, n)
-                        val between = arrangeBetween(arrangement, free, n)
+                        val lead: Int
+                        val between: Int
+                        if (arrangement == ARRANGE_START) {
+                            lead = 0
+                            between = 0
+                        } else {
+                            var visibleCount = 0
+                            var used = 0
+                            for (i in 0 until list.size) {
+                                val c = list[i]
+                                if (!c.isExcludedFromArrangement) {
+                                    visibleCount++
+                                    used += c.measuredHeight
+                                }
+                            }
+                            used += spacing * maxOf(0, visibleCount - 1)
+                            val free = maxOf(0, innerH - used)
+                            lead = arrangeLead(arrangement, free, visibleCount)
+                            between = arrangeBetween(arrangement, free, visibleCount)
+                        }
                         var cy = top + lead
                         var placedVisible = 0
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             if (c.isExcludedFromArrangement) {
                                 c.moveTo(left, cy)
                                 c.placeInternal(rtl)
@@ -5302,7 +5474,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
                     SCROLL -> {
                         var cy = top
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             c.moveTo(left, cy)
                             cy += c.measuredHeight
                             c.placeInternal(rtl)
@@ -5319,7 +5492,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         val totalW: Int
                         if (rtl) {
                             var cx = left + innerW
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 cx -= c.measuredWidth
                                 c.moveTo(cx, top)
                                 c.placeInternal(rtl)
@@ -5327,7 +5501,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                             totalW = left + innerW - cx
                         } else {
                             var cx = left
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 c.moveTo(cx, top)
                                 cx += c.measuredWidth
                                 c.placeInternal(rtl)
@@ -5347,7 +5522,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     else ->
                         if (placesOwnChildren) placeCustomChildren(left, top)
                         else
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 val alignCode =
                                     c.ext?.childAlignBox?.takeIf { it != ALIGN_UNSET }
                                         ?: contentAlignment
@@ -5373,6 +5549,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 }
             }
         } finally {
+            currentPlaceNode = prevNode
             currentPlaceRtl = prevRtl
             if (
                 --placingDepth == 0 &&
@@ -5957,11 +6134,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         /** Sentinel stored in [NodeExt.intrinsicCache] key slots to mark an empty entry. */
         private const val INTRINSIC_CACHE_EMPTY = -1
 
-        /** Queued in [pendingPlaced] for post-placement dispatch. */
-        private const val F_PLACED_QUEUED = 1 shl 24
+        /** Flat-path [paddingLeft]/[paddingRight] hold logical start/end (flipped in RTL). */
+        private const val F_PADDING_RELATIVE = 1 shl 24
 
-        /** Queued in [pendingGlobalPos] for post-placement / post-scroll dispatch. */
-        private const val F_GLOBAL_POS_QUEUED = 1 shl 25
+        /** Flat-path [NodeExt.marginLeft]/[NodeExt.marginRight] hold logical start/end (flipped in RTL). */
+        private const val F_MARGIN_RELATIVE = 1 shl 25
 
         /** This node or at least one descendant has an [onGloballyPositioned] callback. */
         private const val F_SUBTREE_GLOBAL_POS = 1 shl 26
@@ -5970,7 +6147,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         private var nextAccessibilityId = 1
 
         private var measuringDepth = 0
+        private var currentMeasureNode: LNode? = null
+        private var currentMeasureRtl: Int = -1
         private var placingDepth = 0
+        private var currentPlaceNode: LNode? = null
         internal var currentPlaceRtl: Boolean = false
         private var dispatchingCallbacks = false
         private val pendingSizeChanges = ArrayList<LNode>()
@@ -6014,7 +6194,6 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         pendingPlaced.clear()
                         for (i in 0 until dispatchBatch.size) {
                             val node = dispatchBatch[i]
-                            node.set(F_PLACED_QUEUED, false)
                             if (node.has(F_DORMANT)) continue
                             val e = node.ext ?: continue
                             val cb = e.onPlaced ?: continue
@@ -6050,7 +6229,6 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         pendingGlobalPos.clear()
                         for (i in 0 until dispatchBatch.size) {
                             val node = dispatchBatch[i]
-                            node.set(F_GLOBAL_POS_QUEUED, false)
                             if (node.has(F_DORMANT)) continue
                             val e = node.ext ?: continue
                             val cb = e.onGloballyPositioned ?: continue
@@ -6155,283 +6333,6 @@ internal class Drag2DHandler(
             crow.signals.handlerView { block() }
         }
     }
-}
-
-/** State most nodes never need, allocated on first use. */
-internal class NodeExt {
-    var host: PlatformHost? = null
-    /**
-     * Explicit layout direction when [LNode.F_DIR_EXPLICIT] is set (`true` = RTL, `false` = LTR).
-     */
-    var explicitRtl: Boolean = false
-    var nodeOwner: crow.signals.Owner? = null
-    var handlerOwner: crow.signals.Owner? = null
-    var clickOwner: crow.signals.Owner? = null
-    var onClick: (() -> Unit)? = null
-    var clickLabel: String? = null
-    var onLongClick: (() -> Unit)? = null
-    var longClickLabel: String? = null
-    var onDoubleClick: (() -> Unit)? = null
-    var doubleClickLabel: String? = null
-    var touchLongClick: Boolean = false
-    var hapticOnLongClick: Boolean = true
-    var horizontalDrag: DragHandler? = null
-    var verticalDrag: DragHandler? = null
-    var drag2D: Drag2DHandler? = null
-    var contentDescription: String? = null
-    var stateDescription: String? = null
-    var liveRegion: Int = 0
-    var semanticsHidden: Boolean = false
-    var minTouchTargetPx: Int = 0
-    var subtreeTouchExpansion: Boolean = false
-    var interaction: crow.style.Interaction? = null
-    var rovingGroup: RovingGroupDelegate? = null
-    var rovingContainer: RovingGroupDelegate? = null
-    var accessibilityId: Int = 0
-    var role: Int = LNode.ROLE_NONE
-    var scrollY: Int = 0
-    var maxScrollY: Int = 0
-    var scrollX: Int = 0
-    var maxScrollX: Int = 0
-    var onScrollChange: ((value: Int, maxValue: Int) -> Unit)? = null
-    var onScrollTouchInterrupt: (() -> Boolean)? = null
-    var overscroll: PlatformOverscroll? = null
-    var nestedScrollConnections: ArrayList<crow.ui.NestedScrollConnection>? = null
-    var contentChanges: Int = 0
-    var layer: PlatformRenderLayer? = null
-    /** This subtree as a glass backdrop replays it (glass inside drawn as frost); see drawReplayed. */
-    var replayLayer: PlatformRenderLayer? = null
-    /** The content generation [replayLayer] was recorded at. */
-    var replayGeneration: Long = -1L
-    var chunks: Array<PlatformRenderLayer?>? = null
-    var chunkDirty: BooleanArray? = null
-    var chunkWidth: Int = -1
-    var chunksStale: Boolean = true
-
-    /** Outer margins in px (see LNode's box model). */
-    var marginLeft: Int = 0
-    var marginTop: Int = 0
-    var marginRight: Int = 0
-    var marginBottom: Int = 0
-
-    /**
-     * Linear containers: children whose layout changed since the last measure (see LNode.measure).
-     */
-    var dirtyChildren: ArrayList<LNode>? = null
-
-    /**
-     * Background corner radii (Path.addRoundRect order), gradient, brush, elevation, fill fraction,
-     * row arrangement.
-     */
-    var cornerRadii: FloatArray? = null
-    var hasGradient: Boolean = false
-    var gradientTop: Int = 0
-    var gradientBottom: Int = 0
-    var brushBackground: crow.ui.Brush? = null
-    var shaderCache: PlatformShaderCache? = null
-    var elevation: Float = 0f
-    var widthFraction: Float = 1f
-    var arrangement: Int = LNode.ARRANGE_START
-    var spacing: Int = 0
-    var childAlignBox: Int = LNode.ALIGN_UNSET
-    var childAlignVertical: Int = LNode.ALIGN_UNSET
-    var childAlignHorizontal: Int = LNode.ALIGN_UNSET
-
-    /** Clipping (Modifier.clip) at its position in the modifier chain. */
-    var clipShape: Int = LNode.SHAPE_RECT
-    var clipRadii: FloatArray? = null
-    var clipInsetLeft: Int = 0
-    var clipInsetTop: Int = 0
-    var clipInsetRight: Int = 0
-    var clipInsetBottom: Int = 0
-    var clipBeforeBackground: Boolean = false
-    var clipBeforeBorder: Boolean = false
-
-    /** Border stroke (Modifier.border), drawn inside the box over the background. */
-    var borderWidth: Float = 0f
-    var borderColor: Int = 0
-    var borderShape: Int = LNode.SHAPE_RECT
-    var borderRadii: FloatArray? = null
-
-    /** Post-placement size-change callback (Modifier.onSizeChanged). */
-    var onSizeChanged: ((width: Int, height: Int) -> Unit)? = null
-    var lastSizeWidth: Int = -1
-    var lastSizeHeight: Int = -1
-    var pendingWidth: Int = 0
-    var pendingHeight: Int = 0
-
-    /** Post-placement position-and-size callback (Modifier.onPlaced). */
-    var onPlaced: ((x: Int, y: Int, width: Int, height: Int) -> Unit)? = null
-    var lastPlacedX: Int = 0
-    var lastPlacedY: Int = 0
-    var lastPlacedW: Int = -1
-    var lastPlacedH: Int = -1
-    var lastPlacedRtl: Boolean = false
-
-    /** Post-placement / post-scroll global position callback (Modifier.onGloballyPositioned). */
-    var onGloballyPositioned: ((rootX: Int, rootY: Int, width: Int, height: Int) -> Unit)? = null
-    var lastGlobalX: Int = 0
-    var lastGlobalY: Int = 0
-    var lastGlobalW: Int = -1
-    var lastGlobalH: Int = -1
-
-    /** Paddings that change after mount (see LNode.addDynamicPadding). */
-    var dynamicPaddings: ArrayList<DynamicPadding>? = null
-
-    /** The window insets the node pads by, as an inset-type mask (see LNode.paddedInsets). */
-    var paddedInsets: Int = 0
-
-    /** The node's glass surface, if it is one (see GlassEngine). */
-    var glass: PlatformGlassSurface? = null
-
-    /** Run at the start of each measure of the node (see LNode.addMeasureHook). */
-    var measureHooks: ArrayList<() -> Unit>? = null
-
-    /** Overlay color and the node's own animations (see LNode.animateBackground). */
-    var overlayColor: Int = 0
-    var animator: NodeAnimator? = null
-    var onPressedChanged: ((Boolean) -> Unit)? = null
-    var extraPressedChanged: ArrayList<(Boolean) -> Unit>? = null
-    var onHoveredChanged: ArrayList<(Boolean) -> Unit>? = null
-    var onFocusChanged: ArrayList<(Boolean, Boolean) -> Unit>? = null
-    var onKeyEvent: ArrayList<(crow.ui.PlatformKeyEvent) -> Boolean>? = null
-    var indication: crow.ui.Indication? = null
-    var indicationOwner: crow.signals.Owner? = null
-    var interactionState: crow.ui.InteractionState? = null
-    var indicationStage: Int = -1
-    var checked: Int = LNode.NOT_CHECKABLE
-    var selected: Boolean = false
-    var rangeInfo: FloatArray? = null
-    var rangeStep: Float = 0f
-    var rangeSetValue: ((Float) -> Unit)? = null
-    var rangeBoundsInfo: FloatArray? = null
-    var rangeBoundsStep: Float = 0f
-    var rangeSetBounds: ((Float, Float) -> Unit)? = null
-    var expanded: Int = LNode.NOT_EXPANDABLE
-    var hasPopup: Boolean = false
-    var fieldLabel: String? = null
-    var errorMessage: String? = null
-    var labelAnchor: crow.ui.AnchorRef? = null
-    var errorAnchor: crow.ui.AnchorRef? = null
-    var errorAnchorActive: Boolean = false
-    var agentConfirmReason: String? = null
-    var agentSecret: Boolean = false
-    var agentHidden: Boolean = false
-    var pagerCount: Int = -1
-    var pagerCurrentPage: Int = 0
-    var pagerLabelProvider: ((Int) -> String)? = null
-    var pagerSelectPage: ((Int) -> Boolean)? = null
-    var semanticsActions: ArrayList<SemanticsAction>? = null
-
-    /** Custom drawing (see LNode.setDraw) and the scopes it reuses. */
-    var drawEntries: ArrayList<DrawEntry>? = null
-    var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)? = null
-    var drawWithContentOwner: crow.signals.Owner? = null
-    var contentStage: Int = -1
-    var drawReaction: crow.signals.Reaction? = null
-    var drawScope: crow.ui.DrawScope? = null
-    var contentDrawScope: crow.ui.ContentDrawScope? = null
-    var drawDensity: Float = 1f
-
-    /** The tracked draw pass (see LNode.drawSelf) and its arguments, set for the pass only. */
-    var drawPass: (() -> Unit)? = null
-    var passCanvas: PlatformCanvas? = null
-    var passX: Float = 0f
-    var passY: Float = 0f
-
-    /**
-     * Order-dependent layout modifier chain, allocated only when flat fields cannot express the
-     * order.
-     */
-    var layoutChain: ArrayList<LayoutOp>? = null
-    var stageConstraints: IntArray? = null
-    var stageBounds: IntArray? = null
-    var chainMinX: Int = 0
-    var chainMinY: Int = 0
-    var chainMaxX: Int = 0
-    var chainMaxY: Int = 0
-    var bgStage: Int = -1
-    var glassStage: Int = -1
-    var shadowStage: Int = -1
-    var clipStage: Int = -1
-    var borderStage: Int = -1
-    var clickStage: Int = -1
-    var sizeChangedStage: Int = -1
-    var placedStage: Int = -1
-    var globalPosStage: Int = -1
-    var lastInnerMaxW: Int = 0
-
-    /** Layer properties (see LNode.setLayerProperties). */
-    var hasLayerProps: Boolean = false
-    var layerAlpha: Float = 1f
-    var layerTx: Float = 0f
-    var layerTy: Float = 0f
-    var layerScaleX: Float = 1f
-    var layerScaleY: Float = 1f
-    var layerRotation: Float = 0f
-    var layerRotationX: Float = 0f
-    var layerRotationY: Float = 0f
-    var layerCameraDistance: Float = 8f
-    var layerPivotX: Float = 0.5f
-    var layerPivotY: Float = 0.5f
-    var layerCornerTopStart: Float = 0f
-    var layerCornerTopEnd: Float = 0f
-    var layerCornerBottomEnd: Float = 0f
-    var layerCornerBottomStart: Float = 0f
-    var layerScrimAlpha: Float = 0f
-    var layerScrimColor: Int = 0xFF000000.toInt()
-    var layerShadowElevation: Float = 0f
-    var layerEdgeShadowAlpha: Float = 0f
-    var layerZIndex: Float = 0f
-    var layerOffscreen: Boolean = false
-    var boundsTx: Float = 0f
-    var boundsTy: Float = 0f
-    var layerBlurRadiusPx: Float = 0f
-    var cachedBlurRadiusPx: Float = 0f
-    var cachedBlurEffect: Any? = null // cached android.graphics.RenderEffect for layerBlurRadiusPx
-    var layerRenderEffect: Any? = null // android.graphics.RenderEffect on API 31+
-    var hitFilter: ((Int, Int) -> Boolean)? = null
-    var lastPointerLocalX: Float = Float.NaN
-    var lastPointerLocalY: Float = Float.NaN
-    var transformHandler: TransformHandler? = null
-
-    val hasLayerCorners: Boolean
-        get() =
-            layerCornerTopStart > 0f ||
-                layerCornerTopEnd > 0f ||
-                layerCornerBottomEnd > 0f ||
-                layerCornerBottomStart > 0f
-
-    /** Placement offset and layer clip (see LNode.setPlacementOffset, LNode.setLayerClip). */
-    var placeDx: Int = 0
-    var placeDy: Int = 0
-    var hasLayerClip: Boolean = false
-    var layerClipLeft: Int = 0
-    var layerClipTop: Int = 0
-    var layerClipRight: Int = 0
-    var layerClipBottom: Int = 0
-
-    /**
-     * One-entry-per-query-kind intrinsic measurement cache (`[key0, val0, ..., key3, val3]` for
-     * minW, maxW, minH, maxH).
-     *
-     * **Invariant:** an intrinsic cache entry is trusted (and written) only while the node is
-     * layout-clean (`!has(F_LAYOUT_DIRTY)`). While the node is dirty, reads always miss and writes
-     * are skipped; transitioning a node from clean to dirty (in `invalidateLayout` and
-     * `markSubtreeDirty`) clears its entries. Because layout dirtiness propagates upward, a clean
-     * node's entire subtree is guaranteed clean, so `invalidateLayout` keeps its early stop at the
-     * first already-dirty ancestor without walking to the root.
-     */
-    var intrinsicCache: IntArray? = null
-
-    /** True when a custom `Layout` omitted this child during its most recent place pass. */
-    var unplaced: Boolean = false
-
-    /** Outermost identifier attached by `Modifier.layoutId`. */
-    var layoutId: Any? = null
-
-    /** Cached `Placeable` reused across measures of a custom `Layout` child. */
-    var customPlaceable: Any? = null
 }
 
 /** Multi-touch transform gesture handler attached to an [LNode] by `Modifier.transformable`. */

@@ -196,30 +196,54 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         internal set
 
     /** Whether text wraps at soft line breaks when it exceeds the available width. */
-    public var softWrap: Boolean = true
-        internal set
+    public var softWrap: Boolean
+        get() = (textFlags and TF_SOFT_WRAP) != 0
+        internal set(value) = setTextFlag(TF_SOFT_WRAP, value)
 
     /**
      * Visual overflow behavior: [OVERFLOW_CLIP], [OVERFLOW_ELLIPSIS], [OVERFLOW_START_ELLIPSIS], or
      * [OVERFLOW_MIDDLE_ELLIPSIS].
      */
-    public var overflow: Int = OVERFLOW_CLIP
-        internal set
+    public var overflow: Int
+        get() = (textFlags and TF_OVERFLOW_MASK) ushr TF_OVERFLOW_SHIFT
+        internal set(value) {
+            textFlags =
+                (textFlags and TF_OVERFLOW_MASK.inv()) or
+                    ((value and 0x3) shl TF_OVERFLOW_SHIFT)
+        }
 
     private var colorOverride = COLOR_UNSPECIFIED
     private var contentColor = COLOR_UNSPECIFIED
-    private var textBrush: crow.ui.Brush? = null
-    internal var shimmer: crow.ui.TextShimmerState? = null
-        private set
 
-    private var shaderOffsetMatrix: android.graphics.Matrix? = null
+    /**
+     * Cold per-text state (brushes, shimmer, bidirectional runs, syntax-highlighted color runs,
+     * and intrinsic width caches), allocated lazily so plain single-line text nodes stay compact.
+     */
+    private class TextExt {
+        var textBrush: crow.ui.Brush? = null
+        var shimmer: crow.ui.TextShimmerState? = null
+        var shaderOffsetMatrix: android.graphics.Matrix? = null
+        var bidiRuns: IntArray? = null
+        var bidiRunWidths: FloatArray? = null
+        var colorRunsLayout: Layout? = null
+        var colorRuns: ColorRuns? = null
+        var cachedMaxWidthPx: Float = -1f
+        var cachedMinWidthPx: Int = -1
+    }
+
+    private var textExt: TextExt? = null
+
+    private fun textExt(): TextExt = textExt ?: TextExt().also { textExt = it }
+
+    internal val shimmer: crow.ui.TextShimmerState?
+        get() = textExt?.shimmer
 
     /**
      * Optional [crow.ui.Brush] painting the glyphs; when non-null, [color] is ignored for glyph
      * fill.
      */
     public val brush: crow.ui.Brush?
-        get() = textBrush
+        get() = textExt?.textBrush
 
     /**
      * The color the text is drawn in: the override from [setColor] if any, else the style's, else
@@ -234,30 +258,55 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 else -> 0xFF000000.toInt()
             }
 
-    private var chars: CharArray? = null
     private var measured: Any? = null // MeasuredText on API 29+
-    private var measuredTextWidth = 0f
-    // Bidirectional single-line text (see shapeWith): the directional runs in visual (left to
-    // right) order as (start, end, isRtl) triples and their advances, or null for one LTR run.
-    private var bidiRuns: IntArray? = null
-    private var bidiRunWidths: FloatArray? = null
-    // The paragraph direction the text was shaped with, and the layout direction that chose it
-    // (it only decides text with no strong character).
-    private var paragraphRtl = false
-    private var shapedInRtlLayout = false
-    private var singleLine = false
-    private var clipToBox = false
-    private var textOwnedSpannable = false
+    private var measuredTextWidth = -1f
+
+    private var textFlags: Int = TF_SOFT_WRAP
+
+    private fun setTextFlag(bit: Int, on: Boolean) {
+        textFlags = if (on) textFlags or bit else textFlags and bit.inv()
+    }
+
+    private var paragraphRtl: Boolean
+        get() = (textFlags and TF_PARAGRAPH_RTL) != 0
+        set(value) = setTextFlag(TF_PARAGRAPH_RTL, value)
+
+    private var shapedInRtlLayout: Boolean
+        get() = (textFlags and TF_SHAPED_RTL_LAYOUT) != 0
+        set(value) = setTextFlag(TF_SHAPED_RTL_LAYOUT, value)
+
+    private var singleLine: Boolean
+        get() = (textFlags and TF_SINGLE_LINE) != 0
+        set(value) = setTextFlag(TF_SINGLE_LINE, value)
+
+    private var clipToBox: Boolean
+        get() = (textFlags and TF_CLIP_TO_BOX) != 0
+        set(value) = setTextFlag(TF_CLIP_TO_BOX, value)
+
+    private var textOwnedSpannable: Boolean
+        get() = (textFlags and TF_OWNED_SPANNABLE) != 0
+        set(value) = setTextFlag(TF_OWNED_SPANNABLE, value)
 
     private var layout: Layout? = null
     private var layoutMaxWidth = -1
-    private var layoutRtl = false
+
+    private var layoutRtl: Boolean
+        get() = (textFlags and TF_LAYOUT_RTL) != 0
+        set(value) = setTextFlag(TF_LAYOUT_RTL, value)
+
     // Every visible line of `layout` sits at its right edge, which a wrap-content box narrower than
     // the layout doesn't reach: drawContent shifts the layout into the box.
-    private var linesAlignRight = false
+    private var linesAlignRight: Boolean
+        get() = (textFlags and TF_LINES_ALIGN_RIGHT) != 0
+        set(value) = setTextFlag(TF_LINES_ALIGN_RIGHT, value)
 
-    private var cachedMaxWidthPx: Float = -1f
-    private var cachedMinWidthPx: Int = -1
+    private fun clearWidthCaches() {
+        measuredTextWidth = -1f
+        textExt?.let {
+            it.cachedMaxWidthPx = -1f
+            it.cachedMinWidthPx = -1
+        }
+    }
 
     /** Binding target: the text. */
     public override fun apply(slot: Int, value: CharSequence) {
@@ -269,11 +318,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (value == text) return
         text = value
         textOwnedSpannable = false
-        chars = null
         measured = null
         layout = null
-        cachedMaxWidthPx = -1f
-        cachedMinWidthPx = -1
+        clearWidthCaches()
         // A node never measured has nothing to invalidate (it is born dirty): its binding's first
         // apply must not count as a change (layer promotion) or allocate the node's extension.
         if (neverMeasured) return
@@ -290,11 +337,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (!ownedSpannable && !textOwnedSpannable && value == text) return
         text = value
         textOwnedSpannable = ownedSpannable
-        chars = null
         measured = null
         layout = null
-        cachedMaxWidthPx = -1f
-        cachedMinWidthPx = -1
+        clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -307,11 +352,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     internal fun notifyOwnedSpannableMutated(value: Spannable) {
         text = value
         textOwnedSpannable = true
-        chars = null
         measured = null
         layout = null
-        cachedMaxWidthPx = -1f
-        cachedMinWidthPx = -1
+        clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -340,11 +383,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 s.removeSpan(oldLhs)
             }
         }
-        chars = null
         measured = null
         layout = null
-        cachedMaxWidthPx = -1f
-        cachedMinWidthPx = -1
+        clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -385,13 +426,15 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * no reaction: a plain Text pays nothing.
      */
     internal fun setBrush(value: crow.ui.Brush?, owner: crow.signals.Owner?) {
+        val prev = textExt?.textBrush
+        if (value == null && prev == null) return
         val changed =
-            if (value is crow.ui.ShaderBrush || textBrush is crow.ui.ShaderBrush) {
-                textBrush !== value
+            if (value is crow.ui.ShaderBrush || prev is crow.ui.ShaderBrush) {
+                prev !== value
             } else {
-                textBrush != value
+                prev != value
             }
-        textBrush = value
+        textExt().textBrush = value
         if (value is crow.ui.ShaderBrush) {
             captureNodeOwner(owner)
             if (extOrNull?.drawReaction == null) {
@@ -403,8 +446,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     }
 
     internal fun setShimmer(state: crow.ui.TextShimmerState?) {
-        if (shimmer === state) return
-        shimmer = state
+        if (textExt?.shimmer === state) return
+        textExt().shimmer = state
         if (!neverMeasured) invalidateDraw()
     }
 
@@ -460,17 +503,31 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             SLOT_COLOR -> setColor(value)
             SLOT_MAX_LINES -> setMaxLines(value)
             SLOT_MIN_LINES -> setMinLines(value)
+            SLOT_CONTENT_COLOR -> setContentColor(value)
             else -> super.applyInt(slot, value)
         }
     }
 
+    // Low 16 bits: measureCount; high 16 bits: shapeCount (test diagnostics).
+    private var counts: Int = 0
+
     /** Number of times [measureContent] has run on this node (for tests). */
-    internal var measureCount: Int = 0
-        private set
+    internal val measureCount: Int
+        get() = counts and 0xFFFF
 
     /** Number of times [shapeWith] has shaped this node's text (for tests). */
-    internal var shapeCount: Int = 0
-        private set
+    internal val shapeCount: Int
+        get() = (counts ushr 16) and 0xFFFF
+
+    private fun incMeasureCount() {
+        val m = (counts and 0xFFFF) + 1
+        counts = (counts and 0xFFFF.inv()) or (m and 0xFFFF)
+    }
+
+    private fun incShapeCount() {
+        val s = ((counts ushr 16) and 0xFFFF) + 1
+        counts = (counts and 0xFFFF) or ((s and 0xFFFF) shl 16)
+    }
 
     private val effectiveMinLines: Int
         get() = min(minLines, maxLines)
@@ -513,28 +570,28 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     private fun unwrappedMaxWidthPx(): Float {
         if (text.isEmpty()) return 0f
-        val cached = cachedMaxWidthPx
+        val fastPath =
+            Build.VERSION.SDK_INT >= 29 &&
+                !editable &&
+                !keepLayout &&
+                text !is Spanned &&
+                text.indexOf('\n') < 0
+        if (fastPath) {
+            if (measuredTextWidth >= 0f) return measuredTextWidth
+            if (measured == null) shape()
+            return measuredTextWidth
+        }
+        val cached = textExt?.cachedMaxWidthPx ?: -1f
         if (cached >= 0f) return cached
-        val w =
-            if (
-                Build.VERSION.SDK_INT >= 29 &&
-                    !editable &&
-                    !keepLayout &&
-                    text !is Spanned &&
-                    text.indexOf('\n') < 0
-            ) {
-                if (measured == null) shape()
-                measuredTextWidth
-            } else {
-                Layout.getDesiredWidth(text, style.paint)
-            }
-        cachedMaxWidthPx = w
+        activeMountProbe?.onTextDesiredWidth(this)
+        val w = Layout.getDesiredWidth(text, style.paint)
+        textExt().cachedMaxWidthPx = w
         return w
     }
 
     private fun computeMinWidthPx(): Int {
         if (text.isEmpty()) return 0
-        val cached = cachedMinWidthPx
+        val cached = textExt?.cachedMinWidthPx ?: -1
         if (cached >= 0) return cached
         val str = text as? String ?: text.toString()
         val iterator = android.icu.text.BreakIterator.getLineInstance()
@@ -549,17 +606,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 trimEnd--
             }
             if (trimEnd > start) {
+                activeMountProbe?.onTextDesiredWidth(this)
                 val w = Layout.getDesiredWidth(str, start, trimEnd, paint)
                 if (w > maxW) maxW = w
             }
             start = end
             end = iterator.next()
         }
-        return ceil(maxW).toInt().also { cachedMinWidthPx = it }
+        return ceil(maxW).toInt().also { textExt().cachedMinWidthPx = it }
     }
 
     override fun measureContent(maxWidth: Int, maxHeight: Int) {
-        measureCount++
+        incMeasureCount()
         val minL = effectiveMinLines
         if (text.isEmpty()) {
             // Nothing to shape (MeasuredText rejects empty text): reserve effectiveMinLines.
@@ -726,7 +784,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /** Directional runs the shaped line draws (1 unless it is bidirectional; for tests). */
     internal val shapedRunCount: Int
-        get() = bidiRunWidths?.size ?: 1
+        get() = textExt?.bidiRunWidths?.size ?: 1
 
     /** Number of ellipsized characters on [line] (0 when not ellipsized or on the fast path). */
     internal fun ellipsisCount(line: Int): Int =
@@ -762,14 +820,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * Keeps a platform [Layout] even for single-line non-editable text so [offsetAt], [caretX],
      * [lineOf], [lineTop], and [lineBottom] work for clickable inline spans and selectable text.
      */
-    public var keepLayout: Boolean = false
+    public var keepLayout: Boolean
+        get() = (textFlags and TF_KEEP_LAYOUT) != 0
         set(value) {
-            if (field == value) return
-            field = value
+            if (keepLayout == value) return
+            setTextFlag(TF_KEEP_LAYOUT, value)
             measured = null
             layout = null
-            cachedMaxWidthPx = -1f
-            cachedMinWidthPx = -1
+            clearWidthCaches()
             if (!neverMeasured) invalidateLayout()
         }
 
@@ -777,14 +835,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * Editable text keeps a platform [Layout] (no shaped-glyph release) so the caret, the selection
      * and taps can be mapped between offsets and positions ([caretX], [offsetAt]).
      */
-    public var editable: Boolean = false
+    public var editable: Boolean
+        get() = (textFlags and TF_EDITABLE) != 0
         set(value) {
-            if (field == value) return
-            field = value
+            if (editable == value) return
+            setTextFlag(TF_EDITABLE, value)
             measured = null
             layout = null
-            cachedMaxWidthPx = -1f
-            cachedMinWidthPx = -1
+            clearWidthCaches()
             invalidateLayout()
         }
 
@@ -937,10 +995,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      */
     @TargetApi(29)
     internal fun shapeWith(paint: Paint) {
-        shapeCount++
+        incShapeCount()
+        activeMountProbe?.onTextShaped(this)
         val array =
             CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
-        chars = array
         val inRtlLayout = effectiveRtl()
         shapedInRtlLayout = inRtlLayout
         val runs = if (array.isEmpty()) null else visualBidiRuns(array, inRtlLayout)
@@ -961,11 +1019,16 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val mt = builder.setComputeLayout(true).build()
         measured = mt
         measuredTextWidth = if (array.isEmpty()) 0f else mt.getWidth(0, array.size)
-        bidiRuns = runs
-        bidiRunWidths =
-            if (runs == null) null
-            else FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
-        cachedMaxWidthPx = measuredTextWidth
+        if (runs != null) {
+            val te = textExt()
+            te.bidiRuns = runs
+            te.bidiRunWidths = FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
+        } else {
+            textExt?.let {
+                it.bidiRuns = null
+                it.bidiRunWidths = null
+            }
+        }
     }
 
     /**
@@ -976,10 +1039,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * run (the common case, decided without running the algorithm). Sets [paragraphRtl].
      */
     private fun visualBidiRuns(array: CharArray, layoutRtl: Boolean): IntArray? {
+        if (!layoutRtl && !containsRtlChars(array)) {
+            paragraphRtl = false
+            return null
+        }
         val heuristic =
             if (layoutRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
             else TextDirectionHeuristics.FIRSTSTRONG_LTR
-        if (!containsRtlChars(array) && !(layoutRtl && heuristic.isRtl(array, 0, array.size))) {
+        if (!containsRtlChars(array) && !heuristic.isRtl(array, 0, array.size)) {
             paragraphRtl = false
             return null
         }
@@ -1066,21 +1133,16 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val colors: IntArray,
     )
 
-    // Cache for [colorRunsFor]: the layout it was computed for, and its runs (null = not eligible).
-    private var colorRunsLayout: Layout? = null
-    private var colorRuns: ColorRuns? = null
-
-    /**
-     * Returns [ColorRuns] for [layout] when its text qualifies for [drawColorRuns] (an LTR,
-     * tab-free [Spanned] whose only spans are [ForegroundColorSpan]s and [LineHeightSpan]s, colors
-     * not overlapping, no ellipsized line), or null. Cached per layout: every text or span change
-     * builds a new layout.
-     */
     private fun colorRunsFor(layout: Layout): ColorRuns? {
-        if (colorRunsLayout === layout) return colorRuns
-        colorRunsLayout = layout
-        colorRuns = computeColorRuns(layout)
-        return colorRuns
+        val te = textExt
+        if (te != null && te.colorRunsLayout === layout) return te.colorRuns
+        val computed = computeColorRuns(layout)
+        if (computed != null || te != null) {
+            val ext = textExt()
+            ext.colorRunsLayout = layout
+            ext.colorRuns = computed
+        }
+        return computed
     }
 
     private fun computeColorRuns(layout: Layout): ColorRuns? {
@@ -1197,8 +1259,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 truncate == null &&
                 softWrap
         ) {
+            activeMountProbe?.onTextBoringLayoutCheck(this)
             val boring = BoringLayout.isBoring(text, paint)
             if (boring != null && boring.width <= maxWidth) {
+                activeMountProbe?.onTextBoringLayoutBuilt(this)
                 return BoringLayout.make(
                     text,
                     paint,
@@ -1261,9 +1325,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     source.length <= UNWRAPPED_FAST_MAX_CHARS &&
                     !containsRtlChars(source) &&
                     !hasAlignmentSpan(source) -> UNWRAPPED_LAYOUT_WIDTH
-                unbounded -> ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
-                !softWrap && truncate == null ->
+                unbounded -> {
+                    activeMountProbe?.onTextDesiredWidth(this)
+                    ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
+                }
+                !softWrap && truncate == null -> {
+                    activeMountProbe?.onTextDesiredWidth(this)
                     maxOf(maxWidth, ceil(Layout.getDesiredWidth(source, paint)).toInt())
+                }
                 else -> maxOf(0, maxWidth)
             }
         val effectiveMaxLines = if (!softWrap && truncate != null) 1 else maxLines
@@ -1277,6 +1346,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             builder.setEllipsize(truncate)
             builder.setEllipsizedWidth(if (unbounded) layoutWidth else maxOf(0, maxWidth))
         }
+        activeMountProbe?.onTextStaticLayoutBuilt(this)
         return builder.build()
     }
 
@@ -1288,19 +1358,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         hardwareAccelerated: Boolean,
         contentOffsetX: Float = 0f,
     ): Boolean {
-        val sh = shimmer
+        val te = textExt
+        val sh = te?.shimmer
         if (sh != null && sh.applyTo(paint, color, boxW, boxH, rtl, contentOffsetX)) {
             return true
         }
-        val b = textBrush
+        val b = te?.textBrush
         if (b != null) {
             crow.ui.applyBrushToPaint(this, paint, b, boxW, boxH, hardwareAccelerated)
             if (contentOffsetX != 0f) {
                 val s = paint.shader
                 if (s != null) {
                     val m =
-                        shaderOffsetMatrix
-                            ?: android.graphics.Matrix().also { shaderOffsetMatrix = it }
+                        te.shaderOffsetMatrix
+                            ?: android.graphics.Matrix().also { te.shaderOffsetMatrix = it }
                     m.setTranslate(contentOffsetX, 0f)
                     s.setLocalMatrix(m)
                 }
@@ -1402,12 +1473,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     ) {
         if (measured == null) shape() // released after an earlier recording; shape again
         val mt = measured as MeasuredText? ?: return
-        val n = chars?.size ?: return
+        val n = text.length
         val paint = style.paint
+        val te = textExt
         // Single-line shimmer fast path: translate the canvas by tx and draw glyphs at x - bx - tx
         // so the cached LinearGradient sweeps across the text without calling setLocalMatrix or
         // discarding its native SkShader (0 bytes allocated per frame).
-        val sh = shimmer
+        val sh = te?.shimmer
         if (sh != null) {
             val tx = sh.applyForCanvasTranslate(paint, color, boxW, boxH, rtl)
             if (!tx.isNaN()) {
@@ -1441,8 +1513,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // Keep shaped text alive when a brush, shimmer, or tracked draw reaction may re-record.
         if (
             canvas.isHardwareAccelerated &&
-                textBrush == null &&
-                shimmer == null &&
+                te?.textBrush == null &&
+                te?.shimmer == null &&
                 extOrNull?.drawReaction == null
         ) {
             measured = null
@@ -1462,8 +1534,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         y: Float,
         paint: Paint,
     ) {
-        val runs = bidiRuns
-        val widths = bidiRunWidths
+        val te = textExt
+        val runs = te?.bidiRuns
+        val widths = te?.bidiRunWidths
         if (runs == null || widths == null) {
             canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
             return
@@ -1490,6 +1563,22 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
         /** [TextNode.applyInt] slot: the minimum number of lines ([TextNode.setMinLines]). */
         public const val SLOT_MIN_LINES: Int = 12
+
+        /** Internal [TextNode.applyInt] slot: ambient content color ([TextNode.setContentColor]). */
+        internal const val SLOT_CONTENT_COLOR: Int = 13
+
+        private const val TF_SOFT_WRAP: Int = 1 shl 0
+        private const val TF_PARAGRAPH_RTL: Int = 1 shl 1
+        private const val TF_SHAPED_RTL_LAYOUT: Int = 1 shl 2
+        private const val TF_SINGLE_LINE: Int = 1 shl 3
+        private const val TF_CLIP_TO_BOX: Int = 1 shl 4
+        private const val TF_OWNED_SPANNABLE: Int = 1 shl 5
+        private const val TF_LAYOUT_RTL: Int = 1 shl 6
+        private const val TF_LINES_ALIGN_RIGHT: Int = 1 shl 7
+        private const val TF_KEEP_LAYOUT: Int = 1 shl 8
+        private const val TF_EDITABLE: Int = 1 shl 9
+        private const val TF_OVERFLOW_SHIFT: Int = 10
+        private const val TF_OVERFLOW_MASK: Int = 0x3 shl TF_OVERFLOW_SHIFT
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

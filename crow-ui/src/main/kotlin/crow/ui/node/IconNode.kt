@@ -7,6 +7,15 @@ import android.graphics.Path
 import crow.ui.SymbolLayer
 import crow.ui.VectorSymbol
 
+private val iconVectorPaint =
+    Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+    }
+private val iconGlyphPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+private val iconGlyphChars = CharArray(2)
+private val ICON_OPTICAL_SIZES = intArrayOf(20, 24, 40, 48)
+
 /**
  * Draws a vector symbol scaled into its box, tinted, with the transforms a symbol effect writes
  * (scale, rotation, alpha, lift) and a cross-transition from the previous symbol when it changes.
@@ -38,7 +47,6 @@ internal class IconNode(
     public var effectAlpha: Float = 1f
     public var effectLift: Float = 0f
 
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private var corner: CornerPathEffect? = null
     private var cornerRadius = -1f
 
@@ -119,18 +127,19 @@ internal class IconNode(
             cornerRadius = soft
             corner = if (soft > 0f) CornerPathEffect(soft) else null
         }
+        val paint = iconVectorPaint
         paint.pathEffect = corner
-        paint.strokeJoin = Paint.Join.ROUND
-        paint.strokeCap = Paint.Cap.ROUND
-        for (layer in s.layers) drawLayer(canvas, s, layer, alpha)
-        canvas.restoreToCount(count)
+        try {
+            for (layer in s.layers) drawLayer(canvas, s, layer, alpha)
+        } finally {
+            if (corner != null) paint.pathEffect = null
+            canvas.restoreToCount(count)
+        }
     }
 
-    private val glyphPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glyphChars = CharArray(2)
-    private var axesKey = ""
-    private val OPTICAL_SIZES = intArrayOf(20, 24, 40, 48)
+    private var axesKey: String? = null
     private var glyphFace: android.graphics.Typeface? = null
+    private var cachedGlyphTypeface: android.graphics.Typeface? = null
 
     /**
      * A symbol from its variable font: the em square is the icon's box, sitting on the baseline.
@@ -144,26 +153,40 @@ internal class IconNode(
         box: Float,
         alpha: Float,
     ) {
-        val p = glyphPaint
+        val p = iconGlyphPaint
         p.textSize = box
         // Coarse axes and a bounded cache of font instances (Gemini's review): an animation walks a
         // few dozen instances at most, never one per frame.
-        val opsz = OPTICAL_SIZES.minByOrNull { kotlin.math.abs(it - sizeDp) } ?: 24
+        var opsz = 24
+        var bestDiff = Float.MAX_VALUE
+        for (candidate in ICON_OPTICAL_SIZES) {
+            val diff = kotlin.math.abs(candidate - sizeDp)
+            if (diff < bestDiff) {
+                bestDiff = diff
+                opsz = candidate
+            }
+        }
         val key =
             "'FILL' ${Math.round(axisFill * 20f) / 20f}, 'wght' ${Math.round(axisWeight / 25f) * 25}, 'GRAD' ${Math.round(axisGrade / 25f) * 25}, 'opsz' $opsz"
         if (key != axesKey || face !== glyphFace) {
             axesKey = key
             glyphFace = face
-            p.typeface = SymbolFonts.instance(face, key)
+            cachedGlyphTypeface = SymbolFonts.instance(face, key)
         }
+        p.typeface = cachedGlyphTypeface
         val a = ((tint ushr 24) * alpha).toInt().coerceIn(0, 255)
         p.color = (tint and 0x00FFFFFF) or (a shl 24)
         p.pathEffect = if (softness > 0f) CornerPathEffect(box * 0.03f) else null
-        val n = Character.toChars(codepoint, glyphChars, 0)
-        canvas.drawText(glyphChars, 0, n, -box / 2f, box / 2f, p)
+        val n = Character.toChars(codepoint, iconGlyphChars, 0)
+        try {
+            canvas.drawText(iconGlyphChars, 0, n, -box / 2f, box / 2f, p)
+        } finally {
+            if (softness > 0f) p.pathEffect = null
+        }
     }
 
     private fun drawLayer(canvas: Canvas, s: VectorSymbol, layer: SymbolLayer, alpha: Float) {
+        val paint = iconVectorPaint
         val path: Path = layer.path().platform
         val a = ((tint ushr 24) * alpha * layer.opacity).toInt().coerceIn(0, 255)
         paint.color = (tint and 0x00FFFFFF) or (a shl 24)

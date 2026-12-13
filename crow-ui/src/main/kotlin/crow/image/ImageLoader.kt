@@ -90,6 +90,9 @@ private constructor(
     private val app: Context = context.applicationContext
     private val resources = app.resources
     private val configuredMemoryBudget: Long = memoryCacheMaxBytes
+    private val lowRamDevice: Boolean = isLowRamDevice(app)
+    private val fdCheckCount = AtomicInteger(0)
+    @Volatile private var hasAvailableFds: Boolean = true
 
     /**
      * Legacy v1 custom fetcher consulted before built-in fetchers for non-[Bitmap], non-resource
@@ -178,6 +181,10 @@ private constructor(
                         when {
                             level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND -> engine.trimTo(0)
                             level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN ->
+                                engine.trimTo(engine.cachedBytes / 2)
+                            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL ->
+                                engine.trimTo(0)
+                            level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ->
                                 engine.trimTo(engine.cachedBytes / 2)
                         }
                     }
@@ -346,7 +353,7 @@ private constructor(
         }
 
     /**
-     * Computes the canonical [ImageKey] (including rounded 32 px bucket and deterministic
+     * Computes the canonical [ImageKey] (target bounds rounded up to a 32 px grid and deterministic
      * [ImageKey.variantKey]) for [request] at [widthPx] × [heightPx] px.
      */
     public fun keyFor(request: ImageRequest, widthPx: Int, heightPx: Int): ImageKey {
@@ -356,11 +363,18 @@ private constructor(
         val options = normalized.toDecodeOptions(w, h)
         val mapped = components.map(normalized.data, options)
         val memoryKey = normalized.memoryCacheKey ?: components.key(mapped, options) ?: mapped
+        val baseVariant = normalized.computeVariantKey()
+        val variant =
+            if (normalized.extras[FIT_DECODE_KEY]) {
+                if (baseVariant.isEmpty()) "fit" else "$baseVariant;fit"
+            } else {
+                baseVariant
+            }
         return ImageKey(
             source = memoryKey,
             width = w,
             height = h,
-            variantKey = normalized.computeVariantKey(),
+            variantKey = variant,
         )
     }
 
@@ -374,16 +388,40 @@ private constructor(
     @Suppress(
         "DEPRECATION"
     ) // Bridge v1 SoftwareSource seamlessly without leaking it into ImageKey.
-    internal fun normalizeRequest(source: Any, allowHardware: Boolean): ImageRequest =
+    internal fun normalizeRequest(
+        source: Any,
+        allowHardware: Boolean,
+        fitDecode: Boolean = false,
+    ): ImageRequest =
         when (source) {
-            is ImageRequest ->
-                if (!allowHardware && source.allowHardware) {
-                    source.newBuilder().apply { this.allowHardware = false }.build()
+            is ImageRequest -> {
+                val needSw = !allowHardware && source.allowHardware
+                val needFit =
+                    fitDecode &&
+                        !source.extras[FIT_DECODE_KEY] &&
+                        source.transformations.isEmpty()
+                if (needSw || needFit) {
+                    source
+                        .newBuilder()
+                        .apply {
+                            if (needSw) this.allowHardware = false
+                            if (needFit) extra(FIT_DECODE_KEY, true)
+                        }
+                        .build()
                 } else {
                     source
                 }
-            is SoftwareSource -> ImageRequest(source.source) { this.allowHardware = false }
-            else -> ImageRequest(source) { this.allowHardware = allowHardware }
+            }
+            is SoftwareSource ->
+                ImageRequest(source.source) {
+                    this.allowHardware = false
+                    if (fitDecode) extra(FIT_DECODE_KEY, true)
+                }
+            else ->
+                ImageRequest(source) {
+                    this.allowHardware = allowHardware
+                    if (fitDecode) extra(FIT_DECODE_KEY, true)
+                }
         }
 
     private fun retainRequest(key: ImageKey, request: ImageRequest) {
@@ -404,12 +442,18 @@ private constructor(
         }
     }
 
+    /**
+     * Rounds a decode bound up to a 32 px grid. An image whose box animates (an expanding card, a
+     * resizing pane) asks again on every layout; on the grid, those requests hit the memory cache
+     * until the box crosses the next 32 px step instead of decoding at every pixel.
+     */
     private fun roundUp(px: Int): Int = (px + 31) / 32 * 32
 
     private class AnimatedEntry(
         val source: ImageDecoder.Source,
         val boxW: Int,
         val boxH: Int,
+        val fitDecode: Boolean,
         val primary: Drawable,
     )
 
@@ -423,7 +467,7 @@ private constructor(
         if (Build.VERSION.SDK_INT < 28) return null
         val entry = synchronized(animated) { animated[bitmap] } ?: return null
         if (entry.primary.callback == null) return entry.primary
-        return decodeAnimatedDrawable(entry.source, entry.boxW, entry.boxH)
+        return decodeAnimatedDrawable(entry.source, entry.boxW, entry.boxH, entry.fitDecode)
     }
 
     @android.annotation.TargetApi(28)
@@ -431,10 +475,11 @@ private constructor(
         source: ImageDecoder.Source,
         boxW: Int,
         boxH: Int,
+        fitDecode: Boolean,
     ): Drawable? =
         try {
             ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                val (w, h) = coverSize(info.size.width, info.size.height, boxW, boxH)
+                val (w, h) = targetSize(info.size.width, info.size.height, boxW, boxH, fitDecode)
                 if (w != info.size.width || h != info.size.height) decoder.setTargetSize(w, h)
                 decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
             }
@@ -448,6 +493,7 @@ private constructor(
                 ?: normalizeRequest(
                     source = key.source,
                     allowHardware = !key.variantKey.startsWith("sw"),
+                    fitDecode = key.variantKey == "fit" || key.variantKey.endsWith(";fit"),
                 )
         val options = request.toDecodeOptions(key.width, key.height)
         val mapped = components.map(request.data, options)
@@ -546,7 +592,14 @@ private constructor(
     private fun createResourceFetcher(data: Any, options: DecodeOptions): Fetcher? {
         if (data !is Int) return null
         return Fetcher {
-            val bmp = decodeResource(data, options.widthPx, options.heightPx, options.allowHardware)
+            val bmp =
+                decodeResource(
+                    data,
+                    options.widthPx,
+                    options.heightPx,
+                    options.allowHardware,
+                    options.extras[FIT_DECODE_KEY],
+                )
             DecodedFetchResult(bmp, isSampled = false, dataSource = DataSource.Disk)
         }
     }
@@ -595,27 +648,48 @@ private constructor(
         options: DecodeOptions,
     ): Decoder = Decoder {
         val filePath = result.source.filePathOrNull
+        val fitDecode = options.extras[FIT_DECODE_KEY]
         val bmp =
             if (filePath != null) {
-                decodeFile(File(filePath), options.widthPx, options.heightPx, options.allowHardware)
+                decodeFile(
+                    File(filePath),
+                    options.widthPx,
+                    options.heightPx,
+                    options.allowHardware,
+                    fitDecode,
+                )
             } else {
                 decodeBytes(
                     result.source.readBytes(),
                     options.widthPx,
                     options.heightPx,
                     options.allowHardware,
+                    fitDecode,
                 )
             }
         DecodeResult(bmp, isSampled = true)
     }
 
-    private fun decodeFile(file: File, boxW: Int, boxH: Int, allowHardware: Boolean): Bitmap =
+    private fun decodeFile(
+        file: File,
+        boxW: Int,
+        boxH: Int,
+        allowHardware: Boolean,
+        fitDecode: Boolean,
+    ): Bitmap =
         if (Build.VERSION.SDK_INT >= 28) {
-            decodeWithImageDecoder(ImageDecoder.createSource(file), boxW, boxH, allowHardware)
+            decodeWithImageDecoder(
+                ImageDecoder.createSource(file),
+                boxW,
+                boxH,
+                allowHardware,
+                fitDecode,
+            )
         } else {
             decodeWithBitmapFactory(
                 boxW = boxW,
                 boxH = boxH,
+                fitDecode = fitDecode,
                 decode = { opts -> BitmapFactory.decodeFile(file.absolutePath, opts) },
                 exif = { ExifInterface(file.absolutePath) },
             )
@@ -626,6 +700,7 @@ private constructor(
         boxW: Int,
         boxH: Int,
         allowHardware: Boolean,
+        fitDecode: Boolean,
     ): Bitmap =
         if (Build.VERSION.SDK_INT >= 28) {
             decodeWithImageDecoder(
@@ -633,28 +708,38 @@ private constructor(
                 boxW,
                 boxH,
                 allowHardware,
+                fitDecode,
             )
         } else {
             decodeWithBitmapFactory(
                 boxW = boxW,
                 boxH = boxH,
+                fitDecode = fitDecode,
                 decode = { opts -> BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts) },
                 exif = { ExifInterface(ByteArrayInputStream(bytes)) },
             )
         }
 
-    private fun decodeResource(id: Int, boxW: Int, boxH: Int, allowHardware: Boolean): Bitmap =
+    private fun decodeResource(
+        id: Int,
+        boxW: Int,
+        boxH: Int,
+        allowHardware: Boolean,
+        fitDecode: Boolean,
+    ): Bitmap =
         if (Build.VERSION.SDK_INT >= 28) {
             decodeWithImageDecoder(
                 ImageDecoder.createSource(resources, id),
                 boxW,
                 boxH,
                 allowHardware,
+                fitDecode,
             )
         } else {
             decodeWithBitmapFactory(
                 boxW = boxW,
                 boxH = boxH,
+                fitDecode = fitDecode,
                 decode = { opts -> BitmapFactory.decodeResource(resources, id, opts) },
                 exif = null,
             )
@@ -666,11 +751,15 @@ private constructor(
         boxW: Int,
         boxH: Int,
         allowHardware: Boolean,
+        fitDecode: Boolean,
     ): Bitmap {
         val drawable =
             ImageDecoder.decodeDrawable(source) { decoder, info, _ ->
-                val (w, h) = coverSize(info.size.width, info.size.height, boxW, boxH)
+                val (w, h) = targetSize(info.size.width, info.size.height, boxW, boxH, fitDecode)
                 if (w != info.size.width || h != info.size.height) decoder.setTargetSize(w, h)
+                if (lowRamDevice) {
+                    decoder.memorySizePolicy = ImageDecoder.MEMORY_POLICY_LOW_RAM
+                }
                 decoder.allocator =
                     if (
                         !info.isAnimated &&
@@ -691,7 +780,7 @@ private constructor(
         drawable.draw(Canvas(firstFrame))
         if (drawable is AnimatedImageDrawable) {
             synchronized(animated) {
-                animated[firstFrame] = AnimatedEntry(source, boxW, boxH, drawable)
+                animated[firstFrame] = AnimatedEntry(source, boxW, boxH, fitDecode, drawable)
             }
         }
         return firstFrame
@@ -700,6 +789,7 @@ private constructor(
     private fun decodeWithBitmapFactory(
         boxW: Int,
         boxH: Int,
+        fitDecode: Boolean,
         decode: (BitmapFactory.Options) -> Bitmap?,
         exif: (() -> ExifInterface)?,
     ): Bitmap {
@@ -707,18 +797,31 @@ private constructor(
         decode(bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0)
             throw IOException("Not a decodable image")
-        val (w, h) = coverSize(bounds.outWidth, bounds.outHeight, boxW, boxH)
+        val (w, h) = targetSize(bounds.outWidth, bounds.outHeight, boxW, boxH, fitDecode)
         var sample = 1
         while (
             bounds.outWidth / (sample * 2) >= w && bounds.outHeight / (sample * 2) >= h
         ) sample *= 2
-        val bitmap =
-            decode(BitmapFactory.Options().apply { inSampleSize = sample })
-                ?: throw IOException("Decoding failed")
+        var bitmap =
+            decode(
+                BitmapFactory.Options().apply {
+                    inSampleSize = sample
+                    if (lowRamDevice) inPreferredConfig = Bitmap.Config.RGB_565
+                }
+            ) ?: throw IOException("Decoding failed")
+        if (bitmap.width > w || bitmap.height > h) {
+            val scaled = Bitmap.createScaledBitmap(bitmap, w, h, true)
+            if (scaled !== bitmap) {
+                bitmap.recycle()
+                bitmap = scaled
+            }
+        }
         val rotation = exif?.let { exifRotation(it()) } ?: 0
         if (rotation == 0) return bitmap
         val matrix = Matrix().apply { postRotate(rotation.toFloat()) }
-        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+        if (rotated !== bitmap) bitmap.recycle()
+        return rotated
     }
 
     private fun exifRotation(exif: ExifInterface): Int =
@@ -731,8 +834,16 @@ private constructor(
             else -> 0
         }
 
-    /** Fewer than ~750 open file descriptors (of ~1,024): room for a hardware bitmap. */
-    private fun descriptorsAvailable(): Boolean = (File("/proc/self/fd").list()?.size ?: 0) < 750
+    /**
+     * Fewer than ~750 open file descriptors (of ~1,024): room for a hardware bitmap. Sampled every
+     * 50 checks so steady-state decodes don't allocate `/proc/self/fd` directory listings.
+     */
+    private fun descriptorsAvailable(): Boolean {
+        if (fdCheckCount.getAndIncrement() % FD_CHECK_INTERVAL == 0) {
+            hasAvailableFds = (File("/proc/self/fd").list()?.size ?: 0) < 750
+        }
+        return hasAvailableFds
+    }
 
     /**
      * Builder for creating a customized [ImageLoader] with custom memory/disk caches, HTTP
@@ -819,6 +930,27 @@ private constructor(
 
     public companion object {
         private const val DEFAULT_DISK_CACHE_BYTES: Long = 100L * 1024 * 1024
+        private const val FD_CHECK_INTERVAL: Int = 50
+        internal val FIT_DECODE_KEY: Extras.Key<Boolean> = Extras.Key(false)
+
+        internal fun fitSize(srcW: Int, srcH: Int, boxW: Int, boxH: Int): Pair<Int, Int> {
+            val scale = minOf(1.0, boxW.toDouble() / srcW, boxH.toDouble() / srcH)
+            return maxOf(1, (srcW * scale).toInt()) to maxOf(1, (srcH * scale).toInt())
+        }
+
+        internal fun targetSize(
+            srcW: Int,
+            srcH: Int,
+            boxW: Int,
+            boxH: Int,
+            fitDecode: Boolean,
+        ): Pair<Int, Int> =
+            if (fitDecode) fitSize(srcW, srcH, boxW, boxH) else coverSize(srcW, srcH, boxW, boxH)
+
+        private fun isLowRamDevice(context: Context): Boolean {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
+            return am?.isLowRamDevice == true
+        }
 
         /**
          * Process-scoped capability key storing the default [ImageLoader] on [ProcessHost] when
@@ -861,14 +993,24 @@ private constructor(
         }
 
         /**
-         * Strong memory cache budget: an eighth of the heap, at most 48 MB (16 MB on low-RAM
-         * devices).
+         * Strong memory cache budget: screen-proportional (1.5 screens of ARGB_8888, or 1 screen on
+         * low-RAM devices), bounded by an eighth of the Java heap and a 20 MB cap (8 MB on low-RAM
+         * devices), with a 4 MB floor. Matches Glide's screen-based sizing instead of hoarding up
+         * to 48 MB of off-screen bitmaps in native heap and GPU texture memory.
          */
-        private fun memoryBudget(context: Context): Long {
-            val heap = Runtime.getRuntime().maxMemory() / 8
-            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
-            val lowRam = am?.isLowRamDevice == true
-            return minOf(heap, (if (lowRam) 16L else 48L) * 1024 * 1024)
+        internal fun memoryBudget(context: Context): Long {
+            val dm = context.resources.displayMetrics
+            val screenBytes = dm.widthPixels.toLong() * dm.heightPixels.toLong() * 4L
+            val lowRam = isLowRamDevice(context)
+            val screenBudget =
+                if (screenBytes > 0L) {
+                    if (lowRam) screenBytes else (screenBytes * 3L) / 2L
+                } else {
+                    (if (lowRam) 8L else 16L) * 1024 * 1024
+                }
+            val heapCap = Runtime.getRuntime().maxMemory() / 8
+            val hardCap = (if (lowRam) 8L else 20L) * 1024 * 1024
+            return minOf(screenBudget, heapCap, hardCap).coerceAtLeast(4L * 1024 * 1024)
         }
     }
 }

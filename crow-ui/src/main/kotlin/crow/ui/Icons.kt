@@ -5,7 +5,10 @@ import crow.motion.Spring
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.currentUiScope
+import crow.runtime.isLiveProp
+import crow.signals.currentOwner
 import crow.signals.renderEffect
+import crow.signals.runWithOwner
 import crow.signals.untrack
 import crow.ui.node.IconNode
 import crow.ui.node.SvgPath
@@ -294,56 +297,126 @@ public fun Icon(
     if (contentDescription != null) node.contentDescription = contentDescription
     emit(scope, node, modifier)
     val inherited = LocalContentColor.current
+    val owner = currentOwner()
 
-    // The symbol, with a spring-driven replace transition when it changes.
-    val replace = Animatable(1f, threshold = 0.004f)
+    // The symbol, with a spring-driven replace transition allocated lazily on first change.
     node.symbol = untrack { symbol } as? VectorSymbol
-    renderEffect({ symbol }) { s, prev ->
-        if (prev != null && s !== prev) {
-            node.previous = prev as? VectorSymbol
-            replace.snapTo(0f)
-            replace.animateTo(1f, ReplaceSpring)
+    if (isLiveProp(symbol)) {
+        var replace: Animatable? = null
+        renderEffect({ symbol }) { s, prev ->
+            if (prev != null && s !== prev) {
+                node.previous = prev as? VectorSymbol
+                val anim =
+                    replace
+                        ?: Animatable(1f, threshold = 0.004f).also { a ->
+                            replace = a
+                            if (owner == null || !owner.isDisposed) {
+                                runWithOwner(owner) {
+                                    renderEffect({ a.value }) { p, pPrev ->
+                                        node.replace = p
+                                        if (p >= 1f) node.previous = null
+                                        if (pPrev != null && !node.neverMeasured) {
+                                            node.invalidateDraw()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                anim.snapTo(0f)
+                anim.animateTo(1f, ReplaceSpring)
+            }
+            node.symbol = s as? VectorSymbol
+            if (prev != null && !node.neverMeasured) node.invalidateDraw()
         }
-        node.symbol = s as? VectorSymbol
-        node.invalidateDraw()
-    }
-    renderEffect({ replace.value }) { p, _ ->
-        node.replace = p
-        if (p >= 1f) node.previous = null
-        node.invalidateDraw()
     }
 
-    renderEffect({ if (tint != Unspecified) tint else inherited?.value ?: 0xFF000000.toInt() }) {
-        c,
-        _ ->
-        node.tint = c
-        node.invalidateDraw()
+    val initialTint = untrack { tint }
+    if (isLiveProp(tint)) {
+        node.tint =
+            if (initialTint != Unspecified) initialTint
+            else inherited?.peek() ?: 0xFF000000.toInt()
+        renderEffect({ if (tint != Unspecified) tint else inherited?.value ?: 0xFF000000.toInt() }) {
+            c,
+            prev ->
+            node.tint = c
+            if (prev != null && !node.neverMeasured) node.invalidateDraw()
+        }
+    } else if (initialTint != Unspecified) {
+        node.tint = initialTint
+    } else if (inherited != null) {
+        node.tint = inherited.peek()
+        renderEffect({ inherited.value }) { c, prev ->
+            node.tint = c
+            if (prev != null && !node.neverMeasured) node.invalidateDraw()
+        }
+    } else {
+        node.tint = 0xFF000000.toInt()
     }
 
-    // Weight, fill and grade on springs. A font draws them as its axes; a vector draws a heavier
-    // weight as a grown outline (in hundredths of the viewport).
-    val weight = Animatable(untrack { style.weight }, threshold = 0.5f)
-    val fill = Animatable(untrack { style.fill }, threshold = 0.004f)
-    val grade = Animatable(untrack { style.grade }, threshold = 0.5f)
-    renderEffect({ style.weight }) { w, prev ->
-        if (prev != null && w != prev) weight.animateTo(w, WeightSpring)
-    }
-    renderEffect({ style.fill }) { f, prev ->
-        if (prev != null && f != prev) fill.animateTo(f, FillSpring)
-    }
-    renderEffect({ style.grade }) { g, prev ->
-        if (prev != null && g != prev) grade.animateTo(g, WeightSpring)
-    }
-    renderEffect({ AxisValues(weight.value, fill.value, grade.value, style.soft) }) { a, _ ->
-        node.axisWeight = a.weight
-        node.axisFill = a.fill
-        node.axisGrade = a.grade
-        node.embolden = ((a.weight - 400f) / 300f).coerceAtLeast(0f) * 1.6f
-        node.softness = if (a.soft) 3.2f else 0f
-        node.invalidateDraw()
+    // Weight, fill and grade on springs (allocated lazily on first change so static icons pay
+    // zero Animatables and zero effects).
+    val initialStyle = untrack { style }
+    applySymbolStyle(node, initialStyle.weight, initialStyle.fill, initialStyle.grade, initialStyle.soft)
+    if (isLiveProp(style)) {
+        var weight: Animatable? = null
+        var fill: Animatable? = null
+        var grade: Animatable? = null
+        var soft = initialStyle.soft
+        renderEffect({ style }) { s, prev ->
+            if (prev == null || s == prev) return@renderEffect
+            soft = s.soft
+            val wAnim =
+                weight
+                    ?: Animatable(prev.weight, threshold = 0.5f).also { w ->
+                        val f = Animatable(prev.fill, threshold = 0.004f)
+                        val g = Animatable(prev.grade, threshold = 0.5f)
+                        weight = w
+                        fill = f
+                        grade = g
+                        if (owner == null || !owner.isDisposed) {
+                            runWithOwner(owner) {
+                                renderEffect({ AxisValues(w.value, f.value, g.value, soft) }) {
+                                    a,
+                                    aPrev ->
+                                    applySymbolStyle(node, a.weight, a.fill, a.grade, a.soft)
+                                    if (aPrev != null && !node.neverMeasured) node.invalidateDraw()
+                                }
+                            }
+                        }
+                    }
+            if (s.weight != prev.weight) wAnim.animateTo(s.weight, WeightSpring)
+            if (s.fill != prev.fill) fill?.animateTo(s.fill, FillSpring)
+            if (s.grade != prev.grade) grade?.animateTo(s.grade, WeightSpring)
+            if (s.soft != prev.soft) {
+                applySymbolStyle(
+                    node,
+                    wAnim.peek(),
+                    fill?.peek() ?: s.fill,
+                    grade?.peek() ?: s.grade,
+                    s.soft,
+                )
+                if (!node.neverMeasured) node.invalidateDraw()
+            }
+        }
     }
 
-    playEffect(node, { effect }, { trigger }, { active })
+    if (isLiveProp(effect) || untrack { effect } != null) {
+        playEffect(node, { effect }, { trigger }, { active })
+    }
+}
+
+private fun applySymbolStyle(
+    node: IconNode,
+    weight: Float,
+    fill: Float,
+    grade: Float,
+    soft: Boolean,
+) {
+    node.axisWeight = weight
+    node.axisFill = fill
+    node.axisGrade = grade
+    node.embolden = ((weight - 400f) / 300f).coerceAtLeast(0f) * 1.6f
+    node.softness = if (soft) 3.2f else 0f
 }
 
 private data class AxisValues(
@@ -389,7 +462,7 @@ private fun playEffect(
             SymbolEffect.Breathe -> node.effectScale = 1f + 0.08f * sin(2f * PI.toFloat() * k)
             null -> Unit
         }
-        node.invalidateDraw()
+        if (!node.neverMeasured) node.invalidateDraw()
     }
 
     fun loopContinuous(expected: SymbolEffect) {

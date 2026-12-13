@@ -1,6 +1,7 @@
 package crow.style
 
 import crow.signals.Lane
+import crow.signals.Signal
 import crow.signals.externalSignal
 import crow.ui.node.LNode
 
@@ -18,7 +19,8 @@ import crow.ui.node.LNode
  * read [state] or [has] inside bindings. Read and write on the main thread only.
  */
 public class Interaction {
-    private val bits = externalSignal(0, lane = Lane.Immediate)
+    private var bitsValue: Int = 0
+    private var bitsSignal: Signal<Int>? = null
     private var accessibilityNode: LNode? = null
     private var extraAccessibilityNodes: ArrayList<LNode>? = null
     private var interactionState: crow.ui.InteractionState? = null
@@ -30,7 +32,12 @@ public class Interaction {
      * Performs a tracked read on the immediate lane. Must be read on the main thread.
      */
     public val state: Int
-        get() = bits.value
+        get() {
+            val sig =
+                bitsSignal
+                    ?: externalSignal(bitsValue, lane = Lane.Immediate).also { bitsSignal = it }
+            return sig.value
+        }
 
     /**
      * Sets or clears the bit(s) in [flag].
@@ -40,10 +47,12 @@ public class Interaction {
      * on the main thread.
      */
     public fun set(flag: Int, on: Boolean) {
-        val now = bits.peek()
+        val now = bitsValue
         val next = if (on) now or flag else now and flag.inv()
         val changed = now xor next
-        bits.value = next
+        if (changed == 0) return
+        bitsValue = next
+        bitsSignal?.value = next
         if (changed and (PRESSED or HOVERED or FOCUSED) != 0) {
             if (changed and PRESSED != 0) notifyInteractionStates(PRESSED, next and PRESSED != 0)
             if (changed and HOVERED != 0) notifyInteractionStates(HOVERED, next and HOVERED != 0)
@@ -94,7 +103,7 @@ public class Interaction {
     public fun has(flag: Int): Boolean = state and flag != 0
 
     /** Whether [flag] is set, without subscribing to changes (for accessibility queries). */
-    internal fun peek(flag: Int): Boolean = bits.peek() and flag != 0
+    internal fun peek(flag: Int): Boolean = bitsValue and flag != 0
 
     internal fun attachAccessibilityNode(node: LNode) {
         val current = accessibilityNode

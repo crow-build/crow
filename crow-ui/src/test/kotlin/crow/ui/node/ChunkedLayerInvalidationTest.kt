@@ -8,8 +8,10 @@ import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Modifier
+import crow.ui.VerticalScroll
 import crow.ui.dp
 import crow.ui.drawBehind
+import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.graphicsLayer
 import crow.ui.height
@@ -129,6 +131,49 @@ class ChunkedLayerInvalidationTest {
                     0xFFFF0000.toInt(),
                     drawnColor,
                     "the chunk holding the redrawn child must be recorded again",
+                )
+            }
+    }
+
+    @Test
+    fun verticalScrollDefersOffscreenChunksUntilScrolledIntoView() {
+        var row0HwDraws = 0
+        var row80HwDraws = 0
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                VerticalScroll(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        repeat(100) { i ->
+                            Box(
+                                Modifier.fillMaxWidth().height(40.dp).drawBehind {
+                                    if (canvas.isHardwareAccelerated) {
+                                        if (i == 0) row0HwDraws++
+                                        if (i == 80) row80HwDraws++
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                assertEquals(1, row0HwDraws, "visible chunk 0 must be recorded on first HW draw")
+                assertEquals(
+                    0,
+                    row80HwDraws,
+                    "off-screen chunk 2 must not be recorded before scrolling into view",
+                )
+
+                val scroll = app.root.child(0)
+                scroll.scrollY = 80 * 40
+                app.drawHardware()
+
+                assertEquals(1, row0HwDraws, "chunk 0 stays recorded once")
+                assertEquals(
+                    1,
+                    row80HwDraws,
+                    "scrolling row 80 into view must record its chunk on demand",
                 )
             }
     }

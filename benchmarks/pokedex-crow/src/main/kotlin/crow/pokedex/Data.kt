@@ -13,7 +13,8 @@ import org.json.JSONObject
 data class Pokemon(val id: Int, val name: String) {
     val imageUrl: String
         get() =
-            "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/$id.png"
+            PokeApi.apiUrl?.let { "${it}pokemon/$name/image" }
+                ?: "https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork/$id.png"
 }
 
 /** Details (PokeAPI `pokemon/{name}`). */
@@ -79,20 +80,33 @@ object PokeApi {
     /** Where responses are cached; set at startup. */
     var cacheDir: java.io.File? = null
 
+    /**
+     * Benchmark data source (the `apiUrl` launch extra, as in the AndroidX hero Pokédex): a local
+     * server with PokeAPI's endpoints plus `pokemon/<name>/image`, so a comparison never depends
+     * on the network. Null uses PokeAPI and its sprites.
+     */
+    var apiUrl: String? = null
+
+    private val base: String
+        get() = apiUrl ?: "https://pokeapi.co/api/v2/"
+
     suspend fun page(index: Int): List<Pokemon> =
         withContext(Dispatchers.IO) {
-            val json = get("https://pokeapi.co/api/v2/pokemon?limit=$PAGE&offset=${index * PAGE}")
+            val json = get("${base}pokemon?limit=$PAGE&offset=${index * PAGE}")
             val results = json.getJSONArray("results")
             List(results.length()) { i ->
                 val item = results.getJSONObject(i)
-                val id = item.getString("url").trimEnd('/').substringAfterLast('/').toInt()
+                // The benchmark server lists names only; PokeAPI ids end its `url`.
+                val id =
+                    item.optString("url").trimEnd('/').substringAfterLast('/').toIntOrNull()
+                        ?: (index * PAGE + i + 1)
                 Pokemon(id, item.getString("name").replaceFirstChar { it.uppercase() })
             }
         }
 
     suspend fun info(name: String): PokemonInfo {
         return withContext(Dispatchers.IO) {
-            val json = get("https://pokeapi.co/api/v2/pokemon/${name.lowercase()}")
+            val json = get("${base}pokemon/${name.lowercase()}")
             val stats = json.getJSONArray("stats")
             fun stat(key: String): Int {
                 for (i in 0 until stats.length()) {

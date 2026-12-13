@@ -15,6 +15,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        intent.getStringExtra("apiUrl")?.let { PokeApi.apiUrl = it }
         host = CrowView(this)
         setContentView(host)
         host.setContent(savedInstanceState) { PokedexApp(graph) }

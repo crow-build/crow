@@ -251,6 +251,10 @@ internal constructor(
     /** The part of the chain applied before this one (outside it). */
     @JvmField internal val outer: Modifier?
 ) {
+    init {
+        crow.ui.node.activeMountProbe?.onModifierAllocated(this)
+    }
+
     /** The empty modifier. */
     public companion object : Modifier(null)
 

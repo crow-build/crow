@@ -8,9 +8,12 @@ import crow.runtime.Ui
 import crow.runtime.UiScope
 import crow.runtime.currentUiScope
 import crow.runtime.invokeUi
+import crow.signals.Bindable
 import crow.signals.Owner
+import crow.signals.Prop
 import crow.signals.Read
 import crow.signals.Signal
+import crow.signals.bind
 import crow.signals.currentOwner
 import crow.signals.derived
 import crow.signals.getValue
@@ -22,6 +25,7 @@ import crow.signals.setValue
 import crow.signals.signal
 import crow.ui.node.LNode
 import crow.ui.node.LazyListNode
+import crow.ui.node.discardLayers
 
 /**
  * Receiver scope for [LazyListScope.stickyHeader].
@@ -169,7 +173,7 @@ public interface LazyListScope {
 public fun LazyColumn(
     @Once modifier: Modifier = Modifier,
     @Once state: LazyListState = LazyListState(),
-    @Once contentPadding: PaddingValues = PaddingValues(0.dp),
+    @Once contentPadding: PaddingValues = NoPadding,
     @Once reverseLayout: Boolean = false,
     @Once content: LazyListScope.() -> Unit,
 ) {
@@ -191,7 +195,7 @@ public fun LazyColumn(
 public fun LazyRow(
     @Once modifier: Modifier = Modifier,
     @Once state: LazyListState = LazyListState(),
-    @Once contentPadding: PaddingValues = PaddingValues(0.dp),
+    @Once contentPadding: PaddingValues = NoPadding,
     @Once reverseLayout: Boolean = false,
     @Once content: LazyListScope.() -> Unit,
 ) {
@@ -247,6 +251,7 @@ private class DslEntry(
     val sticky: Boolean,
     val payload: Any?,
     val mount: (payload: Read<Any?>, scope: UiScope) -> Unit,
+    val mountStatic: (payload: Any?, scope: UiScope) -> Unit,
     val renderPinned: ((stickyScope: StickyHeaderScope, scope: UiScope) -> Unit)? = null,
 )
 
@@ -278,12 +283,14 @@ private class LazyListScopeImpl : LazyListScope {
 
     override fun item(key: Any?, content: @Ui () -> Unit) {
         val k = key ?: AutoSlotKey(entries.size, content.javaClass)
+        val mountStatic: (Any?, UiScope) -> Unit = { _, scope -> invokeUi(content, scope) }
         entries +=
             DslEntry(
                 key = k,
                 sticky = false,
                 payload = Unit,
                 mount = { _, scope -> invokeUi(content, scope) },
+                mountStatic = mountStatic,
             )
     }
 
@@ -296,9 +303,19 @@ private class LazyListScopeImpl : LazyListScope {
         val mount: (Read<Any?>, UiScope) -> Unit = { p, scope ->
             invokeUi({ itemContent(p.value as Int) }, scope)
         }
+        val mountStatic: (Any?, UiScope) -> Unit = { v, scope ->
+            invokeUi({ itemContent(v as Int) }, scope)
+        }
         for (i in 0 until count) {
             val k = key?.invoke(i) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries += DslEntry(key = k, sticky = false, payload = i, mount = mount)
+            entries +=
+                DslEntry(
+                    key = k,
+                    sticky = false,
+                    payload = i,
+                    mount = mount,
+                    mountStatic = mountStatic,
+                )
         }
     }
 
@@ -316,9 +333,25 @@ private class LazyListScopeImpl : LazyListScope {
                 scope,
             )
         }
+        val mountStatic: (Any?, UiScope) -> Unit = { v, scope ->
+            invokeUi(
+                {
+                    @Suppress("UNCHECKED_CAST") // This section stores a T in every payload.
+                    itemContent(v as T)
+                },
+                scope,
+            )
+        }
         for (elem in items) {
             val k = key?.invoke(elem) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries += DslEntry(key = k, sticky = false, payload = elem, mount = mount)
+            entries +=
+                DslEntry(
+                    key = k,
+                    sticky = false,
+                    payload = elem,
+                    mount = mount,
+                    mountStatic = mountStatic,
+                )
         }
     }
 
@@ -336,9 +369,25 @@ private class LazyListScopeImpl : LazyListScope {
                 scope,
             )
         }
+        val mountStatic: (Any?, UiScope) -> Unit = { v, scope ->
+            invokeUi(
+                {
+                    @Suppress("UNCHECKED_CAST") // This section stores a Pair<Int, T> per row.
+                    itemContent((v as Pair<Int, T>).first, v.second)
+                },
+                scope,
+            )
+        }
         for ((i, elem) in items.withIndex()) {
             val k = key?.invoke(i, elem) ?: AutoSlotKey(entries.size, itemContent.javaClass)
-            entries += DslEntry(key = k, sticky = false, payload = i to elem, mount = mount)
+            entries +=
+                DslEntry(
+                    key = k,
+                    sticky = false,
+                    payload = i to elem,
+                    mount = mount,
+                    mountStatic = mountStatic,
+                )
         }
     }
 
@@ -351,6 +400,7 @@ private class LazyListScopeImpl : LazyListScope {
                 sticky = true,
                 payload = Unit,
                 mount = { _, scope -> invokeUi({ InlineStickyScope.content() }, scope) },
+                mountStatic = { _, scope -> invokeUi({ InlineStickyScope.content() }, scope) },
                 renderPinned = { stickyScope, scope -> invokeUi({ stickyScope.content() }, scope) },
             )
     }
@@ -404,22 +454,207 @@ private fun DslLazyList(
     @Once reverseLayout: Boolean,
     @Once content: LazyListScope.() -> Unit,
 ) {
-    var snapshot by signal(DslSnapshot.Empty)
-    var pinnedStickySizePx by signal(0)
-    val handoffBridge = StickyHandoffBridge()
+    // Evaluate content() once via bind(), which calls dropIfConstant() when the builder reads no
+    // signals. Static lists with no pinned/sticky/empty chrome then mount directly onto one
+    // LazyListNode with zero wrapper nodes, zero sticky/pinned machinery, and zero per-row signals.
+    var latestSnap = DslSnapshot.Empty
+    var onUpdate: ((DslSnapshot) -> Unit)? = null
+    val binding =
+        bind(
+            Prop {
+                val builder = LazyListScopeImpl()
+                builder.content()
+                DslSnapshot(
+                    builder.entries,
+                    builder.pinnedHeaders,
+                    builder.emptySlot,
+                    builder.stickyIndices,
+                )
+            },
+            object : Bindable<DslSnapshot> {
+                override fun apply(slot: Int, value: DslSnapshot) {
+                    latestSnap = value
+                    onUpdate?.invoke(value)
+                }
+            },
+        )
+    val isStatic = (binding as? Owner)?.isDisposed == true
+    val initialSnap = latestSnap
+    val canMountDirect =
+        isStatic &&
+            initialSnap.pinnedHeaders.isEmpty() &&
+            initialSnap.stickyIndices.isEmpty() &&
+            !(initialSnap.entries.isEmpty() && initialSnap.emptySlot != null)
+    // Pass `direct` as `@Once` so crow-compiler keeps `if (direct)` as a plain Kotlin branch
+    // (zero Switch anchor node, zero Derived, zero RenderEffect).
+    DslLazyListBody(
+        direct = canMountDirect,
+        isStatic = isStatic,
+        horizontal = horizontal,
+        modifier = modifier,
+        state = state,
+        contentPadding = contentPadding,
+        reverseLayout = reverseLayout,
+        initialSnap = initialSnap,
+        setOnUpdate = { onUpdate = it },
+    )
+}
 
+@Ui
+private fun DslLazyListBody(
+    @Once direct: Boolean,
+    @Once isStatic: Boolean,
+    @Once horizontal: Boolean,
+    @Once modifier: Modifier,
+    @Once state: LazyListState,
+    @Once contentPadding: PaddingValues,
+    @Once reverseLayout: Boolean,
+    @Once initialSnap: DslSnapshot,
+    @Once setOnUpdate: (((DslSnapshot) -> Unit)?) -> Unit,
+) {
+    if (direct) {
+        mountStaticDslLazyList(
+            scope = currentUiScope() as UiNodeScope,
+            horizontal = horizontal,
+            reverseLayout = reverseLayout,
+            modifier = modifier,
+            state = state,
+            contentPadding = contentPadding,
+            initialEntries = initialSnap.entries,
+        )
+        return
+    }
+
+    var snapshot by signal(initialSnap)
+    val handoffBridge = StickyHandoffBridge()
     val pinnedBarScope = PinnedHeaderScope(state)
     val stickyCrossPadding = crossAxisPadding(horizontal, contentPadding)
+    val hasStickies = derived { !reverseLayout && snapshot.stickyIndices.isNotEmpty() }
 
-    val stickyIndices = derived { snapshot.stickyIndices }
+    val emptySlots = derived {
+        val snap = snapshot
+        val slot = snap.emptySlot
+        if (snap.entries.isEmpty() && slot != null) listOf(slot) else emptyList()
+    }
 
-    // Active sticky header index once that header's leading edge crosses past the viewport start
-    // (0px).
-    // Respects beforeContentPadding naturally because visibleItems offsets are in viewport
-    // coordinates.
-    // Sticky overlay pinning is disabled in reverseLayout mode (headers stay inline cleanly).
+    val outerModifier = modifier.withoutSemantics()
+    val listSemanticsModifier = modifier.semanticsOnly()
+
+    if (horizontal) {
+        Row(outerModifier) {
+            For(snapshot.pinnedHeaders, key = { it.key }) { header ->
+                Box(Modifier.fillMaxHeight()) { MountPinnedBar(header, pinnedBarScope) }
+            }
+            Box(Modifier.fillMaxHeight().weight(1f).clip(RectangleShape)) {
+                DslLazyViewport(
+                    horizontal = true,
+                    reverseLayout = reverseLayout,
+                    staticEntries = isStatic,
+                    initialEntries = initialSnap.entries,
+                    semanticsModifier = listSemanticsModifier,
+                    state = state,
+                    contentPadding = contentPadding,
+                    stickyCrossPadding = stickyCrossPadding,
+                    snapshotRead = { snapshot },
+                    hasStickies = { hasStickies.value },
+                    handoffBridge = handoffBridge,
+                    emptySlots = emptySlots,
+                    registerUpdate = { cb ->
+                        setOnUpdate { next ->
+                            cb(next)
+                            snapshot = next
+                        }
+                    },
+                )
+            }
+        }
+    } else {
+        Column(outerModifier) {
+            For(snapshot.pinnedHeaders, key = { it.key }) { header ->
+                Box(Modifier.fillMaxWidth()) { MountPinnedBar(header, pinnedBarScope) }
+            }
+            Box(Modifier.fillMaxWidth().weight(1f).clip(RectangleShape)) {
+                DslLazyViewport(
+                    horizontal = false,
+                    reverseLayout = reverseLayout,
+                    staticEntries = isStatic,
+                    initialEntries = initialSnap.entries,
+                    semanticsModifier = listSemanticsModifier,
+                    state = state,
+                    contentPadding = contentPadding,
+                    stickyCrossPadding = stickyCrossPadding,
+                    snapshotRead = { snapshot },
+                    hasStickies = { hasStickies.value },
+                    handoffBridge = handoffBridge,
+                    emptySlots = emptySlots,
+                    registerUpdate = { cb ->
+                        setOnUpdate { next ->
+                            cb(next)
+                            snapshot = next
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+@Ui
+private fun DslLazyViewport(
+    @Once horizontal: Boolean,
+    @Once reverseLayout: Boolean,
+    @Once staticEntries: Boolean,
+    @Once initialEntries: List<DslEntry>,
+    @Once semanticsModifier: Modifier,
+    @Once state: LazyListState,
+    @Once contentPadding: PaddingValues,
+    @Once stickyCrossPadding: PaddingValues,
+    @Once snapshotRead: () -> DslSnapshot,
+    @Once hasStickies: () -> Boolean,
+    @Once handoffBridge: StickyHandoffBridge,
+    @Once emptySlots: Read<List<EmptySlotEntry>>,
+    @Once registerUpdate: ((DslSnapshot) -> Unit) -> Unit,
+) {
+    DslLazyListCore(
+        horizontal = horizontal,
+        reverseLayout = reverseLayout,
+        staticEntries = staticEntries,
+        initialEntries = initialEntries,
+        semanticsModifier = semanticsModifier,
+        state = state,
+        contentPadding = contentPadding,
+        handoffBridge = handoffBridge,
+        registerUpdate = registerUpdate,
+    )
+
+    // Mount sticky overlay chrome and deriveds only when the list actually declares sticky headers.
+    if (hasStickies()) {
+        StickyOverlayHost(
+            horizontal = horizontal,
+            stickyCrossPadding = stickyCrossPadding,
+            state = state,
+            snapshotRead = snapshotRead,
+            handoffBridge = handoffBridge,
+        )
+    }
+
+    // Optional empty placeholder rendered whenever the list has zero scrollable entries.
+    For(emptySlots.value, key = { "empty" }) { slot ->
+        Box(Modifier.fillMaxSize()) { MountEmptySlot(slot) }
+    }
+}
+
+@Ui
+private fun StickyOverlayHost(
+    @Once horizontal: Boolean,
+    @Once stickyCrossPadding: PaddingValues,
+    @Once state: LazyListState,
+    @Once snapshotRead: () -> DslSnapshot,
+    @Once handoffBridge: StickyHandoffBridge,
+) {
+    var pinnedStickySizePx by signal(0)
+    val stickyIndices = derived { snapshotRead().stickyIndices }
     val activeStickyIndex = derived {
-        if (reverseLayout) return@derived -1
         val stickies = stickyIndices.value
         if (stickies.isEmpty()) return@derived -1
         val info = state.layoutInfo
@@ -441,13 +676,11 @@ private fun DslLazyList(
         }
         active
     }
-
     val activeStickyEntry = derived {
         val idx = activeStickyIndex.value
-        val entry = snapshot.entries.getOrNull(idx)
+        val entry = snapshotRead().entries.getOrNull(idx)
         if (entry != null && entry.renderPinned != null) entry else null
     }
-
     val activePushPx = derived {
         val activeIdx = activeStickyIndex.value
         if (activeIdx < 0 || pinnedStickySizePx <= 0) return@derived 0f
@@ -462,145 +695,12 @@ private fun DslLazyList(
             0f
         }
     }
-
     val activePushProgress = derived {
         val size = pinnedStickySizePx
         if (size <= 0) 0f else (-activePushPx.value / size.toFloat()).coerceIn(0f, 1f)
     }
-
     val pinnedStickyScope = StickyHeaderScope(ConstantTrue, activePushProgress)
 
-    val emptySlots = derived {
-        val snap = snapshot
-        val slot = snap.emptySlot
-        if (snap.entries.isEmpty() && slot != null) listOf(slot) else emptyList()
-    }
-
-    val outerModifier = modifier.withoutSemantics()
-    val listSemanticsModifier = modifier.semanticsOnly()
-
-    if (horizontal) {
-        Row(outerModifier) {
-            For(snapshot.pinnedHeaders, key = { it.key }) { header ->
-                Box(Modifier.fillMaxHeight()) {
-                    MountPinnedBar(header, pinnedBarScope)
-                }
-            }
-            Box(Modifier.fillMaxHeight().weight(1f).clip(RectangleShape)) {
-                DslLazyViewport(
-                    horizontal = true,
-                    reverseLayout = reverseLayout,
-                    semanticsModifier = listSemanticsModifier,
-                    state = state,
-                    contentPadding = contentPadding,
-                    stickyCrossPadding = stickyCrossPadding,
-                    content = content,
-                    activeStickyEntry = activeStickyEntry,
-                    activePushPx = activePushPx,
-                    pinnedStickyScope = pinnedStickyScope,
-                    pinnedStickySizePx = { pinnedStickySizePx },
-                    handoffBridge = handoffBridge,
-                    emptySlots = emptySlots,
-                    onSnapshot = { snapshot = it },
-                    onStickySizePx = { pinnedStickySizePx = it },
-                )
-            }
-        }
-    } else {
-        Column(outerModifier) {
-            For(snapshot.pinnedHeaders, key = { it.key }) { header ->
-                Box(Modifier.fillMaxWidth()) {
-                    MountPinnedBar(header, pinnedBarScope)
-                }
-            }
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RectangleShape)) {
-                DslLazyViewport(
-                    horizontal = false,
-                    reverseLayout = reverseLayout,
-                    semanticsModifier = listSemanticsModifier,
-                    state = state,
-                    contentPadding = contentPadding,
-                    stickyCrossPadding = stickyCrossPadding,
-                    content = content,
-                    activeStickyEntry = activeStickyEntry,
-                    activePushPx = activePushPx,
-                    pinnedStickyScope = pinnedStickyScope,
-                    pinnedStickySizePx = { pinnedStickySizePx },
-                    handoffBridge = handoffBridge,
-                    emptySlots = emptySlots,
-                    onSnapshot = { snapshot = it },
-                    onStickySizePx = { pinnedStickySizePx = it },
-                )
-            }
-        }
-    }
-}
-
-@Ui
-private fun DslLazyViewport(
-    @Once horizontal: Boolean,
-    @Once reverseLayout: Boolean,
-    @Once semanticsModifier: Modifier,
-    @Once state: LazyListState,
-    @Once contentPadding: PaddingValues,
-    @Once stickyCrossPadding: PaddingValues,
-    @Once content: LazyListScope.() -> Unit,
-    @Once activeStickyEntry: Read<DslEntry?>,
-    @Once activePushPx: Read<Float>,
-    @Once pinnedStickyScope: StickyHeaderScope,
-    @Once pinnedStickySizePx: () -> Int,
-    @Once handoffBridge: StickyHandoffBridge,
-    @Once emptySlots: Read<List<EmptySlotEntry>>,
-    @Once onSnapshot: (DslSnapshot) -> Unit,
-    @Once onStickySizePx: (Int) -> Unit,
-) {
-    DslLazyListCore(
-        horizontal = horizontal,
-        reverseLayout = reverseLayout,
-        semanticsModifier = semanticsModifier,
-        state = state,
-        contentPadding = contentPadding,
-        content = content,
-        handoffBridge = handoffBridge,
-        onSnapshot = onSnapshot,
-    )
-
-    // Pinned sticky header overlay: coordinates strictly single-instance handoff with
-    // DslLazyAdapter
-    // (disposing any outgoing overlay before restoring its inline slot, and disposing an incoming
-    // header's inline slot before mounting its pinned overlay) so
-    // AnchorRef/tourTarget/FocusRequester
-    // never double-attach.
-    StickyOverlayHost(
-        horizontal = horizontal,
-        stickyCrossPadding = stickyCrossPadding,
-        activeStickyEntry = activeStickyEntry,
-        activePushPx = activePushPx,
-        pinnedStickyScope = pinnedStickyScope,
-        pinnedStickySizePx = pinnedStickySizePx,
-        handoffBridge = handoffBridge,
-        onStickySizePx = onStickySizePx,
-    )
-
-    // Optional empty placeholder rendered whenever the list has zero scrollable entries.
-    For(emptySlots.value, key = { "empty" }) { slot ->
-        Box(Modifier.fillMaxSize()) {
-            MountEmptySlot(slot)
-        }
-    }
-}
-
-@Ui
-private fun StickyOverlayHost(
-    @Once horizontal: Boolean,
-    @Once stickyCrossPadding: PaddingValues,
-    @Once activeStickyEntry: Read<DslEntry?>,
-    @Once activePushPx: Read<Float>,
-    @Once pinnedStickyScope: StickyHeaderScope,
-    @Once pinnedStickySizePx: () -> Int,
-    @Once handoffBridge: StickyHandoffBridge,
-    @Once onStickySizePx: (Int) -> Unit,
-) {
     val scope = currentUiScope() as UiNodeScope
     val dir = layoutDirection()
     val hostNode = LNode(LNode.BOX)
@@ -611,7 +711,7 @@ private fun StickyOverlayHost(
             .padding(stickyCrossPadding)
             .onSizeChanged { w, h ->
                 val measured = if (horizontal) w else h
-                if (measured > 0) onStickySizePx(measured)
+                if (measured > 0) pinnedStickySizePx = measured
             }
             .graphicsLayer {
                 val push = activePushPx.value
@@ -646,7 +746,7 @@ private fun StickyOverlayHost(
 
         // 2. Synchronously convert the incoming sticky header's inline slot to a size-locked spacer
         //    (disposing its inline @Ui tree) and restore any newly unpinned header's inline slot.
-        handoffBridge.onPinnedKeyChanged?.invoke(nextKey, pinnedStickySizePx())
+        handoffBridge.onPinnedKeyChanged?.invoke(nextKey, pinnedStickySizePx)
 
         // 3. Mount the pinned overlay cleanly as the sole live instance of this sticky header.
         if (entry != null && entry.renderPinned != null) {
@@ -688,12 +788,13 @@ private fun MountEmptySlot(@Once slot: EmptySlotEntry) {
 private fun DslLazyListCore(
     @Once horizontal: Boolean,
     @Once reverseLayout: Boolean,
+    @Once staticEntries: Boolean,
+    @Once initialEntries: List<DslEntry>,
     @Once semanticsModifier: Modifier,
     @Once state: LazyListState,
     @Once contentPadding: PaddingValues,
-    @Once content: LazyListScope.() -> Unit,
     @Once handoffBridge: StickyHandoffBridge,
-    @Once onSnapshot: (DslSnapshot) -> Unit,
+    @Once registerUpdate: ((DslSnapshot) -> Unit) -> Unit,
 ) {
     val scope = currentUiScope() as UiNodeScope
     val node = LazyListNode(horizontal = horizontal, reverseLayout = reverseLayout)
@@ -703,25 +804,52 @@ private fun DslLazyListCore(
         DslLazyAdapter(
             container = node,
             nodes = node.nodes,
-            measureItem = node::measureItem,
+            measureItem = { child, cross -> node.measureItem(child, cross) },
             componentName = if (horizontal) "LazyRow" else "LazyColumn",
             horizontal = horizontal,
+            staticEntries = staticEntries,
             env = scope.env,
             parent = currentOwner(),
         )
-    handoffBridge.onPinnedKeyChanged = adapter::setPinnedKey
+    handoffBridge.onPinnedKeyChanged = { k, px -> adapter.setPinnedKey(k, px) }
     node.items = adapter
     state.attach(node, scope.env)
-    renderEffect({
-        val builder = LazyListScopeImpl()
-        builder.content()
-        DslSnapshot(builder.entries, builder.pinnedHeaders, builder.emptySlot, builder.stickyIndices)
-    }) { snap, _ ->
-        adapter.update(snap.entries)
-        onSnapshot(snap)
-    }
+    adapter.update(initialEntries)
+    registerUpdate { snap -> adapter.update(snap.entries) }
     onCleanup {
         handoffBridge.onPinnedKeyChanged = null
+        state.detach(node)
+        adapter.disposeAll()
+    }
+}
+
+private fun mountStaticDslLazyList(
+    scope: UiNodeScope,
+    horizontal: Boolean,
+    reverseLayout: Boolean,
+    modifier: Modifier,
+    state: LazyListState,
+    contentPadding: PaddingValues,
+    initialEntries: List<DslEntry>,
+) {
+    val node = LazyListNode(horizontal = horizontal, reverseLayout = reverseLayout)
+    emit(scope, node, modifier)
+    bindContentPadding(node, scope.env, contentPadding, node::setContentPadding)
+    val adapter =
+        DslLazyAdapter(
+            container = node,
+            nodes = node.nodes,
+            measureItem = { child, cross -> node.measureItem(child, cross) },
+            componentName = if (horizontal) "LazyRow" else "LazyColumn",
+            horizontal = horizontal,
+            staticEntries = true,
+            env = scope.env,
+            parent = currentOwner(),
+        )
+    node.items = adapter
+    state.attach(node, scope.env)
+    adapter.update(initialEntries)
+    onCleanup {
         state.detach(node)
         adapter.disposeAll()
     }
@@ -733,14 +861,18 @@ private class DslLazyAdapter(
     private val measureItem: (LNode, Int) -> Int,
     private val componentName: String,
     private val horizontal: Boolean,
+    private val staticEntries: Boolean,
     private val env: UiEnv,
     private val parent: Owner?,
 ) : LazyItems {
+    private val itemParent: Owner? =
+        runWithOwner(parent) {
+            if (LocalLazyItemInserted.current == false) parent
+            else LocalLazyItemInserted(false) { currentOwner() }
+        }
     private val fillCrossWidth: Boolean = !horizontal
     private var entries: List<DslEntry> = emptyList()
     private var indexByKey = HashMap<Any?, Int>()
-    private var spareIndexByKey =
-        HashMap<Any?, Int>() // swapped with indexByKey: the old keys stay readable during an update
     private val mounted = HashMap<Any?, Mounted>()
     private val insertions = LazyInsertions()
     private var pinnedKey: Any? = null
@@ -750,9 +882,8 @@ private class DslLazyAdapter(
         val key: Any?,
         val sticky: Boolean,
         val node: LNode,
-        val payload: Signal<Any?>,
+        val payload: Signal<Any?>?,
         var owner: Owner?,
-        var dispose: (() -> Unit)?,
         var lastMainSizePx: Int = 0,
         var pinnedOut: Boolean = false,
     )
@@ -795,8 +926,8 @@ private class DslLazyAdapter(
 
     fun update(next: List<DslEntry>) {
         val previous = indexByKey
-        val nextIndex = spareIndexByKey
-        nextIndex.clear()
+        val cap = if (next.isEmpty()) 0 else ((next.size / 0.75f).toInt() + 1)
+        val nextIndex = HashMap<Any?, Int>(cap)
         val record = insertions.beginUpdate()
         for ((i, entry) in next.withIndex()) {
             nextIndex.put(entry.key, i)?.let { prev ->
@@ -807,10 +938,9 @@ private class DslLazyAdapter(
             if (record && !previous.containsKey(entry.key)) insertions.add(entry.key)
         }
         indexByKey = nextIndex
-        spareIndexByKey = previous
         entries = next
         for ((k, m) in mounted) {
-            indexByKey[k]?.let { idx -> m.payload.value = next[idx].payload }
+            indexByKey[k]?.let { idx -> m.payload?.value = next[idx].payload }
         }
         container.invalidateLayout()
     }
@@ -834,7 +964,7 @@ private class DslLazyAdapter(
         val wrapper = lazyItemWrapper(fillCrossWidth)
         container.append(wrapper)
         nodes[entry.key] = wrapper
-        val payloadSignal = signal(entry.payload)
+        val payloadSignal = if (staticEntries) null else signal(entry.payload)
         val m =
             Mounted(
                 key = entry.key,
@@ -842,7 +972,6 @@ private class DslLazyAdapter(
                 node = wrapper,
                 payload = payloadSignal,
                 owner = null,
-                dispose = null,
             )
         mounted[entry.key] = m
         if (entry.sticky && entry.key == pinnedKey) {
@@ -855,24 +984,35 @@ private class DslLazyAdapter(
     }
 
     private fun mountInlineContent(m: Mounted, entry: DslEntry) {
-        runWithOwner(parent) {
-            root { d ->
-                m.dispose = d
+        val inserted = insertions.isInserted(m.key)
+        runWithOwner(itemParent) {
+            root {
                 // root() always executes inside the newly created Owner.
                 m.owner = currentOwner()!!
-                LocalLazyItemInserted(insertions.isInserted(m.key)) {
-                    entry.mount(m.payload, UiNodeScope(m.node, env, null, null, 0))
+                val itemScope = UiNodeScope(m.node, env, null, null, 0)
+                // A static DSL entry has no payload signal: it mounts its value as a plain value.
+                val payloadSig = m.payload
+                if (inserted) {
+                    LocalLazyItemInserted(true) {
+                        if (payloadSig != null) entry.mount(payloadSig, itemScope)
+                        else entry.mountStatic(entry.payload, itemScope)
+                    }
+                } else if (payloadSig != null) {
+                    entry.mount(payloadSig, itemScope)
+                } else {
+                    entry.mountStatic(entry.payload, itemScope)
                 }
             }
         }
     }
 
     private fun disposeInlineContent(m: Mounted) {
-        m.dispose?.invoke()
-        m.dispose = null
+        m.owner?.dispose()
         m.owner = null
         while (m.node.childCount > 0) {
-            m.node.remove(m.node.child(m.node.childCount - 1))
+            val child = m.node.child(m.node.childCount - 1)
+            m.node.remove(child)
+            child.discardLayers()
         }
     }
 
@@ -898,6 +1038,7 @@ private class DslLazyAdapter(
             if (k in keep) continue
             disposeInlineContent(m)
             container.remove(m.node)
+            m.node.discardLayers()
             nodes.remove(k)
             it.remove()
         }
