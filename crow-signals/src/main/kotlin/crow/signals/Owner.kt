@@ -161,12 +161,6 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
 
     private fun ext(): OwnerExt = ext ?: OwnerExt().also { ext = it }
 
-    internal var contextValues: Map<Context<*>, Any?>?
-        get() = ext?.contextValues
-        set(value) {
-            ext().contextValues = value
-        }
-
     internal var errorHandler: ((Throwable) -> Unit)?
         get() = ext?.errorHandler
         set(value) {
@@ -192,16 +186,26 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
         child.nextSibling = null
     }
 
+    @Suppress("UNCHECKED_CAST")
     internal fun addCleanup(cleanup: () -> Unit) {
         val e = ext()
-        val list = e.cleanups ?: ArrayList<() -> Unit>(2).also { e.cleanups = it }
-        list.add(cleanup)
+        when (val cur = e.cleanups) {
+            null -> e.cleanups = cleanup
+            is ArrayList<*> -> (cur as ArrayList<() -> Unit>).add(cleanup)
+            else -> {
+                val list = ArrayList<() -> Unit>(2)
+                list.add(cur as () -> Unit)
+                list.add(cleanup)
+                e.cleanups = list
+            }
+        }
     }
 
     /**
      * Disposes all children and runs all cleanups, keeping this owner alive. Used before a
      * computation re-runs.
      */
+    @Suppress("UNCHECKED_CAST")
     internal fun disposeChildrenAndCleanups() {
         val e = ext ?: return
         var child = e.lastChild
@@ -216,11 +220,20 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
             e.coroutineScope = null
             scope.cancel()
         }
-        val list = e.cleanups ?: return
+        val stored = e.cleanups ?: return
         e.cleanups = null
-        for (i in list.indices.reversed()) {
+        if (stored is ArrayList<*>) {
+            val list = stored as ArrayList<() -> Unit>
+            for (i in list.indices.reversed()) {
+                try {
+                    list[i]()
+                } catch (t: Throwable) {
+                    handleError(this, t)
+                }
+            }
+        } else {
             try {
-                list[i]()
+                (stored as () -> Unit)()
             } catch (t: Throwable) {
                 handleError(this, t)
             }
@@ -251,8 +264,8 @@ public abstract class Owner internal constructor(parent: Owner?) : Disposable {
 internal class OwnerExt {
     @JvmField var firstChild: Owner? = null
     @JvmField var lastChild: Owner? = null
-    @JvmField var cleanups: ArrayList<() -> Unit>? = null
-    @JvmField var contextValues: Map<Context<*>, Any?>? = null
+    /** Either a single `() -> Unit` cleanup or an `ArrayList<() -> Unit>` when >= 2 are added. */
+    @JvmField var cleanups: Any? = null
     @JvmField var errorHandler: ((Throwable) -> Unit)? = null
 
     /**
@@ -268,6 +281,16 @@ internal class OwnerExt {
 }
 
 internal class ScopeOwner(parent: Owner?) : Owner(parent)
+
+/**
+ * Lightweight [Owner] carrying a single [Context] key/value pair directly without allocating an
+ * [OwnerExt] or `Collections.SingletonMap`.
+ */
+internal class ContextOwner(
+    parent: Owner?,
+    @JvmField val contextKey: Context<*>,
+    @JvmField val contextValue: Any?,
+) : Owner(parent)
 
 /** Constant false [Read] returned by [Owner.active] for disposed owners that were never observed. */
 private object DisposedActiveRead : Read<Boolean> {

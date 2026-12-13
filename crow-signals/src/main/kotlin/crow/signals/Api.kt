@@ -339,8 +339,9 @@ internal constructor(
         get() {
             var owner = Runtime.currentAction?.owner ?: Runtime.owner
             while (owner != null) {
-                val values = owner.contextValues
-                if (values != null && values.containsKey(this)) return values[this] as T
+                if (owner is ContextOwner && owner.contextKey === this) {
+                    return owner.contextValue as T
+                }
                 owner = owner.parent
             }
             if (hasDefault) return defaultValue as T
@@ -366,8 +367,7 @@ internal constructor(
     @PublishedApi
     internal fun enter(value: T): Any {
         val saved = ProvideFrame(Runtime.owner, Runtime.observer)
-        val scope = ScopeOwner(Runtime.owner)
-        scope.contextValues = mapOf(this to value)
+        val scope = ContextOwner(Runtime.owner, this, value)
         Runtime.observer = null
         Runtime.owner = scope
         return saved

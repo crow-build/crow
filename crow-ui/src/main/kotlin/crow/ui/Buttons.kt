@@ -22,17 +22,7 @@ internal class InteractionModifier(outer: Modifier, private val interaction: Int
 }
 
 internal fun feedInteraction(node: LNode, interaction: Interaction) {
-    node.setInteraction(interaction)
-    node.setOnPressedChanged { pressed ->
-        interaction.set(Interaction.PRESSED, pressed && !interaction.has(Interaction.DISABLED))
-    }
-    node.addOnHoveredChanged { hovered ->
-        interaction.set(Interaction.HOVERED, hovered && !interaction.has(Interaction.DISABLED))
-    }
-    node.addOnFocusChanged { focused, visible ->
-        interaction.set(Interaction.FOCUSED, focused)
-        interaction.set(Interaction.FOCUS_VISIBLE, focused && visible)
-    }
+    node.setInteraction(interaction, feedInput = true)
 }
 
 /**

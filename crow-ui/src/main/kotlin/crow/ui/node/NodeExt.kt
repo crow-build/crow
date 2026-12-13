@@ -185,6 +185,13 @@ internal class NodeExt {
             input().interaction = value
         }
 
+    var feedsInteraction: Boolean
+        get() = input?.feedsInteraction ?: false
+        set(value) {
+            if (!value && input == null) return
+            input().feedsInteraction = value
+        }
+
     var rovingGroup: RovingGroupDelegate?
         get() = input?.extra?.rovingGroup
         set(value) {
@@ -1646,6 +1653,7 @@ internal class NodeInputExt {
     var onPressedChanged: ((Boolean) -> Unit)? = null
     var extra: NodeInputExtra? = null
     var clickStage: Short = -1
+    var feedsInteraction: Boolean = false
 }
 
 internal class NodeInputExtra {

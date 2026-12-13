@@ -355,8 +355,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Links this node to its unstyled component's [interaction] so accessibility and focus follow
      * disabled state.
      */
-    internal fun setInteraction(interaction: crow.style.Interaction) {
+    internal fun setInteraction(
+        interaction: crow.style.Interaction,
+        feedInput: Boolean = false,
+    ) {
         val e = ext()
+        if (feedInput) e.feedsInteraction = true
         val prev = e.interaction
         if (prev === interaction) return
         prev?.detachAccessibilityNode(this)
@@ -3669,11 +3673,22 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         localX: Float = Float.NaN,
         localY: Float = Float.NaN,
     ) {
+        val e = ext ?: return
         if (pressed && localX.isFinite() && localY.isFinite()) {
-            ext?.interactionState?.setPendingPressPoint(localX, localY)
+            e.interactionState?.setPendingPressPoint(localX, localY)
         }
-        ext?.onPressedChanged?.let { cb -> invokeHandler { cb(pressed) } }
-        val extras = ext?.extraPressedChanged ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(
+                        crow.style.Interaction.PRESSED,
+                        pressed && !inter.has(crow.style.Interaction.DISABLED),
+                    )
+                }
+            }
+        }
+        e.onPressedChanged?.let { cb -> invokeHandler { cb(pressed) } }
+        val extras = e.extraPressedChanged ?: return
         for (i in extras.indices.reversed()) {
             val cb = extras.getOrNull(i) ?: continue
             invokeHandler { cb(pressed) }
@@ -3703,12 +3718,26 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         return { ext?.onHoveredChanged?.remove(bound) }
     }
 
-    /** Whether something listens for hover on this node ([addOnHoveredChanged]). */
+    /** Whether something listens for hover on this node ([addOnHoveredChanged] or interaction). */
     internal val hasHoverListeners: Boolean
-        get() = ext?.onHoveredChanged?.isNotEmpty() == true
+        get() {
+            val e = ext ?: return false
+            return e.feedsInteraction || e.onHoveredChanged?.isNotEmpty() == true
+        }
 
     internal fun notifyHovered(hovered: Boolean) {
-        val list = ext?.onHoveredChanged ?: return
+        val e = ext ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(
+                        crow.style.Interaction.HOVERED,
+                        hovered && !inter.has(crow.style.Interaction.DISABLED),
+                    )
+                }
+            }
+        }
+        val list = e.onHoveredChanged ?: return
         for (i in list.indices.reversed()) {
             val cb = list.getOrNull(i) ?: continue
             invokeHandler { cb(hovered) }
@@ -3742,7 +3771,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     internal fun notifyFocused(focused: Boolean, visible: Boolean) {
-        val list = ext?.onFocusChanged ?: return
+        val e = ext ?: return
+        if (e.feedsInteraction) {
+            e.interaction?.let { inter ->
+                invokeHandler {
+                    inter.set(crow.style.Interaction.FOCUSED, focused)
+                    inter.set(crow.style.Interaction.FOCUS_VISIBLE, focused && visible)
+                }
+            }
+        }
+        val list = e.onFocusChanged ?: return
         for (i in list.indices.reversed()) {
             val listener = list.getOrNull(i) ?: continue
             invokeHandler { listener(focused, visible) }
