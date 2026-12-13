@@ -940,6 +940,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 rootDirty =
                     false // before recording: a node asking for another frame meanwhile sets it
                           // again
+                activeMountProbe?.onRootLayerRecorded()
                 rl.setPosition(0, 0, width, height)
                 val recording = rl.beginRecording()
                 try {

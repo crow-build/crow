@@ -583,6 +583,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val cached = textExt?.cachedMaxWidthPx ?: -1f
         if (cached >= 0f) return cached
+        activeMountProbe?.onTextDesiredWidth(this)
         val w = Layout.getDesiredWidth(text, style.paint)
         textExt().cachedMaxWidthPx = w
         return w
@@ -605,6 +606,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 trimEnd--
             }
             if (trimEnd > start) {
+                activeMountProbe?.onTextDesiredWidth(this)
                 val w = Layout.getDesiredWidth(str, start, trimEnd, paint)
                 if (w > maxW) maxW = w
             }
@@ -994,6 +996,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     @TargetApi(29)
     internal fun shapeWith(paint: Paint) {
         incShapeCount()
+        activeMountProbe?.onTextShaped(this)
         val array =
             CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
         val inRtlLayout = effectiveRtl()
@@ -1252,8 +1255,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 truncate == null &&
                 softWrap
         ) {
+            activeMountProbe?.onTextBoringLayoutCheck(this)
             val boring = BoringLayout.isBoring(text, paint)
             if (boring != null && boring.width <= maxWidth) {
+                activeMountProbe?.onTextBoringLayoutBuilt(this)
                 return BoringLayout.make(
                     text,
                     paint,
@@ -1316,9 +1321,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     source.length <= UNWRAPPED_FAST_MAX_CHARS &&
                     !containsRtlChars(source) &&
                     !hasAlignmentSpan(source) -> UNWRAPPED_LAYOUT_WIDTH
-                unbounded -> ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
-                !softWrap && truncate == null ->
+                unbounded -> {
+                    activeMountProbe?.onTextDesiredWidth(this)
+                    ceil(Layout.getDesiredWidth(source, paint)).toInt().coerceAtLeast(0)
+                }
+                !softWrap && truncate == null -> {
+                    activeMountProbe?.onTextDesiredWidth(this)
                     maxOf(maxWidth, ceil(Layout.getDesiredWidth(source, paint)).toInt())
+                }
                 else -> maxOf(0, maxWidth)
             }
         val effectiveMaxLines = if (!softWrap && truncate != null) 1 else maxLines
@@ -1332,6 +1342,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             builder.setEllipsize(truncate)
             builder.setEllipsizedWidth(if (unbounded) layoutWidth else maxOf(0, maxWidth))
         }
+        activeMountProbe?.onTextStaticLayoutBuilt(this)
         return builder.build()
     }
 

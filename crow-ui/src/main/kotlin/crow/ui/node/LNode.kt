@@ -24,6 +24,10 @@ import kotlin.math.roundToInt
  *   [IMAGE], or [TEXT_FIELD].
  */
 public open class LNode(@JvmField public val kind: Int) : IntBindable {
+    init {
+        activeMountProbe?.onNodeCreated(this)
+    }
+
     /** Parent in the render tree, or `null` for the root or an unattached node. */
     public var parent: LNode? = null
         internal set
@@ -130,7 +134,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /** Position among the parent's children (locates draw chunks). */
     internal var indexInParent: Int = 0
 
-    internal fun ext(): NodeExt = ext ?: NodeExt().also { ext = it }
+    internal fun ext(): NodeExt =
+        ext ?: NodeExt().also {
+            ext = it
+            activeMountProbe?.onNodeExtAllocated(this)
+        }
 
     /**
      * The window insets this node's modifiers pad it by, as a `WindowInsetsType` mask, so inset
@@ -2061,6 +2069,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         e.layoutChain?.let {
             return it
         }
+        activeMountProbe?.onLayoutChainPromoted(this)
         val chain = ArrayList<LayoutOp>(4)
 
         // Separate static margins/paddings from dynamic ones (which already added their current
@@ -4125,6 +4134,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             measuredHeight = 0
             return
         }
+        activeMountProbe?.onMeasureEntered(this)
         ext?.measureHooks?.let { hooks -> for (i in hooks.indices) hooks[i]() }
         val chain = ext?.layoutChain
         if (chain == null) {
@@ -4140,6 +4150,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 maxHeight == lastMaxHeight &&
                 exactWidth == has(F_LAST_EXACT)
         if (!has(F_LAYOUT_DIRTY) && sameConstraints) return
+        activeMountProbe?.onMeasureExecuted(this)
         measuringDepth++
         val prevWidth = measuredWidth
         val prevHeight = measuredHeight
@@ -4885,6 +4896,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     private fun queryIntrinsic(horizontal: Boolean, max: Boolean, crossMax: Int): Int {
         if (has(F_DORMANT) || has(F_HIDDEN) || isAnchor) return 0
+        activeMountProbe?.onIntrinsicQuery(this)
         val cross = if (crossMax == INFINITE) INFINITE else max(0, crossMax)
         val slot = (if (horizontal) 0 else 2) + (if (max) 1 else 0)
         val clean = !has(F_LAYOUT_DIRTY)
@@ -5257,6 +5269,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         try {
             if (!has(F_NEEDS_PLACE)) return
             set(F_NEEDS_PLACE, false)
+            activeMountProbe?.onPlaceExecuted(this)
             if (!has(F_DORMANT)) {
                 val eSelf = ext
                 if (eSelf != null) {

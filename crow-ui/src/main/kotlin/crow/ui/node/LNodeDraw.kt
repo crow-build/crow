@@ -293,6 +293,7 @@ internal fun LNode.recordLayerIfDirty() {
 @TargetApi(29)
 private fun LNode.recordLayer(l: RenderNode) {
     set(LNode.F_LAYER_DIRTY, false)
+    activeMountProbe?.onLayerRecorded(this)
     l.setPosition(0, 0, measuredWidth, measuredHeight)
     // Property setters update the live RenderNode immediately. Only a new recording needs
     // to reapply size-dependent pivots, clipping and outlines, even when its parent stays clean.
@@ -643,6 +644,7 @@ internal fun LNode.drawSelf(canvas: Canvas, ox: Float, oy: Float) {
 }
 
 private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
+    activeMountProbe?.onDrawSelf(this)
     val e = extOrNull
     val entries = e?.drawEntries
     // Drawings placed before the background in the chain are under it (Compose's order).
@@ -1151,6 +1153,7 @@ private fun LNode.drawChunked(canvas: Canvas, list: ArrayList<LNode>, ox: Float,
         if (dirty[k] || !node.hasDisplayList() || node.height != bottom - top) {
             // Only chunks whose content changed are re-recorded; the rest just move.
             dirty[k] = false
+            activeMountProbe?.onChunkRecorded(this)
             node.setPosition(0, 0, measuredWidth, bottom - top)
             val chunkCanvas = node.beginRecording()
             for (i in first..last) {
