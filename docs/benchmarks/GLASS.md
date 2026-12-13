@@ -206,3 +206,83 @@ Raw output: [glass-lab-emulator-smoke-2026-11-23/](glass-lab-emulator-smoke-2026
 - **Real GPU shader cost:** Only a physical phone with hardware Vulkan/GLES (and optionally `--perfetto` GPU/RenderThread slices) measures true AGSL shader and `RenderEffect` blur cost. Emulator numbers above are software-rendered and must not be compared across flavors.
 - **Equal visual fidelity across all 5 flavors:** `crow`, `hooshone`, and `kyant` render full refractive Liquid Glass (blur + AGSL lens refraction + specular rim); `haze` renders blur-only glass without refraction; `cloudy` blurs the surface's own content rather than sampling the backdrop behind it.
 - **Complex dynamic glass animations:** The harness tests six static-position glass surfaces over a 400-row scrolling list; it does not yet test dragging glass pills across each other or morphing `GlassGroup` shapes.
+
+## Raven glass and scheduling, December 13, 2026
+
+[Baseline](raven-glass3-sd695-2026-12-13/experiments.jsonl) on Xiaomi 2201116SG, Android 13,
+120 Hz, isolated speed-compiled R8 release `6904be86`, one 30 s trace of `trigger:long`.
+1,602 frames, DrawFrames p50/p90 12.42/13.38 ms, 15 at least 25 ms, cooling 7, battery
+38.5 °C. Mean prepareTree 1.10 ms, renderLayersImpl 6.09 ms including 3.86 ms flushing
+layers, 36.1 ops tasks/frame. Mean drawLayer times below include frames with no redraw.
+
+| Surface | Blur target (px) | Target ms | Wrapper ms | Lens ms |
+|---|---|---:|---:|---:|
+| Controls, three or two | 345×87 or 230×87 | 0.401 | 0.100 | pooled below |
+| Controls, three | 390×91 | 0.398 | 0.096 | pooled below |
+| All control lenses | — | — | — | 0.169 |
+| Composer | 555×125 | 0.157 | 0.103 | 0.032 |
+| Status bar | 293×45 | 0.213 | 0.185 | 0.037 |
+
+Each strip has one blur target and one wrapper shared by its lenses. Shadows averaged
+0.001 redraws/frame. A backdrop generation change already leaves the lens display list,
+effect and shadow alone when the geometry, light and style stay still. Android 13
+[HWUI](https://android.googlesource.com/platform/frameworks/base/+/android-13.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)
+can report durations for both threads when enabled. This phone's `dumpsys performance_hint`
+reported `HAL Support: false` and preferred rate −1. No Crow session was added.
+
+The first row of [experiments.jsonl](raven-glass3-sd695-2026-12-13/experiments.jsonl)
+is the baseline above. Its RenderThread ran on CPUs 0–5 for 485.59 of 570.86 scheduled
+ms in frames ≥25 ms (85%), versus 135.18 of 19,501.13 ms in shorter frames (0.7%).
+In all eight traces a driver shader compile under `flush layers → FillRectOp` began
+8–13 ms after the first overscroll layer. Glass was already drawing. The trace doesn't
+identify the program, so this is insufficient evidence for prewarming another lens shader.
+
+Each row compares two runs per build in A–B–B–A order. Entries are medians of run
+summaries in ms, except counts and maximum CPU cooling level at the start of each run.
+Compare only within a row. Hitches count all DrawFrames ≥25 ms over the trace.
+
+| Session, scene, B | Cooling A / B | p50 A → B | p90 | Layers | prepareTree | Ops/frame | Hitches |
+|---|---|---|---|---|---|---|---|
+| 1 long, Gaussian | 7,8 / 6,8 | 12.315 → 12.245 | 13.45 → 13.72 | 6.115 → 5.945 | 1.12 → 1.08 | 36.1 → 36.05 | 23.5 → 17 |
+| 2 long, chain | 8,8 / 8,8 | 12.355 → 13.345 | 13.535 → 14.62 | 6.08 → 4.865 | 1.105 → 0.67 | 36.1 → 47.5 | 18 → 7.5 |
+
+Both experiments were dropped. Two separable AGSL passes (27 taps each for scaled
+sigma 3.5–4.5 px) left p50 within noise and increased p90. Chaining the full-resolution
+platform blur into the lens for regular surfaces with equal lens and blur margins cut
+layer time, but raised command flushing from 2.765 to 4.645 ms and GPU p50 from 8 to
+9 ms. Hitch counts varied even on identical builds (34 and 2 in session 2's baseline).
+
+### Rim comparison
+
+[Raw summaries](raven-glass3-sd695-2026-12-13/rim.jsonl), same protocol and baseline.
+B is the rim in `1e11277b`. The lens uses the refracted sample for color and the fourth
+power of the vertical normal for falloff, including the Fresnel band. Android 12 uses a
+cached gradient with overlay blending. These measurements cover the Android 13 shader only.
+
+| Session, scene | Cooling A / B | p50 A → B | p90 | Layers | prepareTree | Ops/frame | Hitches |
+|---|---|---|---|---|---|---|---|
+| 3 long | 8,8 / 8,8 | 12.415 → 12.235 | 14.11 → 13.275 | 6.06 → 5.89 | 1.12 → 1.065 | 36.1 → 36.1 | 10.5 → 2 |
+| 4 long | 8,8 / 8,8 | 12.315 → 12.33 | 13.395 → 13.44 | 5.925 → 5.985 | 1.065 → 1.08 | 36.1 → 36.1 | 4.5 → 9.5 |
+| 5 card | 8,8 / 8,8 | 13.145 → 13.235 | 15.525 → 15.52 | 6.455 → 6.46 | 1.47 → 1.48 | 37.85 → 37.85 | 5 → 3 |
+| 6 card | 8,8 / 8,8 | 13.5 → 13.19 | 15.73 → 15.675 | 6.6 → 6.5 | 1.475 → 1.485 | 37.85 → 37.8 | 9 → 4 |
+
+The rim's RenderThread cost is within noise. Neither scene reaches 8.33 ms. The same
+long-chat build can vary more between runs than the difference between medians, and
+hitches didn't fall consistently. Battery temperature ranged from 38.5 to 41.5 °C over
+all six sessions. The card runs appended `trigger:card` to the long conversation, then
+repeated the same swipes. In session 5's first baseline the card's 225×57 target redrew
+on 537 of 1,378 frames. Counting only frames that redrew it, p50 went 15.015 → 14.975
+and 15.110 → 15.075 ms in sessions 5 and 6. This subset excludes offscreen frames.
+
+Reproduce with the [isolated build](APP-SCROLL.md#reproduce) and the same signing key
+throughout. Place the two release APKs in a scratch directory as `base.apk` and `rim.apk`.
+Seed with the isolated debug build, compile with `cmd package compile -m speed -f` and
+force-stop after each install. With the chat in front, run
+[session.sh](raven-glass3-sd695-2026-12-13/session.sh) with arguments
+`long 3 rim /absolute/scratch/directory`, changing the session number for each block.
+For the card use the same debug link with `trigger:card` once and switch the scene to
+`card`. [summarize-session.py](raven-glass3-sd695-2026-12-13/summarize-session.py)
+takes that directory and writes JSONL to stdout. Each layer pair is draws and cumulative
+ms per frame. Scheduler pairs are little and big core running ms for shorter frames,
+then frames ≥25 ms. GPU percentiles (50/90/95/99) come from process gfxinfo including
+launch. Perfetto starts after launch. Traces and screenshots stay outside git.

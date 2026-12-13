@@ -1,5 +1,6 @@
 package crow.ui.node
 
+import android.graphics.RenderNode
 import crow.ui.GlassStyle
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
@@ -41,12 +42,35 @@ class GlassLayersTest {
      * Records the backdrop and the lens layer. Robolectric's Skia can't compile the glass shaders
      * (no `layout(color)`), and the lens shader is made after the layer is recorded.
      */
-    private fun GlassSurface.recordLensLayer() {
-        val shaderError = runCatching { render(generation = 1L) }.exceptionOrNull()
+    private fun GlassSurface.recordLensLayer(generation: Long = 1L) {
+        val shaderError = runCatching { render(generation) }.exceptionOrNull()
         assertTrue(
             shaderError == null || shaderError.message.orEmpty().contains("layout qualifier"),
             "only the shader compile may fail here: $shaderError",
         )
+    }
+
+    @Test
+    fun backdropChangeOnlyRecordsTheBackdrop() {
+        glassApp(GlassStyle.Regular.copy(shadow = null)).use { app ->
+            val s = app.preparedSurface()
+            s.recordLensLayer()
+            fun layer(name: String): RenderNode {
+                val field = GlassSurface::class.java.getDeclaredField(name)
+                field.isAccessible = true
+                return field.get(s) as RenderNode
+            }
+            val names = listOf("backdrop", "blurInner", "blurred", "content")
+            val layers = names.map(::layer)
+            assertEquals(4, layers.distinct().size)
+            // Each recording sets its node's position. Leave a marker to distinguish a new
+            // display list from reuse of the same RenderNode with its old list.
+            for (layer in layers) layer.setPosition(1, 0, layer.width + 1, layer.height)
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(generation = 2L)
+            assertEquals(layers, names.map(::layer))
+            assertEquals(listOf(0, 1, 1, 1), layers.map { it.left })
+        }
     }
 
     @Test

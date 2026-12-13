@@ -5,9 +5,12 @@ import android.content.Context
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
+import android.graphics.LinearGradient
 import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.RenderEffect
 import android.graphics.RenderNode
 import android.graphics.RuntimeShader
@@ -1188,10 +1191,43 @@ internal class GlassSurface(
                 cornerArray(r, -half),
                 Path.Direction.CW,
             )
-            paint.style = Paint.Style.STROKE
+            val rim = fallbackRim ?: FallbackRim().also { fallbackRim = it }
+            canvas.drawPath(path, rim.stroke(ox, w, h, sw, style.rim))
+        }
+    }
+
+    private var fallbackRim: FallbackRim? = null
+
+    // Android 12 and software canvases have no lens shader. Overlay picks up the destination
+    // color without a readback. Cache the gradient across backdrop-only changes.
+    private class FallbackRim {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
+        }
+        private var left = 0f
+        private var width = 0f
+        private var height = 0f
+        private var color = 0
+
+        fun stroke(x: Float, w: Float, h: Float, sw: Float, rim: Int): Paint {
+            if (left != x || width != w || height != h || color != rim) {
+                left = x
+                width = w
+                height = h
+                color = rim
+                val fade = (min(w, h) * 0.5f / w).coerceIn(0.05f, 0.5f)
+                val clear = rim and 0x00FFFFFF
+                paint.shader =
+                    LinearGradient(
+                        x, 0f, x + w, 0f,
+                        intArrayOf(clear, clear, rim, rim, clear, clear),
+                        floatArrayOf(0f, fade * 0.2f, fade, 1f - fade, 1f - fade * 0.2f, 1f),
+                        Shader.TileMode.CLAMP,
+                    )
+            }
             paint.strokeWidth = sw
-            paint.color = style.rim
-            canvas.drawPath(path, paint)
+            return paint
         }
     }
 
@@ -1870,8 +1906,23 @@ float3 field(float2 p, out float2 center) {
 
 """
 
+    // The normal turns horizontal around each end, even for circles and merged shapes.
+    // Use the already refracted, unpremultiplied sample before tint and vibrancy.
+    const val Rim: String =
+        """
+float rimFacing(float2 n) {
+    float y2 = n.y * n.y;
+    return y2 * y2;
+}
+
+half3 rimLight(float2 n, float2 direction, half3 backdrop) {
+    float lit = 0.65 + 0.35 * abs(dot(n, direction));
+    return half(rimFacing(n) * lit) * (half3(0.28) + 0.72 * backdrop);
+}
+"""
+
     const val Liquid: String =
-        Field +
+        Field + Rim +
             """
 uniform shader content;
 
@@ -1932,20 +1983,20 @@ half4 main(float2 coord) {
     // translucent frost, never opaque black: the backdrop composited over it.
     half a = s.a + frost.a * (1.0 - s.a);
     half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
+    half3 backdrop = c;
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
     c = mix(half3(lum), c, half(saturation));
     c = mix(c, tint.rgb, tint.a);
     // Fresnel: a thin band at the very edge, mixed toward the light (glass over white stays clear).
     float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
-    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge));
+    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(normal)));
     // The finger's highlight: a soft glow inside, brightest near the touch, stronger at the rim.
     float2 dt = coord - touch.xy;
     float glow = touch.z * exp(-dot(dt, dt) / (touchRadius * touchRadius));
     c = c + half3(glow * (0.14 + 0.45 * edge));
-    // The rim: brightest on the edge facing the light and the one opposite it.
+    // Keep the vertical ends dark, including the wider reflection under the fine line.
     float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
-    float lit = abs(dot(normal, light));
-    c = c + rimColor.rgb * half(rimColor.a * rim * (0.35 + 0.65 * lit));
+    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
     // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);

@@ -31,6 +31,40 @@ import org.robolectric.RobolectricTestRunner
 @RunWith(RobolectricTestRunner::class)
 class GlassTest {
     @Test
+    fun fallbackRimFadesAtBothEndsAndPicksUpTheFill() {
+        fun render(color: Int): Bitmap {
+            val out = java.io.File.createTempFile("rim", ".png")
+            try {
+                headless(widthDp = 160, heightDp = 60, density = 1f) {
+                    Box(
+                        Modifier.size(160.dp, 60.dp)
+                            .glass(
+                                GlassStyle(fallback = color, rimWidth = 2.dp, shadow = null),
+                                RoundedCornerShape(30.dp),
+                            )
+                    )
+                }.use { app ->
+                    app.settle()
+                    app.png(out)
+                }
+                return BitmapFactory.decodeFile(out.path)
+            } finally {
+                out.delete()
+            }
+        }
+        fun lift(level: Int): Int {
+            val color = android.graphics.Color.rgb(level, level, level)
+            val bmp = render(color)
+            for (x in listOf(0, 159)) assertEquals(level, bmp.getPixel(x, 30) and 255)
+            for (y in listOf(0, 59)) {
+                assertTrue((bmp.getPixel(80, y) and 255) > level)
+            }
+            return (bmp.getPixel(80, 0) and 255) - level
+        }
+        assertTrue(lift(100) > lift(30))
+    }
+
+    @Test
     fun withoutAPlatformBlurGlassIsAFrostedFillUnderItsChildren() {
         val out = java.io.File.createTempFile("glass", ".png")
         headless(widthDp = 200, heightDp = 200, density = 1f) {
