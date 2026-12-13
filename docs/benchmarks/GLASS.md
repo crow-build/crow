@@ -209,7 +209,7 @@ Raw output: [glass-lab-emulator-smoke-2026-11-23/](glass-lab-emulator-smoke-2026
 
 ## Raven glass and scheduling, December 13, 2026
 
-[Baseline](raven-glass3-sd695-2026-12-13/baseline.jsonl) on Xiaomi 2201116SG, Android 13,
+[Baseline](raven-glass3-sd695-2026-12-13/experiments.jsonl) on Xiaomi 2201116SG, Android 13,
 120 Hz, isolated speed-compiled R8 release `6904be86`, one 30 s trace of `trigger:long`.
 1,602 frames, DrawFrames p50/p90 12.42/13.38 ms, 15 at least 25 ms, cooling 7, battery
 38.5 °C. Mean prepareTree 1.10 ms, renderLayersImpl 6.09 ms including 3.86 ms flushing
@@ -229,3 +229,25 @@ effect and shadow alone when the geometry, light and style stay still. Android 1
 [HWUI](https://android.googlesource.com/platform/frameworks/base/+/android-13.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)
 can report durations for both threads when enabled. This phone's `dumpsys performance_hint`
 reported `HAL Support: false` and preferred rate −1. No Crow session was added.
+
+The first row of [experiments.jsonl](raven-glass3-sd695-2026-12-13/experiments.jsonl)
+is the baseline above. Its RenderThread ran on CPUs 0–5 for 485.59 of 570.86 scheduled
+ms in frames ≥25 ms (85%), versus 135.18 of 19,501.13 ms in shorter frames (0.7%).
+In all eight traces a driver shader compile under `flush layers → FillRectOp` began
+8–13 ms after the first overscroll layer. Glass was already drawing. The trace doesn't
+identify the program, so this is insufficient evidence for prewarming another lens shader.
+
+Each row compares two runs per build in A–B–B–A order. Entries are medians of run
+summaries in ms, except counts and maximum CPU cooling level at the start of each run.
+Compare only within a row. Hitches count all DrawFrames ≥25 ms over the trace.
+
+| Session, scene, B | Cooling A / B | p50 A → B | p90 | Layers | prepareTree | Ops/frame | Hitches |
+|---|---|---|---|---|---|---|---|
+| 1 long, Gaussian | 7,8 / 6,8 | 12.315 → 12.245 | 13.45 → 13.72 | 6.115 → 5.945 | 1.12 → 1.08 | 36.1 → 36.05 | 23.5 → 17 |
+| 2 long, chain | 8,8 / 8,8 | 12.355 → 13.345 | 13.535 → 14.62 | 6.08 → 4.865 | 1.105 → 0.67 | 36.1 → 47.5 | 18 → 7.5 |
+
+Both experiments were dropped. Two separable AGSL passes (27 taps each for scaled
+sigma 3.5–4.5 px) left p50 within noise and increased p90. Chaining the full-resolution
+platform blur into the lens for regular surfaces with equal lens and blur margins cut
+layer time, but raised command flushing from 2.765 to 4.645 ms and GPU p50 from 8 to
+9 ms. Hitch counts varied even on identical builds (34 and 2 in session 2's baseline).

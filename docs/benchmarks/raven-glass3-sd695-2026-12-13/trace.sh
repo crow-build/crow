@@ -6,9 +6,10 @@ adb devices -l >&2
 a(){ adb -s 80005de64a22 "$@"; }
 PKG=build.crow.raven.crowperf; OUT=$1
 guard(){
-  a shell "dumpsys power | grep -q 'mWakefulness=Awake' &&
-    dumpsys window policy | grep -q 'showing=false' &&
-    dumpsys activity activities | grep topResumedActivity | grep -Fq '$PKG/'"
+  a shell "dumpsys power | grep 'mWakefulness=Awake' >/dev/null &&
+    dumpsys window policy | grep 'showing=false' >/dev/null &&
+    dumpsys activity activities | grep topResumedActivity | grep -F '$PKG/' >/dev/null &&
+    dumpsys window | grep mCurrentFocus | grep -F '$PKG/' >/dev/null"
 }
 guard
 cooling=$(a shell dumpsys thermalservice | sed -nE 's/.*mValue=([0-9]+),.*mName=thermal-cpufreq-.*/\1/p' | sort -nr | head -1)
