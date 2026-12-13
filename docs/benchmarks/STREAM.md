@@ -145,3 +145,31 @@ test draws twice between a signal flush and the next measure. In two 450 × 1000
 a 360 × 100 crop at (44, 540) had panel background in 90 baseline and 192 candidate frames.
 22 and 0 respectively had no bright text pixels (grayscale peak below 70). This checks rendering
 only. The debug link is unavailable in release.
+
+## Growing plain text via `DynamicLayout` (2026-12-13)
+
+**Change:** on API 28+, eligible growing plain-text `TextNode`s promote lazily to an internal
+`SpannableStringBuilder`-backed `DynamicLayout` (stored in `TextExt`, zero shallow-size cost on
+static nodes). Appends update only the tail paragraph(s), `CustomLineHeightSpan` is split per
+paragraph so `DynamicLayout.reflow` never expands a whole-text `WrapTogetherSpan` back to offset 0,
+and closed paragraphs' line widths are folded once so wrap-content measurement stays O(tail lines).
+
+**Same phone, 120 Hz, interleaved A/B (`main` `3c781d7d` vs `DynamicLayout`, 5 runs each, steady
+37.3–38.0 °C, release R8 builds compiled with `speed`, APK 497 → 499 KB).** Raw data:
+[`dynamic-layout-ab`](stream-md-phone-sd695-2026-12-13-dynamic-layout-ab.jsonl).
+
+| Mode | Variant | Missed 120 Hz | Janky (>16 ms) | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| plain 400 | main | 288 / 322 (89.4%) | 234 | 20.22 / 29.73 / 34.31 | 12.76 / 21.16 / 24.94 | 5.19 / 7.53 |
+| plain 400 | DynamicLayout | **243 / 322 (75.5%)** | **111** | **15.03 / 21.59 / 25.33** | **7.75 / 14.18 / 17.65** | **4.75 / 6.95** |
+| markdown 400 | main | 237 / 321 (73.8%) | 118 | 15.22 / 23.84 / 32.15 | 5.71 / 12.67 / 16.48 | 5.80 / 8.07 |
+| markdown 400 | DynamicLayout | 221 / 321 (68.8%) | 132 | 15.23 / 23.18 / 33.51 | 5.77 / 11.97 / 18.04 | 5.89 / 8.28 |
+| markdown 1500 | main | 81 / 161 (50.3%) | 47 | 13.86 / 20.80 / 25.98 | 5.24 / 9.92 / 13.71 | 5.33 / 8.19 |
+| markdown 1500 | DynamicLayout | 86 / 161 (53.4%) | 46 | 14.12 / 21.61 / 28.72 | 4.99 / 10.24 / 13.29 | 5.25 / 8.11 |
+
+On `plain 400`, `DynamicLayout` won every run (5 of 5): UI thread p50 fell **39%** (12.76 → 7.75 ms),
+p90 **33%** (21.16 → 14.18 ms), p99 **29%** (24.94 → 17.65 ms), and >16 ms janky frames fell
+**53%** (234 → 111). Markdown is unchanged within noise (its tail blocks are already short). The
+remaining `plain 400` UI cost (~7.8 ms p50 / 17.7 ms p99) is recording all ~150 lines of the full
+`DynamicLayout` into the item's display list on every chunk (likely `Layout.drawText` on the
+spanned backing buffer); profiling and cutting that draw pass is the next step for plain text.
