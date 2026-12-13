@@ -51,3 +51,19 @@ Round 1 only (battery 32–36 °C, before the heat built up):
   40 °C saw no difference ([node-memory-sd695-2026-12-13](../node-memory-sd695-2026-12-13/README.md)).
   A cool, shorter main-vs-perf A/B has to settle it before any frame-time claim.
 - TTID is heat-sensitive the same way; treat the all-rounds medians as rough.
+
+## Follow-up: Crow main vs perf vs mount at a steady 36 °C
+
+Same harness and data, Crow only; before each app the script waited until the battery read ≤36.0 °C
+(every scroll run 35.9–36.3 °C). `crow-mount` adds the mount-cost picks (`wip/mount-pick` b8dd7cfc)
+to crow-perf. 3 rounds, rotated order. Raw: [crow-3way-36c.jsonl](crow-3way-36c.jsonl).
+
+| Build | TTID med ms | runs with p99 ≤12 ms | slow runs (p99 17–19 ms) | PSS MB med [min–max] |
+|---|---|---|---|---|
+| crow-main | 420 | 6 of 9 | 3 | 145.4 [142.7–148.2] |
+| crow-perf | 415 | 6 of 9 | 3 | 105.1 [101.9–110.8] |
+| crow-mount | 411 | 6 of 9 | 3 | 108.5 [101.8–112.6] |
+
+At an even temperature the three builds scroll the same: the extra slow crow-perf runs in the four-way
+run came from the heat, not from node-memory. The memory saving holds (−28%). Cold start doesn't
+move measurably (the Pokédex mounts one screen of cards; E1 is where mount cost shows).
