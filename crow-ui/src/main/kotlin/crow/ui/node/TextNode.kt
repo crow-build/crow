@@ -7,9 +7,11 @@ import android.graphics.text.MeasuredText
 import android.icu.text.Bidi
 import android.os.Build
 import android.text.BoringLayout
+import android.text.DynamicLayout
 import android.text.Layout
 import android.text.Spannable
 import android.text.SpannableString
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
@@ -119,7 +121,8 @@ constructor(
             align == other.align &&
             lineHeightPx == other.lineHeightPx &&
             letterSpacingEm == other.letterSpacingEm &&
-            strikethrough == other.strikethrough
+            strikethrough == other.strikethrough &&
+            monospace == other.monospace
 
     public companion object {
         /** Aligns lines to the start edge (maps to `Layout.Alignment.ALIGN_NORMAL`). */
@@ -216,8 +219,26 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     private var contentColor = COLOR_UNSPECIFIED
 
     /**
+     * Incremental layout state backed by a platform [DynamicLayout] and its mutable
+     * [SpannableStringBuilder] base (API 28+). Allocated lazily in [TextExt] only after an
+     * eligible append, so static text nodes pay zero memory overhead.
+     */
+    private class DynamicState(
+        val base: SpannableStringBuilder,
+        val layout: DynamicLayout,
+        val alignment: Layout.Alignment,
+        var prefixHasStrongChar: Boolean,
+        var lastParaStart: Int,
+        var tailLineHeightSpan: CustomLineHeightSpan?,
+        var closedLineCount: Int = 0,
+        var closedMaxLineWidth: Int = 0,
+        var closedRightAlignLines: Int = 0,
+    )
+
+    /**
      * Cold per-text state (brushes, shimmer, bidirectional runs, syntax-highlighted color runs,
-     * and intrinsic width caches), allocated lazily so plain single-line text nodes stay compact.
+     * incremental dynamic layout state, and intrinsic width caches), allocated lazily so plain
+     * single-line text nodes stay compact.
      */
     private class TextExt {
         var textBrush: crow.ui.Brush? = null
@@ -227,6 +248,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         var bidiRunWidths: FloatArray? = null
         var colorRunsLayout: Layout? = null
         var colorRuns: ColorRuns? = null
+        var dynamic: DynamicState? = null
         var cachedMaxWidthPx: Float = -1f
         var cachedMinWidthPx: Int = -1
     }
@@ -300,6 +322,15 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = (textFlags and TF_LINES_ALIGN_RIGHT) != 0
         set(value) = setTextFlag(TF_LINES_ALIGN_RIGHT, value)
 
+    private var appendSeen: Boolean
+        get() = (textFlags and TF_APPEND_SEEN) != 0
+        set(value) = setTextFlag(TF_APPEND_SEEN, value)
+
+    private fun clearDynamicLayout(resetAppend: Boolean = false) {
+        textExt?.dynamic = null
+        if (resetAppend) appendSeen = false
+    }
+
     private fun clearWidthCaches() {
         measuredTextWidth = -1f
         textExt?.let {
@@ -313,11 +344,29 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         setText(value)
     }
 
-    /** Replaces the text (layout phase). */
+    /**
+     * Replaces the text (layout phase).
+     *
+     * On API 28+, when [value] appends a plain suffix onto the current plain text and this node is
+     * eligible (soft-wrapping into a bounded width, no `maxLines` cap or ellipsis), the suffix is
+     * appended directly to an internal backing `SpannableStringBuilder` so Android's
+     * `DynamicLayout` reflows only the affected tail paragraph(s) instead of rebuilding a full
+     * `StaticLayout`.
+     */
     public fun setText(value: CharSequence) {
         if (value == text) return
+        val old = text
         text = value
         textOwnedSpannable = false
+        val isPlainAppend =
+            !neverMeasured && old !is Spanned && value !is Spanned && isPrefixAppend(old, value)
+        if (isPlainAppend && tryAppendDynamic(old, value)) {
+            clearWidthCaches()
+            invalidateLayout()
+            return
+        }
+        appendSeen = isPlainAppend
+        clearDynamicLayout()
         measured = null
         layout = null
         clearWidthCaches()
@@ -335,8 +384,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     internal fun setOwnedText(value: CharSequence, ownedSpannable: Boolean) {
         if (value === text && textOwnedSpannable == ownedSpannable) return
         if (!ownedSpannable && !textOwnedSpannable && value == text) return
+        if (!ownedSpannable && !textOwnedSpannable) {
+            setText(value)
+            return
+        }
         text = value
         textOwnedSpannable = ownedSpannable
+        clearDynamicLayout(resetAppend = true)
         measured = null
         layout = null
         clearWidthCaches()
@@ -352,6 +406,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     internal fun notifyOwnedSpannableMutated(value: Spannable) {
         text = value
         textOwnedSpannable = true
+        clearDynamicLayout(resetAppend = true)
         measured = null
         layout = null
         clearWidthCaches()
@@ -361,9 +416,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Replaces [style]. If the new style has identical layout metrics (`sizePx`, `weight`, `align`,
-     * `lineHeightPx`, and `letterSpacingEm`), shaped glyphs and layouts are kept and only the draw
-     * phase is invalidated when the effective [color] changes; otherwise cached shaping/layout is
-     * discarded and layout is invalidated. Main-thread only.
+     * `lineHeightPx`, `letterSpacingEm`, `strikethrough`, and `monospace`), shaped glyphs and
+     * layouts are kept and only the draw phase is invalidated when the effective [color] changes;
+     * otherwise cached shaping/layout is discarded and layout is invalidated. Main-thread only.
      */
     public fun setStyle(value: TextNodeStyle) {
         val old = style
@@ -383,6 +438,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 s.removeSpan(oldLhs)
             }
         }
+        clearDynamicLayout(resetAppend = true)
         measured = null
         layout = null
         clearWidthCaches()
@@ -456,6 +512,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val clamped = value.coerceAtLeast(1)
         if (clamped == maxLines) return
         maxLines = clamped
+        clearDynamicLayout(resetAppend = true)
         layout = null
         if (neverMeasured) return
         invalidateLayout()
@@ -477,6 +534,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun setSoftWrap(value: Boolean) {
         if (value == softWrap) return
         softWrap = value
+        clearDynamicLayout(resetAppend = true)
         layout = null
         if (neverMeasured) return
         invalidateLayout()
@@ -489,6 +547,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun setOverflow(value: Int) {
         if (value == overflow) return
         overflow = value
+        clearDynamicLayout(resetAppend = true)
         layout = null
         if (neverMeasured) return
         invalidateLayout()
@@ -628,10 +687,24 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             return
         }
         val rtl = effectiveRtl()
+        val existingDyn = textExt?.dynamic
+        val reusableDyn =
+            if (
+                existingDyn != null &&
+                    layout === existingDyn.layout &&
+                    layoutMaxWidth == maxWidth &&
+                    layoutRtl == rtl &&
+                    isDynamicEligible(maxWidth)
+            ) {
+                existingDyn
+            } else {
+                null
+            }
         // The layout direction decides the paragraph direction of text with no strong character.
-        if (measured != null && shapedInRtlLayout != rtl) measured = null
+        if (reusableDyn == null && measured != null && shapedInRtlLayout != rtl) measured = null
         if (
-            Build.VERSION.SDK_INT >= 29 &&
+            reusableDyn == null &&
+                Build.VERSION.SDK_INT >= 29 &&
                 !editable &&
                 !keepLayout &&
                 text !is Spanned &&
@@ -651,12 +724,22 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             }
         }
         singleLine = false
-        var current = layout
-        if (current == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
-            current = buildLayout(maxWidth, rtl)
-            layout = current
-            layoutMaxWidth = maxWidth
-            layoutRtl = rtl
+        var current: Layout
+        var activeDyn: DynamicState? = reusableDyn
+        if (reusableDyn != null) {
+            current = reusableDyn.layout
+        } else {
+            val existing = layout
+            if (existing == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
+                current = buildPreferredLayout(maxWidth, rtl)
+                activeDyn = textExt?.dynamic?.takeIf { it.layout === current }
+                layout = current
+                layoutMaxWidth = maxWidth
+                layoutRtl = rtl
+            } else {
+                if (existingDyn != null) clearDynamicLayout()
+                current = existing
+            }
         }
         val visibleLines = min(current.lineCount, maxLines)
         // Android's StaticLayout ignores setMaxLines when ellipsize is null, so cap height at
@@ -692,52 +775,60 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 overflow == OVERFLOW_CLIP &&
                     (visibleLines < current.lineCount || layoutHeight > maxHeight)
         } else {
-            // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
-            // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
-            // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
-            // every colored token without changing glyph advances).
-            val plainForMeasure =
-                if (
-                    text is Spanned &&
-                        !layoutRtl &&
-                        !containsRtlChars(text) &&
-                        text.indexOf('\t') < 0 &&
-                        !hasMetricAffectingSpan(text as Spanned)
-                ) {
-                    text.toString()
-                } else {
-                    null
-                }
             var w = 0
-            if (plainForMeasure != null) {
-                val paint = style.paint
-                for (line in 0 until visibleLines) {
-                    val lineW =
-                        if (current.getEllipsisCount(line) > 0) {
-                            current.getLineWidth(line)
-                        } else {
-                            val start = current.getLineStart(line)
-                            val end = current.getLineEnd(line)
-                            if (end > start) {
-                                paint.getRunAdvance(
-                                    plainForMeasure,
-                                    start,
-                                    end,
-                                    start,
-                                    end,
-                                    false,
-                                    end,
-                                )
-                            } else {
-                                0f
-                            }
-                        }
-                    w = maxOf(w, ceil(lineW).toInt())
-                }
+            var rightAlignCount = -1
+            if (activeDyn != null) {
+                val packed = measureDynamicLines(activeDyn, visibleLines)
+                w = (packed ushr 32).toInt()
+                rightAlignCount = packed.toInt()
             } else {
-                for (line in 0 until visibleLines) {
-                    w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+                // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
+                // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
+                // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
+                // every colored token without changing glyph advances).
+                val plainForMeasure =
+                    if (
+                        text is Spanned &&
+                            !layoutRtl &&
+                            !containsRtlChars(text) &&
+                            text.indexOf('\t') < 0 &&
+                            !hasMetricAffectingSpan(text as Spanned)
+                    ) {
+                        text.toString()
+                    } else {
+                        null
+                    }
+                if (plainForMeasure != null) {
+                    val paint = style.paint
+                    for (line in 0 until visibleLines) {
+                        val lineW =
+                            if (current.getEllipsisCount(line) > 0) {
+                                current.getLineWidth(line)
+                            } else {
+                                val start = current.getLineStart(line)
+                                val end = current.getLineEnd(line)
+                                if (end > start) {
+                                    paint.getRunAdvance(
+                                        plainForMeasure,
+                                        start,
+                                        end,
+                                        start,
+                                        end,
+                                        false,
+                                        end,
+                                    )
+                                } else {
+                                    0f
+                                }
+                            }
+                        w = maxOf(w, ceil(lineW).toInt())
+                    }
+                } else {
+                    for (line in 0 until visibleLines) {
+                        w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+                    }
                 }
+                activeMountProbe?.onTextLineWidthMeasured(this, visibleLines)
             }
             // Aligned lines are placed within the layout's width, so the text takes all of it.
             contentWidth =
@@ -748,11 +839,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             // When all lines do, drawing shifts the layout; when paragraphs differ, lay out again
             // at the box's width (same breaks: no line is wider than it).
             if (current.width > contentWidth && style.align == TextNodeStyle.ALIGN_START) {
-                var right = 0
-                for (line in 0 until visibleLines) if (alignsRight(current, line)) right++
+                val right =
+                    if (rightAlignCount >= 0) {
+                        rightAlignCount
+                    } else {
+                        var r = 0
+                        for (line in 0 until visibleLines) if (alignsRight(current, line)) r++
+                        r
+                    }
                 if (right == visibleLines) {
                     linesAlignRight = right > 0
                 } else if (right > 0) {
+                    clearDynamicLayout()
                     current = buildLayout(contentWidth, rtl)
                     layout = current
                 }
@@ -816,6 +914,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text.isNotEmpty() &&
                 text.indexOf('\n') < 0
 
+    /** Current platform [Layout] backing this node, or `null` on the shaped fast path (tests). */
+    internal val currentLayout: Layout?
+        get() = layout
+
     /**
      * Keeps a platform [Layout] even for single-line non-editable text so [offsetAt], [caretX],
      * [lineOf], [lineTop], and [lineBottom] work for clickable inline spans and selectable text.
@@ -825,6 +927,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         set(value) {
             if (keepLayout == value) return
             setTextFlag(TF_KEEP_LAYOUT, value)
+            clearDynamicLayout()
             measured = null
             layout = null
             clearWidthCaches()
@@ -840,6 +943,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         set(value) {
             if (editable == value) return
             setTextFlag(TF_EDITABLE, value)
+            clearDynamicLayout()
             measured = null
             layout = null
             clearWidthCaches()
@@ -850,7 +954,11 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val current = layout
         if (current != null) return current
         if (layoutMaxWidth < 0) return null
-        return buildLayout(layoutMaxWidth).also { layout = it }
+        val rtl = effectiveRtl()
+        return buildPreferredLayout(layoutMaxWidth, rtl).also {
+            layout = it
+            layoutRtl = rtl
+        }
     }
 
     /**
@@ -1242,6 +1350,205 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
     }
 
+    /**
+     * Eligibility for the incremental [DynamicLayout] path:
+     * - API 28+ (`DynamicLayout.Builder`),
+     * - plain (non-[Spanned]) text (arbitrary `Spanned` inputs cannot cheaply prove prefix spans
+     *   are unchanged),
+     * - soft-wrapping (`softWrap == true`) into a bounded width (`maxWidth in 0 until INFINITE`),
+     * - no line cap (`maxLines == Int.MAX_VALUE`) and no ellipsis (`overflow == OVERFLOW_CLIP`).
+     *
+     * Custom line height is supported via per-paragraph [CustomLineHeightSpan]s (so Android's
+     * `DynamicLayout.reflow` never expands a whole-text `WrapTogetherSpan` back to offset 0).
+     * RTL layouts and bidirectional/RTL content are supported identically to [StaticLayout]; if an
+     * append in an RTL layout introduces the first strong LTR character and flips paragraph
+     * alignment, [tryAppendDynamic] falls back to a clean rebuild.
+     */
+    private fun isDynamicEligible(maxWidth: Int): Boolean =
+        Build.VERSION.SDK_INT >= 28 &&
+            text !is Spanned &&
+            softWrap &&
+            maxLines == Int.MAX_VALUE &&
+            overflow == OVERFLOW_CLIP &&
+            maxWidth >= 0 &&
+            maxWidth != INFINITE
+
+    private fun isPrefixAppend(old: CharSequence, next: CharSequence): Boolean {
+        val oldLen = old.length
+        if (oldLen == 0 || next.length <= oldLen) return false
+        if (old is String && next is String) return next.startsWith(old)
+        for (i in 0 until oldLen) {
+            if (next[i] != old[i]) return false
+        }
+        return true
+    }
+
+    private fun resolveAlignment(
+        source: CharSequence,
+        rtl: Boolean,
+        heuristic: android.text.TextDirectionHeuristic,
+    ): Layout.Alignment =
+        if (rtl && !heuristic.isRtl(source, 0, source.length)) {
+            when (style.layoutAlignment) {
+                Layout.Alignment.ALIGN_NORMAL -> Layout.Alignment.ALIGN_OPPOSITE
+                Layout.Alignment.ALIGN_OPPOSITE -> Layout.Alignment.ALIGN_NORMAL
+                else -> style.layoutAlignment
+            }
+        } else {
+            style.layoutAlignment
+        }
+
+    private fun hasStrongBidiChar(cs: CharSequence, start: Int, end: Int): Boolean {
+        val count = end - start
+        return count > 0 &&
+            TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(cs, start, count) ==
+                TextDirectionHeuristics.FIRSTSTRONG_RTL.isRtl(cs, start, count)
+    }
+
+    /**
+     * Measures only newly closed paragraph lines (folded once into [DynamicState.closedMaxLineWidth]
+     * and [DynamicState.closedRightAlignLines]) plus the open tail paragraph's lines. Returns
+     * `(maxWidthPx shl 32) or rightAlignLineCount`.
+     */
+    private fun measureDynamicLines(dyn: DynamicState, visibleLines: Int): Long {
+        val current = dyn.layout
+        var w = dyn.closedMaxLineWidth
+        val tailStartLine =
+            if (dyn.lastParaStart > 0) current.getLineForOffset(dyn.lastParaStart) else 0
+        var measuredLines = 0
+        if (tailStartLine > dyn.closedLineCount) {
+            var closedRight = dyn.closedRightAlignLines
+            for (line in dyn.closedLineCount until tailStartLine) {
+                w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+                if (alignsRight(current, line)) closedRight++
+            }
+            measuredLines += tailStartLine - dyn.closedLineCount
+            dyn.closedMaxLineWidth = w
+            dyn.closedRightAlignLines = closedRight
+            dyn.closedLineCount = tailStartLine
+        }
+        var tailRight = 0
+        for (line in dyn.closedLineCount until visibleLines) {
+            w = maxOf(w, ceil(current.getLineWidth(line)).toInt())
+            if (alignsRight(current, line)) tailRight++
+        }
+        activeMountProbe?.onTextLineWidthMeasured(
+            this,
+            measuredLines + (visibleLines - dyn.closedLineCount),
+        )
+        return (w.toLong() shl 32) or ((dyn.closedRightAlignLines + tailRight).toLong() and 0xFFFFFFFFL)
+    }
+
+    /**
+     * Attaches one [CustomLineHeightSpan] per paragraph in `[from, to)` on [sp], returning the
+     * open tail paragraph's span (`SPAN_EXCLUSIVE_INCLUSIVE`) or `null` if `[from, to)` is empty
+     * or ends with `'\n'`.
+     */
+    private fun applyParagraphLineHeightSpans(
+        sp: Spannable,
+        from: Int,
+        to: Int,
+        lh: Int,
+    ): CustomLineHeightSpan? {
+        var pStart = from
+        while (pStart < to) {
+            val nl = TextUtils.indexOf(sp, '\n', pStart, to)
+            if (nl >= 0) {
+                sp.setSpan(CustomLineHeightSpan(lh), pStart, nl + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                pStart = nl + 1
+            } else {
+                return CustomLineHeightSpan(lh).also {
+                    sp.setSpan(it, pStart, to, Spanned.SPAN_EXCLUSIVE_INCLUSIVE)
+                }
+            }
+        }
+        return null
+    }
+
+    @TargetApi(28)
+    private fun buildDynamicLayout(maxWidth: Int, rtl: Boolean): DynamicState {
+        val base = SpannableStringBuilder(text)
+        val len = base.length
+        val tailSpan =
+            if (style.lineHeightSpan != null) applyParagraphLineHeightSpans(base, 0, len, style.lineHeight)
+            else null
+        val lastNl = TextUtils.lastIndexOf(base, '\n', 0, len - 1)
+        val heuristic =
+            if (rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
+            else TextDirectionHeuristics.FIRSTSTRONG_LTR
+        val alignment = resolveAlignment(base, rtl, heuristic)
+        val dynLayout =
+            DynamicLayout.Builder.obtain(base, style.paint, maxOf(0, maxWidth))
+                .setAlignment(alignment)
+                .setTextDirection(heuristic)
+                .setIncludePad(false)
+                .setLineSpacing(0f, 1f)
+                .setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE)
+                .setHyphenationFrequency(Layout.HYPHENATION_FREQUENCY_NONE)
+                .build()
+        activeMountProbe?.onTextDynamicLayoutBuilt(this)
+        return DynamicState(
+            base = base,
+            layout = dynLayout,
+            alignment = alignment,
+            prefixHasStrongChar = !rtl || hasStrongBidiChar(base, 0, len),
+            lastParaStart = if (lastNl >= 0) lastNl + 1 else 0,
+            tailLineHeightSpan = tailSpan,
+        )
+    }
+
+    private fun tryAppendDynamic(old: CharSequence, value: CharSequence): Boolean {
+        val dyn = textExt?.dynamic ?: return false
+        if (layout !== dyn.layout || !isDynamicEligible(layoutMaxWidth)) return false
+        val oldLen = dyn.base.length
+        if (old.length != oldLen) return false
+        if (old !is String && !isPrefixAppend(dyn.base, value)) return false
+        val newLen = value.length
+        if (layoutRtl && !dyn.prefixHasStrongChar) {
+            if (resolveAlignment(value, true, TextDirectionHeuristics.FIRSTSTRONG_RTL) != dyn.alignment) {
+                return false
+            }
+            if (hasStrongBidiChar(value, oldLen, newLen)) dyn.prefixHasStrongChar = true
+        }
+        if (style.lineHeightSpan != null) {
+            val lh = style.lineHeight
+            val existingTail = dyn.tailLineHeightSpan
+            if (existingTail != null) {
+                // SPAN_EXCLUSIVE_INCLUSIVE expands existingTail before DynamicLayout reflows.
+                dyn.base.append(value, oldLen, newLen)
+                val firstNl = TextUtils.indexOf(value, '\n', oldLen, newLen)
+                if (firstNl >= 0) {
+                    // CustomLineHeightSpan is not UpdateLayout, so splitting triggers no reflow.
+                    dyn.base.setSpan(existingTail, dyn.lastParaStart, firstNl + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    dyn.tailLineHeightSpan = applyParagraphLineHeightSpans(dyn.base, firstNl + 1, newLen, lh)
+                }
+            } else {
+                // Previous text ended with '\n': copy per-paragraph spans with the suffix so
+                // DynamicLayout.reflow sees CustomLineHeightSpan on the new paragraph(s).
+                val spannedSuffix = SpannableString(value.subSequence(oldLen, newLen))
+                dyn.tailLineHeightSpan =
+                    applyParagraphLineHeightSpans(spannedSuffix, 0, spannedSuffix.length, lh)
+                dyn.base.append(spannedSuffix)
+            }
+        } else {
+            dyn.base.append(value, oldLen, newLen)
+        }
+        val lastNl = TextUtils.lastIndexOf(value, '\n', oldLen, newLen - 1)
+        if (lastNl >= 0) dyn.lastParaStart = lastNl + 1
+        activeMountProbe?.onTextDynamicLayoutAppended(this)
+        return true
+    }
+
+    private fun buildPreferredLayout(maxWidth: Int, rtl: Boolean): Layout {
+        clearDynamicLayout()
+        if (appendSeen && isDynamicEligible(maxWidth)) {
+            val dyn = buildDynamicLayout(maxWidth, rtl)
+            textExt().dynamic = dyn
+            return dyn.layout
+        }
+        return buildLayout(maxWidth, rtl)
+    }
+
     private fun buildLayout(maxWidth: Int, rtl: Boolean = effectiveRtl()): Layout {
         val paint = style.paint
         val truncate = truncateAt()
@@ -1301,16 +1608,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val heuristic =
             if (rtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
             else TextDirectionHeuristics.FIRSTSTRONG_LTR
-        val alignment =
-            if (rtl && !heuristic.isRtl(source, 0, source.length)) {
-                when (style.layoutAlignment) {
-                    Layout.Alignment.ALIGN_NORMAL -> Layout.Alignment.ALIGN_OPPOSITE
-                    Layout.Alignment.ALIGN_OPPOSITE -> Layout.Alignment.ALIGN_NORMAL
-                    else -> style.layoutAlignment
-                }
-            } else {
-                style.layoutAlignment
-            }
+        val alignment = resolveAlignment(source, rtl, heuristic)
         // When softWrap is false without ellipsizing, lay out at the natural unwrapped width so
         // lines only break at explicit '\n' and drawContent clips horizontally to contentWidth.
         // For LTR ALIGN_NORMAL text, StaticLayout places every line at x = 0 regardless of
@@ -1579,6 +1877,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_EDITABLE: Int = 1 shl 9
         private const val TF_OVERFLOW_SHIFT: Int = 10
         private const val TF_OVERFLOW_MASK: Int = 0x3 shl TF_OVERFLOW_SHIFT
+        private const val TF_APPEND_SEEN: Int = 1 shl 12
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

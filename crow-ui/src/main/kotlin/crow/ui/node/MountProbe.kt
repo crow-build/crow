@@ -31,6 +31,12 @@ internal interface MountProbe {
 
     fun onTextStaticLayoutBuilt(node: TextNode) {}
 
+    fun onTextDynamicLayoutBuilt(node: TextNode) {}
+
+    fun onTextDynamicLayoutAppended(node: TextNode) {}
+
+    fun onTextLineWidthMeasured(node: TextNode, lines: Int) {}
+
     fun onTextDesiredWidth(node: TextNode) {}
 
     fun onModifierAllocated(modifier: Any) {}
