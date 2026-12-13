@@ -598,7 +598,7 @@ public fun Text(
 @PublishedApi
 internal fun bindContentColor(node: TextNode) {
     val content = LocalContentColor.current ?: return
-    renderEffect({ content.value }) { c, _ -> node.setContentColor(c) }
+    bindInt(crow.signals.IntProp { content.value }, node, TextNode.SLOT_CONTENT_COLOR)
 }
 
 /**
