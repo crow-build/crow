@@ -5,6 +5,8 @@
 #   ANDROID_SERIAL  Target adb device serial (passed via `-s "$ANDROID_SERIAL"` everywhere).
 #                   Required when more than one device is connected; auto-detected when
 #                   exactly one device is connected.
+#   START_ARGS      Extra `am start` arguments for every launch, such as the offline data
+#                   source: `--es apiUrl http://127.0.0.1:8907/api/v2/` (see mock_server.py).
 # Prints JSON lines: cold-start TTID per launch, then frame stats and memory per scroll run,
 # along with per-run telemetry: refreshHz (`dumpsys display`), batteryTempC (`dumpsys battery`),
 # thermalStatus (`dumpsys thermalservice`), and cpuGovernor (cpufreq scaling_governor if readable).
@@ -172,7 +174,7 @@ Y2=$((H * 25 / 100))
 for ((i = 1; i <= STARTS; i++)); do
   adb_s shell am force-stop "$PKG"
   sleep 1
-  t="$(adb_s shell am start -W -n "$PKG/$ACT" | tr -d '\r' | awk '/TotalTime/ && !found {print $2; found=1}')"
+  t="$(adb_s shell am start -W -n "$PKG/$ACT" ${START_ARGS:-} | tr -d '\r' | awk '/TotalTime/ && !found {print $2; found=1}')"
   sample_telemetry
   printf '{"package":"%s","metric":"ttid","run":%d,"ms":%s,"refreshHz":%s,"batteryTempC":%s,"thermalStatus":%s,"cpuGovernor":%s}\n' \
     "$PKG" "$i" "$(json_num "$t")" \
@@ -186,7 +188,7 @@ done
 for ((r = 1; r <= RUNS; r++)); do
   adb_s shell am force-stop "$PKG"
   sleep 1
-  adb_s shell am start -W -n "$PKG/$ACT" >/dev/null
+  adb_s shell am start -W -n "$PKG/$ACT" ${START_ARGS:-} >/dev/null
   sleep 6 # first page and images loaded (warm caches after the first run)
   adb_s shell dumpsys gfxinfo "$PKG" reset >/dev/null
   for ((s = 1; s <= 12; s++)); do # fling down 8 times, back up 4
