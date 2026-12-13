@@ -657,17 +657,36 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     internal var mainContentGeneration: Long = 0L
         private set
 
+    /**
+     * Counts structural or non-layer draw changes (layout or inline redraws, not layer-only
+     * updates). Glass backdrops whose recorded siblings are all hardware layers need not
+     * re-record when only referenced layers updated.
+     */
+    internal var structureGeneration: Long = 0L
+        private set
+
+    internal var mainStructureGeneration: Long = 0L
+        private set
+
     /** Requests layout at most once per pass, however many nodes change. */
     internal fun requestLayoutOnce(fromOverlay: Boolean = false) {
         contentGeneration++
-        if (!fromOverlay) mainContentGeneration++
+        structureGeneration++
+        if (!fromOverlay) {
+            mainContentGeneration++
+            mainStructureGeneration++
+        }
         if (!isLayoutRequested) requestLayout()
     }
 
     /** Requests a redraw at most once per frame, however many nodes change. */
     internal fun invalidateOnce(fromOverlay: Boolean = false) {
         contentGeneration++
-        if (!fromOverlay) mainContentGeneration++
+        structureGeneration++
+        if (!fromOverlay) {
+            mainContentGeneration++
+            mainStructureGeneration++
+        }
         rootDirty = true
         if (drawRequested) return
         drawRequested = true

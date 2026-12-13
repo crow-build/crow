@@ -160,6 +160,23 @@ Use copies of the [trace runner](raven-scroll-phone-sd695-2026-12-10/trace.sh) a
 above and the longer trace duration. E used the strip implementation in `5d704105` before
 a helper extraction and test cleanup. Both builds used the vector fallback for missing symbol fonts.
 
+## Glass-lab tail: quarter-res strips, single-shape shader & disjoint replay skip (2026-12-13)
+
+**Changes:**
+1. **`BlurStrip` generalized to quarter-resolution (`blur >= 10.dp`) and non-consecutive matching surfaces:** surfaces with identical `(blur, density)` pack into strips of up to three even when another blur radius sits between them (e.g. `glass-lab`'s 14 dp panel between its five 12 dp bars/buttons), cutting `glass-lab` from 6 blur passes (18 offscreen layers) to 3 blur passes (12 offscreen layers). Quarter-res strips add 2 extra sigmas per side (on top of each slot's 1-sigma blur margin = 3-sigma separation without inflating full-res backdrop width).
+2. **`GlassShaders.LiquidSingle`:** specialized single-shape AGSL shader (no 8-shape uniform array loop, triangle SDF, dispersion texture fetches, or touch exponential) used when a surface has one non-arrow, non-dispersive, untouched shape; mathematically identical to `GlassShaders.Liquid` (`max_diff = 4` levels, `0` pixels > 10 across 1080 × 2400 on device).
+3. **Disjoint backdrop replay skip & layer-only skip:** `drawBeneathChild` skips replaying disjoint glass-containing siblings whose subtree does not intersect the surface's backdrop rectangle, and `GlassSurface.render` skips re-recording the backdrop when only referenced hardware layers updated (`structureGeneration` unchanged and the surface did not move).
+
+**Same phone, 120 Hz, 3-round Latin-square interleaved A/B (`crow-main` `4d52924d`, `crow-glass-tail`, `hooshone`; release R8 compiled with `speed`; throttled at 38.2–39.5 °C, cooling state 21–24).** Raw data: [`glass-tail-ab`](glass-lab-phone-sd695-2026-12-13-glass-tail-ab.jsonl).
+
+| Variant | Janky (>16 ms) | Total p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) | GPU p50 / p90 / p99 (ms) |
+|---|---:|---:|---:|---:|
+| `crow-main` | 1,213 | 20.29 / 22.28 / 30.34 | 8.14 / 8.90 | 5.84 / 6.30 / 7.92 |
+| `crow-glass-tail` | **504** (−58%) | **14.66** / **21.05** / **25.34** | **7.32** / **8.59** | **5.32 / 5.69 / 7.08** |
+| `hooshone` | 510 | 14.38 / 23.82 / 34.87 | 7.88 / 8.73 | 4.51 / 4.89 / 6.28 |
+
+Under thermal throttling, `crow-glass-tail` beat `crow-main` in every round (3 of 3) on janky frames (−58%), total p50 (−28%), RenderThread p50 (−0.82 ms), and GPU p50/p99 (−0.52 / −0.84 ms), and beat `hooshone` on janky frames (504 vs 510), RenderThread p50/p90 (7.32/8.59 vs 7.88/8.73 ms), and total p90/p99 (21.05/25.34 vs 23.82/34.87 ms).
+
 ## Emulator Smoke Data (NOT Performance Claims)
 
 > [!WARNING]
