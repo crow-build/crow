@@ -260,9 +260,19 @@ private fun LNode.applyStaticElevationOutline(l: RenderNode, e: NodeExt) {
     when (backgroundShape) {
         LNode.SHAPE_CIRCLE -> outline.setOval(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
         LNode.SHAPE_ROUNDED -> {
-            @Suppress("DEPRECATION")
-            if (Build.VERSION.SDK_INT >= 30) outline.setPath(roundedPath(ml, mt, mr, mb))
-            else outline.setConvexPath(roundedPath(ml, mt, mr, mb))
+            if (e.cornerRadii == null && e.uniformCornerRadius > 0f) {
+                outline.setRoundRect(
+                    ml.toInt(),
+                    mt.toInt(),
+                    mr.toInt(),
+                    mb.toInt(),
+                    e.uniformCornerRadius,
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                if (Build.VERSION.SDK_INT >= 30) outline.setPath(roundedPath(ml, mt, mr, mb))
+                else outline.setConvexPath(roundedPath(ml, mt, mr, mb))
+            }
         }
         else -> outline.setRect(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
     }
@@ -379,10 +389,9 @@ private fun LNode.drawTransformed(canvas: Canvas, ox: Float, oy: Float, e: NodeE
         )
     drawSelf(canvas, ox, oy)
     if (e.layerScrimAlpha > 0f) {
-        val radii = if (!e.hasLayerCorners) e.cornerRadii else null
-        if (radii != null) {
+        if (!e.hasLayerCorners && e.hasCornerRadii) {
             val s = canvas.save()
-            canvas.clipPath(roundedPath(ox, oy, ox + measuredWidth, oy + measuredHeight, radii))
+            canvas.clipPath(roundedPath(ox, oy, ox + measuredWidth, oy + measuredHeight))
             drawLayerScrim(canvas, ox, oy, e)
             canvas.restoreToCount(s)
         } else {
@@ -486,8 +495,13 @@ private fun LNode.drawLayerScrim(
         r[6] = e.layerCornerBottomStart
         r[7] = e.layerCornerBottomStart
         canvas.drawPath(roundedPath(ox, oy, right, bottom, r), layerOverlayPaint)
-    } else if (drawCorners && e.cornerRadii != null) {
-        canvas.drawPath(roundedPath(ox, oy, right, bottom), layerOverlayPaint)
+    } else if (drawCorners && e.hasCornerRadii) {
+        val uniform = if (e.cornerRadii == null) e.uniformCornerRadius else 0f
+        if (uniform > 0f) {
+            canvas.drawRoundRect(ox, oy, right, bottom, uniform, uniform, layerOverlayPaint)
+        } else {
+            canvas.drawPath(roundedPath(ox, oy, right, bottom), layerOverlayPaint)
+        }
     } else {
         canvas.drawRect(ox, oy, right, bottom, layerOverlayPaint)
     }
@@ -525,10 +539,17 @@ private fun LNode.roundedPath(
 ): Path {
     val path = scratchPath
     path.reset()
+    if (radii == null) {
+        val u = extOrNull?.uniformCornerRadius ?: 0f
+        if (u > 0f) {
+            path.addRoundRect(l, t, r, b, u, u, Path.Direction.CW)
+        } else {
+            path.addRoundRect(l, t, r, b, zeroRadii, Path.Direction.CW)
+        }
+        return path
+    }
     val resolved =
-        if (radii == null) {
-            zeroRadii
-        } else if (!physical && effectiveRtl() && (radii[0] != radii[2] || radii[4] != radii[6])) {
+        if (!physical && effectiveRtl() && (radii[0] != radii[2] || radii[4] != radii[6])) {
             val dst = scratchRadii
             dst[0] = radii[2]
             dst[1] = radii[3]
@@ -646,7 +667,11 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             try {
                 when (backgroundShape) {
                     LNode.SHAPE_CIRCLE -> canvas.drawOval(0f, 0f, w, h, paint)
-                    LNode.SHAPE_ROUNDED -> canvas.drawPath(roundedPath(0f, 0f, w, h), paint)
+                    LNode.SHAPE_ROUNDED -> {
+                        val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
+                        if (u > 0f) canvas.drawRoundRect(0f, 0f, w, h, u, u, paint)
+                        else canvas.drawPath(roundedPath(0f, 0f, w, h), paint)
+                    }
                     else -> canvas.drawRect(0f, 0f, w, h, paint)
                 }
             } finally {
@@ -671,7 +696,11 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             }
             when (backgroundShape) {
                 LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
-                LNode.SHAPE_ROUNDED -> canvas.drawPath(roundedPath(l, t, r, b), paint)
+                LNode.SHAPE_ROUNDED -> {
+                    val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
+                    if (u > 0f) canvas.drawRoundRect(l, t, r, b, u, u, paint)
+                    else canvas.drawPath(roundedPath(l, t, r, b), paint)
+                }
                 else -> canvas.drawRect(l, t, r, b, paint)
             }
             paint.shader = null
@@ -688,7 +717,11 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
         val b = oy + stageBottom(e, stage)
         when (backgroundShape) {
             LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
-            LNode.SHAPE_ROUNDED -> canvas.drawPath(roundedPath(l, t, r, b), paint)
+            LNode.SHAPE_ROUNDED -> {
+                val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
+                if (u > 0f) canvas.drawRoundRect(l, t, r, b, u, u, paint)
+                else canvas.drawPath(roundedPath(l, t, r, b), paint)
+            }
             else -> canvas.drawRect(l, t, r, b, paint)
         }
     }

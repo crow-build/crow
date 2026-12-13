@@ -2307,6 +2307,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     copyResolvedRadii(src, effectiveRtl(), outRadii)
                     return
                 }
+                val u = e?.uniformCornerRadius ?: 0f
+                if (u > 0f) {
+                    for (i in 0 until 8) outRadii[i] = u
+                    return
+                }
             }
         }
         for (i in 0 until 8) outRadii[i] = 0f
@@ -2359,17 +2364,24 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         bottomLeft: Float,
     ) {
         backgroundShape = SHAPE_ROUNDED
-        ext().cornerRadii =
-            floatArrayOf(
-                topLeft,
-                topLeft,
-                topRight,
-                topRight,
-                bottomRight,
-                bottomRight,
-                bottomLeft,
-                bottomLeft,
-            )
+        val e = ext()
+        if (topLeft == topRight && topRight == bottomRight && bottomRight == bottomLeft) {
+            e.uniformCornerRadius = topLeft
+            e.cornerRadii = null
+        } else {
+            e.uniformCornerRadius = 0f
+            e.cornerRadii =
+                floatArrayOf(
+                    topLeft,
+                    topLeft,
+                    topRight,
+                    topRight,
+                    bottomRight,
+                    bottomRight,
+                    bottomLeft,
+                    bottomLeft,
+                )
+        }
         invalidateDraw()
     }
 
@@ -3177,13 +3189,15 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** Requests a redraw without re-measuring (draw-phase change). */
     public fun invalidateDraw() {
-        val e = ext()
-        if (e.layer != null) {
+        val e = ext
+        if (e != null && e.layer != null) {
             // Only this layer is re-recorded; the host's recording, which draws it, stays valid.
             markLayerDirty(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
             return
         }
-        if (++e.contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) set(F_PROMOTE, true)
+        if (has(F_DRAWN) && ++ext().contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) {
+            set(F_PROMOTE, true)
+        }
         invalidateEnclosing(this)
     }
 
@@ -3902,9 +3916,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /** This node's own drawing changed; marks the smallest recording containing it dirty. */
     private fun contentChanged(): PlatformHost? {
-        val e = ext()
-        if (e.layer != null) return markLayerDirty(this)
-        if (++e.contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) set(F_PROMOTE, true)
+        val e = ext
+        if (e != null && e.layer != null) return markLayerDirty(this)
+        if (has(F_DRAWN) && ++ext().contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) {
+            set(F_PROMOTE, true)
+        }
         return markEnclosingDirty(this)
     }
 
@@ -6155,283 +6171,6 @@ internal class Drag2DHandler(
             crow.signals.handlerView { block() }
         }
     }
-}
-
-/** State most nodes never need, allocated on first use. */
-internal class NodeExt {
-    var host: PlatformHost? = null
-    /**
-     * Explicit layout direction when [LNode.F_DIR_EXPLICIT] is set (`true` = RTL, `false` = LTR).
-     */
-    var explicitRtl: Boolean = false
-    var nodeOwner: crow.signals.Owner? = null
-    var handlerOwner: crow.signals.Owner? = null
-    var clickOwner: crow.signals.Owner? = null
-    var onClick: (() -> Unit)? = null
-    var clickLabel: String? = null
-    var onLongClick: (() -> Unit)? = null
-    var longClickLabel: String? = null
-    var onDoubleClick: (() -> Unit)? = null
-    var doubleClickLabel: String? = null
-    var touchLongClick: Boolean = false
-    var hapticOnLongClick: Boolean = true
-    var horizontalDrag: DragHandler? = null
-    var verticalDrag: DragHandler? = null
-    var drag2D: Drag2DHandler? = null
-    var contentDescription: String? = null
-    var stateDescription: String? = null
-    var liveRegion: Int = 0
-    var semanticsHidden: Boolean = false
-    var minTouchTargetPx: Int = 0
-    var subtreeTouchExpansion: Boolean = false
-    var interaction: crow.style.Interaction? = null
-    var rovingGroup: RovingGroupDelegate? = null
-    var rovingContainer: RovingGroupDelegate? = null
-    var accessibilityId: Int = 0
-    var role: Int = LNode.ROLE_NONE
-    var scrollY: Int = 0
-    var maxScrollY: Int = 0
-    var scrollX: Int = 0
-    var maxScrollX: Int = 0
-    var onScrollChange: ((value: Int, maxValue: Int) -> Unit)? = null
-    var onScrollTouchInterrupt: (() -> Boolean)? = null
-    var overscroll: PlatformOverscroll? = null
-    var nestedScrollConnections: ArrayList<crow.ui.NestedScrollConnection>? = null
-    var contentChanges: Int = 0
-    var layer: PlatformRenderLayer? = null
-    /** This subtree as a glass backdrop replays it (glass inside drawn as frost); see drawReplayed. */
-    var replayLayer: PlatformRenderLayer? = null
-    /** The content generation [replayLayer] was recorded at. */
-    var replayGeneration: Long = -1L
-    var chunks: Array<PlatformRenderLayer?>? = null
-    var chunkDirty: BooleanArray? = null
-    var chunkWidth: Int = -1
-    var chunksStale: Boolean = true
-
-    /** Outer margins in px (see LNode's box model). */
-    var marginLeft: Int = 0
-    var marginTop: Int = 0
-    var marginRight: Int = 0
-    var marginBottom: Int = 0
-
-    /**
-     * Linear containers: children whose layout changed since the last measure (see LNode.measure).
-     */
-    var dirtyChildren: ArrayList<LNode>? = null
-
-    /**
-     * Background corner radii (Path.addRoundRect order), gradient, brush, elevation, fill fraction,
-     * row arrangement.
-     */
-    var cornerRadii: FloatArray? = null
-    var hasGradient: Boolean = false
-    var gradientTop: Int = 0
-    var gradientBottom: Int = 0
-    var brushBackground: crow.ui.Brush? = null
-    var shaderCache: PlatformShaderCache? = null
-    var elevation: Float = 0f
-    var widthFraction: Float = 1f
-    var arrangement: Int = LNode.ARRANGE_START
-    var spacing: Int = 0
-    var childAlignBox: Int = LNode.ALIGN_UNSET
-    var childAlignVertical: Int = LNode.ALIGN_UNSET
-    var childAlignHorizontal: Int = LNode.ALIGN_UNSET
-
-    /** Clipping (Modifier.clip) at its position in the modifier chain. */
-    var clipShape: Int = LNode.SHAPE_RECT
-    var clipRadii: FloatArray? = null
-    var clipInsetLeft: Int = 0
-    var clipInsetTop: Int = 0
-    var clipInsetRight: Int = 0
-    var clipInsetBottom: Int = 0
-    var clipBeforeBackground: Boolean = false
-    var clipBeforeBorder: Boolean = false
-
-    /** Border stroke (Modifier.border), drawn inside the box over the background. */
-    var borderWidth: Float = 0f
-    var borderColor: Int = 0
-    var borderShape: Int = LNode.SHAPE_RECT
-    var borderRadii: FloatArray? = null
-
-    /** Post-placement size-change callback (Modifier.onSizeChanged). */
-    var onSizeChanged: ((width: Int, height: Int) -> Unit)? = null
-    var lastSizeWidth: Int = -1
-    var lastSizeHeight: Int = -1
-    var pendingWidth: Int = 0
-    var pendingHeight: Int = 0
-
-    /** Post-placement position-and-size callback (Modifier.onPlaced). */
-    var onPlaced: ((x: Int, y: Int, width: Int, height: Int) -> Unit)? = null
-    var lastPlacedX: Int = 0
-    var lastPlacedY: Int = 0
-    var lastPlacedW: Int = -1
-    var lastPlacedH: Int = -1
-    var lastPlacedRtl: Boolean = false
-
-    /** Post-placement / post-scroll global position callback (Modifier.onGloballyPositioned). */
-    var onGloballyPositioned: ((rootX: Int, rootY: Int, width: Int, height: Int) -> Unit)? = null
-    var lastGlobalX: Int = 0
-    var lastGlobalY: Int = 0
-    var lastGlobalW: Int = -1
-    var lastGlobalH: Int = -1
-
-    /** Paddings that change after mount (see LNode.addDynamicPadding). */
-    var dynamicPaddings: ArrayList<DynamicPadding>? = null
-
-    /** The window insets the node pads by, as an inset-type mask (see LNode.paddedInsets). */
-    var paddedInsets: Int = 0
-
-    /** The node's glass surface, if it is one (see GlassEngine). */
-    var glass: PlatformGlassSurface? = null
-
-    /** Run at the start of each measure of the node (see LNode.addMeasureHook). */
-    var measureHooks: ArrayList<() -> Unit>? = null
-
-    /** Overlay color and the node's own animations (see LNode.animateBackground). */
-    var overlayColor: Int = 0
-    var animator: NodeAnimator? = null
-    var onPressedChanged: ((Boolean) -> Unit)? = null
-    var extraPressedChanged: ArrayList<(Boolean) -> Unit>? = null
-    var onHoveredChanged: ArrayList<(Boolean) -> Unit>? = null
-    var onFocusChanged: ArrayList<(Boolean, Boolean) -> Unit>? = null
-    var onKeyEvent: ArrayList<(crow.ui.PlatformKeyEvent) -> Boolean>? = null
-    var indication: crow.ui.Indication? = null
-    var indicationOwner: crow.signals.Owner? = null
-    var interactionState: crow.ui.InteractionState? = null
-    var indicationStage: Int = -1
-    var checked: Int = LNode.NOT_CHECKABLE
-    var selected: Boolean = false
-    var rangeInfo: FloatArray? = null
-    var rangeStep: Float = 0f
-    var rangeSetValue: ((Float) -> Unit)? = null
-    var rangeBoundsInfo: FloatArray? = null
-    var rangeBoundsStep: Float = 0f
-    var rangeSetBounds: ((Float, Float) -> Unit)? = null
-    var expanded: Int = LNode.NOT_EXPANDABLE
-    var hasPopup: Boolean = false
-    var fieldLabel: String? = null
-    var errorMessage: String? = null
-    var labelAnchor: crow.ui.AnchorRef? = null
-    var errorAnchor: crow.ui.AnchorRef? = null
-    var errorAnchorActive: Boolean = false
-    var agentConfirmReason: String? = null
-    var agentSecret: Boolean = false
-    var agentHidden: Boolean = false
-    var pagerCount: Int = -1
-    var pagerCurrentPage: Int = 0
-    var pagerLabelProvider: ((Int) -> String)? = null
-    var pagerSelectPage: ((Int) -> Boolean)? = null
-    var semanticsActions: ArrayList<SemanticsAction>? = null
-
-    /** Custom drawing (see LNode.setDraw) and the scopes it reuses. */
-    var drawEntries: ArrayList<DrawEntry>? = null
-    var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)? = null
-    var drawWithContentOwner: crow.signals.Owner? = null
-    var contentStage: Int = -1
-    var drawReaction: crow.signals.Reaction? = null
-    var drawScope: crow.ui.DrawScope? = null
-    var contentDrawScope: crow.ui.ContentDrawScope? = null
-    var drawDensity: Float = 1f
-
-    /** The tracked draw pass (see LNode.drawSelf) and its arguments, set for the pass only. */
-    var drawPass: (() -> Unit)? = null
-    var passCanvas: PlatformCanvas? = null
-    var passX: Float = 0f
-    var passY: Float = 0f
-
-    /**
-     * Order-dependent layout modifier chain, allocated only when flat fields cannot express the
-     * order.
-     */
-    var layoutChain: ArrayList<LayoutOp>? = null
-    var stageConstraints: IntArray? = null
-    var stageBounds: IntArray? = null
-    var chainMinX: Int = 0
-    var chainMinY: Int = 0
-    var chainMaxX: Int = 0
-    var chainMaxY: Int = 0
-    var bgStage: Int = -1
-    var glassStage: Int = -1
-    var shadowStage: Int = -1
-    var clipStage: Int = -1
-    var borderStage: Int = -1
-    var clickStage: Int = -1
-    var sizeChangedStage: Int = -1
-    var placedStage: Int = -1
-    var globalPosStage: Int = -1
-    var lastInnerMaxW: Int = 0
-
-    /** Layer properties (see LNode.setLayerProperties). */
-    var hasLayerProps: Boolean = false
-    var layerAlpha: Float = 1f
-    var layerTx: Float = 0f
-    var layerTy: Float = 0f
-    var layerScaleX: Float = 1f
-    var layerScaleY: Float = 1f
-    var layerRotation: Float = 0f
-    var layerRotationX: Float = 0f
-    var layerRotationY: Float = 0f
-    var layerCameraDistance: Float = 8f
-    var layerPivotX: Float = 0.5f
-    var layerPivotY: Float = 0.5f
-    var layerCornerTopStart: Float = 0f
-    var layerCornerTopEnd: Float = 0f
-    var layerCornerBottomEnd: Float = 0f
-    var layerCornerBottomStart: Float = 0f
-    var layerScrimAlpha: Float = 0f
-    var layerScrimColor: Int = 0xFF000000.toInt()
-    var layerShadowElevation: Float = 0f
-    var layerEdgeShadowAlpha: Float = 0f
-    var layerZIndex: Float = 0f
-    var layerOffscreen: Boolean = false
-    var boundsTx: Float = 0f
-    var boundsTy: Float = 0f
-    var layerBlurRadiusPx: Float = 0f
-    var cachedBlurRadiusPx: Float = 0f
-    var cachedBlurEffect: Any? = null // cached android.graphics.RenderEffect for layerBlurRadiusPx
-    var layerRenderEffect: Any? = null // android.graphics.RenderEffect on API 31+
-    var hitFilter: ((Int, Int) -> Boolean)? = null
-    var lastPointerLocalX: Float = Float.NaN
-    var lastPointerLocalY: Float = Float.NaN
-    var transformHandler: TransformHandler? = null
-
-    val hasLayerCorners: Boolean
-        get() =
-            layerCornerTopStart > 0f ||
-                layerCornerTopEnd > 0f ||
-                layerCornerBottomEnd > 0f ||
-                layerCornerBottomStart > 0f
-
-    /** Placement offset and layer clip (see LNode.setPlacementOffset, LNode.setLayerClip). */
-    var placeDx: Int = 0
-    var placeDy: Int = 0
-    var hasLayerClip: Boolean = false
-    var layerClipLeft: Int = 0
-    var layerClipTop: Int = 0
-    var layerClipRight: Int = 0
-    var layerClipBottom: Int = 0
-
-    /**
-     * One-entry-per-query-kind intrinsic measurement cache (`[key0, val0, ..., key3, val3]` for
-     * minW, maxW, minH, maxH).
-     *
-     * **Invariant:** an intrinsic cache entry is trusted (and written) only while the node is
-     * layout-clean (`!has(F_LAYOUT_DIRTY)`). While the node is dirty, reads always miss and writes
-     * are skipped; transitioning a node from clean to dirty (in `invalidateLayout` and
-     * `markSubtreeDirty`) clears its entries. Because layout dirtiness propagates upward, a clean
-     * node's entire subtree is guaranteed clean, so `invalidateLayout` keeps its early stop at the
-     * first already-dirty ancestor without walking to the root.
-     */
-    var intrinsicCache: IntArray? = null
-
-    /** True when a custom `Layout` omitted this child during its most recent place pass. */
-    var unplaced: Boolean = false
-
-    /** Outermost identifier attached by `Modifier.layoutId`. */
-    var layoutId: Any? = null
-
-    /** Cached `Placeable` reused across measures of a custom `Layout` child. */
-    var customPlaceable: Any? = null
 }
 
 /** Multi-touch transform gesture handler attached to an [LNode] by `Modifier.transformable`. */
