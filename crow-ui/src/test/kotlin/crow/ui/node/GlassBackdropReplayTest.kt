@@ -144,4 +144,84 @@ class GlassBackdropReplayTest {
             )
         }
     }
+
+    @Test
+    fun disjointGlassSiblingsSkipBackdropReplay() {
+        headless(widthDp = 300, heightDp = 600, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                // Top bar inside a full-size positioning wrapper (disjoint from the bottom bar).
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.TopCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp))) {
+                        Text("top")
+                    }
+                }
+                // Bottom bar inside a full-size positioning wrapper.
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp))) {
+                        Text("bottom")
+                    }
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val topWrapper = app.root.child(0).child(1)
+            val topGlass = topWrapper.child(0).glassSurface!!
+            val bottomGlass = app.root.child(0).child(2).child(0).glassSurface!!
+            topGlass.prepare(1f / 60f, 0f)
+            bottomGlass.prepare(1f / 60f, 0f)
+
+            recordBackdrop(bottomGlass, generation = 1L)
+            assertEquals(
+                null,
+                topWrapper.extOrNull?.replayLayer,
+                "disjoint top bar wrapper must not be replayed into bottom bar backdrop",
+            )
+        }
+    }
+
+    @Test
+    fun layerOnlyContentChangeSkipsBackdropReRecordWhenSiblingsAreLayers() {
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val surface = app.root.child(0).child(1).child(0).glassSurface!!
+            surface.prepare(1f / 60f, 0f)
+            // First record promotes the content sibling to a hardware layer; second record draws
+            // that promoted layer by reference.
+            recordBackdrop(surface, generation = 1L)
+            app.frame()
+            recordBackdrop(surface, generation = 2L)
+
+            val bdField = GlassSurface::class.java.getDeclaredField("backdrop").apply {
+                isAccessible = true
+            }
+            val bd = bdField.get(surface) as android.graphics.RenderNode
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+
+            // Generation advances with unchanged structGen (layer-only update): backdrop stays put.
+            GlassSurface.replayGeneration = 3L
+            val err = runCatching { surface.render(generation = 3L, structGen = 2L) }.exceptionOrNull()
+            assertTrue(
+                err == null || err.message.orEmpty().contains("layout qualifier"),
+                "only the shader compile may fail here: $err",
+            )
+            assertEquals(1, bd.left, "layer-only update must reuse recorded backdrop without re-recording")
+
+            // Structural change forces a fresh backdrop record (resets left to 0).
+            GlassSurface.replayGeneration = 4L
+            val err2 = runCatching { surface.render(generation = 4L, structGen = 3L) }.exceptionOrNull()
+            assertTrue(
+                err2 == null || err2.message.orEmpty().contains("layout qualifier"),
+                "only the shader compile may fail here: $err2",
+            )
+            assertEquals(0, bd.left, "structural change must re-record backdrop")
+        }
+    }
 }

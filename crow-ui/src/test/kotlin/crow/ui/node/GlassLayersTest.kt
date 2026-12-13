@@ -136,6 +136,46 @@ class GlassLayersTest {
     }
 
     @Test
+    fun quarterResSurfacesShareBlurStripsAcrossNonConsecutiveSiblings() {
+        val blur12 = GlassStyle(blur = 12.dp, refractionAmount = 28.dp)
+        val blur14 = GlassStyle(blur = 14.dp, refractionAmount = 20.dp)
+        headless(widthDp = 400, heightDp = 800, density = 2f) {
+            crow.ui.Box(Modifier.size(360.dp, 56.dp).glass(blur12)) // 0: top bar (12dp)
+            crow.ui.Box(Modifier.size(188.dp, 74.dp).glass(blur14)) // 1: panel (14dp)
+            crow.ui.Box(Modifier.size(160.dp, 48.dp).glass(blur12)) // 2: toolbar (12dp)
+            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(blur12)) // 3: fab 1 (12dp)
+            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(blur12)) // 4: fab 2 (12dp)
+            crow.ui.Box(Modifier.size(360.dp, 60.dp).glass(blur12)) // 5: bottom bar (12dp)
+        }.use { app ->
+            app.settle()
+            val surfaces = List(6) { checkNotNull(app.root.child(it).glassSurface) }
+            for (s in surfaces) s.prepare(1f / 60f, 0f)
+            GlassSurface.shareBlurs(surfaces, ArrayList())
+            for (s in surfaces) s.recordLensLayer()
+
+            val strip1 = checkNotNull(surfaces[0].blurLayer)
+            assertTrue(surfaces[2].blurLayer === strip1, "12dp toolbar must join 12dp top bar past 14dp panel")
+            assertTrue(surfaces[3].blurLayer === strip1, "12dp fab 1 must join strip 1")
+            val panelLayer = checkNotNull(surfaces[1].blurLayer)
+            assertTrue(panelLayer !== strip1, "14dp panel must keep its own blur kernel")
+            val strip2 = checkNotNull(surfaces[4].blurLayer)
+            assertTrue(strip2 !== strip1 && strip2 !== panelLayer, "4th/5th 12dp surfaces form strip 2")
+            assertTrue(surfaces[5].blurLayer === strip2, "bottom bar must share strip 2 with fab 2")
+
+            // Quarter-res gutter: 2 extra sigmas per side (on top of each slot's 1-sigma margin)
+            // keeps 3-sigma separation without inflating backdrop width: ceil(2 * 12 * 2 * 0.25) + 1 = 13.
+            val support = kotlin.math.ceil(2.0 * 12.0 * 2.0 * 0.25).toInt() + 1
+            var end = 0
+            for (s in listOf(surfaces[0], surfaces[2], surfaces[3])) {
+                assertTrue(s.blurX - support >= end, "quarter-res kernels must stay disjoint")
+                val sw = kotlin.math.ceil((s.node.measuredWidth + 2 * s.margin) * 0.25).toInt()
+                end = s.blurX + sw + support
+                assertTrue(s.blurY >= 0)
+            }
+        }
+    }
+
+    @Test
     fun theLensLayerIsTheShapeNotTheBlursPadding() {
         glassApp(GlassStyle(blur = 12.dp, refractionAmount = 28.dp)).use { app ->
             val s = app.preparedSurface()
@@ -191,6 +231,21 @@ class GlassLayersTest {
         assertTrue(
             GlassEffects.newShadowNode().useCompositingLayer,
             "the shader runs when the shadow changes, not every frame",
+        )
+    }
+
+    @Test
+    fun singleShapeLensShaderOmitsMultiShapeLoopAndDispersion() {
+        assertTrue(
+            !GlassShaders.LiquidSingle.contains("rects[8]") &&
+                !GlassShaders.LiquidSingle.contains("sdgTriangle") &&
+                !GlassShaders.LiquidSingle.contains("dispersion"),
+            "LiquidSingle must stay free of multi-shape loop, arrow SDF, and dispersion fetches",
+        )
+        assertTrue(
+            GlassShaders.LiquidSingle.contains("uniform float4 rect;") &&
+                GlassShaders.LiquidSingle.contains("sdgShape(coord, rect, radii)"),
+            "LiquidSingle must evaluate a single rect directly",
         )
     }
 }

@@ -148,32 +148,41 @@ internal class GlassSurface(
     internal var blurY: Int = 0
         private set
 
-    // Render the small backdrops side by side into one blur pass. Only the blur is shared:
-    // each lens still sees its own view of the tree and keeps its own shape and uniforms.
+    // Render compatible backdrops side by side into one blur pass (half-res or quarter-res).
+    // Only the blur is shared: each lens still sees its own view of the tree and keeps its own
+    // shape and uniforms.
     @TargetApi(31)
     private class BlurStrip(controls: List<GlassSurface>) {
         val inner = RenderNode("crow-glass-strip-blur")
         val small = RenderNode("crow-glass-strip")
         private val slots = controls.toList()
-        private val widths = IntArray(slots.size) { slots[it].blurWidth() }
-        private val heights = IntArray(slots.size) { slots[it].blurHeight() }
         private val first = slots.first()
+        val scale = GlassEffects.blurScale(first.style, first.density)
+        val invScale = if (scale == 0.25f) 4 else 2
+        private val widths = IntArray(slots.size) { slots[it].blurWidth(scale) }
+        private val heights = IntArray(slots.size) { slots[it].blurHeight(scale) }
         private val radius = first.style.blur.value * first.density
         val height = heights.max()
-        // Skia's blur samples three sigmas on either side. Include one more texel for filtering.
-        val gutter = ceil(3f * radius * 0.5f).toInt() + 1
+        // Skia's blur samples three sigmas on either side (+1 texel for filtering). At quarter-res,
+        // each slot's own blur margin already contributes one sigma on each side, so two extra
+        // sigmas per side preserve full 3-sigma separation without inflating backdrop width.
+        val gutter = ceil((if (scale == 0.25f) 2f else 3f) * radius * scale).toInt() + 1
 
         fun matches(controls: List<GlassSurface>): Boolean {
             if (
                 controls.size != slots.size ||
+                    scale != GlassEffects.blurScale(first.style, first.density) ||
                     radius != first.style.blur.value * first.density ||
                     !inner.hasDisplayList() ||
                     !small.hasDisplayList()
             ) return false
             for (i in slots.indices) {
                 val s = controls[i]
-                if (slots[i] !== s || widths[i] != s.blurWidth() || heights[i] != s.blurHeight())
-                    return false
+                if (
+                    slots[i] !== s ||
+                        widths[i] != s.blurWidth(scale) ||
+                        heights[i] != s.blurHeight(scale)
+                ) return false
             }
             return true
         }
@@ -181,13 +190,13 @@ internal class GlassSurface(
         init {
             val width = widths.sum() + slots.size * 2 * gutter
             inner.setPosition(0, 0, width, height)
-            inner.setRenderEffect(GlassEffects.blur(first.style, first.density, 0.5f))
+            inner.setRenderEffect(GlassEffects.blur(first.style, first.density, scale))
             val c = inner.beginRecording()
-            c.scale(0.5f, 0.5f)
+            c.scale(scale, scale)
             for (i in slots.indices) {
                 val s = slots[i]
                 c.drawRenderNode(s.backdropNode())
-                c.translate(2f * (widths[i] + 2 * gutter), 0f)
+                c.translate(invScale * (widths[i] + 2 * gutter).toFloat(), 0f)
             }
             inner.endRecording()
             small.setPosition(0, 0, width, height)
@@ -201,14 +210,24 @@ internal class GlassSurface(
     private fun backdropNode(): RenderNode =
         (backdrop as RenderNode?) ?: RenderNode("crow-glass-backdrop").also { backdrop = it }
 
-    private fun blurWidth() = (node.measuredWidth + 2 * margin + 1) / 2
-    private fun blurHeight() = (node.measuredHeight + 2 * margin + 1) / 2
+    private fun blurWidth(scale: Float = GlassEffects.blurScale(style, density)): Int =
+        if (scale <= 0f) 0 else ceil((node.measuredWidth + 2 * margin) * scale).toInt()
+
+    private fun blurHeight(scale: Float = GlassEffects.blurScale(style, density)): Int =
+        if (scale <= 0f) 0 else ceil((node.measuredHeight + 2 * margin) * scale).toInt()
+
+    private fun isStripEligible(scale: Float): Boolean {
+        if (!active || frostOnly || edge != EDGE_NONE || scale <= 0f) return false
+        val maxW = if (scale == 0.25f) 320 else 192
+        return blurWidth(scale) in 1..maxW && blurHeight(scale) in 1..128
+    }
 
     private fun assignBlur(strip: BlurStrip?, x: Int) {
-        if (sharedBlur === strip) return
+        val y = if (strip == null) 0 else (strip.height - blurHeight(strip.scale)) / 2
+        if (sharedBlur === strip && blurX == x && blurY == y) return
         sharedBlur = strip
         blurX = x
-        blurY = if (strip == null) 0 else (strip.height - blurHeight()) / 2
+        blurY = y
         recordedGeneration = -1L
         contentW = -1
         blurred = null
@@ -216,6 +235,7 @@ internal class GlassSurface(
     }
 
     private var shader: Any? = null // RuntimeShader, compiled once per surface
+    private var shaderSingle = false
     private val shadows =
         ArrayList<Any>(1) // the RenderNode of the shapes' one shadow, when there is one
     private var contentW = -1
@@ -425,6 +445,10 @@ internal class GlassSurface(
      */
     @TargetApi(31) private var active = false
     private var recordedGeneration = -1L
+    private var recordedStructGen = -1L
+    private var recordedGx = Float.NaN
+    private var recordedGy = Float.NaN
+    private var backdropDrewInline = true
     private var recordedW = -1
     private var recordedH = -1
     private var recordedMargin = -1
@@ -452,6 +476,8 @@ internal class GlassSurface(
             // effect,
             // and shadow so glass never samples stale/freed GPU textures after a tab switch.
             recordedGeneration = -1L
+            recordedStructGen = -1L
+            backdropDrewInline = true
             contentW = -1
             effectDirty = true
             shadowsDirty = true
@@ -525,16 +551,19 @@ internal class GlassSurface(
     /**
      * The second pass: records the backdrop only when the tree's content changed since the last one
      * ([generation]) or the surface's size did (never for the light or a highlight alone), then the
-     * effect and the shadow if they changed. Returns whether the backdrop was re-recorded.
+     * effect and the shadow if they changed. When every sibling drawn into the backdrop is already
+     * a hardware layer and only layers updated ([structGen] unchanged and the surface did not move),
+     * HWUI picks up the updated layer display lists by reference without re-recording the backdrop.
+     * Returns whether what's beneath or the shapes changed.
      */
-    fun render(generation: Long): Boolean {
+    fun render(generation: Long, structGen: Long = generation): Boolean {
         if (!active) return false
         val shapesMoved = moved
         moved = false
         if (frostOnly) return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
         val w = node.measuredWidth
         val h = node.measuredHeight
-        var recorded = false
+        var contentChanged = false
         val bdMissing = (backdrop as RenderNode?)?.hasDisplayList() != true
         if (
             generation != recordedGeneration ||
@@ -544,12 +573,25 @@ internal class GlassSurface(
                 bdMissing
         ) {
             if (w != recordedW || h != recordedH || margin != recordedMargin) shadowsDirty = true
-            recordBackdrop(w, h)
+            val canSkipRecord =
+                !bdMissing &&
+                    !backdropDrewInline &&
+                    structGen == recordedStructGen &&
+                    w == recordedW &&
+                    h == recordedH &&
+                    margin == recordedMargin &&
+                    positionInRoot(rootScratch) &&
+                    rootScratch[0] == recordedGx &&
+                    rootScratch[1] == recordedGy
+            if (!canSkipRecord) {
+                recordBackdrop(w, h)
+                recordedStructGen = structGen
+                recordedW = w
+                recordedH = h
+                recordedMargin = margin
+            }
             recordedGeneration = generation
-            recordedW = w
-            recordedH = h
-            recordedMargin = margin
-            recorded = true
+            contentChanged = true
         }
         updateContent(w, h)
         if (effectDirty) {
@@ -566,7 +608,7 @@ internal class GlassSurface(
             shadowsDirty = false
             updateShadows()
         }
-        return recorded || shapesMoved
+        return contentChanged || shapesMoved
     }
 
     /**
@@ -743,22 +785,30 @@ internal class GlassSurface(
         // Include actual neighbouring pixels in the gutters in the same replay. Stretching
         // the edge in a second draw would replay the text and the rest of the subtree twice.
         val strip = sharedBlur
-        val extra = (strip?.gutter ?: 0) * 2
-        val width = if (strip == null) w + 2 * m else 2 * blurWidth() + 2 * extra
-        val height = if (strip == null) h + 2 * m else 2 * strip.height
+        val inv = strip?.invScale ?: 1
+        val extra = (strip?.gutter ?: 0) * inv
+        val width = if (strip == null) w + 2 * m else inv * blurWidth(strip.scale) + 2 * extra
+        val height = if (strip == null) h + 2 * m else inv * strip.height
+        val clipL = gx - m - extra
+        val clipT = gy - m - inv * blurY
+        val clipR = clipL + width
+        val clipB = clipT + height
         bd.setPosition(0, 0, width, height)
         val canvas = bd.beginRecording()
         replayingBackdrop = true
+        var drewInline = false
         try {
             val base = canvas.save()
             canvas.clipRect(0, 0, width, height)
-            canvas.translate(m + extra - gx, m + 2 * blurY - gy)
+            canvas.translate(m + extra - gx, m + inv * blurY - gy)
             var ox = root.x.toFloat()
             var oy = root.y.toFloat()
             for (i in chain.size - 1 downTo 1) {
                 val p = chain[i]
                 val c = chain[i - 1]
-                p.drawBeneathChild(canvas, ox, oy, c, at)
+                if (p.drawBeneathChild(canvas, ox, oy, c, at, clipL, clipT, clipR, clipB)) {
+                    drewInline = true
+                }
                 ox = at[0] + c.offsetX + c.layerTranslationX
                 oy = at[1] + c.offsetY + c.layerTranslationY
             }
@@ -768,6 +818,9 @@ internal class GlassSurface(
             bd.endRecording()
             chain.clear()
         }
+        recordedGx = gx
+        recordedGy = gy
+        backdropDrewInline = drewInline
     }
 
     /**
@@ -814,7 +867,7 @@ internal class GlassSurface(
                 blurInner = strip.inner
                 blurred = strip.small
                 rec.scale(1f / scale, 1f / scale)
-                rec.clipRect(0, 0, blurWidth(), blurHeight())
+                rec.clipRect(0, 0, blurWidth(scale), blurHeight(scale))
                 rec.translate(-blurX.toFloat(), -blurY.toFloat())
                 rec.drawRenderNode(strip.small)
             } else if (scale > 0f) {
@@ -872,18 +925,36 @@ internal class GlassSurface(
             return
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            val rs = (shader as RuntimeShader?) ?: GlassShaders.obtain().also { shader = it }
-            GlassEffects.setUniforms(
-                rs,
-                this,
-                style,
-                density,
-                lightAngle,
-                highlight.value,
-                press.value,
-                touchX,
-                touchY,
-            )
+            val useSingle =
+                shapes.size == 1 &&
+                    !hasArrow &&
+                    style.dispersion <= 0f &&
+                    highlight.value <= 0.001f &&
+                    !shapes[0].ghost
+            val rs =
+                if (shader != null && shaderSingle == useSingle) {
+                    shader as RuntimeShader
+                } else {
+                    shaderSingle = useSingle
+                    (if (useSingle) GlassShaders.obtainSingle() else GlassShaders.obtain()).also {
+                        shader = it
+                    }
+                }
+            if (useSingle) {
+                GlassEffects.setSingleUniforms(rs, this, style, density, lightAngle, press.value)
+            } else {
+                GlassEffects.setUniforms(
+                    rs,
+                    this,
+                    style,
+                    density,
+                    lightAngle,
+                    highlight.value,
+                    press.value,
+                    touchX,
+                    touchY,
+                )
+            }
             cn.setRenderEffect(GlassEffects.lens(rs))
             cn.setClipToOutline(false)
         } else {
@@ -1297,36 +1368,46 @@ internal class GlassSurface(
         /** Shapes one surface draws at most (the shader's uniform arrays). */
         const val MAX_SHAPES = 8
 
-        // Batch small, lightly blurred controls at half resolution. Large surfaces (bars),
-        // heavy blur and clear lenses stay on their own paths. Limit the height so a tall
-        // outlier cannot force the other slots to replay a full screen of content.
+        // Batch compatible blurred surfaces (half-res small controls and quarter-res surfaces)
+        // into strips of up to three, even when an incompatible surface sits between them in
+        // registration order. Limit the height so a tall outlier cannot force the other slots
+        // to replay a full screen of content.
         private const val STRIP_CAPACITY = 3
+        private var stripVisited = BooleanArray(16)
 
         @TargetApi(31)
         fun shareBlurs(surfaces: List<GlassSurface>, controls: MutableList<GlassSurface>) {
+            val n = surfaces.size
+            if (stripVisited.size < n) stripVisited = BooleanArray(n)
+            stripVisited.fill(false, 0, n)
             controls.clear()
-            for (i in surfaces.indices) {
-                val s = surfaces[i]
-                val first = controls.firstOrNull()
-                if (
-                    s.active &&
-                        !s.frostOnly &&
-                        s.edge == EDGE_NONE &&
-                        s.style.blur.value in 1.5f..6f &&
-                        // Strips are recorded at half resolution: only blurs drawn at that scale.
-                        GlassEffects.blurScale(s.style, s.density) == 0.5f &&
-                        s.blurWidth() in 1..192 &&
-                        s.blurHeight() in 1..128 &&
-                        (first == null ||
-                            (s.density == first.density && s.style.blur == first.style.blur))
-                ) {
-                    controls.add(s)
-                    if (controls.size == STRIP_CAPACITY) finishStrip(controls)
-                } else {
-                    s.assignBlur(null, 0)
+            for (i in 0 until n) {
+                if (stripVisited[i]) continue
+                val first = surfaces[i]
+                val scale = GlassEffects.blurScale(first.style, first.density)
+                if (!first.isStripEligible(scale)) {
+                    first.assignBlur(null, 0)
+                    continue
                 }
+                stripVisited[i] = true
+                controls.add(first)
+                var j = i + 1
+                while (j < n && controls.size < STRIP_CAPACITY) {
+                    if (!stripVisited[j]) {
+                        val s = surfaces[j]
+                        if (
+                            s.density == first.density &&
+                                s.style.blur == first.style.blur &&
+                                s.isStripEligible(scale)
+                        ) {
+                            stripVisited[j] = true
+                            controls.add(s)
+                        }
+                    }
+                    j++
+                }
+                finishStrip(controls)
             }
-            finishStrip(controls)
         }
 
         // HWUI visits the strip's subtree through each lens that references it. Limit a
@@ -1344,7 +1425,7 @@ internal class GlassSurface(
             for (i in controls.indices) {
                 val s = controls[i]
                 s.assignBlur(strip, x)
-                x += s.blurWidth() + 2 * strip.gutter
+                x += s.blurWidth(strip.scale) + 2 * strip.gutter
             }
             controls.clear()
         }
@@ -1562,6 +1643,44 @@ internal object GlassEffects {
     }
 
     @TargetApi(33)
+    fun setSingleUniforms(
+        rs: RuntimeShader,
+        surface: GlassSurface,
+        style: GlassStyle,
+        density: Float,
+        lightAngle: Float,
+        press: Float,
+    ) {
+        val shift = surface.lensShift.toFloat()
+        val n = fillShapes(surface, shift)
+        if (n > 0) {
+            rs.setFloatUniform("rect", rects[0], rects[1], rects[2], rects[3])
+            rs.setFloatUniform("radii", radii[0], radii[1], radii[2], radii[3])
+        } else {
+            rs.setFloatUniform("rect", 0f, 0f, 0f, 0f)
+            rs.setFloatUniform("radii", 0f, 0f, 0f, 0f)
+        }
+        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        rs.setFloatUniform("refractionHeight", max(1f, style.refractionHeight.value * density))
+        rs.setFloatUniform(
+            "refractionAmount",
+            style.refractionAmount.value * density * (1f + 0.25f * press),
+        )
+        rs.setFloatUniform("depth", style.depth)
+        rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("fresnel", style.fresnel)
+        rs.setColorUniform("tint", style.tint)
+        rs.setColorUniform("rimColor", style.rim)
+        rs.setColorUniform(
+            "frost",
+            (GlassSurface.frostColor(style) and 0x00FFFFFF) or (0x8C shl 24),
+        )
+        rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
+        val a = Math.toRadians(lightAngle.toDouble())
+        rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
+    }
+
+    @TargetApi(33)
     fun lens(rs: RuntimeShader): RenderEffect =
         RenderEffect.createRuntimeShaderEffect(rs, "content")
 }
@@ -1713,12 +1832,16 @@ internal class GlassRegistry(private val host: CrowView) {
         GlassSurface.shareBlurs(surfaces, controls)
         val mainGen = host.mainContentGeneration
         val allGen = host.contentGeneration
+        val mainStruct = host.mainStructureGeneration
+        val allStruct = host.structureGeneration
         GlassSurface.replayGeneration = allGen
         var changed = false
         for (i in surfaces.indices) {
             val s = surfaces[i]
-            val gen = if (s.node.isInOverlayLayer(host)) allGen else mainGen
-            if (s.render(gen)) changed = true
+            val inOverlay = s.node.isInOverlayLayer(host)
+            val gen = if (inOverlay) allGen else mainGen
+            val structGen = if (inOverlay) allStruct else mainStruct
+            if (s.render(gen, structGen)) changed = true
         }
         if (moving) host.postInvalidateOnAnimation() else lastNanos = 0L
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
@@ -1775,6 +1898,7 @@ internal class GlassRegistry(private val host: CrowView) {
  */
 internal object GlassShaders {
     private val ready = java.util.concurrent.ConcurrentLinkedQueue<Any>()
+    private val readySingle = java.util.concurrent.ConcurrentLinkedQueue<Any>()
     private val readyShadows = java.util.concurrent.ConcurrentLinkedQueue<Any>()
     private val warming = java.util.concurrent.atomic.AtomicBoolean(false)
 
@@ -1789,6 +1913,7 @@ internal object GlassShaders {
         Thread(
                 {
                     repeat(count) {
+                        readySingle.add(RuntimeShader(LiquidSingle))
                         ready.add(RuntimeShader(Liquid))
                         readyShadows.add(RuntimeShader(Shadow))
                     }
@@ -1802,9 +1927,14 @@ internal object GlassShaders {
             }
     }
 
-    /** A compiled lens shader: a prewarmed one if any is ready, else compiled now. */
+    /** A compiled multi-shape lens shader: a prewarmed one if any is ready, else compiled now. */
     @TargetApi(33)
     fun obtain(): RuntimeShader = (ready.poll() as RuntimeShader?) ?: RuntimeShader(Liquid)
+
+    /** A compiled single-shape fast-path lens shader (no shape loop, arrow, dispersion, or touch). */
+    @TargetApi(33)
+    fun obtainSingle(): RuntimeShader =
+        (readySingle.poll() as RuntimeShader?) ?: RuntimeShader(LiquidSingle)
 
     /** A compiled shadow shader, likewise. */
     @TargetApi(33)
@@ -1998,6 +2128,102 @@ half4 main(float2 coord) {
     float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
     // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
+    c = clamp(c, half3(0.0), half3(1.0));
+    return half4(c * a, a) * half(coverage);
+}
+"""
+
+    /**
+     * Specialized single-shape lens shader: mathematically identical to [Liquid] when there is one
+     * non-arrow shape with zero dispersion and zero touch glow, but compiles without the 8-shape
+     * uniform array loop, triangle SDF, dispersion texture fetches, or touch exponential (lower GPU
+     * register pressure and higher occupancy on mobile tiled GPUs).
+     */
+    const val LiquidSingle: String =
+        Rim +
+            """
+uniform float4 rect;
+uniform float4 radii;
+uniform float corner;
+uniform shader content;
+
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depth;
+uniform float saturation;
+uniform float fresnel;
+layout(color) uniform half4 tint;
+layout(color) uniform half4 rimColor;
+layout(color) uniform half4 frost;
+uniform float rimWidth;
+uniform float2 light;
+
+float radiusAt(float2 p, float4 r) {
+    if (p.x >= 0.0) return p.y <= 0.0 ? r.y : r.z;
+    return p.y <= 0.0 ? r.x : r.w;
+}
+
+float3 sdgShape(float2 p, float4 rect, float4 r) {
+    float2 hs = rect.zw * 0.5;
+    float2 q0 = p - (rect.xy + hs);
+    float2 sg = float2(q0.x >= 0.0 ? 1.0 : -1.0, q0.y >= 0.0 ? 1.0 : -1.0);
+    float rad = min(radiusAt(q0, r), min(hs.x, hs.y));
+    float2 q = abs(q0) - (hs - float2(rad));
+    if (q.x > 0.0 || q.y > 0.0) {
+        float2 m = max(q, 0.0);
+        float pw = rad >= min(hs.x, hs.y) - 0.5 ? 2.0 : corner;
+        if (pw <= 2.0) {
+            float len = length(m);
+            return float3(sg * m / max(len, 1e-4), len - rad);
+        }
+        float2 mp = m * m;
+        float len = pow(max(dot(mp, m), 1e-12), 1.0 / 3.0);
+        return float3(sg * mp / max(length(mp), 1e-6), len - rad);
+    }
+    return q.x > q.y ? float3(sg.x, 0.0, q.x - rad) : float3(0.0, sg.y, q.y - rad);
+}
+
+half4 main(float2 coord) {
+    float3 f = sdgShape(coord, rect, radii);
+    float sd = f.z;
+    float coverage = clamp(0.5 - sd, 0.0, 1.0);
+    if (coverage <= 0.0) return half4(0.0);
+
+    if (-sd > refractionHeight && -sd > rimWidth * 6.0) {
+        half4 s = content.eval(coord);
+        half a = s.a + frost.a * (1.0 - s.a);
+        half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
+        half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
+        c = mix(half3(lum), c, half(saturation));
+        c = mix(c, tint.rgb, tint.a);
+        c = clamp(c, half3(0.0), half3(1.0));
+        return half4(c * a, a);
+    }
+
+    float2 normal = f.xy;
+    float2 bend = normal;
+    if (depth > 0.0) {
+        float2 center = rect.xy + rect.zw * 0.5;
+        float2 toCenter = coord - center;
+        float2 dome = toCenter / max(length(toCenter), refractionHeight);
+        float2 b = normal + depth * dome;
+        bend = b / max(length(b), 1e-4);
+    }
+    float inside = min(-sd, refractionHeight);
+    float x = 1.0 - inside / refractionHeight;
+    float2 pull = bend * (1.0 - sqrt(max(0.0, 1.0 - x * x))) * refractionAmount;
+
+    half4 s = content.eval(coord - pull);
+    half a = s.a + frost.a * (1.0 - s.a);
+    half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
+    half3 backdrop = c;
+    half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
+    c = mix(half3(lum), c, half(saturation));
+    c = mix(c, tint.rgb, tint.a);
+    float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
+    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(normal)));
+    float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
+    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);
 }

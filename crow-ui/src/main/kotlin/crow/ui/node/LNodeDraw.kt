@@ -806,7 +806,11 @@ internal fun LNode.drawBeneathChild(
     oy: Float,
     stop: LNode,
     out: FloatArray,
-) {
+    clipL: Float = Float.NEGATIVE_INFINITY,
+    clipT: Float = Float.NEGATIVE_INFINITY,
+    clipR: Float = Float.POSITIVE_INFINITY,
+    clipB: Float = Float.POSITIVE_INFINITY,
+): Boolean {
     val e = extOrNull
     val entries = e?.drawEntries
     if (entries != null)
@@ -830,19 +834,93 @@ internal fun LNode.drawBeneathChild(
         if (offsetsChildrenX) sx -= childScrollOffsetX
         if (offsetsChildrenY) sy -= scrollY
     }
+    var drewInline = false
     val list = children
     if (list != null) {
         crow.signals.untrack {
             for (c in list) {
                 if (c === stop) break
-                if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated)
-                    c.drawReplayed(canvas, sx + c.x, sy + c.y)
-                else c.draw(canvas, sx + c.x, sy + c.y)
+                val cx = sx + c.x
+                val cy = sy + c.y
+                if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+                    if (c.intersectsBackdrop(cx, cy, clipL, clipT, clipR, clipB)) {
+                        c.drawReplayed(canvas, cx, cy)
+                        drewInline = true
+                    }
+                } else {
+                    if (c.extOrNull?.layer == null) drewInline = true
+                    c.draw(canvas, cx, cy)
+                }
             }
         }
     }
     out[0] = sx + stop.x
     out[1] = sy + stop.y
+    return drewInline
+}
+
+/**
+ * Whether this node or any descendant can paint inside the backdrop rectangle
+ * `[clipL, clipT, clipR, clipB]` (in root coordinates), given layout origin `([ox], [oy])`.
+ * Conservative: returns `true` for any custom draw lambda, non-translation layer transform, or
+ * shadow/blur/shader effect that may paint outside layout bounds. Lets [drawBeneathChild] skip
+ * replaying disjoint glass-containing siblings (e.g. a top bar when recording a bottom bar's
+ * backdrop).
+ */
+private fun LNode.intersectsBackdrop(
+    ox: Float,
+    oy: Float,
+    clipL: Float,
+    clipT: Float,
+    clipR: Float,
+    clipB: Float,
+): Boolean {
+    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced || isLayerInvisible) return false
+    val x = ox + offsetX + layerTranslationX
+    val y = oy + offsetY + layerTranslationY
+    val e = extOrNull
+    if (e != null) {
+        if (
+            hasLayerScale ||
+                e.drawEntries != null ||
+                e.drawWithContent != null ||
+                e.indication != null ||
+                e.elevation > 0f ||
+                e.layerShadowElevation > 0f ||
+                e.layerBlurRadiusPx > 0f ||
+                e.layerRenderEffect != null ||
+                e.layerScrimAlpha > 0f ||
+                e.layerEdgeShadowAlpha > 0f
+        ) {
+            return true
+        }
+    }
+    val w = measuredWidth.toFloat()
+    val h = measuredHeight.toFloat()
+    val pad = e?.glass?.margin?.toFloat() ?: 0f
+    val overlapsSelf =
+        x + w + pad > clipL && x - pad < clipR && y + h + pad > clipT && y - pad < clipB
+    val paintsSelf =
+        background != 0 ||
+            (kind != LNode.BOX && kind != LNode.ROW && kind != LNode.COLUMN) ||
+            (e != null &&
+                (e.glass != null ||
+                    e.hasGradient ||
+                    e.brushBackground != null ||
+                    e.overlayColor != 0 ||
+                    (e.borderWidth > 0f && e.borderColor != 0)))
+    if (paintsSelf && overlapsSelf) return true
+    if ((has(LNode.F_CLIP) || isScrollContainer) && !overlapsSelf) return false
+    val list = children ?: return false
+    var sx = x
+    var sy = y
+    if (offsetsChildrenX) sx -= childScrollOffsetX
+    if (offsetsChildrenY) sy -= scrollY
+    for (i in list.indices) {
+        val c = list[i]
+        if (c.intersectsBackdrop(sx + c.x, sy + c.y, clipL, clipT, clipR, clipB)) return true
+    }
+    return false
 }
 
 /**
