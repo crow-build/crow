@@ -1,6 +1,7 @@
 # Mount cost: E1 creation A/B (SD695, 2026-12-13)
 
 **Device:** Xiaomi 2201116SG (Snapdragon 695, Android 13, 120 Hz), battery 35.0 °C at start.
+**Screen:** see the note under the table.
 **Builds:** E1 `gap` release, installed as updates of `photon.bench.e1`, AOT `speed`.
 - `main`: main 5fbdf1ca.
 - `mountpick`: `wip/mount-pick` b8dd7cfc, the mount-cost lane cherry-picked onto `agent/crow-perf`
@@ -23,8 +24,9 @@ Per-process medians, ms:
 | 4 | main | 57.7, 58.3 | 17.5, 17.7 | 78.0, 78.9 |
 | 4 | mountpick | 51.3, 52.2 | 0.9, 0.9 | 54.3, 55.1 |
 
-Rounds 1–2 ran in a slower CPU state (thermal-cpufreq-6 at 3/9 afterwards) and 3–4 in a faster one;
-compare within a round.
+The phone screen was locked for part of the run (E1 sends no input, and the 30-minute screen timeout
+ran out while the script waited for the phone to cool); rounds 1–2 are the slow ones and most likely ran
+locked. Compare within a round, and quote rounds 3–4.
 
 ## Reading it
 
