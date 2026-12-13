@@ -68,7 +68,8 @@ class E1Activity : ComponentActivity() {
             val host = CrowView(this)
             setContentView(host)
             val instant = intent.getBooleanExtra("instantTransitions", false)
-            host.setContent { DemoScreen(instant) }
+            val quietHome = intent.getBooleanExtra("quietHome", false)
+            host.setContent { DemoScreen(instant, quietHome) }
             demoHost = host
             return
         }
