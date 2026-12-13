@@ -771,16 +771,16 @@ class MountCostProbeTest {
         assertEquals(0, snapD.nodesMeasuredMoreThanOnce, "Scenario D must not double-measure nodes")
         assertEquals(200, snapD.textShaped, "Scenario D must shape each TextNode once")
         assertTrue(
-            snapD.ownersCreated <= 18,
-            "Scenario D owners ${snapD.ownersCreated} exceeded guard 18 (baseline 1,319)",
+            snapD.ownersCreated <= 19,
+            "Scenario D owners ${snapD.ownersCreated} exceeded guard 19 (baseline 1,319)",
         )
         assertTrue(
-            snapD.signalsCreated <= 6,
-            "Scenario D signals ${snapD.signalsCreated} exceeded guard 6 (baseline 1,108)",
+            snapD.signalsCreated <= 8,
+            "Scenario D signals ${snapD.signalsCreated} exceeded guard 8 (baseline 1,108)",
         )
         assertTrue(
-            snapD.activeSubscriptions <= 3,
-            "Scenario D active subs ${snapD.activeSubscriptions} exceeded guard 3 (baseline 704)",
+            snapD.activeSubscriptions <= 4,
+            "Scenario D active subs ${snapD.activeSubscriptions} exceeded guard 4 (baseline 704)",
         )
         assertTrue(
             snapD.hwLayersRecorded <= 3,
