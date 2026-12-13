@@ -1,0 +1,6 @@
+{"instant":false,"quietHome":true,"frames":1569,"janky":200,"p50":12,"p90":17,"p99":23,"slowUi":48}
+{"instant":true,"quietHome":true,"frames":20,"janky":20,"p50":22,"p90":24,"p99":26,"slowUi":20}
+{"instant":false,"quietHome":true,"frames":1566,"janky":266,"p50":12,"p90":17,"p99":25,"slowUi":84}
+{"instant":true,"quietHome":true,"frames":20,"janky":18,"p50":20,"p90":26,"p99":27,"slowUi":18}
+{"instant":false,"quietHome":true,"frames":1565,"janky":85,"p50":11,"p90":16,"p99":23,"slowUi":31}
+{"instant":true,"quietHome":true,"frames":20,"janky":20,"p50":23,"p90":27,"p99":32,"slowUi":20}
