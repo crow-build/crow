@@ -137,13 +137,16 @@ public class LazyListState(
         else -1
     private var pendingOffset: Int = initialFirstVisibleItemScrollOffset
 
-    private val firstIndex =
-        externalSignal(initialFirstVisibleItemIndex.coerceAtLeast(0), lane = Lane.Immediate)
-    private val firstOffset =
-        externalSignal(initialFirstVisibleItemScrollOffset, lane = Lane.Immediate)
-    private val canBackward = externalSignal(false, lane = Lane.Immediate)
-    private val canForward = externalSignal(false, lane = Lane.Immediate)
-    private val layoutVersion = externalSignal(0, lane = Lane.Immediate)
+    private var firstIndexValue: Int = initialFirstVisibleItemIndex.coerceAtLeast(0)
+    private var firstOffsetValue: Int = initialFirstVisibleItemScrollOffset
+    private var canBackwardValue: Boolean = false
+    private var canForwardValue: Boolean = false
+    private var layoutVersionValue: Int = 0
+    private var firstIndexSignal: Signal<Int>? = null
+    private var firstOffsetSignal: Signal<Int>? = null
+    private var canBackwardSignal: Signal<Boolean>? = null
+    private var canForwardSignal: Signal<Boolean>? = null
+    private var layoutVersionSignal: Signal<Int>? = null
     private var cachedLayoutInfo: LazyListLayoutInfo? = null
     private var needsFlush = false
 
@@ -207,23 +210,51 @@ public class LazyListState(
      * siblings.
      */
     public val firstVisibleItemIndex: Int
-        get() = firstIndex.value
+        get() {
+            val s =
+                firstIndexSignal
+                    ?: externalSignal(firstIndexValue, lane = Lane.Immediate).also {
+                        firstIndexSignal = it
+                    }
+            return s.value
+        }
 
     /** How far the first visible item is scrolled past the padded start, in px. Tracked. */
     public val firstVisibleItemScrollOffset: Int
-        get() = firstOffset.value
+        get() {
+            val s =
+                firstOffsetSignal
+                    ?: externalSignal(firstOffsetValue, lane = Lane.Immediate).also {
+                        firstOffsetSignal = it
+                    }
+            return s.value
+        }
 
     /** True when the list can scroll toward its start. Tracked. */
     public val canScrollBackward: Boolean
-        get() = canBackward.value
+        get() {
+            val s =
+                canBackwardSignal
+                    ?: externalSignal(canBackwardValue, lane = Lane.Immediate).also {
+                        canBackwardSignal = it
+                    }
+            return s.value
+        }
 
     /** True when the list can scroll toward its end. Tracked. */
     public val canScrollForward: Boolean
-        get() = canForward.value
+        get() {
+            val s =
+                canForwardSignal
+                    ?: externalSignal(canForwardValue, lane = Lane.Immediate).also {
+                        canForwardSignal = it
+                    }
+            return s.value
+        }
 
     /** True when the list is positioned at its end (no more items forward). Tracked. */
     public val isAtEnd: Boolean
-        get() = !canForward.value
+        get() = !canScrollForward
 
     /**
      * True while a programmatic scroll animation (`animateScrollToItem` / `scrollToEnd(animate =
@@ -262,7 +293,12 @@ public class LazyListState(
      */
     public val layoutInfo: LazyListLayoutInfo
         get() {
-            layoutVersion.value // tracked
+            val s =
+                layoutVersionSignal
+                    ?: externalSignal(layoutVersionValue, lane = Lane.Immediate).also {
+                        layoutVersionSignal = it
+                    }
+            s.value // tracked
             return cachedLayoutInfo ?: buildLayoutInfo().also { cachedLayoutInfo = it }
         }
 
@@ -278,9 +314,15 @@ public class LazyListState(
         if (n == null) {
             pendingIndex = index
             pendingOffset = offset
-            if (firstIndex.peek() != index.coerceAtLeast(0))
-                firstIndex.value = index.coerceAtLeast(0)
-            if (firstOffset.peek() != offset) firstOffset.value = offset
+            val clamped = index.coerceAtLeast(0)
+            if (firstIndexValue != clamped) {
+                firstIndexValue = clamped
+                firstIndexSignal?.value = clamped
+            }
+            if (firstOffsetValue != offset) {
+                firstOffsetValue = offset
+                firstOffsetSignal?.value = offset
+            }
             return
         }
         n.layout.scrollTo(index, offset)
@@ -421,15 +463,44 @@ public class LazyListState(
     private fun syncFromLayout() {
         val n = node ?: return
         val l = n.layout
-        if (firstIndex.peek() != l.firstVisibleIndex) firstIndex.value = l.firstVisibleIndex
-        if (firstOffset.peek() != l.firstVisibleOffset) firstOffset.value = l.firstVisibleOffset
+        var wrote = false
+        if (firstIndexValue != l.firstVisibleIndex) {
+            firstIndexValue = l.firstVisibleIndex
+            firstIndexSignal?.let {
+                it.value = l.firstVisibleIndex
+                wrote = true
+            }
+        }
+        if (firstOffsetValue != l.firstVisibleOffset) {
+            firstOffsetValue = l.firstVisibleOffset
+            firstOffsetSignal?.let {
+                it.value = l.firstVisibleOffset
+                wrote = true
+            }
+        }
         val backward = !l.atStart
-        if (canBackward.peek() != backward) canBackward.value = backward
+        if (canBackwardValue != backward) {
+            canBackwardValue = backward
+            canBackwardSignal?.let {
+                it.value = backward
+                wrote = true
+            }
+        }
         val forward = !l.atEnd
-        if (canForward.peek() != forward) canForward.value = forward
+        if (canForwardValue != forward) {
+            canForwardValue = forward
+            canForwardSignal?.let {
+                it.value = forward
+                wrote = true
+            }
+        }
         cachedLayoutInfo = null
-        layoutVersion.value = layoutVersion.peek() + 1
-        needsFlush = true
+        layoutVersionValue++
+        layoutVersionSignal?.let {
+            it.value = layoutVersionValue
+            wrote = true
+        }
+        if (wrote) needsFlush = true
         refineAnimationIfNeeded(n)
     }
 
@@ -548,6 +619,7 @@ public fun <T> LazyColumn(
     val node = LazyListNode(horizontal = false, reverseLayout = reverseLayout)
     emit(scope, node, modifier)
     bindContentPadding(node, scope.env, contentPadding, node::setContentPadding)
+    val live = isLiveProp(items)
     val adapter =
         if (isLiveProp(items)) {
             LazyAdapter<T>(
@@ -580,7 +652,11 @@ public fun <T> LazyColumn(
         }
     node.items = adapter
     state.attach(node, scope.env)
-    renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    if (live) {
+        renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    } else {
+        adapter.update(untrack { items }, key)
+    }
     onCleanup {
         state.detach(node)
         adapter.disposeAll()
@@ -616,6 +692,7 @@ public fun <T> LazyRow(
     val node = LazyListNode(horizontal = true, reverseLayout = reverseLayout)
     emit(scope, node, modifier)
     bindContentPadding(node, scope.env, contentPadding, node::setContentPadding)
+    val live = isLiveProp(items)
     val adapter =
         if (isLiveProp(items)) {
             LazyAdapter<T>(
@@ -648,7 +725,11 @@ public fun <T> LazyRow(
         }
     node.items = adapter
     state.attach(node, scope.env)
-    renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    if (live) {
+        renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    } else {
+        adapter.update(untrack { items }, key)
+    }
     onCleanup {
         state.detach(node)
         adapter.disposeAll()
@@ -807,13 +888,16 @@ public class LazyGridState(
         else -1
     private var pendingOffset: Int = initialFirstVisibleItemScrollOffset
 
-    private val firstIndex =
-        externalSignal(initialFirstVisibleItemIndex.coerceAtLeast(0), lane = Lane.Immediate)
-    private val firstOffset =
-        externalSignal(initialFirstVisibleItemScrollOffset, lane = Lane.Immediate)
-    private val canBackward = externalSignal(false, lane = Lane.Immediate)
-    private val canForward = externalSignal(false, lane = Lane.Immediate)
-    private val layoutVersion = externalSignal(0, lane = Lane.Immediate)
+    private var firstIndexValue: Int = initialFirstVisibleItemIndex.coerceAtLeast(0)
+    private var firstOffsetValue: Int = initialFirstVisibleItemScrollOffset
+    private var canBackwardValue: Boolean = false
+    private var canForwardValue: Boolean = false
+    private var layoutVersionValue: Int = 0
+    private var firstIndexSignal: Signal<Int>? = null
+    private var firstOffsetSignal: Signal<Int>? = null
+    private var canBackwardSignal: Signal<Boolean>? = null
+    private var canForwardSignal: Signal<Boolean>? = null
+    private var layoutVersionSignal: Signal<Int>? = null
     private var cachedLayoutInfo: LazyGridLayoutInfo? = null
     private var needsFlush = false
 
@@ -864,26 +948,59 @@ public class LazyGridState(
 
     /** Index of the first item in the first visible line. Tracked. */
     public val firstVisibleItemIndex: Int
-        get() = firstIndex.value
+        get() {
+            val s =
+                firstIndexSignal
+                    ?: externalSignal(firstIndexValue, lane = Lane.Immediate).also {
+                        firstIndexSignal = it
+                    }
+            return s.value
+        }
 
     /** How far the first visible line is scrolled past the padded top, in px. Tracked. */
     public val firstVisibleItemScrollOffset: Int
-        get() = firstOffset.value
+        get() {
+            val s =
+                firstOffsetSignal
+                    ?: externalSignal(firstOffsetValue, lane = Lane.Immediate).also {
+                        firstOffsetSignal = it
+                    }
+            return s.value
+        }
 
     /** True when the grid can scroll toward the top. Tracked. */
     public val canScrollBackward: Boolean
-        get() = canBackward.value
+        get() {
+            val s =
+                canBackwardSignal
+                    ?: externalSignal(canBackwardValue, lane = Lane.Immediate).also {
+                        canBackwardSignal = it
+                    }
+            return s.value
+        }
 
     /** True when the grid can scroll toward the bottom. Tracked. */
     public val canScrollForward: Boolean
-        get() = canForward.value
+        get() {
+            val s =
+                canForwardSignal
+                    ?: externalSignal(canForwardValue, lane = Lane.Immediate).also {
+                        canForwardSignal = it
+                    }
+            return s.value
+        }
 
     /**
      * Snapshot of the currently visible items and viewport metrics. Tracked; lazily built on read.
      */
     public val layoutInfo: LazyGridLayoutInfo
         get() {
-            layoutVersion.value // tracked
+            val s =
+                layoutVersionSignal
+                    ?: externalSignal(layoutVersionValue, lane = Lane.Immediate).also {
+                        layoutVersionSignal = it
+                    }
+            s.value // tracked
             return cachedLayoutInfo ?: buildLayoutInfo().also { cachedLayoutInfo = it }
         }
 
@@ -897,9 +1014,15 @@ public class LazyGridState(
         if (n == null) {
             pendingIndex = index
             pendingOffset = offset
-            if (firstIndex.peek() != index.coerceAtLeast(0))
-                firstIndex.value = index.coerceAtLeast(0)
-            if (firstOffset.peek() != offset) firstOffset.value = offset
+            val clamped = index.coerceAtLeast(0)
+            if (firstIndexValue != clamped) {
+                firstIndexValue = clamped
+                firstIndexSignal?.value = clamped
+            }
+            if (firstOffsetValue != offset) {
+                firstOffsetValue = offset
+                firstOffsetSignal?.value = offset
+            }
             return
         }
         n.layout.scrollTo(index, offset)
@@ -1018,15 +1141,44 @@ public class LazyGridState(
     private fun syncFromLayout() {
         val n = node ?: return
         val l = n.layout
-        if (firstIndex.peek() != l.firstVisibleIndex) firstIndex.value = l.firstVisibleIndex
-        if (firstOffset.peek() != l.firstVisibleOffset) firstOffset.value = l.firstVisibleOffset
+        var wrote = false
+        if (firstIndexValue != l.firstVisibleIndex) {
+            firstIndexValue = l.firstVisibleIndex
+            firstIndexSignal?.let {
+                it.value = l.firstVisibleIndex
+                wrote = true
+            }
+        }
+        if (firstOffsetValue != l.firstVisibleOffset) {
+            firstOffsetValue = l.firstVisibleOffset
+            firstOffsetSignal?.let {
+                it.value = l.firstVisibleOffset
+                wrote = true
+            }
+        }
         val backward = !l.atStart
-        if (canBackward.peek() != backward) canBackward.value = backward
+        if (canBackwardValue != backward) {
+            canBackwardValue = backward
+            canBackwardSignal?.let {
+                it.value = backward
+                wrote = true
+            }
+        }
         val forward = !l.atEnd
-        if (canForward.peek() != forward) canForward.value = forward
+        if (canForwardValue != forward) {
+            canForwardValue = forward
+            canForwardSignal?.let {
+                it.value = forward
+                wrote = true
+            }
+        }
         cachedLayoutInfo = null
-        layoutVersion.value = layoutVersion.peek() + 1
-        needsFlush = true
+        layoutVersionValue++
+        layoutVersionSignal?.let {
+            it.value = layoutVersionValue
+            wrote = true
+        }
+        if (wrote) needsFlush = true
         refineAnimationIfNeeded(n)
     }
 
@@ -1154,6 +1306,7 @@ public fun <T> LazyVerticalGrid(
         )
     emit(scope, node, modifier)
     bindContentPadding(node, scope.env, contentPadding, node::setContentPadding)
+    val live = isLiveProp(items)
     val adapter =
         if (isLiveProp(items)) {
             LazyAdapter<T>(
@@ -1186,7 +1339,11 @@ public fun <T> LazyVerticalGrid(
         }
     node.items = adapter
     state.attach(node, scope.env)
-    renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    if (live) {
+        renderEffect({ items }) { list, _ -> adapter.update(list, key) }
+    } else {
+        adapter.update(untrack { items }, key)
+    }
     onCleanup {
         state.detach(node)
         adapter.disposeAll()
