@@ -36,15 +36,15 @@ public class ImageNode : LNode(IMAGE) {
      * Currently displayed animated [Drawable] (`AnimatedImageDrawable` on API 28+), or `null` for
      * static bitmaps or while loading.
      */
-    public var drawable: Drawable? = null
-        private set
+    public val drawable: Drawable?
+        get() = anim?.drawable
 
     /**
      * Whether an animated [drawable] is currently running (`false` when static, paused, off-screen,
      * or dormant).
      */
     public val isAnimating: Boolean
-        get() = (drawable as? Animatable)?.isRunning == true
+        get() = (anim?.drawable as? Animatable)?.isRunning == true
 
     /** The component owner that mounted this node, if any (checked for activity and disposal). */
     internal var owner: Owner? = null
@@ -94,13 +94,23 @@ public class ImageNode : LNode(IMAGE) {
     private var reportedHeight = -1
     private var intrinsicQueried = false
 
-    private var attachedRoot: LNode? = null
-    private var watchedHost: CrowView? = null
-    private var drawableCallback: Drawable.Callback? = null
-    private var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
-    private var attachListener: View.OnAttachStateChangeListener? = null
+    /**
+     * Rarely needed animated-drawable and software-copy state, allocated lazily so static bitmap
+     * nodes don't retain seven null fields and a scratch [RectF].
+     */
+    private class AnimState {
+        var drawable: Drawable? = null
+        var attachedRoot: LNode? = null
+        var watchedHost: CrowView? = null
+        var drawableCallback: Drawable.Callback? = null
+        var preDrawListener: ViewTreeObserver.OnPreDrawListener? = null
+        var attachListener: View.OnAttachStateChangeListener? = null
+        var softwareCopy: Bitmap? = null
+    }
 
-    private val dst = RectF()
+    private var anim: AnimState? = null
+
+    private fun anim(): AnimState = anim ?: AnimState().also { anim = it }
 
     /**
      * Displays [bitmap], optionally fading it in over [fadeMillis] ms (`0` draws at full opacity
@@ -110,7 +120,7 @@ public class ImageNode : LNode(IMAGE) {
      * called on the main thread.
      */
     public fun setBitmap(bitmap: Bitmap?, fadeMillis: Int = 0) {
-        if (this.drawable == null && this.bitmap === bitmap) return
+        if (anim?.drawable == null && this.bitmap === bitmap) return
         setDrawable(null, fadeMillis, bitmap)
     }
 
@@ -129,28 +139,33 @@ public class ImageNode : LNode(IMAGE) {
         fadeMillis: Int = 0,
         bitmap: Bitmap? = this.bitmap.takeIf { drawable != null },
     ) {
-        if (this.drawable === drawable && this.bitmap === bitmap) return
+        val currentAnim = anim
+        val prevDrawable = currentAnim?.drawable
+        if (prevDrawable === drawable && this.bitmap === bitmap) return
         val oldW = intrinsicWidth()
         val oldH = intrinsicHeight()
-        this.drawable?.let { old ->
-            if (old !== drawable) {
-                (old as? Animatable)?.let { if (it.isRunning) it.stop() }
-                if (old.callback === drawableCallback) old.callback = null
-            }
+        if (prevDrawable != null && prevDrawable !== drawable) {
+            (prevDrawable as? Animatable)?.let { if (it.isRunning) it.stop() }
+            if (prevDrawable.callback === currentAnim.drawableCallback) prevDrawable.callback = null
         }
-        this.drawable = drawable
+        if (drawable != null) {
+            anim().drawable = drawable
+        } else if (currentAnim != null) {
+            currentAnim.drawable = null
+        }
         this.bitmap = bitmap
-        softwareCopy = null
+        anim?.softwareCopy = null
         val sizeChanges =
             sizeDependsOnBitmap() && (oldW != intrinsicWidth() || oldH != intrinsicHeight())
         this.fadeMillis = if (drawable == null && bitmap == null) 0 else fadeMillis
         fadeStart = SystemClock.uptimeMillis()
         if (drawable != null) {
+            val state = anim()
             val cb =
-                drawableCallback
+                state.drawableCallback
                     ?: object : Drawable.Callback {
                             override fun invalidateDrawable(who: Drawable) {
-                                if (who !== this@ImageNode.drawable) return
+                                if (who !== anim?.drawable) return
                                 if (updateAnimation()) invalidateDraw()
                             }
 
@@ -159,7 +174,7 @@ public class ImageNode : LNode(IMAGE) {
                                 what: Runnable,
                                 `when`: Long,
                             ) {
-                                if (who !== this@ImageNode.drawable) return
+                                if (who !== anim?.drawable) return
                                 if (updateAnimation()) {
                                     val h = hostOf(this@ImageNode)
                                     if (h != null) h.scheduleDrawable(who, what, `when`)
@@ -171,7 +186,7 @@ public class ImageNode : LNode(IMAGE) {
                                 hostOf(this@ImageNode)?.unscheduleDrawable(who, what)
                             }
                         }
-                        .also { drawableCallback = it }
+                        .also { state.drawableCallback = it }
             drawable.callback = cb
             syncHostListeners()
             updateAnimation()
@@ -205,10 +220,16 @@ public class ImageNode : LNode(IMAGE) {
         val o = owner
         if (o != null && (o.isDisposed || !o.isActive)) return false
         val curr = visibleRoot(includeMargins = false) ?: return false
-        if (attachedRoot != null && curr !== attachedRoot) return false
-        val rootHost = curr.host
-        if (watchedHost != null && rootHost !== watchedHost) return false
-        if (rootHost != null && rootHost.isAttachedToWindow && !rootHost.isShown) return false
+        val state = anim
+        if (state != null) {
+            if (state.attachedRoot != null && curr !== state.attachedRoot) return false
+            val rootHost = curr.host
+            if (state.watchedHost != null && rootHost !== state.watchedHost) return false
+            if (rootHost != null && rootHost.isAttachedToWindow && !rootHost.isShown) return false
+        } else {
+            val rootHost = curr.host
+            if (rootHost != null && rootHost.isAttachedToWindow && !rootHost.isShown) return false
+        }
         return true
     }
 
@@ -217,69 +238,72 @@ public class ImageNode : LNode(IMAGE) {
      * Returns `true` if the drawable is animated and currently visible. Main-thread only.
      */
     public fun updateAnimation(): Boolean {
-        val anim = drawable as? Animatable ?: return false
+        val animatable = anim?.drawable as? Animatable ?: return false
         val visible = isVisibleOnScreen()
         if (visible) {
-            if (!anim.isRunning) anim.start()
+            if (!animatable.isRunning) animatable.start()
         } else {
-            if (anim.isRunning) anim.stop()
+            if (animatable.isRunning) animatable.stop()
         }
         return visible
     }
 
     private fun recordAttachment() {
+        val state = anim ?: return
         var curr: LNode = this
         while (true) curr = curr.parent ?: break
-        if (curr !== this) attachedRoot = curr
+        if (curr !== this) state.attachedRoot = curr
     }
 
     private fun syncHostListeners() {
-        if (drawable !is Animatable) {
+        val state = anim ?: return
+        if (state.drawable !is Animatable) {
             detachHostListeners()
             return
         }
         val h = hostOf(this)
-        if (h === watchedHost) return
+        if (h === state.watchedHost) return
         detachHostListeners()
         if (h != null) {
-            watchedHost = h
+            state.watchedHost = h
             val preDraw =
-                preDrawListener
+                state.preDrawListener
                     ?: ViewTreeObserver.OnPreDrawListener {
-                            val anim = drawable as? Animatable
-                            if (anim != null) {
-                                val wasRunning = anim.isRunning
+                            val animatable = anim?.drawable as? Animatable
+                            if (animatable != null) {
+                                val wasRunning = animatable.isRunning
                                 val running = updateAnimation()
                                 if (!wasRunning && running) invalidateDraw()
                             }
                             true
                         }
-                        .also { preDrawListener = it }
+                        .also { state.preDrawListener = it }
             val attach =
-                attachListener
+                state.attachListener
                     ?: object : View.OnAttachStateChangeListener {
                             override fun onViewAttachedToWindow(v: View) {
                                 if (updateAnimation()) invalidateDraw()
                             }
 
                             override fun onViewDetachedFromWindow(v: View) {
-                                (drawable as? Animatable)?.let { if (it.isRunning) it.stop() }
+                                (anim?.drawable as? Animatable)?.let { if (it.isRunning) it.stop() }
                             }
                         }
-                        .also { attachListener = it }
+                        .also { state.attachListener = it }
             h.viewTreeObserver.addOnPreDrawListener(preDraw)
             h.addOnAttachStateChangeListener(attach)
         }
     }
 
     private fun detachHostListeners() {
-        val h = watchedHost ?: return
-        watchedHost = null
-        preDrawListener?.let { listener ->
+        val state = anim ?: return
+        val h = state.watchedHost ?: return
+        state.watchedHost = null
+        state.preDrawListener?.let { listener ->
             val vto = h.viewTreeObserver
             if (vto.isAlive) vto.removeOnPreDrawListener(listener)
         }
-        attachListener?.let { h.removeOnAttachStateChangeListener(it) }
+        state.attachListener?.let { h.removeOnAttachStateChangeListener(it) }
     }
 
     override fun intrinsicContentWidth(max: Boolean, maxHeight: Int): Int {
@@ -375,6 +399,7 @@ public class ImageNode : LNode(IMAGE) {
                 NONE -> 1f
                 else -> minOf(boxW / iw, boxH / ih)
             }
+        val dst = scratchDst
         if (contentScale == FILL_BOUNDS) {
             dst.set(left, top, left + boxW, top + boxH)
         } else {
@@ -424,8 +449,6 @@ public class ImageNode : LNode(IMAGE) {
         if (alpha < 1f) invalidateDraw() // keep fading (draw phase only)
     }
 
-    private var softwareCopy: Bitmap? = null
-
     // A hardware bitmap can't be drawn on a software canvas (screenshots, software layers): draw a
     // copy.
     private fun drawableFor(b: Bitmap, canvas: Canvas): Bitmap {
@@ -435,8 +458,9 @@ public class ImageNode : LNode(IMAGE) {
                 b.config != Bitmap.Config.HARDWARE
         )
             return b
-        softwareCopy?.let { if (it.width == b.width && it.height == b.height) return it }
-        return b.copy(Bitmap.Config.ARGB_8888, false).also { softwareCopy = it }
+        val state = anim()
+        state.softwareCopy?.let { if (it.width == b.width && it.height == b.height) return it }
+        return b.copy(Bitmap.Config.ARGB_8888, false).also { state.softwareCopy = it }
     }
 
     private fun fadeAlpha(): Float {
@@ -473,5 +497,6 @@ public class ImageNode : LNode(IMAGE) {
 
         private val placeholderPaint = Paint().apply { style = Paint.Style.FILL }
         private val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+        private val scratchDst = RectF()
     }
 }
