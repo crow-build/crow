@@ -20,6 +20,13 @@ Pokédex benchmark app (benchmarks/pokedex-crow)
   (https://github.com/skydoves/pokedex-compose), Copyright skydoves (Jaewoong Eum)
   Licensed under the Apache License, Version 2.0
 
+AndroidX hero Pokédex benchmark data (benchmarks/pokedex/fake-names.txt, benchmarks/pokedex/mock_server.py)
+  The fake Pokémon names, gradient palettes and endpoint layout of PokedexMockWebServer,
+  FakePokemonModel and PrepareFakeImages in androidx/androidx
+  (compose/integration-tests/hero/pokedex/pokedex-macrobenchmark)
+  Copyright The Android Open Source Project
+  Licensed under the Apache License, Version 2.0
+
 Backdrop (https://github.com/Kyant0/AndroidLiquidGlass)
   Copyright Kyant
   Licensed under the Apache License, Version 2.0

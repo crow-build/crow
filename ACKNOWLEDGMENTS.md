@@ -45,6 +45,7 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - Vercel Labs' [just-bash](https://github.com/vercel-labs/just-bash): a bash subset interpreted in process over a virtual file system, the idea behind `crow-agent`'s confined `sh` tool.
 - Vercel Labs' [json-render](https://json-render.dev): a flat element map streamed as JSON lines inside Markdown, checked against a component catalog that also writes the model's prompt, the model behind `crow-genui`.
 - Google's [A2UI](https://a2ui.org), [MCP Apps](https://mcpui.dev) and OpenAI's [Apps SDK and ChatKit](https://developers.openai.com/apps-sdk): a small card-first component set with state kept apart from layout, and actions that go through the host, which decides per tool what needs approval (`crow-genui`).
+- The AndroidX [hero Pokédex benchmark](https://github.com/androidx/androidx/tree/androidx-main/compose/integration-tests/hero/pokedex) and Google's Pokédex Views and Compose forks: serving made-up Pokémon and generated artwork from a local server, so a cross-framework scroll comparison never depends on the network (`benchmarks/pokedex/mock_server.py`, see `NOTICE`).
 - [Robolectric](https://robolectric.org): headless Android tests (`crow-ui-test`).
 - [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
 - [CommonMark](https://spec.commonmark.org) and [cmark-gfm](https://github.com/github/cmark-gfm): the Markdown specification and conformance test suites in `crow-markdown` (see `NOTICE`).
