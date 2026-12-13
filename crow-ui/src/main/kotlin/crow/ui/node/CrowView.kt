@@ -914,8 +914,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        val hw = canvas.isHardwareAccelerated
         // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
-        recordDirtyLayers()
+        if (hw) recordDirtyLayers()
         val hookCount = beforeDraw.size
         if (hookCount > 0) {
             if (hookSnapshot.size < hookCount) hookSnapshot = arrayOfNulls(hookCount)
@@ -928,7 +929,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
         drawRequested = false
         animationInvalidated = false
-        recordDirtyLayers()
+        if (hw) recordDirtyLayers()
         val node = root
         if (
             android.os.Build.VERSION.SDK_INT >= 29 &&

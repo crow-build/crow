@@ -133,9 +133,12 @@ internal constructor(
     internal val parentNode: LNode
         get() = parent
 
-    /** Every node this region's content placed in its parent, including nested regions'. */
+    /** Every non-anchor node this region's content placed in its parent, including nested regions'. */
     internal fun collectNodes(out: ArrayList<LNode>) {
-        for (i in 0 until nodes.size) out.add(nodes[i])
+        for (i in 0 until nodes.size) {
+            val n = nodes[i]
+            if (!n.isAnchor) out.add(n)
+        }
         for (i in 0 until children.size) children[i].collectNodes(out)
     }
 

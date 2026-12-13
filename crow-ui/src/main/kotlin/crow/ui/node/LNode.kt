@@ -1762,10 +1762,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal val contentInsetLeft: Int
         get() {
-            val e = ext ?: return paddingLeft
-            val chain = e.layoutChain ?: return e.marginLeft + paddingLeft
-            val b = e.stageBounds ?: return 0
-            return b[chain.size * 4]
+            val e = ext
+            val chain = e?.layoutChain
+            if (chain != null) {
+                val b = e.stageBounds ?: return 0
+                return b[chain.size * 4]
+            }
+            val pl = if (has(F_PADDING_RELATIVE) && effectiveRtl()) paddingRight else paddingLeft
+            return if (e == null) pl else marginLeft + pl
         }
 
     internal val contentInsetTop: Int
@@ -1778,10 +1782,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     internal val contentInsetRight: Int
         get() {
-            val e = ext ?: return paddingRight
-            val chain = e.layoutChain ?: return e.marginRight + paddingRight
-            val b = e.stageBounds ?: return 0
-            return measuredWidth - b[chain.size * 4 + 2]
+            val e = ext
+            val chain = e?.layoutChain
+            if (chain != null) {
+                val b = e.stageBounds ?: return 0
+                return measuredWidth - b[chain.size * 4 + 2]
+            }
+            val pr = if (has(F_PADDING_RELATIVE) && effectiveRtl()) paddingLeft else paddingRight
+            return if (e == null) pr else marginRight + pr
         }
 
     internal val contentInsetBottom: Int
@@ -1799,6 +1807,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (has(F_BOX)) return
         set(F_BOX, true)
         if (paddingLeft or paddingTop or paddingRight or paddingBottom != 0) {
+            val rel = has(F_PADDING_RELATIVE)
+            if (rel) set(F_PADDING_RELATIVE, false)
+            if (rel && paddingLeft != paddingRight) set(F_MARGIN_RELATIVE, true)
             addMargin(paddingLeft, paddingTop, paddingRight, paddingBottom)
             paddingLeft = 0
             paddingTop = 0
@@ -1823,6 +1834,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             chain.add(LayoutOp.Pad(left, top, right, bottom))
             return
         }
+        if (left != right && has(F_PADDING_RELATIVE)) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain().add(LayoutOp.Pad(left, top, right, bottom))
+            return
+        }
         paddingLeft += left
         paddingTop += top
         paddingRight += right
@@ -1831,9 +1847,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /**
      * Adds logical [start]/[end] padding (in pixels) at the current position in the modifier chain.
-     * Symmetric horizontal padding (`start == end`) stays on the zero-allocation flat fast path;
-     * asymmetric horizontal padding promotes to the layout chain so [start] and [end] resolve
-     * against [effectiveRtl] at layout time and flip automatically on live direction changes.
+     * Keeps single-stage logical padding on the zero-allocation flat fast path (flipping
+     * `paddingLeft`/`paddingRight` against [effectiveRtl] on read), promoting to the layout chain
+     * only when mixed with physical asymmetric padding, dynamic padding, or a prior clip.
      */
     internal fun addRelativePadding(start: Int, top: Int, end: Int, bottom: Int) {
         if (start == 0 && top == 0 && end == 0 && bottom == 0) return
@@ -1846,8 +1862,18 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             existing.add(LayoutOp.Pad(start, top, end, bottom, relative = true))
             return
         }
-        if (!has(F_BOX)) establishBox()
-        promoteToLayoutChain().add(LayoutOp.Pad(start, top, end, bottom, relative = true))
+        val hasPhysicalAsym = !has(F_PADDING_RELATIVE) && paddingLeft != paddingRight
+        val hasDynInSlot = ext?.dynamicPaddings?.any { !it.inMargin } == true
+        if (hasPhysicalAsym || hasDynInSlot || has(F_CLIP)) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain().add(LayoutOp.Pad(start, top, end, bottom, relative = true))
+            return
+        }
+        set(F_PADDING_RELATIVE, true)
+        paddingLeft += start
+        paddingTop += top
+        paddingRight += end
+        paddingBottom += bottom
     }
 
     /**
@@ -2013,6 +2039,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * chain; [DynamicPadding.set] triggers a layout pass.
      */
     public fun addDynamicPadding(): DynamicPadding {
+        if (has(F_PADDING_RELATIVE) && ext?.layoutChain == null) {
+            if (!has(F_BOX)) establishBox()
+            promoteToLayoutChain()
+        }
         val e = ext()
         val chain = e.layoutChain
         val pad = DynamicPadding(this, inMargin = false, inChain = chain != null, relative = false)
@@ -2103,8 +2133,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val staticMT = e.marginTop - dynMT
         val staticMR = e.marginRight - dynMR
         val staticMB = e.marginBottom - dynMB
+        val marginRelative = has(F_MARGIN_RELATIVE)
+        if (marginRelative) set(F_MARGIN_RELATIVE, false)
         if ((staticML or staticMT or staticMR or staticMB) != 0) {
-            chain.add(LayoutOp.Pad(staticML, staticMT, staticMR, staticMB))
+            chain.add(LayoutOp.Pad(staticML, staticMT, staticMR, staticMB, relative = marginRelative))
         }
         if (dyns != null) {
             for (i in 0 until dyns.size) {
@@ -2149,8 +2181,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val staticPT = paddingTop - dynPT
         val staticPR = paddingRight - dynPR
         val staticPB = paddingBottom - dynPB
+        val padRelative = has(F_PADDING_RELATIVE)
+        if (padRelative) set(F_PADDING_RELATIVE, false)
         if ((staticPL or staticPT or staticPR or staticPB) != 0) {
-            chain.add(LayoutOp.Pad(staticPL, staticPT, staticPR, staticPB))
+            chain.add(LayoutOp.Pad(staticPL, staticPT, staticPR, staticPB, relative = padRelative))
         }
         if (dyns != null) {
             for (i in 0 until dyns.size) {
@@ -2356,13 +2390,19 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     internal val marginLeft: Int
-        get() = ext?.marginLeft ?: 0
+        get() {
+            val e = ext ?: return 0
+            return if (has(F_MARGIN_RELATIVE) && effectiveRtl()) e.marginRight else e.marginLeft
+        }
 
     internal val marginTop: Int
         get() = ext?.marginTop ?: 0
 
     internal val marginRight: Int
-        get() = ext?.marginRight ?: 0
+        get() {
+            val e = ext ?: return 0
+            return if (has(F_MARGIN_RELATIVE) && effectiveRtl()) e.marginLeft else e.marginRight
+        }
 
     internal val marginBottom: Int
         get() = ext?.marginBottom ?: 0
@@ -2724,17 +2764,13 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     private fun queuePlaced() {
-        if (!has(F_PLACED_QUEUED)) {
-            set(F_PLACED_QUEUED, true)
-            pendingPlaced.add(this)
-        }
+        for (i in 0 until pendingPlaced.size) if (pendingPlaced[i] === this) return
+        pendingPlaced.add(this)
     }
 
     private fun queueGlobalPosition() {
-        if (!has(F_GLOBAL_POS_QUEUED)) {
-            set(F_GLOBAL_POS_QUEUED, true)
-            pendingGlobalPos.add(this)
-        }
+        for (i in 0 until pendingGlobalPos.size) if (pendingGlobalPos[i] === this) return
+        pendingGlobalPos.add(this)
     }
 
     /**
@@ -6024,11 +6060,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         /** Sentinel stored in [NodeExt.intrinsicCache] key slots to mark an empty entry. */
         private const val INTRINSIC_CACHE_EMPTY = -1
 
-        /** Queued in [pendingPlaced] for post-placement dispatch. */
-        private const val F_PLACED_QUEUED = 1 shl 24
+        /** Flat-path [paddingLeft]/[paddingRight] hold logical start/end (flipped in RTL). */
+        private const val F_PADDING_RELATIVE = 1 shl 24
 
-        /** Queued in [pendingGlobalPos] for post-placement / post-scroll dispatch. */
-        private const val F_GLOBAL_POS_QUEUED = 1 shl 25
+        /** Flat-path [NodeExt.marginLeft]/[NodeExt.marginRight] hold logical start/end (flipped in RTL). */
+        private const val F_MARGIN_RELATIVE = 1 shl 25
 
         /** This node or at least one descendant has an [onGloballyPositioned] callback. */
         private const val F_SUBTREE_GLOBAL_POS = 1 shl 26
@@ -6081,7 +6117,6 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         pendingPlaced.clear()
                         for (i in 0 until dispatchBatch.size) {
                             val node = dispatchBatch[i]
-                            node.set(F_PLACED_QUEUED, false)
                             if (node.has(F_DORMANT)) continue
                             val e = node.ext ?: continue
                             val cb = e.onPlaced ?: continue
@@ -6117,7 +6152,6 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         pendingGlobalPos.clear()
                         for (i in 0 until dispatchBatch.size) {
                             val node = dispatchBatch[i]
-                            node.set(F_GLOBAL_POS_QUEUED, false)
                             if (node.has(F_DORMANT)) continue
                             val e = node.ext ?: continue
                             val cb = e.onGloballyPositioned ?: continue
