@@ -101,9 +101,19 @@ Crow is developed in the open at `github.com/crow-build/crow` under Apache-2.0 (
 
 ## Next Phases
 
-### Now — Raven performance and the founder's phone feedback (founder, 2026-12-10)
-The founder used Raven on their phone. **Their rule from here on:** no new features except voice dictation unless they're already on this roadmap; performance comes first ("no one likes a laggy app, however many good features it has").
-1. **Performance (first):**
+### Now — Crow performance (founder, 2026-12-10, sharpened 2026-12-13)
+The founder used Raven on their phone. **Their rule from here on:** no new features except voice dictation unless they're already on this roadmap; performance comes first ("no one likes a laggy app, however many good features it has"). **On 2026-12-13 they made the target explicit: "Crow's performance is the priority, not Raven".** Work through 2026-12-13 tuned Raven's chat glass; from here every fix lands in the framework and is measured on framework benchmarks against Compose and Views. Raven is only a final check on the phone.
+
+**Plan (founder, 2026-12-13: "yes go", "use gemini too"):**
+1. **Fresh baseline:** every framework benchmark rerun on current `main`, release builds, the founder's Snapdragon 695 at 120 Hz, phone cool (thermal status 0), raw `.jsonl` committed: Pokédex (Crow, Compose, Views), glass-lab (Crow, HooshOne, Kyant), stream-md, transitions, Showcase Stack, E1 on the phone. Most published numbers are 2–3 weeks old.
+2. **Fixes, in order, each with before and after numbers:**
+   - **Scrolling:** match or beat Views on Pokédex frame time (p50 11 vs 9 ms, p99 23 vs 17 on 2026-11-23) and memory (157 vs 133 MB).
+   - **Mounting:** a pushed screen builds within one frame (a 100-line screen took ~20 ms on 2026-11-21, the janky first frame of every transition; Stack push 82% late).
+   - **Glass engine:** beat HooshOne and Kyant in glass-lab (RenderThread 8.7 vs 8.3 ms on 2026-12-09). Raven's 4 ms gap is this cost.
+   - **Text:** a growing paragraph lays out only what changed; the first tall block fills faster.
+3. **Lanes:** Claude runs the phone baseline and every phone A/B and reviews every line; two Gemini lanes work from deterministic host counters (no phone): mount cost (work and allocations per mounted node) and retained memory per node.
+
+**Earlier Raven-focused work (2026-12-10 to 2026-12-13):**
    - Scrolling a Raven chat lags, most clearly when scrolling slowly, with or without cards or images. **First fix (2026-12-10):** glass on the home pager's off-screen pages was rendered every frame. It now sleeps until it comes into view. On the phone, `DrawFrames` p50 went from 10.97 to 8.32 ms, and janky frames went from 78–96% to 7–19% on a throttled phone ([GLASS.md](benchmarks/GLASS.md)). Still open: the chat's own glass sits at the 8.33 ms budget.
    - **Frame-work cuts (2026-12-12, OpenAI Codex built, Claude reviewed, [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [STACK-MOTION.md](benchmarks/STACK-MOTION.md)):** lazy rows keep their own display list, so a scroll moves them instead of re-recording; the animation driver, signal flush, back stack and Markdown `finish` stop copying or re-scanning per frame; layer properties are sent when they change; glass and animated images share one visibility walk that also honours clips; Raven's "seen" check reads the next row instead of searching the chat. Showcase debug builds: Explore median frame 22.1 → 13.7 ms, 3D Stack push 37.7 → 25.5 ms and drag-back 35.2 → 18.8 ms. Raven release builds on the phone: no change in chat scroll or streaming (bound by RenderThread glass work, still open below).
    - **Raven performance (2026-12-12).** [Sharing blur passes across up to three controls](benchmarks/GLASS.md#raven-at-120-hz-on-an-isolated-fake-chat-2026-12-12) cut isolated release chat scroll DrawFrames p50 from 12.95 to 11.71 ms and 11.62 to 10.80 ms in two throttled phone sessions. [Lens card interaction](benchmarks/GENUI.md#returning-to-a-card-tab-2026-12-12) UI p99 fell in both sessions. Still open are 8.33 ms scrolling, 6 ms interaction p99, card stream total p99 and the first tall block fill.
