@@ -25,6 +25,7 @@ import crow.ui.node.LNode
 import crow.ui.node.LazyGridNode
 import crow.ui.node.LazyListNode
 import crow.ui.node.PlatformHost
+import crow.ui.node.discardLayers
 import crow.ui.node.hostBeforeDraw
 import crow.ui.node.hostTouchDownHooks
 import kotlin.math.abs
@@ -146,8 +147,11 @@ public class LazyListState(
     private var cachedLayoutInfo: LazyListLayoutInfo? = null
     private var needsFlush = false
 
-    // Smooth programmatic scroll animation driven by crow-motion springs.
-    private val scrollAnim = Animatable(0f, threshold = 0.5f)
+    // Smooth programmatic scroll animation driven by crow-motion springs (allocated lazily on
+    // first animated scroll or isScrollAnimationRunning observation).
+    private var scrollAnim: Animatable? = null
+    private var attachOwner: Owner? = null
+    private var animBoundToOwner: Owner? = null
     private var animApplied = 0
     private var animActive = false
     private var animGeneration = 0
@@ -156,6 +160,30 @@ public class LazyListState(
     private var animToEnd = false
     private var animSpring: Spring = Spring.Default
     private var suppressProgrammaticNotify = false
+
+    private fun ensureScrollAnim(): Animatable {
+        val anim = scrollAnim ?: Animatable(0f, threshold = 0.5f).also { scrollAnim = it }
+        bindScrollAnimIfAttached(anim)
+        return anim
+    }
+
+    private fun bindScrollAnimIfAttached(anim: Animatable) {
+        val owner = attachOwner ?: return
+        if (animBoundToOwner === owner || owner.isDisposed) return
+        animBoundToOwner = owner
+        runWithOwner(owner) {
+            renderEffect({ anim.value }) { v, _ ->
+                if (!animActive) return@renderEffect
+                val n = this@LazyListState.node ?: return@renderEffect
+                val whole = v.roundToInt()
+                val step = whole - animApplied
+                if (step != 0) {
+                    animApplied = whole
+                    n.scrollLayoutBy(step)
+                }
+            }
+        }
+    }
 
     // Internal coordination hooks wired by StickToBottomState.
     internal var stickPinToEnd: (() -> Boolean)? = null
@@ -203,7 +231,7 @@ public class LazyListState(
      * animations only. Tracked.
      */
     public val isScrollAnimationRunning: Boolean
-        get() = scrollAnim.isRunning
+        get() = ensureScrollAnim().isRunning
 
     /**
      * Scrolls directly (or animates on [spring] when [animate] is `true`) to the very end of the
@@ -335,21 +363,23 @@ public class LazyListState(
             return
         }
 
+        val anim = ensureScrollAnim()
         animTargetIndex = targetIndex
         animTargetOffset = offset
         animToEnd = toEnd
         animSpring = spring
         animApplied = 0
-        scrollAnim.snapTo(0f)
+        anim.snapTo(0f)
         animActive = true
         val gen = ++animGeneration
-        scrollAnim.animateTo(delta.toFloat(), spring) { finished ->
+        anim.animateTo(delta.toFloat(), spring) { finished ->
             onAnimationEnd(gen, finished)
         }
     }
 
     internal fun attach(node: LazyListNode, env: UiEnv) {
         this.node = node
+        this.attachOwner = currentOwner()
         node.onBeforeLayout = ::syncBeforeLayout
         node.onLayoutUpdated = ::syncFromLayout
         if (pendingIndex >= 0) {
@@ -362,16 +392,7 @@ public class LazyListState(
             it.hostBeforeDraw += beforeDrawHook
             it.hostTouchDownHooks += touchDownHook
         }
-        renderEffect({ scrollAnim.value }) { v, _ ->
-            if (!animActive) return@renderEffect
-            val n = this@LazyListState.node ?: return@renderEffect
-            val whole = v.roundToInt()
-            val step = whole - animApplied
-            if (step != 0) {
-                animApplied = whole
-                n.scrollLayoutBy(step)
-            }
-        }
+        scrollAnim?.let { bindScrollAnimIfAttached(it) }
     }
 
     internal fun detach(node: LazyListNode) {
@@ -386,6 +407,8 @@ public class LazyListState(
             it.hostTouchDownHooks -= touchDownHook
         }
         host = null
+        attachOwner = null
+        animBoundToOwner = null
         this.node = null
     }
 
@@ -412,6 +435,7 @@ public class LazyListState(
 
     private fun refineAnimationIfNeeded(n: LazyListNode) {
         if (!animActive) return
+        val anim = scrollAnim ?: return
         val l = n.layout
         val targetItem = l.placed.firstOrNull { it.index == animTargetIndex }
         if (targetItem != null) {
@@ -425,17 +449,16 @@ public class LazyListState(
                 cancelAnimation()
                 return
             }
-            val currentRemaining = scrollAnim.target - animApplied
+            val currentRemaining = anim.target - animApplied
             if (abs(currentRemaining - exactRemaining) > 1f) {
                 val gen = ++animGeneration
-                scrollAnim.animateTo(animApplied + exactRemaining.toFloat(), animSpring) { finished
-                    ->
+                anim.animateTo(animApplied + exactRemaining.toFloat(), animSpring) { finished ->
                     onAnimationEnd(gen, finished)
                 }
             }
         } else if (
-            (scrollAnim.target > animApplied && l.atEnd) ||
-                (scrollAnim.target < animApplied && l.atStart)
+            (anim.target > animApplied && l.atEnd) ||
+                (anim.target < animApplied && l.atStart)
         ) {
             cancelAnimation()
         }
@@ -465,12 +488,13 @@ public class LazyListState(
     }
 
     private fun cancelAnimation() {
-        val wasRunning = animActive || scrollAnim.isRunning
+        val anim = scrollAnim
+        val wasRunning = animActive || (anim?.isRunning == true)
         if (!wasRunning) return
         animGeneration++
         animActive = false
         animToEnd = false
-        if (scrollAnim.isRunning) scrollAnim.snapTo(scrollAnim.peek())
+        if (anim != null && anim.isRunning) anim.snapTo(anim.peek())
         onScrollAnimationCancelled?.invoke()
     }
 
@@ -532,30 +556,27 @@ public fun <T> LazyColumn(
                 node::measureItem,
                 "LazyColumn",
                 fillCrossWidth = true,
+                liveItems = true,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi({ content(item.value) }, itemScope)
-            }
+                mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
+                mountStatic = null,
+            )
         } else {
-            // A static list never changes: each item gets its value as a plain value (no bindings).
+            // A static list never changes: each item gets its value as a plain value (no signal or
+            // bindings).
             LazyAdapter<T>(
                 node,
                 node.nodes,
                 node::measureItem,
                 "LazyColumn",
                 fillCrossWidth = true,
+                liveItems = false,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi(
-                    {
-                        val value = item.peek()
-                        content(value)
-                    },
-                    itemScope,
-                )
-            }
+                mountLive = null,
+                mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
+            )
         }
     node.items = adapter
     state.attach(node, scope.env)
@@ -603,30 +624,27 @@ public fun <T> LazyRow(
                 node::measureItem,
                 "LazyRow",
                 fillCrossWidth = false,
+                liveItems = true,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi({ content(item.value) }, itemScope)
-            }
+                mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
+                mountStatic = null,
+            )
         } else {
-            // A static list never changes: each item gets its value as a plain value (no bindings).
+            // A static list never changes: each item gets its value as a plain value (no signal or
+            // bindings).
             LazyAdapter<T>(
                 node,
                 node.nodes,
                 node::measureItem,
                 "LazyRow",
                 fillCrossWidth = false,
+                liveItems = false,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi(
-                    {
-                        val value = item.peek()
-                        content(value)
-                    },
-                    itemScope,
-                )
-            }
+                mountLive = null,
+                mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
+            )
         }
     node.items = adapter
     state.attach(node, scope.env)
@@ -799,13 +817,39 @@ public class LazyGridState(
     private var cachedLayoutInfo: LazyGridLayoutInfo? = null
     private var needsFlush = false
 
-    private val scrollAnim = Animatable(0f, threshold = 0.5f)
+    private var scrollAnim: Animatable? = null
+    private var attachOwner: Owner? = null
+    private var animBoundToOwner: Owner? = null
     private var animApplied = 0
     private var animActive = false
     private var animGeneration = 0
     private var animTargetIndex = 0
     private var animTargetOffset = 0
     private var animSpring: Spring = Spring.Default
+
+    private fun ensureScrollAnim(): Animatable {
+        val anim = scrollAnim ?: Animatable(0f, threshold = 0.5f).also { scrollAnim = it }
+        bindScrollAnimIfAttached(anim)
+        return anim
+    }
+
+    private fun bindScrollAnimIfAttached(anim: Animatable) {
+        val owner = attachOwner ?: return
+        if (animBoundToOwner === owner || owner.isDisposed) return
+        animBoundToOwner = owner
+        runWithOwner(owner) {
+            renderEffect({ anim.value }) { v, _ ->
+                if (!animActive) return@renderEffect
+                val n = this@LazyGridState.node ?: return@renderEffect
+                val whole = v.roundToInt()
+                val step = whole - animApplied
+                if (step != 0) {
+                    animApplied = whole
+                    n.scrollBy(step)
+                }
+            }
+        }
+    }
 
     private val beforeDrawHook: () -> Unit = {
         if (needsFlush) {
@@ -927,20 +971,22 @@ public class LazyGridState(
             return
         }
 
+        val anim = ensureScrollAnim()
         animTargetIndex = targetIndex
         animTargetOffset = offset
         animSpring = spring
         animApplied = 0
-        scrollAnim.snapTo(0f)
+        anim.snapTo(0f)
         animActive = true
         val gen = ++animGeneration
-        scrollAnim.animateTo(delta.toFloat(), spring) { finished ->
+        anim.animateTo(delta.toFloat(), spring) { finished ->
             onAnimationEnd(gen, finished)
         }
     }
 
     internal fun attach(node: LazyGridNode, env: UiEnv) {
         this.node = node
+        this.attachOwner = currentOwner()
         node.onLayoutUpdated = ::syncFromLayout
         if (pendingIndex >= 0) {
             node.layout.scrollTo(pendingIndex, pendingOffset)
@@ -952,16 +998,7 @@ public class LazyGridState(
             it.hostBeforeDraw += beforeDrawHook
             it.hostTouchDownHooks += touchDownHook
         }
-        renderEffect({ scrollAnim.value }) { v, _ ->
-            if (!animActive) return@renderEffect
-            val n = this@LazyGridState.node ?: return@renderEffect
-            val whole = v.roundToInt()
-            val step = whole - animApplied
-            if (step != 0) {
-                animApplied = whole
-                n.scrollBy(step)
-            }
-        }
+        scrollAnim?.let { bindScrollAnimIfAttached(it) }
     }
 
     internal fun detach(node: LazyGridNode) {
@@ -973,6 +1010,8 @@ public class LazyGridState(
             it.hostTouchDownHooks -= touchDownHook
         }
         host = null
+        attachOwner = null
+        animBoundToOwner = null
         this.node = null
     }
 
@@ -993,6 +1032,7 @@ public class LazyGridState(
 
     private fun refineAnimationIfNeeded(n: LazyGridNode) {
         if (!animActive) return
+        val anim = scrollAnim ?: return
         val l = n.layout
         val targetLine = animTargetIndex / l.columns
         val targetItem = l.placed.firstOrNull { it.line == targetLine }
@@ -1002,17 +1042,16 @@ public class LazyGridState(
                 cancelAnimation()
                 return
             }
-            val currentRemaining = scrollAnim.target - animApplied
+            val currentRemaining = anim.target - animApplied
             if (abs(currentRemaining - exactRemaining) > 1f) {
                 val gen = ++animGeneration
-                scrollAnim.animateTo(animApplied + exactRemaining.toFloat(), animSpring) { finished
-                    ->
+                anim.animateTo(animApplied + exactRemaining.toFloat(), animSpring) { finished ->
                     onAnimationEnd(gen, finished)
                 }
             }
         } else if (
-            (scrollAnim.target > animApplied && l.atEnd) ||
-                (scrollAnim.target < animApplied && l.atStart)
+            (anim.target > animApplied && l.atEnd) ||
+                (anim.target < animApplied && l.atStart)
         ) {
             cancelAnimation()
         }
@@ -1037,10 +1076,11 @@ public class LazyGridState(
     }
 
     private fun cancelAnimation() {
-        if (!animActive && !scrollAnim.isRunning) return
+        val anim = scrollAnim
+        if (!animActive && (anim?.isRunning != true)) return
         animGeneration++
         animActive = false
-        if (scrollAnim.isRunning) scrollAnim.snapTo(scrollAnim.peek())
+        if (anim != null && anim.isRunning) anim.snapTo(anim.peek())
     }
 
     private fun buildLayoutInfo(): LazyGridLayoutInfo {
@@ -1122,30 +1162,27 @@ public fun <T> LazyVerticalGrid(
                 node::measureItem,
                 "LazyVerticalGrid",
                 fillCrossWidth = true,
+                liveItems = true,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi({ content(item.value) }, itemScope)
-            }
+                mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
+                mountStatic = null,
+            )
         } else {
-            // A static list never changes: each item gets its value as a plain value (no bindings).
+            // A static list never changes: each item gets its value as a plain value (no signal or
+            // bindings).
             LazyAdapter<T>(
                 node,
                 node.nodes,
                 node::measureItem,
                 "LazyVerticalGrid",
                 fillCrossWidth = true,
+                liveItems = false,
                 scope.env,
                 currentOwner(),
-            ) { item, itemScope ->
-                invokeUi(
-                    {
-                        val value = item.peek()
-                        content(value)
-                    },
-                    itemScope,
-                )
-            }
+                mountLive = null,
+                mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
+            )
         }
     node.items = adapter
     state.attach(node, scope.env)
@@ -1172,59 +1209,101 @@ private class LazyAdapter<T>(
     private val measureItem: (LNode, Int) -> Int,
     private val componentName: String,
     private val fillCrossWidth: Boolean,
+    private val liveItems: Boolean,
     private val env: UiEnv,
     private val parent: Owner?,
-    private val mount: (item: Read<T>, scope: UiNodeScope) -> Unit,
+    private val mountLive: ((item: Read<T>, scope: UiNodeScope) -> Unit)?,
+    private val mountStatic: ((item: T, scope: UiNodeScope) -> Unit)?,
 ) : LazyItems {
+    private val itemParent: Owner? =
+        runWithOwner(parent) {
+            if (LocalLazyItemInserted.current == false) parent
+            else LocalLazyItemInserted(false) { currentOwner() }
+        }
     private var values: List<T> = emptyList()
+    private var hasKeySelector: Boolean = false
     private var keys: Array<Any?> = emptyArray()
-    private var indexByKey = HashMap<Any?, Int>()
-    private var spareIndexByKey =
-        HashMap<Any?, Int>() // swapped with indexByKey: the old keys stay readable during an update
+    private var indexByKey: HashMap<Any?, Int>? = null
     private val mounted = HashMap<Any?, Mounted<T>>()
     private val insertions = LazyInsertions()
 
     private class Mounted<T>(
         val node: LNode,
-        val item: Signal<T>,
+        val item: Signal<T>?,
         val owner: Owner,
-        val dispose: () -> Unit,
     )
 
     fun update(values: List<T>, key: ((T) -> Any?)?) {
-        val keys = arrayOfNulls<Any?>(values.size)
-        val previous = indexByKey
-        val next = spareIndexByKey
-        next.clear()
         val record = insertions.beginUpdate()
-        for ((i, v) in values.withIndex()) {
-            val k = if (key == null) i else key(v)
-            next.put(k, i)?.let { j ->
-                throw IllegalArgumentException(
-                    "$componentName: duplicate key '$k' at indices $j and $i"
-                )
+        if (key == null) {
+            val prevSize = this.values.size
+            val prevMap = indexByKey
+            if (record) {
+                if (prevMap != null) {
+                    for (i in values.indices) {
+                        if (!prevMap.containsKey(i)) insertions.add(i)
+                    }
+                } else {
+                    for (i in prevSize until values.size) insertions.add(i)
+                }
             }
-            keys[i] = k
-            if (record && !previous.containsKey(k)) insertions.add(k)
+            hasKeySelector = false
+            keys = emptyArray()
+            indexByKey = null
+            this.values = values
+            if (liveItems) {
+                for ((k, m) in mounted) {
+                    val idx = (k as? Int)?.takeIf { it in values.indices } ?: continue
+                    m.item?.value = values[idx]
+                }
+            }
+        } else {
+            val nextKeys = arrayOfNulls<Any?>(values.size)
+            val previous = indexByKey
+            val prevWasIndex = !hasKeySelector && this.values.isNotEmpty()
+            val prevSize = this.values.size
+            val cap = if (values.isEmpty()) 0 else ((values.size / 0.75f).toInt() + 1)
+            val next = HashMap<Any?, Int>(cap)
+            for ((i, v) in values.withIndex()) {
+                val k = key(v)
+                next.put(k, i)?.let { j ->
+                    throw IllegalArgumentException(
+                        "$componentName: duplicate key '$k' at indices $j and $i"
+                    )
+                }
+                nextKeys[i] = k
+                if (record) {
+                    val existed =
+                        if (previous != null) previous.containsKey(k)
+                        else prevWasIndex && (k is Int && k in 0 until prevSize)
+                    if (!existed) insertions.add(k)
+                }
+            }
+            hasKeySelector = true
+            indexByKey = next
+            this.values = values
+            this.keys = nextKeys
+            if (liveItems) {
+                for ((k, m) in mounted) next[k]?.let { m.item?.value = values[it] }
+            }
         }
-        indexByKey = next
-        spareIndexByKey = previous
-        this.values = values
-        this.keys = keys
-        // Kept keys receive their new value as a prop; removed ones go at the next layout.
-        for ((k, m) in mounted) indexByKey[k]?.let { m.item.value = values[it] }
         container.invalidateLayout()
     }
 
     override val count: Int
         get() = values.size
 
-    override fun key(index: Int): Any? = keys[index]
+    override fun key(index: Int): Any? = if (hasKeySelector) keys[index] else index
 
-    override fun indexOf(key: Any?): Int = indexByKey[key] ?: -1
+    override fun indexOf(key: Any?): Int =
+        if (hasKeySelector) {
+            indexByKey?.get(key) ?: -1
+        } else {
+            (key as? Int)?.takeIf { it in values.indices } ?: -1
+        }
 
     override fun measure(index: Int, crossSize: Int): Int {
-        val k = keys[index]
+        val k = key(index)
         val m = mounted[k] ?: mountItem(index, k)
         return measureItem(m.node, crossSize)
     }
@@ -1235,22 +1314,33 @@ private class LazyAdapter<T>(
         val wrapper = lazyItemWrapper(fillCrossWidth)
         container.append(wrapper)
         nodes[key] = wrapper
-        val item = signal(values[index])
-        lateinit var dispose: () -> Unit
+        val itemSignal = if (liveItems) signal(values[index]) else null
         lateinit var owner: Owner
-        runWithOwner(parent) {
-            root { d ->
-                dispose = d
+        val inserted = insertions.isInserted(key)
+        runWithOwner(itemParent) {
+            root {
+                // root() always executes inside the newly created Owner.
                 owner = currentOwner()!!
-                LocalLazyItemInserted(insertions.isInserted(key)) {
-                    mount(item, UiNodeScope(wrapper, env, null, null, 0))
+                val itemScope = UiNodeScope(wrapper, env, null, null, 0)
+                if (inserted) {
+                    LocalLazyItemInserted(true) {
+                        if (itemSignal != null) {
+                            mountLive?.invoke(itemSignal, itemScope)
+                        } else {
+                            mountStatic?.invoke(values[index], itemScope)
+                        }
+                    }
+                } else if (itemSignal != null) {
+                    mountLive?.invoke(itemSignal, itemScope)
+                } else {
+                    mountStatic?.invoke(values[index], itemScope)
                 }
             }
         }
-        return Mounted(wrapper, item, owner, dispose).also { mounted[key] = it }
+        return Mounted(wrapper, itemSignal, owner).also { mounted[key] = it }
     }
 
-    override fun isMounted(index: Int): Boolean = keys[index] in mounted
+    override fun isMounted(index: Int): Boolean = key(index) in mounted
 
     // An item kept mounted off-screen pauses: its effect bodies wait until it is visible again.
     override fun setVisible(key: Any?, visible: Boolean) {
@@ -1262,8 +1352,9 @@ private class LazyAdapter<T>(
         while (iterator.hasNext()) {
             val (k, m) = iterator.next()
             if (k in keep) continue
-            m.dispose()
+            m.owner.dispose()
             container.remove(m.node)
+            m.node.discardLayers()
             nodes.remove(k)
             iterator.remove()
         }

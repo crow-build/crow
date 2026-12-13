@@ -330,7 +330,7 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
         !replay &&
             Build.VERSION.SDK_INT >= 29 &&
             canvas.isHardwareAccelerated &&
-            (has(LNode.F_PROMOTE) || extOrNull?.layer != null)
+            ((has(LNode.F_PROMOTE) && !isRedundantLayerWrapper()) || extOrNull?.layer != null)
     ) {
         drawLayer(canvas, ox, oy)
         return
@@ -341,6 +341,54 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
         return
     }
     drawSelf(canvas, ox, oy)
+}
+
+/**
+ * True when this node is a bare container (such as a lazy item wrapper) whose single child already
+ * owns a hardware layer: wrapping that child in a second [RenderNode] doubles native layer memory
+ * without reducing draw recordings.
+ */
+private fun LNode.isRedundantLayerWrapper(): Boolean {
+    if (kind != LNode.BOX || background != 0 || has(LNode.F_CLIP)) return false
+    val list = children ?: return false
+    if (list.size != 1) return false
+    val e = extOrNull
+    if (e != null && (e.visual != null || e.layerExt?.extra != null)) return false
+    val sole = list[0]
+    return sole.has(LNode.F_PROMOTE) || sole.extOrNull?.layer != null
+}
+
+/**
+ * Releases native HWUI display lists held by this node and its descendants immediately upon
+ * removal/eviction (rather than waiting for GC finalizers to free pinned bitmaps and shaders).
+ */
+internal fun LNode.discardLayers() {
+    if (Build.VERSION.SDK_INT >= 29) {
+        val le = extOrNull?.layerExt
+        if (le != null) {
+            le.layer?.let {
+                it.discardDisplayList()
+                le.layer = null
+            }
+            le.extra?.let { extra ->
+                extra.replayLayer?.let {
+                    it.discardDisplayList()
+                    extra.replayLayer = null
+                }
+                extra.chunks?.let { chunks ->
+                    for (i in chunks.indices) {
+                        chunks[i]?.discardDisplayList()
+                        chunks[i] = null
+                    }
+                    extra.chunks = null
+                }
+            }
+        }
+    }
+    val list = children ?: return
+    for (i in 0 until list.size) {
+        list[i].discardLayers()
+    }
 }
 
 /** Layer properties without a RenderNode (before API 29, or a software canvas). */
