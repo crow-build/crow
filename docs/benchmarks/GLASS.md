@@ -251,3 +251,38 @@ sigma 3.5–4.5 px) left p50 within noise and increased p90. Chaining the full-r
 platform blur into the lens for regular surfaces with equal lens and blur margins cut
 layer time, but raised command flushing from 2.765 to 4.645 ms and GPU p50 from 8 to
 9 ms. Hitch counts varied even on identical builds (34 and 2 in session 2's baseline).
+
+### Rim comparison
+
+[Raw summaries](raven-glass3-sd695-2026-12-13/rim.jsonl), same protocol and baseline.
+B is the rim in `1e11277b`. The lens uses the refracted sample for color and the fourth
+power of the vertical normal for falloff, including the Fresnel band. Android 12 uses a
+cached gradient with overlay blending. These measurements cover the Android 13 shader only.
+
+| Session, scene | Cooling A / B | p50 A → B | p90 | Layers | prepareTree | Ops/frame | Hitches |
+|---|---|---|---|---|---|---|---|
+| 3 long | 8,8 / 8,8 | 12.415 → 12.235 | 14.11 → 13.275 | 6.06 → 5.89 | 1.12 → 1.065 | 36.1 → 36.1 | 10.5 → 2 |
+| 4 long | 8,8 / 8,8 | 12.315 → 12.33 | 13.395 → 13.44 | 5.925 → 5.985 | 1.065 → 1.08 | 36.1 → 36.1 | 4.5 → 9.5 |
+| 5 card | 8,8 / 8,8 | 13.145 → 13.235 | 15.525 → 15.52 | 6.455 → 6.46 | 1.47 → 1.48 | 37.85 → 37.85 | 5 → 3 |
+| 6 card | 8,8 / 8,8 | 13.5 → 13.19 | 15.73 → 15.675 | 6.6 → 6.5 | 1.475 → 1.485 | 37.85 → 37.8 | 9 → 4 |
+
+The rim's RenderThread cost is within noise. Neither scene reaches 8.33 ms. The same
+long-chat build can vary more between runs than the difference between medians, and
+hitches didn't fall consistently. Battery temperature ranged from 38.5 to 41.5 °C over
+all six sessions. The card runs appended `trigger:card` to the long conversation, then
+repeated the same swipes. In session 5's first baseline the card's 225×57 target redrew
+on 537 of 1,378 frames. Counting only frames that redrew it, p50 went 15.015 → 14.975
+and 15.110 → 15.075 ms in sessions 5 and 6. This subset excludes offscreen frames.
+
+Reproduce with the [isolated build](APP-SCROLL.md#reproduce) and the same signing key
+throughout. Place the two release APKs in a scratch directory as `base.apk` and `rim.apk`.
+Seed with the isolated debug build, compile with `cmd package compile -m speed -f` and
+force-stop after each install. With the chat in front, run
+[session.sh](raven-glass3-sd695-2026-12-13/session.sh) with arguments
+`long 3 rim /absolute/scratch/directory`, changing the session number for each block.
+For the card use the same debug link with `trigger:card` once and switch the scene to
+`card`. [summarize-session.py](raven-glass3-sd695-2026-12-13/summarize-session.py)
+takes that directory and writes JSONL to stdout. Each layer pair is draws and cumulative
+ms per frame. Scheduler pairs are little and big core running ms for shorter frames,
+then frames ≥25 ms. GPU percentiles (50/90/95/99) come from process gfxinfo including
+launch. Perfetto starts after launch. Traces and screenshots stay outside git.

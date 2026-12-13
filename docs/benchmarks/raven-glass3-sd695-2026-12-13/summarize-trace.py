@@ -89,11 +89,29 @@ def shader_compiles():
     ]
 
 
+# The fixed Run/Rest card can leave the viewport on a long swipe. Separate the frames
+# that actually redrew its blur target from the whole-script distribution.
+def card_frames():
+    rows = q(f"""select distinct f.id, f.dur/1e6 ms
+        from slice s join thread_track tt on s.track_id=tt.id join thread t using(utid)
+        join process p using(upid) join ancestor_slice(s.id) f
+        where p.name = '{PKG}' and t.name = 'RenderThread'
+        and s.name = 'drawLayer [crow-glass-blur] 225.0 x 57.0'
+        and f.name like 'DrawFrames%' and f.dur>0 order by ms""")
+    ds = [r.ms for r in rows]
+    if not ds:
+        raise ValueError(
+            "No Run/Rest blur layer found. Check the scene and device dimensions."
+        )
+    return {"frames": len(ds), "p50Ms": pct(ds, 0.5), "p90Ms": pct(ds, 0.9)}
+
+
 print(
     json.dumps(
         {
             "runningMsLittleBigNormalThenHitch": running_time(),
             "shaderCompiles": shader_compiles(),
+            **({"cardRedraw": card_frames()} if sys.argv[3] == "card" else {}),
             "flushCommandsMsPerFrame": per_frame("flush commands"),
             "device": "2201116SG",
             "build": "release",
