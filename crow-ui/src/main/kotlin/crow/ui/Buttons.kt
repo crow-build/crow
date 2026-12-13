@@ -22,17 +22,22 @@ internal class InteractionModifier(outer: Modifier, private val interaction: Int
 }
 
 internal fun feedInteraction(node: LNode, interaction: Interaction) {
-    node.setInteraction(interaction)
-    node.setOnPressedChanged { pressed ->
-        interaction.set(Interaction.PRESSED, pressed && !interaction.has(Interaction.DISABLED))
+    val existing = node.extOrNull?.interaction
+    if (existing != null && existing !== interaction && node.extOrNull?.feedsInteraction == true) {
+        // A second Interaction is stacked on the same node (e.g. control + tooltip): preserve
+        // delivery to the previous Interaction via listeners before promoting the new one.
+        node.addOnPressedChanged { pressed ->
+            existing.set(Interaction.PRESSED, pressed && !existing.has(Interaction.DISABLED))
+        }
+        node.addOnHoveredChanged { hovered ->
+            existing.set(Interaction.HOVERED, hovered && !existing.has(Interaction.DISABLED))
+        }
+        node.addOnFocusChanged { focused, visible ->
+            existing.set(Interaction.FOCUSED, focused)
+            existing.set(Interaction.FOCUS_VISIBLE, focused && visible)
+        }
     }
-    node.addOnHoveredChanged { hovered ->
-        interaction.set(Interaction.HOVERED, hovered && !interaction.has(Interaction.DISABLED))
-    }
-    node.addOnFocusChanged { focused, visible ->
-        interaction.set(Interaction.FOCUSED, focused)
-        interaction.set(Interaction.FOCUS_VISIBLE, focused && visible)
-    }
+    node.setInteraction(interaction, feedInput = true)
 }
 
 /**

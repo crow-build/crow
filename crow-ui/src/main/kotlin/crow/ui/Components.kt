@@ -27,6 +27,7 @@ import crow.signals.untrackOr
 import crow.ui.node.LNode
 import crow.ui.node.TextNode
 import crow.ui.node.TextNodeStyle
+import crow.ui.node.discardLayers
 import crow.ui.node.hostLastInteractionUptimeMillis
 import kotlin.jvm.JvmInline
 
@@ -153,7 +154,10 @@ internal constructor(
         while (children.isNotEmpty()) {
             children.removeAt(children.lastIndex).clear()
         }
-        for (node in nodes) parent.remove(node)
+        for (node in nodes) {
+            parent.remove(node)
+            node.discardLayers()
+        }
         nodes.clear()
     }
 
@@ -598,7 +602,7 @@ public fun Text(
 @PublishedApi
 internal fun bindContentColor(node: TextNode) {
     val content = LocalContentColor.current ?: return
-    renderEffect({ content.value }) { c, _ -> node.setContentColor(c) }
+    bindInt(crow.signals.IntProp { content.value }, node, TextNode.SLOT_CONTENT_COLOR)
 }
 
 /**

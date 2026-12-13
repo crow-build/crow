@@ -134,32 +134,53 @@ public fun Image(
     node.aspectRatio = aspectRatio
     node.contentDescription = contentDescription
     emit(scope, node, modifier)
-    val loader = resolveImageLoader(scope.env.context)
-    val binding = ImageBinding(node, loader, placeholder, error, crossfade, allowHardware, onLoaded)
-    // A size fixed by the modifiers on the fast path is known now; otherwise the first layout
-    // reports it.
-    if (!node.hasLayoutChain && node.width >= 0 && node.height >= 0) {
-        binding.boxWidth = node.width - node.paddingLeft - node.paddingRight
-        binding.boxHeight = node.height - node.paddingTop - node.paddingBottom
-    }
-    node.onBoxSize = { w, h -> binding.resize(w, h) }
     val live = liveProp(source)
-    if (live == null) {
-        val initial = untrack { source }
-        if (initial is Read<*>) {
-            renderEffect({ initial.value }) { s, _ -> binding.show(s) }
+    val initial = if (live == null) untrack { source } else null
+    if (live == null && initial !is Read<*> && (initial is Bitmap || initial is Drawable)) {
+        if (initial is Bitmap) {
+            node.setBitmap(initial, fadeMillis = 0)
+            onLoaded?.invoke(initial)
         } else {
-            binding.show(initial)
+            node.setDrawable(initial as Drawable, fadeMillis = 0, bitmap = null)
         }
+        onCleanup { node.setBitmap(null) }
     } else {
-        renderEffect({
-            val s = live.get()
-            if (s is Read<*>) s.value else s
-        }) { s, _ ->
-            binding.show(s)
+        val loader = resolveImageLoader(scope.env.context)
+        val fitDecode = contentScale == ContentScale.Fit || contentScale == ContentScale.Inside
+        val binding =
+            ImageBinding(
+                node,
+                loader,
+                placeholder,
+                error,
+                crossfade,
+                allowHardware,
+                fitDecode,
+                onLoaded,
+            )
+        // A size fixed by the modifiers on the fast path is known now; otherwise the first layout
+        // reports it.
+        if (!node.hasLayoutChain && node.width >= 0 && node.height >= 0) {
+            binding.boxWidth = node.width - node.paddingLeft - node.paddingRight
+            binding.boxHeight = node.height - node.paddingTop - node.paddingBottom
         }
+        node.onBoxSize = binding
+        if (live == null) {
+            if (initial is Read<*>) {
+                renderEffect({ initial.value }) { s, _ -> binding.show(s) }
+            } else {
+                binding.show(initial)
+            }
+        } else {
+            renderEffect({
+                val s = live.get()
+                if (s is Read<*>) s.value else s
+            }) { s, _ ->
+                binding.show(s)
+            }
+        }
+        onCleanup(binding)
     }
-    onCleanup { binding.dispose() }
 }
 
 /**
@@ -190,6 +211,7 @@ public fun Image(
     node.contentDescription = contentDescription
     emit(scope, node, modifier)
     val loader = resolveImageLoader(scope.env.context)
+    val fitDecode = contentScale == ContentScale.Fit || contentScale == ContentScale.Inside
     val binding =
         ImageBinding(
             node,
@@ -198,20 +220,21 @@ public fun Image(
             error,
             crossfade,
             allowHardware = true,
+            fitDecode = fitDecode,
             onLoaded = onLoaded,
         )
     if (!node.hasLayoutChain && node.width >= 0 && node.height >= 0) {
         binding.boxWidth = node.width - node.paddingLeft - node.paddingRight
         binding.boxHeight = node.height - node.paddingTop - node.paddingBottom
     }
-    node.onBoxSize = { w, h -> binding.resize(w, h) }
+    node.onBoxSize = binding
     val live = liveProp(request)
     if (live == null) {
         binding.show(untrack { request })
     } else {
         renderEffect({ live.get() }) { req, _ -> binding.show(req) }
     }
-    onCleanup { binding.dispose() }
+    onCleanup(binding)
 }
 
 /**
@@ -225,13 +248,20 @@ private class ImageBinding(
     private val errorColor: Int,
     private val crossfade: Boolean,
     private val allowHardware: Boolean,
+    private val fitDecode: Boolean,
     private val onLoaded: ((Bitmap) -> Unit)?,
-) {
+) : () -> Unit, (Int, Int) -> Unit {
     var boxWidth = -1
     var boxHeight = -1
     private var source: Any? = null
     private var hasSource = false
     private var handle: ImageHandle? = null
+
+    /** Cleanup entry point (`onCleanup(binding)`): avoids a per-Image wrapper lambda. */
+    override fun invoke() = dispose()
+
+    /** Box-size callback (`node.onBoxSize = binding`): avoids a per-Image wrapper lambda. */
+    override fun invoke(width: Int, height: Int) = resize(width, height)
 
     fun show(source: Any?) {
         this.source = source
@@ -287,7 +317,7 @@ private class ImageBinding(
             node.setBitmap(null)
             return
         }
-        val request = loader.normalizeRequest(s, allowHardware)
+        val request = loader.normalizeRequest(s, allowHardware, fitDecode)
         val key = loader.keyFor(request, boxWidth, boxHeight)
         val engine = loader.engine
         if (request.memoryCachePolicy.readEnabled) {

@@ -22,6 +22,7 @@ import crow.signals.setValue
 import crow.signals.signal
 import crow.ui.node.LNode
 import crow.ui.node.LazyListNode
+import crow.ui.node.discardLayers
 
 /**
  * Receiver scope for [LazyListScope.stickyHeader].
@@ -736,11 +737,14 @@ private class DslLazyAdapter(
     private val env: UiEnv,
     private val parent: Owner?,
 ) : LazyItems {
+    private val itemParent: Owner? =
+        runWithOwner(parent) {
+            if (LocalLazyItemInserted.current == false) parent
+            else LocalLazyItemInserted(false) { currentOwner() }
+        }
     private val fillCrossWidth: Boolean = !horizontal
     private var entries: List<DslEntry> = emptyList()
     private var indexByKey = HashMap<Any?, Int>()
-    private var spareIndexByKey =
-        HashMap<Any?, Int>() // swapped with indexByKey: the old keys stay readable during an update
     private val mounted = HashMap<Any?, Mounted>()
     private val insertions = LazyInsertions()
     private var pinnedKey: Any? = null
@@ -752,7 +756,6 @@ private class DslLazyAdapter(
         val node: LNode,
         val payload: Signal<Any?>,
         var owner: Owner?,
-        var dispose: (() -> Unit)?,
         var lastMainSizePx: Int = 0,
         var pinnedOut: Boolean = false,
     )
@@ -795,8 +798,8 @@ private class DslLazyAdapter(
 
     fun update(next: List<DslEntry>) {
         val previous = indexByKey
-        val nextIndex = spareIndexByKey
-        nextIndex.clear()
+        val cap = if (next.isEmpty()) 0 else ((next.size / 0.75f).toInt() + 1)
+        val nextIndex = HashMap<Any?, Int>(cap)
         val record = insertions.beginUpdate()
         for ((i, entry) in next.withIndex()) {
             nextIndex.put(entry.key, i)?.let { prev ->
@@ -807,7 +810,6 @@ private class DslLazyAdapter(
             if (record && !previous.containsKey(entry.key)) insertions.add(entry.key)
         }
         indexByKey = nextIndex
-        spareIndexByKey = previous
         entries = next
         for ((k, m) in mounted) {
             indexByKey[k]?.let { idx -> m.payload.value = next[idx].payload }
@@ -842,7 +844,6 @@ private class DslLazyAdapter(
                 node = wrapper,
                 payload = payloadSignal,
                 owner = null,
-                dispose = null,
             )
         mounted[entry.key] = m
         if (entry.sticky && entry.key == pinnedKey) {
@@ -855,24 +856,28 @@ private class DslLazyAdapter(
     }
 
     private fun mountInlineContent(m: Mounted, entry: DslEntry) {
-        runWithOwner(parent) {
-            root { d ->
-                m.dispose = d
+        val inserted = insertions.isInserted(m.key)
+        runWithOwner(itemParent) {
+            root {
                 // root() always executes inside the newly created Owner.
                 m.owner = currentOwner()!!
-                LocalLazyItemInserted(insertions.isInserted(m.key)) {
-                    entry.mount(m.payload, UiNodeScope(m.node, env, null, null, 0))
+                val itemScope = UiNodeScope(m.node, env, null, null, 0)
+                if (inserted) {
+                    LocalLazyItemInserted(true) { entry.mount(m.payload, itemScope) }
+                } else {
+                    entry.mount(m.payload, itemScope)
                 }
             }
         }
     }
 
     private fun disposeInlineContent(m: Mounted) {
-        m.dispose?.invoke()
-        m.dispose = null
+        m.owner?.dispose()
         m.owner = null
         while (m.node.childCount > 0) {
-            m.node.remove(m.node.child(m.node.childCount - 1))
+            val child = m.node.child(m.node.childCount - 1)
+            m.node.remove(child)
+            child.discardLayers()
         }
     }
 
@@ -898,6 +903,7 @@ private class DslLazyAdapter(
             if (k in keep) continue
             disposeInlineContent(m)
             container.remove(m.node)
+            m.node.discardLayers()
             nodes.remove(k)
             it.remove()
         }
