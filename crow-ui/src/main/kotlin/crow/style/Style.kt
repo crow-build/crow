@@ -363,6 +363,20 @@ internal constructor(
         base.copy().also { all -> states.values.forEach { all.overlay(it) } }
     }
 
+    internal val hasContentColor: Boolean =
+        base.contentColor != null || states.values.any { it.contentColor != null }
+
+    internal val hasStateDraw: Boolean = states.values.any { it.hasDraw }
+
+    internal val hasStateGeometry: Boolean =
+        states.values.any { it.shape != null || it.borderWidth != null }
+
+    internal val hasStateLayer: Boolean = states.values.any { it.hasLayer }
+
+    internal val hasStatePadding: Boolean = states.values.any { it.padding != null }
+
+    internal val hasStateContentColor: Boolean = states.values.any { it.contentColor != null }
+
     public companion object {
         /** A style that sets nothing. */
         public val None: Style = Style(StyleProps(), emptyMap())
@@ -389,17 +403,36 @@ public fun style(block: StyleScope.() -> Unit): Style {
     return Style(props, states)
 }
 
+private object UnspecifiedContentColorRead : Read<Int> {
+    override val value: Int
+        get() = Unspecified
+
+    override fun peek(): Int = Unspecified
+}
+
+private class ConstContentColorRead(private val color: Int) : Read<Int> {
+    override val value: Int
+        get() = color
+
+    override fun peek(): Int = color
+}
+
 /**
  * Returns a reactive [Read] of the ARGB content color this style resolves for [interaction]'s
  * current state (or base state when [interaction] is `null`), or [Unspecified] if no content color
  * is set.
  *
  * Used by unstyled components to supply `LocalContentColor` to their content. Creates a derived
- * computation scoped to the current owner; tracks [Interaction.state] and any dynamic color lambda.
- * Main-thread only.
+ * computation scoped to the current owner when content color can vary; styles without a content
+ * color return a shared constant read with zero allocations. Main-thread only.
  */
-public fun Style.contentColor(interaction: Interaction?): Read<Int> = derived {
-    resolve(interaction?.state ?: 0).contentColor?.invoke() ?: Unspecified
+public fun Style.contentColor(interaction: Interaction?): Read<Int> {
+    if (!hasContentColor) return UnspecifiedContentColorRead
+    val baseCc = base.contentColor
+    if ((interaction == null || !hasStateContentColor) && baseCc is ConstColor) {
+        return ConstContentColorRead(baseCc.color)
+    }
+    return derived { resolve(interaction?.state ?: 0).contentColor?.invoke() ?: Unspecified }
 }
 
 internal class StyleModifier(
@@ -454,18 +487,21 @@ private data class ResolvedLayer(
 )
 
 internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Interaction?) {
-    val motion = LocalMotionScheme.current
+    if (style === Style.None) return
     val all = style.all
     val base = style.base
     // A phase needs a binding only if a state block can change it (and something reports states),
     // or a base value reads a token; otherwise its values are written once, with no binding at all.
-    val states = if (interaction == null) emptyList() else style.states.values.toList()
+    val hasInteraction = interaction != null
     // Shape and border width switch per state in the draw phase too (no re-measure).
-    val geometryDynamic = states.any { it.shape != null || it.borderWidth != null }
+    val geometryDynamic = hasInteraction && style.hasStateGeometry
     val drawDynamic =
-        (all.hasDraw && states.any { it.hasDraw }) || !base.drawIsConstant || geometryDynamic
-    val layerDynamic = states.any { it.hasLayer }
-    val paddingDynamic = states.any { it.padding != null }
+        (all.hasDraw && hasInteraction && style.hasStateDraw) ||
+            !base.drawIsConstant ||
+            geometryDynamic
+    val layerDynamic = hasInteraction && style.hasStateLayer
+    val paddingDynamic = hasInteraction && style.hasStatePadding
+    val motion = if (drawDynamic || layerDynamic) LocalMotionScheme.current else null
 
     base.shape?.let { applyShape(node, env, it) }
     // A style is a surface at its place in the modifier chain: its background, overlay and shadow
@@ -498,8 +534,10 @@ internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Inte
                 p.borderWidth ?: base.borderWidth ?: all.borderWidth ?: 1.dp,
             )
         }) { v, prev ->
-            node.animateBackground(v.background, motion.effects)
-            node.animateOverlay(v.overlay, motion.effects)
+            // motion is non-null whenever drawDynamic is true.
+            val effects = motion!!.effects
+            node.animateBackground(v.background, effects)
+            node.animateOverlay(v.overlay, effects)
             if (
                 geometryDynamic &&
                     prev != null &&
@@ -532,16 +570,18 @@ internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Inte
                 offsetY = if (o == null) 0f else env.px(o[1]).toFloat(),
             )
         }) { v, prev ->
+            // motion is non-null whenever layerDynamic is true.
+            val m = motion!!
             node.animateLayer(
                 v.alpha,
                 v.scale,
                 v.offsetX,
                 v.offsetY,
-                motion.effects,
-                motion.spatial,
+                m.effects,
+                m.spatial,
             )
             if (prev == null || prev.elevation != v.elevation)
-                node.animateElevation(v.elevation, motion.effects)
+                node.animateElevation(v.elevation, m.effects)
         }
     } else {
         val o = base.offset

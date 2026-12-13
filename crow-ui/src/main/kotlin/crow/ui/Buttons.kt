@@ -2,14 +2,16 @@ package crow.ui
 
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.runtime.currentUiScope
+import crow.runtime.invokeUi
 import crow.runtime.isLiveProp
 import crow.signals.derived
 import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.Style
+import crow.style.applyStyle
 import crow.style.contentColor
-import crow.style.style
 import crow.ui.node.LNode
 
 /**
@@ -93,35 +95,47 @@ public fun ButtonBase(
     setEnabled(untrack { enabled }) // at mount, before the style's first resolve
     if (isLiveProp(enabled))
         renderEffect({ enabled }) { on, prev -> if (prev != null) setEnabled(on) }
-    val styleContentColor = style.contentColor(interaction)
-    val parentContentColor = LocalContentColor.current
-    val contentColor =
-        if (parentContentColor == null) {
-            styleContentColor
-        } else {
-            derived {
-                val c = styleContentColor.value
-                if (c != Unspecified) c else parentContentColor.value
-            }
-        }
     val textStyle = style.textStyle
     val defaultIndication = LocalIndication.current
-    LocalContentColor(contentColor) {
-        Box(
-            // Clickable before the style: the whole button, its padding included, takes the tap
-            // (modifier order).
-            modifier
-                .interaction(interaction)
-                .clickable { if (!interaction.has(Interaction.DISABLED)) onClick() }
-                .let {
-                    if (defaultIndication != null)
-                        it.defaultIndication(interaction, defaultIndication)
-                    else it
-                }
-                .style(style, interaction),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (textStyle != null) LocalTextStyle(textStyle) { content() } else content()
+    val scope = currentUiScope() as UiNodeScope
+
+    fun emitButtonBody() {
+        val node = LNode(LNode.BOX)
+        node.contentAlignment = Alignment.Center.code
+        attach(scope, node)
+        modifier.applyTo(node, scope.env)
+        // Clickable before the style: the whole button, its padding included, takes the tap
+        // (modifier order).
+        feedInteraction(node, interaction)
+        applyClickable(node) { if (!interaction.peek(Interaction.DISABLED)) onClick() }
+        if (defaultIndication != null) {
+            applyIndication(node, scope.env, interaction, defaultIndication, onlyIfUnset = true)
         }
+        if (style !== Style.None) {
+            applyStyle(node, scope.env, style, interaction)
+        }
+        val childScope = scope.enter(node)
+        if (textStyle != null) {
+            LocalTextStyle(textStyle) { invokeUi(content, childScope) }
+        } else {
+            invokeUi(content, childScope)
+        }
+    }
+
+    if (style.hasContentColor) {
+        val styleContentColor = style.contentColor(interaction)
+        val parentContentColor = LocalContentColor.current
+        val contentColor =
+            if (parentContentColor == null) {
+                styleContentColor
+            } else {
+                derived {
+                    val c = styleContentColor.value
+                    if (c != Unspecified) c else parentContentColor.value
+                }
+            }
+        LocalContentColor(contentColor) { emitButtonBody() }
+    } else {
+        emitButtonBody()
     }
 }

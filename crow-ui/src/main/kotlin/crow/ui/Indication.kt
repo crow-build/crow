@@ -384,27 +384,36 @@ internal class IndicationModifier(
     private val indication: Indication,
     private val onlyIfUnset: Boolean = false,
 ) : Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) {
-        if (onlyIfUnset && node.hasIndication) return
-        feedInteraction(node, interaction)
-        val stage = node.anchorSurface()
-        val state = InteractionState(interaction, node, LocalContentColor.current)
-        interaction.attachInteractionState(state)
-        val owner = currentOwner()
-        if (owner != null) {
-            // Every clock tick checks isShownAndActive(), so only waking needs a nudge: a redraw
-            // re-arms the clock.
-            renderEffect({ owner.active.value }) { active, prev ->
-                if (active && prev == false) node.invalidateDraw()
-            }
+    override fun applySelf(node: LNode, env: UiEnv) =
+        applyIndication(node, env, interaction, indication, onlyIfUnset)
+}
+
+internal fun applyIndication(
+    node: LNode,
+    env: UiEnv,
+    interaction: Interaction,
+    indication: Indication,
+    onlyIfUnset: Boolean = false,
+) {
+    if (onlyIfUnset && node.hasIndication) return
+    feedInteraction(node, interaction)
+    val stage = node.anchorSurface()
+    val state = InteractionState(interaction, node, LocalContentColor.current)
+    interaction.attachInteractionState(state)
+    val owner = currentOwner()
+    if (owner != null) {
+        // Every clock tick checks isShownAndActive(), so only waking needs a nudge: a redraw
+        // re-arms the clock.
+        renderEffect({ owner.active.value }) { active, prev ->
+            if (active && prev == false) node.invalidateDraw()
         }
-        onCleanup {
-            state.pause()
-            interaction.detachInteractionState(state)
-        }
-        node.setIndication(indication, state, stage, env.density) {
-            reaction { node.invalidateDraw() }
-        }
+    }
+    onCleanup {
+        state.pause()
+        interaction.detachInteractionState(state)
+    }
+    node.setIndication(indication, state, stage, env.density) {
+        reaction { node.invalidateDraw() }
     }
 }
 

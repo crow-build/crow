@@ -3691,7 +3691,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 invokeHandler {
                     inter.set(
                         crow.style.Interaction.PRESSED,
-                        pressed && !inter.has(crow.style.Interaction.DISABLED),
+                        pressed && !inter.peek(crow.style.Interaction.DISABLED),
                     )
                 }
             }
@@ -3741,7 +3741,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 invokeHandler {
                     inter.set(
                         crow.style.Interaction.HOVERED,
-                        hovered && !inter.has(crow.style.Interaction.DISABLED),
+                        hovered && !inter.peek(crow.style.Interaction.DISABLED),
                     )
                 }
             }
