@@ -374,10 +374,11 @@ class MountCostProbeTest {
 
             val baseline = measureToggleBaseline(widthDp, heightDp, density)
 
-            // Pass 1: measure allocations without probe/inspector overhead (so HashMap/ArrayList
-            // allocations inside Recorder never pollute ThreadMXBean bytes).
-            val rawBytes: Long
-            run {
+            // Pass 1: median of 3 allocation runs without probe/inspector overhead (so HashMap/ArrayList
+            // allocations inside Recorder never pollute ThreadMXBean bytes and single-run JIT/font
+            // noise does not flake perf guards).
+            val byteSamples = LongArray(3)
+            for (runIdx in 0 until 3) {
                 var shown by signal(false)
                 headless(widthDp = widthDp, heightDp = heightDp, density = density) {
                         Box(Modifier.fillMaxSize()) {
@@ -389,10 +390,12 @@ class MountCostProbeTest {
                         val before = allocatedBytes()
                         shown = true
                         app.frame(dtMillis = 0L)
-                        rawBytes = allocatedBytes() - before
-                        verifyMounted(app)
+                        byteSamples[runIdx] = allocatedBytes() - before
+                        if (runIdx == 0) verifyMounted(app)
                     }
             }
+            byteSamples.sort()
+            val rawBytes = byteSamples[1]
 
             // Pass 2: identical mount with MountProbe + SignalInspector attached for exact counts.
             val rec = Recorder()
@@ -658,11 +661,139 @@ class MountCostProbeTest {
         val snapD = measureNavHostPushScenario()
         println(snapD.report())
 
-        // Basic sanity assertions so the probe actually exercised all scenarios.
-        assertTrue(snapA.nodesCreated >= 700, "Scenario A should mount ~700+ nodes")
-        assertEquals(20, snapB.textNodesCreated, "Scenario B should mount all 20 card names")
-        assertEquals(60, snapC.textNodesCreated, "Scenario C should mount all 30 rows x 2 texts")
-        assertTrue(snapD.nodesCreated >= 700, "Scenario D should mount the pushed 100-row screen")
+        // Sanity & perf guard assertions locking mount-cost gains across Scenarios A–D.
+        assertEquals(702, snapA.nodesCreated, "Scenario A node count")
+        assertEquals(200, snapA.textNodesCreated, "Scenario A text node count")
+        assertTrue(
+            snapA.netBytes <= 560_000L,
+            "Scenario A net bytes ${snapA.netBytes} exceeded guard 560,000 B (baseline 1,080,528 B)",
+        )
+        assertTrue(
+            snapA.nodeExtAllocated <= 310,
+            "Scenario A nodeExt ${snapA.nodeExtAllocated} exceeded guard 310 (baseline 402)",
+        )
+        assertEquals(
+            0,
+            snapA.layoutChainPromoted,
+            "Scenario A must keep relative padding on flat LNode fast path (baseline 100)",
+        )
+        assertEquals(0, snapA.nodesMeasuredMoreThanOnce, "Scenario A must not double-measure nodes")
+        assertEquals(0, snapA.intrinsicQueries, "Scenario A must not run intrinsic queries")
+        assertEquals(200, snapA.textShaped, "Scenario A must shape each TextNode exactly once")
+        assertEquals(0, snapA.textStaticBuilt, "Scenario A must stay on single-line MeasuredText path")
+        assertEquals(0, snapA.textBoringBuilt, "Scenario A must stay on single-line MeasuredText path")
+        assertTrue(
+            snapA.ownersCreated <= 4,
+            "Scenario A owners ${snapA.ownersCreated} exceeded guard 4 (baseline 1,302)",
+        )
+        assertEquals(0, snapA.signalsCreated, "Scenario A must create 0 signals (baseline 1,100)")
+        assertEquals(
+            0,
+            snapA.activeSubscriptions,
+            "Scenario A must have 0 active subscriptions (baseline 700)",
+        )
+        assertTrue(
+            snapA.modifiersAllocated <= 105,
+            "Scenario A modifiers ${snapA.modifiersAllocated} exceeded guard 105 (baseline 400)",
+        )
+        assertEquals(
+            0,
+            snapA.hwLayersRecorded,
+            "Scenario A must record 0 HW layers (baseline 100)",
+        )
+        assertTrue(
+            snapA.hwChunksRecorded <= 1,
+            "Scenario A HW chunks ${snapA.hwChunksRecorded} exceeded guard 1 (baseline 4)",
+        )
+        assertTrue(
+            snapA.hwDrawSelfCalls <= 250,
+            "Scenario A hwDrawSelf ${snapA.hwDrawSelfCalls} exceeded guard 250 (baseline 705)",
+        )
+
+        assertEquals(101, snapB.nodesCreated, "Scenario B node count")
+        assertEquals(20, snapB.textNodesCreated, "Scenario B text node count")
+        assertTrue(
+            snapB.netBytes <= 92_000L,
+            "Scenario B net bytes ${snapB.netBytes} exceeded guard 92,000 B (baseline 107,568 B)",
+        )
+        assertEquals(0, snapB.nodesMeasuredMoreThanOnce, "Scenario B must not double-measure nodes")
+        assertEquals(20, snapB.textShaped, "Scenario B must shape each TextNode once")
+        assertTrue(
+            snapB.ownersCreated <= 25,
+            "Scenario B owners ${snapB.ownersCreated} exceeded guard 25 (baseline 44)",
+        )
+        assertEquals(0, snapB.signalsCreated, "Scenario B must create 0 signals (baseline 27)")
+        assertEquals(
+            0,
+            snapB.activeSubscriptions,
+            "Scenario B must have 0 active subscriptions (baseline 1)",
+        )
+
+        assertEquals(121, snapC.nodesCreated, "Scenario C must mount direct LazyListNode (baseline 128)")
+        assertEquals(60, snapC.textNodesCreated, "Scenario C text node count")
+        assertTrue(
+            snapC.netBytes <= 135_000L,
+            "Scenario C net bytes ${snapC.netBytes} exceeded guard 135,000 B (baseline 165,440 B)",
+        )
+        assertTrue(
+            snapC.nodeExtAllocated <= 32,
+            "Scenario C nodeExt ${snapC.nodeExtAllocated} exceeded guard 32 (baseline 35)",
+        )
+        assertEquals(0, snapC.nodesMeasuredMoreThanOnce, "Scenario C must not double-measure nodes")
+        assertEquals(60, snapC.textShaped, "Scenario C must shape each TextNode once")
+        assertTrue(
+            snapC.ownersCreated <= 36,
+            "Scenario C owners ${snapC.ownersCreated} exceeded guard 36 (baseline 145)",
+        )
+        assertEquals(0, snapC.signalsCreated, "Scenario C must create 0 signals (baseline 37)")
+        assertEquals(
+            0,
+            snapC.activeSubscriptions,
+            "Scenario C must have 0 active subscriptions (baseline 69)",
+        )
+        assertEquals(
+            30,
+            snapC.hwLayersRecorded,
+            "Scenario C HW layers must equal 30 item wrappers (baseline 31)",
+        )
+
+        assertEquals(705, snapD.nodesCreated, "Scenario D node count")
+        assertEquals(200, snapD.textNodesCreated, "Scenario D text node count")
+        assertTrue(
+            snapD.netBytes <= 565_000L,
+            "Scenario D net bytes ${snapD.netBytes} exceeded guard 565,000 B (baseline 1,087,088 B)",
+        )
+        assertEquals(
+            0,
+            snapD.layoutChainPromoted,
+            "Scenario D must keep relative padding on flat LNode fast path (baseline 100)",
+        )
+        assertEquals(0, snapD.nodesMeasuredMoreThanOnce, "Scenario D must not double-measure nodes")
+        assertEquals(200, snapD.textShaped, "Scenario D must shape each TextNode once")
+        assertTrue(
+            snapD.ownersCreated <= 18,
+            "Scenario D owners ${snapD.ownersCreated} exceeded guard 18 (baseline 1,319)",
+        )
+        assertTrue(
+            snapD.signalsCreated <= 6,
+            "Scenario D signals ${snapD.signalsCreated} exceeded guard 6 (baseline 1,108)",
+        )
+        assertTrue(
+            snapD.activeSubscriptions <= 3,
+            "Scenario D active subs ${snapD.activeSubscriptions} exceeded guard 3 (baseline 704)",
+        )
+        assertTrue(
+            snapD.hwLayersRecorded <= 3,
+            "Scenario D HW layers ${snapD.hwLayersRecorded} exceeded guard 3 (baseline 105)",
+        )
+        assertTrue(
+            snapD.hwChunksRecorded <= 1,
+            "Scenario D HW chunks ${snapD.hwChunksRecorded} exceeded guard 1 (baseline 4)",
+        )
+        assertTrue(
+            snapD.hwDrawSelfCalls <= 255,
+            "Scenario D hwDrawSelf ${snapD.hwDrawSelfCalls} exceeded guard 255 (baseline 713)",
+        )
     }
 
     private fun measureNavHostPushScenario(): MountSnapshot {
@@ -696,9 +827,9 @@ class MountCostProbeTest {
 
             val baseline = measureToggleBaseline(widthDp = 360, heightDp = 640, density = 2f)
 
-            // Pass 1: allocation bytes for one push + first frame.
-            val rawBytes: Long
-            run {
+            // Pass 1: median of 3 allocation runs for one push + first frame.
+            val byteSamples = LongArray(3)
+            for (runIdx in 0 until 3) {
                 val stack = BackStack<ProbeRoute>(ProbeRoute.Home)
                 headless(widthDp = 360, heightDp = 640, density = 2f) {
                         Box(Modifier.fillMaxSize()) {
@@ -718,10 +849,12 @@ class MountCostProbeTest {
                         val before = allocatedBytes()
                         stack.push(ProbeRoute.Detail(1))
                         app.frame(dtMillis = 0L)
-                        rawBytes = allocatedBytes() - before
-                        assertTrue(app.findOrNull("Item 0") != null)
+                        byteSamples[runIdx] = allocatedBytes() - before
+                        if (runIdx == 0) assertTrue(app.findOrNull("Item 0") != null)
                     }
             }
+            byteSamples.sort()
+            val rawBytes = byteSamples[1]
 
             // Pass 2: exact counters on software push frame.
             val rec = Recorder()
@@ -806,6 +939,34 @@ class MountCostProbeTest {
                         } finally {
                             activeMountProbe = null
                         }
+
+                        // Diagnostic: probe one mid-slide animation frame (dt=16ms) after the push
+                        // to see what work runs per frame during SlideNavTransition.
+                        val slideRec = Recorder()
+                        activeMountProbe = slideRec
+                        installSignalInspector(slideRec)
+                        try {
+                            app.frame(dtMillis = 16L)
+                        } finally {
+                            uninstallSignalInspector()
+                            activeMountProbe = null
+                        }
+                        val slideHwRec = Recorder()
+                        activeMountProbe = slideHwRec
+                        try {
+                            app.drawHardwareOnce()
+                        } finally {
+                            activeMountProbe = null
+                        }
+                        println(
+                            "    === MOUNT_PROBE D_SlideFrame16ms ===\n" +
+                                "      measureEntered=${slideRec.measureEntered}, " +
+                                "measureExec=${slideRec.measureExecuted}, placeExec=${slideRec.placeExecuted}, " +
+                                "textShaped=${slideRec.textShaped}, swDrawSelf=${slideRec.drawSelfCalls}, " +
+                                "hwDrawSelf=${slideHwRec.drawSelfCalls}, hwLayers=${slideHwRec.layersRecorded}, " +
+                                "hwChunks=${slideHwRec.chunksRecorded}, hwRoot=${slideHwRec.rootRecorded}, " +
+                                "signalWrites=${slideRec.signalWrites}, ownersCreated=${slideRec.createdOwners.size}\n"
+                        )
                     }
             }
 
