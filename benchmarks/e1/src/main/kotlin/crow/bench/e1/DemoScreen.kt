@@ -251,7 +251,7 @@ private data object FileRoutes : DemoRoute
 
 /** The demo app: a home screen, detail screens and a dialog, on Crow's router (RFC §16). */
 @Ui
-fun DemoScreen(@Once instantTransitions: Boolean = false) {
+fun DemoScreen(@Once instantTransitions: Boolean = false, @Once quietHome: Boolean = false) {
     val stack = BackStack<DemoRoute>(Home)
     val switcher = SwitchableNavTransition(LocalNavTransition.current ?: SlideNavTransition())
     LocalTheme(DemoTheme()) {
@@ -259,7 +259,7 @@ fun DemoScreen(@Once instantTransitions: Boolean = false) {
             // instantTransitions: the A/B baseline for measuring what screen transitions cost.
             NavHost(stack, transition = if (instantTransitions) null else switcher) { route ->
                 when (route) {
-                    Home -> HomeScreen(stack, switcher)
+                    Home -> HomeScreen(stack, switcher, quietHome)
                     is Detail -> DetailScreen(route.n, stack)
                     Confirm -> ConfirmDialog()
                     Feed -> FeedScreen(stack)
@@ -282,7 +282,11 @@ fun DemoScreen(@Once instantTransitions: Boolean = false) {
 
 /** Reactive control flow on device: branches, async, a keyed list, an error boundary. */
 @Ui
-private fun HomeScreen(@Once stack: BackStack<DemoRoute>, @Once switcher: SwitchableNavTransition) {
+private fun HomeScreen(
+    @Once stack: BackStack<DemoRoute>,
+    @Once switcher: SwitchableNavTransition,
+    @Once quietHome: Boolean,
+) {
     val theme = LocalTheme.current
     var expanded by signal(false)
     var taps by signal(0)
@@ -351,7 +355,7 @@ private fun HomeScreen(@Once stack: BackStack<DemoRoute>, @Once switcher: Switch
             // AGSL shader card (API 33+ animated gradient noise; linear gradient fallback below
             // 33).
             var paletteIndex by signal(0)
-            val shaderBrush =
+            val animatedBrush =
                 ShaderBrush(
                     agsl = GradientNoiseAgsl,
                     fallback =
@@ -365,6 +369,9 @@ private fun HomeScreen(@Once stack: BackStack<DemoRoute>, @Once switcher: Switch
                     color("uColorB", colors[1])
                     color("uAccent", colors[2])
                 }
+            // quietHome (transitions A/B): the static fallback, so the animated noise doesn't keep
+            // the GPU busy on every frame of the measurement.
+            val shaderBrush: Brush = if (quietHome) animatedBrush.fallback else animatedBrush
             Column(
                 Modifier.padding(vertical = 8.dp)
                     .fillMaxWidth()

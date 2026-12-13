@@ -17,6 +17,9 @@ import crow.signals.renderEffect
 import crow.signals.runWithOwner
 import crow.signals.untrack
 import crow.ui.node.LNode
+import crow.ui.node.PlatformHost
+import crow.ui.node.hostBeforeDraw
+import crow.ui.node.visibleBoundsInRoot
 import kotlin.math.max
 
 internal val TileMode.platform: Shader.TileMode
@@ -451,7 +454,14 @@ internal fun applyBrushToPaint(
 
 /**
  * Tracks elapsed `uTime` seconds for a single [LNode] drawing a time-driven [ShaderBrush]. Advances
- * on [Motion.clock] while the node is shown and not dormant, and pauses cleanly otherwise.
+ * on [Motion.clock] while the node is shown, not dormant, and on screen, and pauses cleanly
+ * otherwise.
+ *
+ * On screen means some of the node is inside its window and every clipping ancestor (a scroll
+ * container scrolled past it, a screen sliding out). An animated node usually has its own layer,
+ * which scrolling only moves and never re-records, so a timer that paused off screen can't count on
+ * drawing again to wake up: it parks on the host's before-draw hooks instead and re-arms on the
+ * first frame the node is back in view.
  */
 internal class ShaderTimer(internal val node: LNode) {
     internal var elapsedSeconds: Float = 0f
@@ -461,16 +471,59 @@ internal class ShaderTimer(internal val node: LNode) {
     private var drawnRoot: LNode? = null
     private var subscribedOwner: Owner? = null
     private var ownerSubscription: Disposable? = null
+    private var parkedOn: PlatformHost? = null
+    private val bounds = IntArray(4)
+    private val wakeWhenVisible: () -> Unit = {
+        val host = parkedOn
+        if (host == null || drawnRoot?.host !== host) {
+            unpark() // detached from the host it parked on: nothing left to wake for
+        } else if (isShownAndActive() && isOnScreen()) {
+            unpark()
+            ShaderClock.arm(this)
+            node.invalidateDraw()
+        }
+    }
 
     fun onDrawn() {
         val root = rootOf(node)
         drawnRoot = root
         ensureOwnerSubscription()
-        if (isShownAndActive()) {
-            ShaderClock.arm(this)
-        } else {
-            pause()
+        when {
+            !isShownAndActive() -> pause()
+            !isOnScreen() -> pauseUntilVisible()
+            else -> {
+                unpark()
+                ShaderClock.arm(this)
+            }
         }
+    }
+
+    /**
+     * Whether any of the node is visible in its window, after the scroll offsets, layer translations
+     * and clips of its ancestors (see [visibleBoundsInRoot]).
+     */
+    fun isOnScreen(): Boolean {
+        val root = drawnRoot ?: return false
+        if (!node.visibleBoundsInRoot(bounds)) return false
+        return bounds[2] > 0 &&
+            bounds[3] > 0 &&
+            bounds[0] < root.measuredWidth &&
+            bounds[1] < root.measuredHeight
+    }
+
+    /** Stops advancing and waits, on the host's before-draw hooks, for the node to come into view. */
+    fun pauseUntilVisible() {
+        pause()
+        if (parkedOn != null) return
+        val host = drawnRoot?.host ?: return
+        parkedOn = host
+        host.hostBeforeDraw += wakeWhenVisible
+    }
+
+    private fun unpark() {
+        val host = parkedOn ?: return
+        parkedOn = null
+        host.hostBeforeDraw -= wakeWhenVisible
     }
 
     private fun ensureOwnerSubscription() {
@@ -484,8 +537,12 @@ internal class ShaderTimer(internal val node: LNode) {
                 // since a parked timer only re-arms when its node draws again.
                 renderEffect({ owner.active.value }) { active, prev ->
                     if (active && prev == false && drawnRoot != null && isShownAndActive()) {
-                        ShaderClock.arm(this@ShaderTimer)
-                        node.invalidateDraw()
+                        if (isOnScreen()) {
+                            ShaderClock.arm(this@ShaderTimer)
+                            node.invalidateDraw()
+                        } else {
+                            pauseUntilVisible()
+                        }
                     }
                 }
         }
@@ -525,6 +582,7 @@ internal class ShaderTimer(internal val node: LNode) {
 
     fun dispose() {
         pause()
+        unpark()
         ownerSubscription?.dispose()
         ownerSubscription = null
         subscribedOwner = null
@@ -597,11 +655,14 @@ internal object ShaderClock {
         armed.clear()
         for (i in 0 until scratch.size) {
             val timer = scratch[i]
-            if (timer.isShownAndActive()) {
+            if (!timer.isShownAndActive()) {
+                timer.pause()
+            } else if (!timer.isOnScreen()) {
+                // Scrolled or slid out of view: no frames until it comes back.
+                timer.pauseUntilVisible()
+            } else {
                 timer.advance(frameNanos)
                 timer.node.invalidateDraw()
-            } else {
-                timer.pause()
             }
         }
         scratch.clear()

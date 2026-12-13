@@ -23,8 +23,12 @@ import crow.ui.Shape
 import crow.ui.SolidColor
 import crow.ui.Stroke
 import crow.ui.TileMode
+import crow.ui.VerticalScroll
 import crow.ui.background
 import crow.ui.dp
+import crow.ui.fillMaxSize
+import crow.ui.fillMaxWidth
+import crow.ui.height
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.test.HeadlessApp
@@ -411,6 +415,67 @@ class ShaderTest {
                 assertTrue(
                     timer.elapsedSeconds - pausedTime < 0.05f,
                     "resuming should not jump across the dormant pause",
+                )
+            }
+    }
+
+    @Test
+    fun uTimeStopsRequestingFramesWhileScrolledOutOfViewAndResumesWhenBack() {
+        val agsl =
+            """
+            uniform float uTime;
+            half4 main(float2 fragCoord) {
+                return half4(fract(uTime), 0.0, 0.0, 1.0);
+            }
+            """
+                .trimIndent()
+        val timeBrush = ShaderBrush(agsl = agsl, fallback = SolidColor(Red))
+
+        headless(widthDp = 100, heightDp = 100, density = 1f) {
+                VerticalScroll(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Box(Modifier.size(40.dp).background(timeBrush))
+                        Box(Modifier.fillMaxWidth().height(400.dp))
+                    }
+                }
+            }
+            .use { app ->
+                val scroll = app.root.child(0)
+                val shaderNode = scroll.child(0).child(0)
+                app.drawHardware()
+                val timer = assertNotNull(shaderNode.shaderCache?.timer)
+                // A few animated frames: the node gets its own layer, which scrolling only moves.
+                repeat(4) {
+                    app.frame()
+                    app.drawHardware()
+                }
+                assertTrue(app.hasPendingWork(), "visible uTime shader keeps requesting frames")
+
+                // Scroll it entirely out of view.
+                scroll.scrollY = 200
+                app.drawHardware()
+                app.frame()
+                assertFalse(
+                    app.hasPendingWork(),
+                    "uTime shader scrolled out of view must stop requesting frames",
+                )
+                val pausedTime = timer.elapsedSeconds
+                app.frames(5)
+                assertEquals(pausedTime, timer.elapsedSeconds, "uTime stays frozen out of view")
+                assertFalse(app.hasPendingWork())
+
+                // Scrolling back draws the host once; that frame wakes the timer.
+                scroll.scrollY = 0
+                app.drawHardware()
+                assertTrue(
+                    app.hasPendingWork(),
+                    "scrolling the shader back into view must resume its frames",
+                )
+                app.frame()
+                assertTrue(timer.elapsedSeconds > pausedTime, "uTime advances again in view")
+                assertTrue(
+                    timer.elapsedSeconds - pausedTime < 0.05f,
+                    "resuming must not jump across the time spent out of view",
                 )
             }
     }
