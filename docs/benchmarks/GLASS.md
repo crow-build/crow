@@ -206,3 +206,26 @@ Raw output: [glass-lab-emulator-smoke-2026-11-23/](glass-lab-emulator-smoke-2026
 - **Real GPU shader cost:** Only a physical phone with hardware Vulkan/GLES (and optionally `--perfetto` GPU/RenderThread slices) measures true AGSL shader and `RenderEffect` blur cost. Emulator numbers above are software-rendered and must not be compared across flavors.
 - **Equal visual fidelity across all 5 flavors:** `crow`, `hooshone`, and `kyant` render full refractive Liquid Glass (blur + AGSL lens refraction + specular rim); `haze` renders blur-only glass without refraction; `cloudy` blurs the surface's own content rather than sampling the backdrop behind it.
 - **Complex dynamic glass animations:** The harness tests six static-position glass surfaces over a 400-row scrolling list; it does not yet test dragging glass pills across each other or morphing `GlassGroup` shapes.
+
+## Raven glass and scheduling, December 13, 2026
+
+[Baseline](raven-glass3-sd695-2026-12-13/baseline.jsonl) on Xiaomi 2201116SG, Android 13,
+120 Hz, isolated speed-compiled R8 release `6904be86`, one 30 s trace of `trigger:long`.
+1,602 frames, DrawFrames p50/p90 12.42/13.38 ms, 15 at least 25 ms, cooling 7, battery
+38.5 °C. Mean prepareTree 1.10 ms, renderLayersImpl 6.09 ms including 3.86 ms flushing
+layers, 36.1 ops tasks/frame. Mean drawLayer times below include frames with no redraw.
+
+| Surface | Blur target (px) | Target ms | Wrapper ms | Lens ms |
+|---|---|---:|---:|---:|
+| Controls, three or two | 345×87 or 230×87 | 0.401 | 0.100 | pooled below |
+| Controls, three | 390×91 | 0.398 | 0.096 | pooled below |
+| All control lenses | — | — | — | 0.169 |
+| Composer | 555×125 | 0.157 | 0.103 | 0.032 |
+| Status bar | 293×45 | 0.213 | 0.185 | 0.037 |
+
+Each strip has one blur target and one wrapper shared by its lenses. Shadows averaged
+0.001 redraws/frame. A backdrop generation change already leaves the lens display list,
+effect and shadow alone when the geometry, light and style stay still. Android 13
+[HWUI](https://android.googlesource.com/platform/frameworks/base/+/android-13.0.0_r1/libs/hwui/renderthread/DrawFrameTask.cpp)
+can report durations for both threads when enabled. This phone's `dumpsys performance_hint`
+reported `HAL Support: false` and preferred rate −1. No Crow session was added.
