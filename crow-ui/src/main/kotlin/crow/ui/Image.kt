@@ -138,7 +138,13 @@ public fun Image(
     val initial = if (live == null) untrack { source } else null
     if (live == null && initial !is Read<*> && (initial is Bitmap || initial is Drawable)) {
         if (initial is Bitmap) {
-            node.setBitmap(initial, fadeMillis = 0)
+            // A loader's first frame of an animated image keeps animating when passed back in.
+            val animated = resolveImageLoader(scope.env.context).animatedDrawable(initial)
+            if (animated != null) {
+                node.setDrawable(animated, fadeMillis = 0, bitmap = initial)
+            } else {
+                node.setBitmap(initial, fadeMillis = 0)
+            }
             onLoaded?.invoke(initial)
         } else {
             node.setDrawable(initial as Drawable, fadeMillis = 0, bitmap = null)

@@ -299,8 +299,8 @@ private constructor(
     }
 
     /**
-     * Observes [source], decoded to cover [widthPx] × [heightPx] px, as a [Resource] scoped to the
-     * current reactive owner (RFC §11.2).
+     * Observes [source], decoded to cover [widthPx] × [heightPx] px (rounded up to a 32 px grid),
+     * as a [Resource] scoped to the current reactive owner (RFC §11.2).
      */
     public fun imageResource(
         source: Any,
@@ -353,13 +353,13 @@ private constructor(
         }
 
     /**
-     * Computes the canonical [ImageKey] (exact target pixel bounds and deterministic
+     * Computes the canonical [ImageKey] (target bounds rounded up to a 32 px grid and deterministic
      * [ImageKey.variantKey]) for [request] at [widthPx] × [heightPx] px.
      */
     public fun keyFor(request: ImageRequest, widthPx: Int, heightPx: Int): ImageKey {
         val normalized = normalizeRequest(request, request.allowHardware)
-        val w = maxOf(1, widthPx)
-        val h = maxOf(1, heightPx)
+        val w = roundUp(maxOf(1, widthPx))
+        val h = roundUp(maxOf(1, heightPx))
         val options = normalized.toDecodeOptions(w, h)
         val mapped = components.map(normalized.data, options)
         val memoryKey = normalized.memoryCacheKey ?: components.key(mapped, options) ?: mapped
@@ -441,6 +441,13 @@ private constructor(
             if (existing.refs.decrementAndGet() <= 0) null else existing
         }
     }
+
+    /**
+     * Rounds a decode bound up to a 32 px grid. An image whose box animates (an expanding card, a
+     * resizing pane) asks again on every layout; on the grid, those requests hit the memory cache
+     * until the box crosses the next 32 px step instead of decoding at every pixel.
+     */
+    private fun roundUp(px: Int): Int = (px + 31) / 32 * 32
 
     private class AnimatedEntry(
         val source: ImageDecoder.Source,

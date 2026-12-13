@@ -124,6 +124,7 @@ class NodeMemoryGuardTest {
     private fun measurePerMountedUnit(
         name: String,
         n: Int = 50,
+        ready: (LNode) -> Boolean = { true },
         content: @Ui (index: Int) -> Unit,
     ): RetainedMemoryWalker.Report {
         fun snapshot(count: Int): RetainedMemoryWalker.Report {
@@ -138,6 +139,14 @@ class NodeMemoryGuardTest {
                 }
                 .use { app ->
                     app.settle()
+                    // Decodes finish on worker threads: measure only once every image has landed,
+                    // or an in-flight request is counted as retained (flaky on a cold JVM).
+                    var waits = 0
+                    while (!ready(app.root) && waits++ < 500) {
+                        Thread.sleep(10)
+                        app.settle()
+                    }
+                    check(ready(app.root)) { "$name never became ready" }
                     return RetainedMemoryWalker.measure(listOf(app.root, rootOwner))
                 }
         }
@@ -148,6 +157,12 @@ class NodeMemoryGuardTest {
             diff.topClasses(12).joinToString(", ") { "${it.className}=${it.bytes}B(x${it.count})" }
         println("MEM_NODE $name: ${diff.totalBytes} B/item (${diff.totalObjects} objs) | $top")
         return diff
+    }
+
+    private fun allImagesLoaded(node: LNode): Boolean {
+        if (node is ImageNode && node.bitmap == null) return false
+        for (i in 0 until node.childCount) if (!allImagesLoaded(node.child(i))) return false
+        return true
     }
 
     private fun assertBudget(name: String, actual: Long, maxBytes: Long) {
@@ -239,7 +254,7 @@ class NodeMemoryGuardTest {
         try {
             assertBudget(
                 "Image_url_loaded",
-                measurePerMountedUnit("Image_url_loaded") { i ->
+                measurePerMountedUnit("Image_url_loaded", ready = ::allImagesLoaded) { i ->
                         LocalImageLoader(sharedLoader) {
                             Image(
                                 "https://img.test/$i.png",
@@ -457,6 +472,12 @@ class NodeMemoryGuardTest {
                         app.frame()
                     }
                     app.settle()
+                    var waits = 0
+                    while (!allImagesLoaded(app.root) && waits++ < 500) {
+                        Thread.sleep(10)
+                        app.settle()
+                    }
+                    check(allImagesLoaded(app.root)) { "grid images never loaded" }
                     val mountedAfter = gridNode.nodes.size
                     val report = RetainedMemoryWalker.measure(listOf(app.root, rootOwner))
                     val perMounted = report.totalBytes / mountedAfter.coerceAtLeast(1)
@@ -571,12 +592,14 @@ class NodeMemoryGuardTest {
             shadowAm.setIsLowRamDevice(false)
         }
 
-        // 2. Exact target sizing (no 32 px round-up inflation) and fit-vs-cover decode targets.
+        // 2. Decode bounds on the 32 px grid (animated boxes reuse the cached decode) and
+        // fit-vs-cover decode targets.
         val loader = ImageLoader.Builder(ctx).diskCache(null).build()
         try {
             val coverKey = loader.keyFor(ImageRequest("https://img.test/1.png"), 330, 330)
-            assertEquals(330, coverKey.width, "ImageKey width should not inflate via 32px rounding")
-            assertEquals(330, coverKey.height, "ImageKey height should not inflate via 32px rounding")
+            assertEquals(352, coverKey.width, "ImageKey width should round up to the 32 px grid")
+            assertEquals(352, coverKey.height, "ImageKey height should round up to the 32 px grid")
+            assertEquals(coverKey, loader.keyFor(ImageRequest("https://img.test/1.png"), 340, 323))
 
             val fitReq =
                 loader.normalizeRequest("https://img.test/1.png", allowHardware = false, fitDecode = true)
