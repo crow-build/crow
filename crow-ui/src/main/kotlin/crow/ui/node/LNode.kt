@@ -2970,6 +2970,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Resolves effective RTL: nearest explicit direction up the tree, else the host's direction.
      */
     internal fun effectiveRtl(): Boolean {
+        if (currentMeasureNode === this) return currentMeasureRtl == 1
+        if (currentPlaceNode === this) return currentPlaceRtl
+        return resolveEffectiveRtl()
+    }
+
+    private fun resolveEffectiveRtl(): Boolean {
         var cur: LNode? = this
         while (cur != null) {
             if (cur.has(F_DIR_EXPLICIT)) return cur.ext?.explicitRtl == true
@@ -4187,6 +4193,16 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 exactWidth == has(F_LAST_EXACT)
         if (!has(F_LAYOUT_DIRTY) && sameConstraints) return
         activeMountProbe?.onMeasureExecuted(this)
+        val prevMeasureNode = currentMeasureNode
+        val prevMeasureRtl = currentMeasureRtl
+        val rtlForSelf =
+            when {
+                has(F_DIR_EXPLICIT) -> if (ext?.explicitRtl == true) 1 else 0
+                prevMeasureRtl >= 0 -> prevMeasureRtl
+                else -> if (resolveEffectiveRtl()) 1 else 0
+            }
+        currentMeasureNode = this
+        currentMeasureRtl = rtlForSelf
         measuringDepth++
         val prevWidth = measuredWidth
         val prevHeight = measuredHeight
@@ -4203,13 +4219,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 // ext is non-null because chain was read from ext?.layoutChain above.
                 measureChain(ext!!, chain, maxWidth, maxHeight, exactWidth)
             } else {
-                measureBox(
-                    boxMax(maxWidth, marginLeft + marginRight),
-                    boxMax(maxHeight, marginTop + marginBottom),
-                    exactWidth,
-                )
-                measuredWidth += marginLeft + marginRight
-                measuredHeight += marginTop + marginBottom
+                val e = ext
+                if (e == null) {
+                    measureBox(maxWidth, maxHeight, exactWidth)
+                } else {
+                    val mh = e.marginLeft + e.marginRight
+                    val mv = e.marginTop + e.marginBottom
+                    measureBox(
+                        boxMax(maxWidth, mh),
+                        boxMax(maxHeight, mv),
+                        exactWidth,
+                    )
+                    measuredWidth += mh
+                    measuredHeight += mv
+                }
             }
             noteSizeMeasured()
             measured() // before hiding: hidden content still learns its real size (images start
@@ -4237,6 +4260,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
         } finally {
             measuringDepth--
+            currentMeasureNode = prevMeasureNode
+            currentMeasureRtl = prevMeasureRtl
         }
     }
 
@@ -4651,9 +4676,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val e = ext
         val dirty = e?.dirtyChildren
         if (isLinear && e != null && has(F_CHILDREN_CLEAN) && dirty != null) {
-            for (c in dirty) c.collectTextToShape(out)
+            for (i in 0 until dirty.size) dirty[i].collectTextToShape(out)
         } else {
-            children?.let { for (c in it) c.collectTextToShape(out) }
+            val list = children ?: return
+            for (i in 0 until list.size) list[i].collectTextToShape(out)
         }
     }
 
@@ -4732,7 +4758,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             SCROLL ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         // (maxHeight is bounded here: see measure's check for scroll containers.)
                         c.measure(childMaxW, INFINITE)
                         w = max(w, c.measuredWidth)
@@ -4740,7 +4767,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
             HSCROLL ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         // (maxWidth is bounded here: see measure's check for scroll containers.)
                         c.measure(INFINITE, childMaxH)
                         w += c.measuredWidth
@@ -4748,7 +4776,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
             else ->
                 if (list != null)
-                    for (c in list) {
+                    for (i in 0 until list.size) {
+                        val c = list[i]
                         c.measure(childMaxW, childMaxH)
                         w = max(w, c.measuredWidth)
                         h = max(h, c.measuredHeight)
@@ -4815,16 +4844,21 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         // Gaps (spacedBy) come out of the height first, so weighted children share what is left.
         // Region anchors and hidden/dormant children take no space and contribute no gaps.
         val spacing = ext?.spacing ?: 0
-        var visibleCount = 0
-        if (list != null) {
-            for (c in list) if (!c.isExcludedFromArrangement) visibleCount++
+        var gaps = 0
+        if (spacing != 0 && list != null) {
+            var visibleCount = 0
+            for (i in 0 until list.size) {
+                if (!list[i].isExcludedFromArrangement) visibleCount++
+            }
+            gaps = spacing * maxOf(0, visibleCount - 1)
         }
-        val gaps = spacing * maxOf(0, visibleCount - 1)
         var used = gaps
         var w = 0
         var totalWeight = 0f
         if (list != null) {
-            for (c in list) {
+            val size = list.size
+            for (i in 0 until size) {
+                val c = list[i]
                 val cw = effectiveColumnWeight(c, maxHeight)
                 if (cw > 0f) {
                     totalWeight += cw
@@ -4838,7 +4872,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             if (totalWeight > 0f) {
                 val remaining = max(0, maxHeight - used)
-                for (c in list) {
+                for (i in 0 until size) {
+                    val c = list[i]
                     val cw = effectiveColumnWeight(c, maxHeight)
                     if (cw <= 0f) continue
                     c.measure(maxWidth, (remaining * (cw / totalWeight)).toInt())
@@ -4858,16 +4893,23 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     private fun measureRow(list: ArrayList<LNode>?, maxWidth: Int, maxHeight: Int) {
         // Gaps (spacedBy) come out of the width first, so weighted children share what is left.
         // Region anchors and hidden/dormant children take no space and contribute no gaps.
-        var visibleCount = 0
-        if (list != null) {
-            for (c in list) if (!c.isAnchor && !c.has(F_HIDDEN) && !c.has(F_DORMANT)) visibleCount++
+        val spacing = ext?.spacing ?: 0
+        var gaps = 0
+        if (spacing != 0 && list != null) {
+            var visibleCount = 0
+            for (i in 0 until list.size) {
+                val c = list[i]
+                if (!c.isAnchor && !c.has(F_HIDDEN) && !c.has(F_DORMANT)) visibleCount++
+            }
+            gaps = spacing * maxOf(0, visibleCount - 1)
         }
-        val gaps = (ext?.spacing ?: 0) * maxOf(0, visibleCount - 1)
         var used = gaps
         var totalWeight = 0f
         var h = 0
         if (list != null) {
-            for (c in list) {
+            val size = list.size
+            for (i in 0 until size) {
+                val c = list[i]
                 if (
                     c.weight > 0f &&
                         maxWidth != INFINITE &&
@@ -4887,7 +4929,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             }
             if (totalWeight > 0f) {
                 val remaining = max(0, maxWidth - used)
-                for (c in list) {
+                for (i in 0 until size) {
+                    val c = list[i]
                     if (c.weight <= 0f || c.isAnchor || c.has(F_HIDDEN) || c.has(F_DORMANT))
                         continue
                     c.measure(
@@ -5300,7 +5343,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     internal fun placeInternal(parentRtl: Boolean) {
         val rtl = if (has(F_DIR_EXPLICIT)) ext?.explicitRtl == true else parentRtl
         placingDepth++
+        val prevNode = currentPlaceNode
         val prevRtl = currentPlaceRtl
+        currentPlaceNode = this
         currentPlaceRtl = rtl
         try {
             if (!has(F_NEEDS_PLACE)) return
@@ -5313,13 +5358,21 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     if (eSelf.onGloballyPositioned != null) queueGlobalPosition()
                 }
             }
+            val list = children
+            if (
+                list == null &&
+                    !placesOwnChildren &&
+                    !has(F_SCROLL_VERTICAL) &&
+                    !has(F_SCROLL_HORIZONTAL)
+            ) {
+                return
+            }
             val left = contentInsetLeft
             val top = contentInsetTop
             val right = contentInsetRight
             val bottom = contentInsetBottom
             val innerW = measuredWidth - left - right
             val innerH = measuredHeight - top - bottom
-            val list = children
             if (list == null) {
                 if (placesOwnChildren) placeCustomChildren(left, top)
             } else
@@ -5327,23 +5380,31 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     ROW -> {
                         val e = ext
                         val spacing = e?.spacing ?: 0
-                        var visibleCount = 0
-                        var used = 0
-                        for (c in list) {
-                            if (!c.isExcludedFromArrangement) {
-                                visibleCount++
-                                used += c.measuredWidth
-                            }
-                        }
-                        used += spacing * maxOf(0, visibleCount - 1)
-                        val free = maxOf(0, innerW - used)
-                        val n = visibleCount
                         val arrangement = e?.arrangement ?: ARRANGE_START
-                        val lead = arrangeLead(arrangement, free, n)
-                        val between = arrangeBetween(arrangement, free, n)
+                        val lead: Int
+                        val between: Int
+                        if (arrangement == ARRANGE_START) {
+                            lead = 0
+                            between = 0
+                        } else {
+                            var visibleCount = 0
+                            var used = 0
+                            for (i in 0 until list.size) {
+                                val c = list[i]
+                                if (!c.isExcludedFromArrangement) {
+                                    visibleCount++
+                                    used += c.measuredWidth
+                                }
+                            }
+                            used += spacing * maxOf(0, visibleCount - 1)
+                            val free = maxOf(0, innerW - used)
+                            lead = arrangeLead(arrangement, free, visibleCount)
+                            between = arrangeBetween(arrangement, free, visibleCount)
+                        }
                         var cx = if (rtl) left + innerW - lead else left + lead
                         var placedVisible = 0
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             if (c.isExcludedFromArrangement) {
                                 c.moveTo(cx, top)
                                 c.placeInternal(rtl)
@@ -5370,23 +5431,31 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     COLUMN -> {
                         val e = ext
                         val spacing = e?.spacing ?: 0
-                        var visibleCount = 0
-                        var used = 0
-                        for (c in list) {
-                            if (!c.isExcludedFromArrangement) {
-                                visibleCount++
-                                used += c.measuredHeight
-                            }
-                        }
-                        used += spacing * maxOf(0, visibleCount - 1)
-                        val free = maxOf(0, innerH - used)
-                        val n = visibleCount
                         val arrangement = e?.arrangement ?: ARRANGE_START
-                        val lead = arrangeLead(arrangement, free, n)
-                        val between = arrangeBetween(arrangement, free, n)
+                        val lead: Int
+                        val between: Int
+                        if (arrangement == ARRANGE_START) {
+                            lead = 0
+                            between = 0
+                        } else {
+                            var visibleCount = 0
+                            var used = 0
+                            for (i in 0 until list.size) {
+                                val c = list[i]
+                                if (!c.isExcludedFromArrangement) {
+                                    visibleCount++
+                                    used += c.measuredHeight
+                                }
+                            }
+                            used += spacing * maxOf(0, visibleCount - 1)
+                            val free = maxOf(0, innerH - used)
+                            lead = arrangeLead(arrangement, free, visibleCount)
+                            between = arrangeBetween(arrangement, free, visibleCount)
+                        }
                         var cy = top + lead
                         var placedVisible = 0
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             if (c.isExcludedFromArrangement) {
                                 c.moveTo(left, cy)
                                 c.placeInternal(rtl)
@@ -5405,7 +5474,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     }
                     SCROLL -> {
                         var cy = top
-                        for (c in list) {
+                        for (i in 0 until list.size) {
+                            val c = list[i]
                             c.moveTo(left, cy)
                             cy += c.measuredHeight
                             c.placeInternal(rtl)
@@ -5422,7 +5492,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         val totalW: Int
                         if (rtl) {
                             var cx = left + innerW
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 cx -= c.measuredWidth
                                 c.moveTo(cx, top)
                                 c.placeInternal(rtl)
@@ -5430,7 +5501,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                             totalW = left + innerW - cx
                         } else {
                             var cx = left
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 c.moveTo(cx, top)
                                 cx += c.measuredWidth
                                 c.placeInternal(rtl)
@@ -5450,7 +5522,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                     else ->
                         if (placesOwnChildren) placeCustomChildren(left, top)
                         else
-                            for (c in list) {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
                                 val alignCode =
                                     c.ext?.childAlignBox?.takeIf { it != ALIGN_UNSET }
                                         ?: contentAlignment
@@ -5476,6 +5549,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 }
             }
         } finally {
+            currentPlaceNode = prevNode
             currentPlaceRtl = prevRtl
             if (
                 --placingDepth == 0 &&
@@ -6073,7 +6147,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         private var nextAccessibilityId = 1
 
         private var measuringDepth = 0
+        private var currentMeasureNode: LNode? = null
+        private var currentMeasureRtl: Int = -1
         private var placingDepth = 0
+        private var currentPlaceNode: LNode? = null
         internal var currentPlaceRtl: Boolean = false
         private var dispatchingCallbacks = false
         private val pendingSizeChanges = ArrayList<LNode>()

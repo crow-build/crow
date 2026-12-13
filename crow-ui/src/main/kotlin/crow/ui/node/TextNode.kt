@@ -1039,10 +1039,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * run (the common case, decided without running the algorithm). Sets [paragraphRtl].
      */
     private fun visualBidiRuns(array: CharArray, layoutRtl: Boolean): IntArray? {
+        if (!layoutRtl && !containsRtlChars(array)) {
+            paragraphRtl = false
+            return null
+        }
         val heuristic =
             if (layoutRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
             else TextDirectionHeuristics.FIRSTSTRONG_LTR
-        if (!containsRtlChars(array) && !(layoutRtl && heuristic.isRtl(array, 0, array.size))) {
+        if (!containsRtlChars(array) && !heuristic.isRtl(array, 0, array.size)) {
             paragraphRtl = false
             return null
         }

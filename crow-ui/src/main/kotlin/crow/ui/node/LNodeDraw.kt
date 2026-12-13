@@ -26,6 +26,9 @@ private val scratchLayerRadii = FloatArray(8)
 private val zeroRadii = FloatArray(8)
 private val overscrollOrigin = IntArray(2)
 private val viewportScratch = IntArray(4)
+private var scrollClipActive = false
+private var scrollClipTop = 0f
+private var scrollClipBottom = 0f
 private const val EDGE_SHADOW_DP = 24f
 
 // --- Overscroll (Android EdgeEffect) --------------------------------------------------------
@@ -306,9 +309,12 @@ private fun LNode.recordLayer(l: RenderNode) {
     }
     val c = l.beginRecording()
     val replaying = GlassSurface.pauseReplay()
+    val prevClipActive = scrollClipActive
+    scrollClipActive = false
     try {
         drawSelf(c, 0f, 0f)
     } finally {
+        scrollClipActive = prevClipActive
         GlassSurface.resumeReplay(replaying)
         l.endRecording()
     }
@@ -864,9 +870,12 @@ private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
         e.replayGeneration = generation
         r.setPosition(0, 0, measuredWidth, measuredHeight)
         val c = r.beginRecording()
+        val prevClipActive = scrollClipActive
+        scrollClipActive = false
         try {
             draw(c, 0f, 0f)
         } finally {
+            scrollClipActive = prevClipActive
             r.endRecording()
         }
     }
@@ -932,6 +941,8 @@ private inline fun LNode.drawCustom(
     scope.isRtl = effectiveRtl()
     val count = canvas.save()
     canvas.translate(l, t)
+    val prevClipActive = scrollClipActive
+    scrollClipActive = false
     try {
         if (owner != null && !owner.isDisposed && crow.signals.currentOwner() !== owner) {
             crow.signals.withContextOwner(owner) { block(scope) }
@@ -939,6 +950,7 @@ private inline fun LNode.drawCustom(
             block(scope)
         }
     } finally {
+        scrollClipActive = prevClipActive
         canvas.restoreToCount(count)
         scope.canvasOrNull = null // no scope keeps a recording canvas alive after its draw
         scope.node = null
@@ -966,6 +978,9 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                     val boxW = v[2] - viewLeft
                     val boxH = v[3] - viewTop
                     val os = e?.overscroll
+                    val prevClipActive = scrollClipActive
+                    val prevClipTop = scrollClipTop
+                    val prevClipBottom = scrollClipBottom
                     if (os != null && os.isActive && boxW > 0 && boxH > 0) {
                         val needsMore =
                             if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
@@ -983,14 +998,41 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                                     val sx = -viewLeft.toFloat() - childScrollOffsetX
                                     val sy =
                                         -viewTop.toFloat() - (if (offsetsChildrenY) scrollY else 0)
-                                    for (c in list) c.draw(rc, sx + c.x, sy + c.y)
+                                    scrollClipActive = true
+                                    scrollClipTop = 0f
+                                    scrollClipBottom = boxH.toFloat()
+                                    try {
+                                        for (i in 0 until list.size) {
+                                            val c = list[i]
+                                            c.draw(rc, sx + c.x, sy + c.y)
+                                        }
+                                    } finally {
+                                        scrollClipActive = prevClipActive
+                                        scrollClipTop = prevClipTop
+                                        scrollClipBottom = prevClipBottom
+                                    }
                                 }
                             } else {
                                 canvas.save()
                                 canvas.clipRect(boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
                                 val sx = ox - childScrollOffsetX
                                 val sy = oy - (if (offsetsChildrenY) scrollY else 0)
-                                for (c in list) c.draw(canvas, sx + c.x, sy + c.y)
+                                scrollClipActive = true
+                                scrollClipTop =
+                                    if (prevClipActive) max(prevClipTop, boxTop) else boxTop
+                                scrollClipBottom =
+                                    if (prevClipActive) min(prevClipBottom, boxTop + boxH)
+                                    else boxTop + boxH
+                                try {
+                                    for (i in 0 until list.size) {
+                                        val c = list[i]
+                                        c.draw(canvas, sx + c.x, sy + c.y)
+                                    }
+                                } finally {
+                                    scrollClipActive = prevClipActive
+                                    scrollClipTop = prevClipTop
+                                    scrollClipBottom = prevClipBottom
+                                }
                                 canvas.translate(boxLeft, boxTop)
                                 val more = os.drawEdges(canvas, boxW, boxH, scrollsHorizontally)
                                 canvas.restore()
@@ -1004,7 +1046,22 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                         // place their children at already-scrolled positions.
                         val sx = ox - childScrollOffsetX
                         val sy = oy - (if (offsetsChildrenY) scrollY else 0)
-                        for (c in list) c.draw(canvas, sx + c.x, sy + c.y)
+                        scrollClipActive = true
+                        scrollClipTop =
+                            if (prevClipActive) max(prevClipTop, boxTop) else boxTop
+                        scrollClipBottom =
+                            if (prevClipActive) min(prevClipBottom, boxTop + boxH)
+                            else boxTop + boxH
+                        try {
+                            for (i in 0 until list.size) {
+                                val c = list[i]
+                                c.draw(canvas, sx + c.x, sy + c.y)
+                            }
+                        } finally {
+                            scrollClipActive = prevClipActive
+                            scrollClipTop = prevClipTop
+                            scrollClipBottom = prevClipBottom
+                        }
                         canvas.restore()
                     }
                 }
@@ -1013,7 +1070,10 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                     val v = viewportScratch
                     scrollViewport(v)
                     canvas.clipRect(ox + v[0], oy + v[1], ox + v[2], oy + v[3])
-                    for (c in list) c.draw(canvas, ox + c.x, oy + c.y)
+                    for (i in 0 until list.size) {
+                        val c = list[i]
+                        c.draw(canvas, ox + c.x, oy + c.y)
+                    }
                     canvas.restore()
                 }
                 kind == LNode.COLUMN &&
@@ -1149,6 +1209,12 @@ private fun LNode.drawChunked(canvas: Canvas, list: ArrayList<LNode>, ox: Float,
         val last = min(list.size, first + LNode.CHUNK_SIZE) - 1
         val top = list[first].y
         val bottom = list[last].y + list[last].measuredHeight
+        // Each chunk RenderNode clips to (0, 0, measuredWidth, bottom - top), so a chunk entirely
+        // outside an enclosing scroll container's clip rect cannot paint any visible pixel. Skip
+        // recording it until scrolled into view.
+        if (scrollClipActive && (oy + bottom <= scrollClipTop || oy + top >= scrollClipBottom)) {
+            continue
+        }
         val node = nodes[k] ?: RenderNode("crow-chunk").also { nodes[k] = it }
         if (dirty[k] || !node.hasDisplayList() || node.height != bottom - top) {
             // Only chunks whose content changed are re-recorded; the rest just move.
@@ -1156,11 +1222,17 @@ private fun LNode.drawChunked(canvas: Canvas, list: ArrayList<LNode>, ox: Float,
             activeMountProbe?.onChunkRecorded(this)
             node.setPosition(0, 0, measuredWidth, bottom - top)
             val chunkCanvas = node.beginRecording()
-            for (i in first..last) {
-                val c = list[i]
-                c.draw(chunkCanvas, c.x.toFloat(), (c.y - top).toFloat())
+            val prevClipActive = scrollClipActive
+            scrollClipActive = false
+            try {
+                for (i in first..last) {
+                    val c = list[i]
+                    c.draw(chunkCanvas, c.x.toFloat(), (c.y - top).toFloat())
+                }
+            } finally {
+                scrollClipActive = prevClipActive
+                node.endRecording()
             }
-            node.endRecording()
         }
         canvas.save()
         canvas.translate(ox, oy + top)
