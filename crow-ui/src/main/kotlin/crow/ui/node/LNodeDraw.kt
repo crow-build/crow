@@ -391,6 +391,7 @@ internal fun LNode.discardLayers() {
                 }
             }
         }
+        if (this is TextNode) discardDynamicDrawChunks()
     }
     val list = children ?: return
     for (i in 0 until list.size) {

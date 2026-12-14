@@ -37,6 +37,8 @@ internal interface MountProbe {
 
     fun onTextLineWidthMeasured(node: TextNode, lines: Int) {}
 
+    fun onTextDynamicLinesDrawn(node: TextNode, lines: Int) {}
+
     fun onTextDesiredWidth(node: TextNode) {}
 
     fun onModifierAllocated(modifier: Any) {}
