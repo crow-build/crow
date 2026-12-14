@@ -2019,8 +2019,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         boxH: Float,
         rtl: Boolean,
     ) {
-        if (measured == null) shape() // released after an earlier recording; shape again
-        val mt = measured as MeasuredText? ?: return
+        if (measured == null && (measuredTextWidth < 0f || shapedInRtlLayout != rtl)) {
+            shape()
+        }
+        val mt = measured as MeasuredText?
         val n = text.length
         val paint = style.paint
         val te = textExt
@@ -2060,7 +2062,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // Once static glyphs are in a display list, drop native shaping data to save memory.
         // Keep shaped text alive when a brush, shimmer, or tracked draw reaction may re-record.
         if (
-            canvas.isHardwareAccelerated &&
+            mt != null &&
+                canvas.isHardwareAccelerated &&
                 te?.textBrush == null &&
                 te?.shimmer == null &&
                 extOrNull?.drawReaction == null
@@ -2071,12 +2074,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Draws the shaped line with its left edge at [x]: one LTR run, or each bidi run left to right
-     * in visual order (a run's `drawTextRun` x is its left edge in either direction).
+     * in visual order (a run's `drawTextRun` x is its left edge in either direction). When [mt]
+     * was released after an earlier hardware recording, draws the same runs directly from [text]
+     * without re-allocating a native [MeasuredText].
      */
     @TargetApi(29)
     private fun drawShapedRuns(
         canvas: Canvas,
-        mt: MeasuredText,
+        mt: MeasuredText?,
         n: Int,
         x: Float,
         y: Float,
@@ -2086,14 +2091,23 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val runs = te?.bidiRuns
         val widths = te?.bidiRunWidths
         if (runs == null || widths == null) {
-            canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
+            if (mt != null) {
+                canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
+            } else {
+                canvas.drawTextRun(text, 0, n, 0, n, x, y, false, paint)
+            }
             return
         }
         var left = x
         for (i in widths.indices) {
             val start = runs[i * 3]
             val end = runs[i * 3 + 1]
-            canvas.drawTextRun(mt, start, end, start, end, left, y, runs[i * 3 + 2] != 0, paint)
+            val runRtl = runs[i * 3 + 2] != 0
+            if (mt != null) {
+                canvas.drawTextRun(mt, start, end, start, end, left, y, runRtl, paint)
+            } else {
+                canvas.drawTextRun(text, start, end, start, end, left, y, runRtl, paint)
+            }
             left += widths[i]
         }
     }

@@ -355,4 +355,67 @@ class DormancyWakeAndMountPrimeTest {
             }
         }
     }
+
+    @Test
+    fun redrawingSingleLineTextAfterHardwareReleaseSkipsReshapingAndMatchesPixels() {
+        val style = crow.ui.node.TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt())
+        for (sample in listOf("Open details →", "Hello مرحبا 123")) {
+            val node = TextNode(sample, style)
+            node.measure(maxWidth = 600, maxHeight = LNode.INFINITE)
+            assertTrue(node.drawsShapedRuns)
+            val shapesAfterMeasure = node.shapeCount
+
+            val w = (node.measuredWidth + 20).coerceAtLeast(64)
+            val h = (node.measuredHeight + 20).coerceAtLeast(48)
+            val bmpWithMt =
+                android.graphics.Bitmap.createBitmap(
+                    w,
+                    h,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+            val bmpAfterRelease =
+                android.graphics.Bitmap.createBitmap(
+                    w,
+                    h,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+            val rn = RenderNode("single-line-release-test")
+            rn.setPosition(0, 0, w, h)
+            try {
+                // Draw while MeasuredText is still resident.
+                node.drawContent(android.graphics.Canvas(bmpWithMt), 0f, 0f)
+                assertEquals(shapesAfterMeasure, node.shapeCount)
+
+                // Hardware recording releases `measured = null`.
+                val rec = rn.beginRecording()
+                try {
+                    node.drawContent(rec, 0f, 0f)
+                } finally {
+                    rn.endRecording()
+                }
+                assertEquals(shapesAfterMeasure, node.shapeCount)
+
+                // Subsequent re-draw (e.g. after HWUI frees a dormant screen's display list)
+                // must draw directly without calling shape() again, and match pixel-for-pixel.
+                node.drawContent(android.graphics.Canvas(bmpAfterRelease), 0f, 0f)
+                assertEquals(
+                    shapesAfterMeasure,
+                    node.shapeCount,
+                    "re-drawing '$sample' after hardware release must not re-shape",
+                )
+                val p1 = IntArray(w * h)
+                val p2 = IntArray(w * h)
+                bmpWithMt.getPixels(p1, 0, w, 0, 0, w, h)
+                bmpAfterRelease.getPixels(p2, 0, w, 0, 0, w, h)
+                assertTrue(
+                    p1.contentEquals(p2),
+                    "re-drawing '$sample' without MeasuredText must match pixel-for-pixel",
+                )
+            } finally {
+                rn.discardDisplayList()
+                bmpWithMt.recycle()
+                bmpAfterRelease.recycle()
+            }
+        }
+    }
 }
