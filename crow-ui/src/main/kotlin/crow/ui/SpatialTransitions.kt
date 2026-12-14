@@ -17,6 +17,7 @@ import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
+import crow.ui.node.PlatformHost
 import crow.ui.node.hostInvalidateLayers
 import crow.ui.node.hostOverlays
 import kotlin.math.abs
@@ -204,13 +205,17 @@ internal constructor(
     }
 
     private inner class RegionMotion(
-        private val region: NodeRegion,
+        val region: NodeRegion,
         val modal: Boolean,
         var appearing: Boolean,
     ) : CancellableMotion {
         val depth = Animatable(0f, threshold = 0.0005f)
         var done: (() -> Unit)? = null
         var lastEvent: BackEvent? = null
+        val prime = MountPrimeSlot()
+        var pendingLaunch: (() -> Unit)? = null
+        var pendingStartDepth: Float = 0f
+        var pendingStartVel: Float = 0f
 
         var seekDepthPos = Float.NaN
         var seekNanos = 0L
@@ -231,6 +236,8 @@ internal constructor(
         }
 
         override fun cancel() {
+            prime.cancel()
+            pendingLaunch = null
             val end = done
             done = null
             depth.snapTo(depth.peek())
@@ -328,6 +335,8 @@ internal constructor(
     }
 
     private var departing: NodeRegion? = null
+    private var departingMotion: RegionMotion? = null
+    private var activePrimeHost: PlatformHost? = null
     private var seekDeparting: NodeRegion? = null
     private val flights = HashMap<Any, SeekableFlight>()
 
@@ -348,14 +357,24 @@ internal constructor(
 
     override fun animate(region: UiRegion, change: ScreenChange, modal: Boolean, done: () -> Unit) {
         val r = region as NodeRegion
+        var pairedFrom: NodeRegion? = null
+        var pairedDeparting: RegionMotion? = null
         when (change) {
             ScreenChange.Cover,
-            ScreenChange.Exit -> departing = r
+            ScreenChange.Exit -> {
+                departing = r
+                departingMotion = null
+                activePrimeHost = null
+            }
             ScreenChange.Enter,
             ScreenChange.Reveal -> {
                 val from = departing
+                pairedFrom = from
+                pairedDeparting = departingMotion
+                departing = null
+                departingMotion = null
+                activePrimeHost = null
                 if (from != null) {
-                    departing = null
                     launchOrContinueFlights(from, r, reverse = false)
                 } else if (seeking) {
                     // Cancel after interactive seek: return flights back to start.
@@ -388,7 +407,19 @@ internal constructor(
                 r.motion != null && change == ScreenChange.Enter -> settle.cancelSpring
                 else -> spring
             }
-        runDepthAnimation(r, targetDepth, initialDepth, modal, appearing, animSpring, done)
+        runDepthAnimation(
+            r,
+            targetDepth,
+            initialDepth,
+            modal,
+            appearing,
+            animSpring,
+            isDeparting = change == ScreenChange.Cover || change == ScreenChange.Exit,
+            allowPrime = change == ScreenChange.Enter || change == ScreenChange.Reveal,
+            pairedFrom = pairedFrom,
+            pairedDeparting = pairedDeparting,
+            done = done,
+        )
     }
 
     override fun animateDepth(
@@ -399,14 +430,22 @@ internal constructor(
         done: () -> Unit,
     ) {
         val r = region as NodeRegion
+        var pairedFrom: NodeRegion? = null
+        var pairedDeparting: RegionMotion? = null
+        val isDeparting = targetDepth < 0f || (initialDepth == 0f && targetDepth > 0f)
         // A screen leaves the top when it's popped (below 0) or covered by a push (0 to above 0);
         // either way its shared elements fly to the screen arriving at 0.
-        if (targetDepth < 0f || (initialDepth == 0f && targetDepth > 0f)) {
+        if (isDeparting) {
             departing = r
+            departingMotion = null
+            activePrimeHost = null
         } else if (targetDepth == 0f) {
             val from = departing
+            pairedFrom = from
+            pairedDeparting = departingMotion
             if (from != null && from !== r) {
                 departing = null
+                departingMotion = null
                 launchOrContinueFlights(from, r, reverse = false)
             } else if (seeking) {
                 finishSeekFlights(commit = initialDepth > 0f)
@@ -419,7 +458,19 @@ internal constructor(
                 r.motion != null && targetDepth == 0f && initialDepth == 0f -> settle.cancelSpring
                 else -> spring
             }
-        runDepthAnimation(r, targetDepth, initialDepth, modal, appearing, animSpring, done)
+        runDepthAnimation(
+            r,
+            targetDepth,
+            initialDepth,
+            modal,
+            appearing,
+            animSpring,
+            isDeparting = isDeparting,
+            allowPrime = targetDepth == 0f && initialDepth != 0f,
+            pairedFrom = pairedFrom,
+            pairedDeparting = pairedDeparting,
+            done = done,
+        )
     }
 
     private fun runDepthAnimation(
@@ -429,6 +480,10 @@ internal constructor(
         modal: Boolean,
         appearing: Boolean,
         animSpring: Spring,
+        isDeparting: Boolean,
+        allowPrime: Boolean,
+        pairedFrom: NodeRegion?,
+        pairedDeparting: RegionMotion?,
         done: () -> Unit,
     ) {
         val existing = r.motion as? RegionMotion
@@ -436,6 +491,8 @@ internal constructor(
             (r.motion as CancellableMotion).cancel()
         }
         val motion = existing ?: RegionMotion(r, modal, appearing).also { r.motion = it }
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
             it()
@@ -464,18 +521,66 @@ internal constructor(
         }
 
         if (existing == null) motion.applyNow(initialDepth)
-        motion.depth.animateTo(targetDepth, animSpring) { finished ->
-            if (!finished) return@animateTo
-            val end = motion.done
-            motion.done = null
-            motion.lastEvent = null
-            motion.seekVelocity = 0f
-            motion.applyNow(targetDepth)
-            if (visibleDepth <= 1 || targetDepth < 0f) {
-                motion.stopApplying()
-                if (r.motion === motion) r.motion = null
+        val startDepth = motion.depth.peek()
+        val startVel = motion.depth.velocity
+        val launch: () -> Unit = {
+            motion.pendingLaunch = null
+            motion.depth.animateTo(targetDepth, animSpring) { finished ->
+                if (!finished) return@animateTo
+                val end = motion.done
+                motion.done = null
+                motion.lastEvent = null
+                motion.seekVelocity = 0f
+                motion.applyNow(targetDepth)
+                if (visibleDepth <= 1 || targetDepth < 0f) {
+                    motion.stopApplying()
+                    if (r.motion === motion) r.motion = null
+                }
+                end?.invoke()
             }
-            end?.invoke()
+        }
+        val primeHost =
+            if (existing == null && allowPrime) {
+                mountPrimeHost(r)
+            } else {
+                null
+            }
+        if (primeHost != null) {
+            activePrimeHost = primeHost
+            if (
+                pairedDeparting != null &&
+                    pairedDeparting.region === pairedFrom &&
+                    pairedDeparting.done != null
+            ) {
+                val depLaunch = pairedDeparting.pendingLaunch
+                if (depLaunch != null) {
+                    pairedDeparting.depth.snapTo(
+                        pairedDeparting.pendingStartDepth,
+                        pairedDeparting.pendingStartVel,
+                    )
+                    pairedDeparting.applyNow(pairedDeparting.pendingStartDepth)
+                    pairedDeparting.prime.schedule(primeHost, depLaunch)
+                }
+            }
+            motion.prime.schedule(primeHost) {
+                if (activePrimeHost === primeHost) activePrimeHost = null
+                launch()
+            }
+        } else {
+            val pendingHost = activePrimeHost
+            if (!isDeparting && !allowPrime && pendingHost != null) {
+                // Covered sibling pushed further back in the same multi-depth push: start together
+                // on the post-mount frame.
+                motion.prime.schedule(pendingHost, launch)
+            } else {
+                if (isDeparting) {
+                    motion.pendingStartDepth = startDepth
+                    motion.pendingStartVel = startVel
+                    motion.pendingLaunch = launch
+                    departingMotion = motion
+                }
+                launch()
+            }
         }
     }
 
@@ -517,6 +622,9 @@ internal constructor(
         }
         val appearing = baseDepth > 0f
         val motion = existing ?: RegionMotion(r, modal, appearing).also { r.motion = it }
+        activePrimeHost = null
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
             it()

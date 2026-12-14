@@ -356,6 +356,11 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textExt?.dynamic?.discardChunks()
     }
 
+    private fun clearLayout() {
+        layout = null
+        setTextFlag(TF_LAYOUT_MEASURED_W, false)
+    }
+
     private fun clearWidthCaches() {
         measuredTextWidth = -1f
         textExt?.let {
@@ -393,7 +398,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         appendSeen = isPlainAppend
         clearDynamicLayout()
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         // A node never measured has nothing to invalidate (it is born dirty): its binding's first
         // apply must not count as a change (layer promotion) or allocate the node's extension.
@@ -417,7 +422,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textOwnedSpannable = ownedSpannable
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -433,7 +438,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textOwnedSpannable = true
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -465,7 +470,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -538,7 +543,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (clamped == maxLines) return
         maxLines = clamped
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -560,7 +565,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (value == softWrap) return
         softWrap = value
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -573,7 +578,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (value == overflow) return
         overflow = value
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -707,6 +712,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             // Nothing to shape (MeasuredText rejects empty text): reserve effectiveMinLines.
             singleLine = true
             clipToBox = false
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             contentWidth = 0
             contentHeight = minL * style.lineHeight
             return
@@ -726,7 +732,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 null
             }
         // The layout direction decides the paragraph direction of text with no strong character.
-        if (reusableDyn == null && measured != null && shapedInRtlLayout != rtl) measured = null
+        if (
+            reusableDyn == null &&
+                (measured != null || measuredTextWidth >= 0f) &&
+                shapedInRtlLayout != rtl
+        ) {
+            measured = null
+            measuredTextWidth = -1f
+        }
         if (
             reusableDyn == null &&
                 Build.VERSION.SDK_INT >= 29 &&
@@ -736,34 +749,41 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text.indexOf('\n') < 0 &&
                 (maxWidth == INFINITE ||
                     measured != null ||
+                    measuredTextWidth >= 0f ||
                     text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
         ) {
-            if (measured == null) shape()
+            if (measured == null && measuredTextWidth < 0f) shape()
             if (measuredTextWidth <= maxWidth) {
                 singleLine = true
                 clipToBox = false
+                setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutRtl = rtl
                 contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
             }
         }
+        val wasSingleLine = singleLine
         singleLine = false
         var current: Layout
         var activeDyn: DynamicState? = reusableDyn
+        var reusedStatic = false
         if (reusableDyn != null) {
             current = reusableDyn.layout
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
         } else {
             val existing = layout
             if (existing == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
                 current = buildPreferredLayout(maxWidth, rtl)
                 activeDyn = textExt?.dynamic?.takeIf { it.layout === current }
                 layout = current
+                setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutMaxWidth = maxWidth
                 layoutRtl = rtl
             } else {
                 if (existingDyn != null) clearDynamicLayout()
                 current = existing
+                reusedStatic = !wasSingleLine
             }
         }
         val visibleLines = min(current.lineCount, maxLines)
@@ -793,13 +813,23 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 maxWidth >=
                     style.paint.textSize *
                         (FIXED_BOX_MIN_EMS + maxOf(0f, style.paint.letterSpacing))
-        linesAlignRight = false
         if (fixedBoxWidth) {
+            linesAlignRight = false
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             contentWidth = maxWidth
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
                     (visibleLines < current.lineCount || layoutHeight > maxHeight)
+        } else if (reusedStatic && (textFlags and TF_LAYOUT_MEASURED_W) != 0) {
+            // Reusing the exact same StaticLayout at the same constraints (e.g. waking a dormant
+            // screen): contentWidth, linesAlignRight and horizontal overflow are unchanged.
+            clipToBox =
+                overflow == OVERFLOW_CLIP &&
+                    (visibleLines < current.lineCount ||
+                        (textFlags and TF_LAYOUT_OVERFLOW_W) != 0 ||
+                        layoutHeight > maxHeight)
         } else {
+            linesAlignRight = false
             var w = 0
             var rightAlignCount = -1
             if (activeDyn != null) {
@@ -880,12 +910,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     layout = current
                 }
             }
+            val overflowW = w > contentWidth || (!softWrap && w > maxWidth)
+            if (activeDyn == null) {
+                setTextFlag(TF_LAYOUT_MEASURED_W, true)
+                setTextFlag(TF_LAYOUT_OVERFLOW_W, overflowW)
+            }
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
-                    (visibleLines < current.lineCount ||
-                        w > contentWidth ||
-                        (!softWrap && w > maxWidth) ||
-                        layoutHeight > maxHeight)
+                    (visibleLines < current.lineCount || overflowW || layoutHeight > maxHeight)
         }
     }
 
@@ -936,6 +968,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 !keepLayout &&
                 text !is Spanned &&
                 measured == null &&
+                (measuredTextWidth < 0f || shapedInRtlLayout != effectiveRtl()) &&
                 text.isNotEmpty() &&
                 text.indexOf('\n') < 0
 
@@ -1589,7 +1622,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val truncate = truncateAt()
         val hasLineHeight = style.lineHeightSpan != null
         val maybeSingleLine =
-            !(measured != null && measuredTextWidth > maxWidth) &&
+            !(measuredTextWidth >= 0f && measuredTextWidth > maxWidth) &&
                 text.indexOf('\n') < 0 &&
                 (maxWidth == INFINITE ||
                     text.length * paint.textSize * BORING_MIN_EM_PER_CHAR <= maxWidth)
@@ -2044,6 +2077,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_OVERFLOW_SHIFT: Int = 10
         private const val TF_OVERFLOW_MASK: Int = 0x3 shl TF_OVERFLOW_SHIFT
         private const val TF_APPEND_SEEN: Int = 1 shl 12
+        private const val TF_LAYOUT_MEASURED_W: Int = 1 shl 13
+        private const val TF_LAYOUT_OVERFLOW_W: Int = 1 shl 14
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

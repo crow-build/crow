@@ -36,6 +36,12 @@ internal val PlatformHost.hostDirtyLayers: ArrayList<LNode>
 internal val PlatformHost.hostBeforeDraw: ArrayList<() -> Unit>
     get() = beforeDraw
 
+internal val PlatformHost.hostAfterDraw: ArrayList<() -> Unit>
+    get() = afterDraw
+
+internal val PlatformHost.hostHasDrawnOnce: Boolean
+    get() = hasDrawnOnce
+
 internal val PlatformHost.hostTouchDownHooks: ArrayList<() -> Unit>
     get() = touchDownHooks
 
@@ -147,6 +153,12 @@ internal fun LNode.platformClipCanvasToShape(canvas: PlatformCanvas, width: Floa
 }
 
 internal fun supportsHardwareLayers(): Boolean = Build.VERSION.SDK_INT >= 29
+
+internal fun layerHasDisplayList(layer: PlatformRenderLayer): Boolean =
+    Build.VERSION.SDK_INT >= 29 && layer.hasDisplayList()
+
+internal fun layerMatchesSize(layer: PlatformRenderLayer, width: Int, height: Int): Boolean =
+    Build.VERSION.SDK_INT >= 29 && layer.width == width && layer.height == height
 
 internal fun setPlatformLayerElevation(layer: PlatformRenderLayer, elevationPx: Float) {
     if (Build.VERSION.SDK_INT >= 29) {
