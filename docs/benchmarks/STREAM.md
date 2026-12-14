@@ -173,3 +173,30 @@ p90 **33%** (21.16 → 14.18 ms), p99 **29%** (24.94 → 17.65 ms), and >16 ms j
 remaining `plain 400` UI cost (~7.8 ms p50 / 17.7 ms p99) is recording all ~150 lines of the full
 `DynamicLayout` into the item's display list on every chunk (likely `Layout.drawText` on the
 spanned backing buffer); profiling and cutting that draw pass is the next step for plain text.
+
+## Direct plain-LTR draw & 32-line `RenderNode` chunks (2026-12-13)
+
+**Change:** plain LTR start-aligned `DynamicLayout`s without tabs or RTL characters now draw lines
+directly via `Canvas.drawText` (skipping `DynamicLayout`'s `mSpannedText` `TextLine` / span query
+/ OEM `TextPaint.set` path). On API 29+ hardware canvases, closed paragraphs are cached in 32-line
+`RenderNode` chunks recorded once per color and discarded on eviction or layout reset, keeping
+per-chunk streaming draw O(tail lines). Bit-exact pixel match on device (`max_diff = 0`, `0`
+differing pixels across 1080 × 2400).
+
+**Same phone, 120 Hz, interleaved A/B (`main` `c061cccf` vs `stream-draw`, 5 runs each, steady
+38.0–38.7 °C, release R8 compiled with `speed`, APK 489 → 490 KB).** Raw data:
+[`stream-draw-ab`](stream-md-phone-sd695-2026-12-13-stream-draw-ab.jsonl).
+
+| Mode | Variant | Missed 120 Hz | Janky (>16 ms) | Total p50 / p90 / p99 (ms) | UI thread p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) |
+|---|---|---:|---:|---:|---:|---:|
+| plain 400 | main (`DynamicLayout`) | 243 / 322 (75.5%) | 118 | 15.10 / 21.94 / 26.16 | 7.37 / 14.47 / 17.75 | 4.90 / 7.16 |
+| plain 400 | `stream-draw` | **127 / 322 (39.4%)** | **5** (−96%) | **11.19 / 15.03 / 16.88** | **3.44 / 5.12 / 6.29** | 5.27 / 7.35 |
+| markdown 400 | main | 238 / 321 (74.1%) | 133 | 15.48 / 24.91 / 35.37 | 5.92 / 12.56 / 17.39 | 6.04 / 8.87 |
+| markdown 400 | `stream-draw` | **223 / 321 (69.5%)** | **122** | **15.20 / 23.71 / 33.19** | **5.36 / 12.44 / 16.81** | **5.84 / 8.68** |
+| markdown 1500 | main | 80 / 161 (49.7%) | 47 | 14.10 / 21.43 / 28.58 | 5.00 / 9.74 / 14.12 | 5.33 / 8.76 |
+| markdown 1500 | `stream-draw` | **76 / 161 (47.2%)** | **31** | **13.09 / 19.28 / 27.02** | **4.91 / 8.88 / 12.25** | 5.50 / **7.48** |
+
+`plain 400` won 5 of 5 runs: UI p99 fell **65%** (17.75 → **6.29 ms**, under the 8.33 ms 120 Hz
+budget; −78% vs the 28.2 ms baseline), UI p50 fell **53%** (7.37 → **3.44 ms**), and >16 ms janky
+frames dropped **96%** (118 → **5**; −98% vs the 234 baseline). Both markdown speeds also improved
+in p50, p99, and janky frames.

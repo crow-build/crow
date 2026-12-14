@@ -230,10 +230,26 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         var prefixHasStrongChar: Boolean,
         var lastParaStart: Int,
         var tailLineHeightSpan: CustomLineHeightSpan?,
+        var hasTabsOrRtl: Boolean,
         var closedLineCount: Int = 0,
         var closedMaxLineWidth: Int = 0,
         var closedRightAlignLines: Int = 0,
-    )
+    ) {
+        // Cached 32-line hardware RenderNodes for closed plain-LTR paragraphs (API 29+).
+        var chunks: ArrayList<Any>? = null
+        var chunkColors: IntArray? = null
+
+        @TargetApi(29)
+        fun discardChunks() {
+            val list = chunks ?: return
+            for (i in list.indices) {
+                (list[i] as android.graphics.RenderNode).discardDisplayList()
+            }
+            list.clear()
+            chunks = null
+            chunkColors = null
+        }
+    }
 
     /**
      * Cold per-text state (brushes, shimmer, bidirectional runs, syntax-highlighted color runs,
@@ -327,8 +343,17 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         set(value) = setTextFlag(TF_APPEND_SEEN, value)
 
     private fun clearDynamicLayout(resetAppend: Boolean = false) {
-        textExt?.dynamic = null
+        val te = textExt
+        te?.dynamic?.let {
+            if (Build.VERSION.SDK_INT >= 29) it.discardChunks()
+            te.dynamic = null
+        }
         if (resetAppend) appendSeen = false
+    }
+
+    @TargetApi(29)
+    internal fun discardDynamicDrawChunks() {
+        textExt?.dynamic?.discardChunks()
     }
 
     private fun clearWidthCaches() {
@@ -1398,6 +1423,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             style.layoutAlignment
         }
 
+    private fun containsTabOrRtl(cs: CharSequence, start: Int, end: Int): Boolean {
+        for (i in start until end) {
+            val ch = cs[i]
+            if (ch == '\t' || isRtlTrigger(ch)) return true
+        }
+        return false
+    }
+
     private fun hasStrongBidiChar(cs: CharSequence, start: Int, end: Int): Boolean {
         val count = end - start
         return count > 0 &&
@@ -1494,6 +1527,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             prefixHasStrongChar = !rtl || hasStrongBidiChar(base, 0, len),
             lastParaStart = if (lastNl >= 0) lastNl + 1 else 0,
             tailLineHeightSpan = tailSpan,
+            hasTabsOrRtl = containsTabOrRtl(base, 0, len),
         )
     }
 
@@ -1535,6 +1569,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val lastNl = TextUtils.lastIndexOf(value, '\n', oldLen, newLen - 1)
         if (lastNl >= 0) dyn.lastParaStart = lastNl + 1
+        if (!dyn.hasTabsOrRtl && containsTabOrRtl(value, oldLen, newLen)) dyn.hasTabsOrRtl = true
         activeMountProbe?.onTextDynamicLayoutAppended(this)
         return true
     }
@@ -1737,25 +1772,156 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             if (clipToBox || isLayoutDirty) {
                 canvas.clipRect(contentOffsetX, 0f, contentOffsetX + boxW, boxH.toFloat())
             }
-            val runs =
-                if (
+            val activeDyn = textExt?.dynamic?.takeIf { it.layout === l }
+            if (
+                activeDyn != null &&
                     !hasBrush &&
-                        style.monospace &&
-                        !layoutRtl &&
-                        !rtl &&
-                        style.align == TextNodeStyle.ALIGN_START
-                ) {
-                    colorRunsFor(l)
-                } else {
-                    null
-                }
-            if (runs != null) drawColorRuns(canvas, l, runs, color) else l.draw(canvas)
+                    !activeDyn.hasTabsOrRtl &&
+                    !layoutRtl &&
+                    !rtl &&
+                    style.align == TextNodeStyle.ALIGN_START &&
+                    text !is Spanned
+            ) {
+                drawDynamicPlainLtr(canvas, activeDyn, color)
+            } else {
+                val runs =
+                    if (
+                        !hasBrush &&
+                            style.monospace &&
+                            !layoutRtl &&
+                            !rtl &&
+                            style.align == TextNodeStyle.ALIGN_START
+                    ) {
+                        colorRunsFor(l)
+                    } else {
+                        null
+                    }
+                if (runs != null) drawColorRuns(canvas, l, runs, color) else l.draw(canvas)
+            }
         } finally {
             if (hasBrush) {
                 if (contentOffsetX != 0f && shimmer == null) l.paint.shader?.setLocalMatrix(null)
                 l.paint.shader = null
             }
             canvas.restoreToCount(saved)
+        }
+    }
+
+    /**
+     * Fast path for plain LTR start-aligned [DynamicLayout]s without tabs or RTL characters.
+     *
+     * Draws lines directly via [Canvas.drawText] instead of [Layout.draw] (whose `mSpannedText`
+     * path runs `TextLine` + span queries + `TextPaint.set` OEM font hooks on every line because
+     * `DynamicLayout` wraps a `SpannableStringBuilder`). On API 29+ hardware canvases, closed
+     * paragraphs are grouped into 32-line [android.graphics.RenderNode] chunks recorded once per
+     * color, keeping per-chunk streaming draw O(tail lines) on both UI thread and RenderThread.
+     */
+    private fun drawDynamicPlainLtr(canvas: Canvas, dyn: DynamicState, drawColor: Int) {
+        val l = dyn.layout
+        val totalLines = min(l.lineCount, maxLines)
+        if (totalLines <= 0) return
+        val closedLines =
+            if (dyn.lastParaStart > 0) min(l.getLineForOffset(dyn.lastParaStart), totalLines) else 0
+        var startLine = 0
+        if (
+            Build.VERSION.SDK_INT >= 29 &&
+                canvas.isHardwareAccelerated &&
+                closedLines >= TEXT_CHUNK_LINES
+        ) {
+            startLine = drawDynamicChunks(canvas, dyn, closedLines, drawColor)
+        }
+        if (startLine < totalLines) {
+            drawPlainLtrRange(canvas, dyn, startLine, totalLines, drawColor)
+        }
+    }
+
+    @TargetApi(29)
+    private fun drawDynamicChunks(
+        canvas: Canvas,
+        dyn: DynamicState,
+        closedLines: Int,
+        drawColor: Int,
+    ): Int {
+        val l = dyn.layout
+        val fullChunks = closedLines / TEXT_CHUNK_LINES
+        val chunks = dyn.chunks ?: ArrayList<Any>(fullChunks).also { dyn.chunks = it }
+        var colors = dyn.chunkColors
+        if (colors == null || colors.size < fullChunks) {
+            val next = IntArray(maxOf(fullChunks, (colors?.size ?: 0) * 2).coerceAtLeast(4))
+            colors?.copyInto(next)
+            dyn.chunkColors = next
+            colors = next
+        }
+        val layoutW = maxOf(1, l.width)
+        for (c in 0 until fullChunks) {
+            val fromLine = c * TEXT_CHUNK_LINES
+            val toLine = fromLine + TEXT_CHUNK_LINES
+            val top = l.getLineTop(fromLine)
+            val bottom = l.getLineBottom(toLine - 1)
+            val h = maxOf(1, bottom - top)
+            val rn: android.graphics.RenderNode
+            val needsRecord: Boolean
+            if (c < chunks.size) {
+                rn = chunks[c] as android.graphics.RenderNode
+                needsRecord =
+                    colors[c] != drawColor ||
+                        !rn.hasDisplayList() ||
+                        rn.width != layoutW ||
+                        rn.height != h
+            } else {
+                rn =
+                    android.graphics.RenderNode("crow-text-chunk").apply {
+                        setClipToBounds(false)
+                    }
+                chunks.add(rn)
+                needsRecord = true
+            }
+            if (needsRecord) {
+                rn.setPosition(0, top, layoutW, top + h)
+                val rec = rn.beginRecording()
+                try {
+                    if (top != 0) rec.translate(0f, -top.toFloat())
+                    drawPlainLtrRange(rec, dyn, fromLine, toLine, drawColor)
+                } finally {
+                    rn.endRecording()
+                }
+                colors[c] = drawColor
+            }
+            canvas.drawRenderNode(rn)
+        }
+        return fullChunks * TEXT_CHUNK_LINES
+    }
+
+    private fun drawPlainLtrRange(
+        canvas: Canvas,
+        dyn: DynamicState,
+        fromLine: Int,
+        toLine: Int,
+        drawColor: Int,
+    ) {
+        if (fromLine >= toLine) return
+        val layout = dyn.layout
+        activeMountProbe?.onTextDynamicLinesDrawn(this, toLine - fromLine)
+        val paint = layout.paint
+        val prevColor = paint.color
+        val str = text as? String
+        val fallback = dyn.base
+        paint.color = drawColor
+        try {
+            for (line in fromLine until toLine) {
+                val start = layout.getLineStart(line)
+                val end = layout.getLineVisibleEnd(line)
+                if (end > start) {
+                    val baseline = layout.getLineBaseline(line).toFloat()
+                    if (str != null && end <= str.length) {
+                        canvas.drawText(str, start, end, 0f, baseline, paint)
+                    } else if (end <= fallback.length) {
+                        canvas.drawText(fallback, start, end, 0f, baseline, paint)
+                    }
+                }
+            }
+        } finally {
+            paint.color = prevColor
         }
     }
 
@@ -1912,5 +2078,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // Widest single glyph cluster, in ems, a soft-wrapped line can be forced to hold (emoji
         // and CJK are about 1.2 em) with headroom; narrower boxes measure lines to decide clipping.
         private const val FIXED_BOX_MIN_EMS: Float = 4f
+        // Closed lines per cached hardware RenderNode chunk in growing plain-LTR DynamicLayouts.
+        private const val TEXT_CHUNK_LINES: Int = 32
     }
 }

@@ -42,6 +42,7 @@ class DynamicLayoutStreamingTest {
         var boringChecked = 0
         var boringBuilt = 0
         var lineWidthMeasured = 0
+        var dynamicLinesDrawn = 0
 
         fun reset() {
             staticBuilt = 0
@@ -52,6 +53,7 @@ class DynamicLayoutStreamingTest {
             boringChecked = 0
             boringBuilt = 0
             lineWidthMeasured = 0
+            dynamicLinesDrawn = 0
         }
 
         override fun onTextStaticLayoutBuilt(node: TextNode) {
@@ -84,6 +86,10 @@ class DynamicLayoutStreamingTest {
 
         override fun onTextLineWidthMeasured(node: TextNode, lines: Int) {
             lineWidthMeasured += lines
+        }
+
+        override fun onTextDynamicLinesDrawn(node: TextNode, lines: Int) {
+            dynamicLinesDrawn += lines
         }
     }
 
@@ -817,6 +823,146 @@ class DynamicLayoutStreamingTest {
             node.drawContent(canvas, 0f, 0f)
         } finally {
             bmp.recycle()
+        }
+    }
+
+    @Test
+    fun hardwareDrawCachesClosed32LineChunksAndReRecordsOnColorChange() {
+        val baseParagraphs =
+            (1..40).joinToString("\n") { i ->
+                "Paragraph $i: Crow caches closed 32-line plain LTR paragraphs in hardware RenderNode chunks."
+            } + "\nTail: "
+        val style = TextNodeStyle(sizePx = 30f, color = 0xFF111111.toInt(), lineHeightPx = 42f)
+        val node = TextNode(baseParagraphs, style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 600, maxHeight = LNode.INFINITE)
+        var text = "$baseParagraphs start"
+        node.setText(text)
+        node.measure(maxWidth = 600, maxHeight = LNode.INFINITE)
+        val dyn = assertIs<DynamicLayout>(node.currentLayout)
+        val initialLines = node.lineCount
+        assertTrue(initialLines >= 80, "Expected >=80 lines for >=2 closed 32-line chunks, got $initialLines")
+
+        val hostNode = android.graphics.RenderNode("test-host")
+        fun drawHardware() {
+            hostNode.setPosition(0, 0, 700, node.measuredHeight + 64)
+            val c = hostNode.beginRecording()
+            try {
+                node.drawContent(c, 0f, 0f)
+            } finally {
+                hostNode.endRecording()
+            }
+        }
+
+        val probe = CountingProbe()
+        activeMountProbe = probe
+        try {
+            // First hardware draw records all closed 32-line chunks + tail.
+            drawHardware()
+            assertEquals(initialLines, probe.dynamicLinesDrawn)
+
+            // 20 subsequent appends must only draw tail lines (never re-draw closed chunks).
+            probe.reset()
+            val appends = 20
+            repeat(appends) { i ->
+                text += " tok$i"
+                node.setText(text)
+                node.measure(maxWidth = 600, maxHeight = LNode.INFINITE)
+                assertSame(dyn, node.currentLayout)
+                drawHardware()
+            }
+            val avgLinesDrawn = probe.dynamicLinesDrawn.toDouble() / appends
+            assertTrue(
+                avgLinesDrawn < initialLines / 3.0,
+                "Expected O(tail) hardware draw lines, got avg $avgLinesDrawn vs $initialLines total lines",
+            )
+
+            // Color change re-records closed chunks once, then reuses them again.
+            probe.reset()
+            node.setColor(0xFF0055AA.toInt())
+            drawHardware()
+            assertEquals(node.lineCount, probe.dynamicLinesDrawn, "Color change must re-record cached chunks")
+            probe.reset()
+            drawHardware()
+            assertTrue(
+                probe.dynamicLinesDrawn < initialLines / 3,
+                "Subsequent draw after color change must reuse re-recorded chunks, got ${probe.dynamicLinesDrawn}",
+            )
+
+            // Eviction discards native chunk display lists cleanly.
+            node.discardLayers()
+            probe.reset()
+            drawHardware()
+            assertEquals(node.lineCount, probe.dynamicLinesDrawn, "discardLayers must clear cached chunks")
+        } finally {
+            activeMountProbe = null
+            hostNode.discardDisplayList()
+        }
+    }
+
+    @Test
+    fun plainLtrDrawMatchesDynamicLayoutBitmapPixelForPixel() {
+        val text =
+            "First paragraph with normal text, numbers 12345, and emoji 🚀.\n\n" +
+                "Second paragraph wrapping across multiple lines to verify baselines and line height match Layout.draw."
+        for (style in listOf(
+            TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt(), lineHeightPx = 40f),
+            TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt(), strikethrough = true, letterSpacingEm = 0.05f),
+        )) {
+            val node = TextNode("First paragraph", style).apply { width = LNode.FILL }
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            node.setText(text)
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            val dyn = assertIs<DynamicLayout>(node.currentLayout)
+
+            val w = 380
+            val h = node.measuredHeight + 20
+            val bmpFast = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val bmpRef = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                node.drawContent(android.graphics.Canvas(bmpFast), 0f, 0f)
+                dyn.paint.color = style.color
+                dyn.draw(android.graphics.Canvas(bmpRef))
+                val pFast = IntArray(w * h)
+                val pRef = IntArray(w * h)
+                bmpFast.getPixels(pFast, 0, w, 0, 0, w, h)
+                bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+                assertTrue(
+                    pFast.contentEquals(pRef),
+                    "Plain LTR fast draw must match DynamicLayout.draw pixel-for-pixel",
+                )
+            } finally {
+                bmpFast.recycle()
+                bmpRef.recycle()
+            }
+        }
+    }
+
+    @Test
+    fun tabOrRtlAppendFallsBackFromPlainLtrFastDraw() {
+        val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt())
+        for (suffix in listOf("\tindented", " مرحبا")) {
+            val node = TextNode("Hello\nWorld", style).apply { width = LNode.FILL }
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            node.setText("Hello\nWorld more")
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            assertIs<DynamicLayout>(node.currentLayout)
+
+            val bmp = android.graphics.Bitmap.createBitmap(380, 200, android.graphics.Bitmap.Config.ARGB_8888)
+            val probe = CountingProbe()
+            activeMountProbe = probe
+            try {
+                node.drawContent(android.graphics.Canvas(bmp), 0f, 0f)
+                assertTrue(probe.dynamicLinesDrawn > 0, "Plain LTR must use fast draw before suffix '$suffix'")
+
+                probe.reset()
+                node.setText("Hello\nWorld more$suffix")
+                node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                node.drawContent(android.graphics.Canvas(bmp), 0f, 0f)
+                assertEquals(0, probe.dynamicLinesDrawn, "Suffix '$suffix' must fall back to Layout.draw")
+            } finally {
+                activeMountProbe = null
+                bmp.recycle()
+            }
         }
     }
 }
