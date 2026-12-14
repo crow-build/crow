@@ -837,19 +837,25 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 w = (packed ushr 32).toInt()
                 rightAlignCount = packed.toInt()
             } else {
-                // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
-                // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
-                // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
-                // every colored token without changing glyph advances).
+                // For plain ASCII LTR text (and Spanned text with no MetricAffectingSpans, such as
+                // syntax-highlighted code), measuring each line on style.paint avoids
+                // StaticLayout's TextLine.handleRun -> TextPaint.set path (which triggers
+                // expensive OEM font hooks on every line without changing glyph advances).
                 val plainForMeasure =
-                    if (
-                        text is Spanned &&
-                            !layoutRtl &&
-                            !containsRtlChars(text) &&
-                            text.indexOf('\t') < 0 &&
-                            !hasMetricAffectingSpan(text as Spanned)
-                    ) {
-                        text.toString()
+                    if (!layoutRtl) {
+                        when (val t = text) {
+                            is Spanned ->
+                                if (
+                                    !containsTabOrRtl(t, 0, t.length) &&
+                                        !hasMetricAffectingSpan(t)
+                                ) {
+                                    t.toString()
+                                } else {
+                                    null
+                                }
+                            is String -> if (isPlainAscii(t)) t else null
+                            else -> null
+                        }
                     } else {
                         null
                     }
@@ -861,7 +867,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                                 current.getLineWidth(line)
                             } else {
                                 val start = current.getLineStart(line)
-                                val end = current.getLineEnd(line)
+                                var end = current.getLineEnd(line)
+                                if (end > start && plainForMeasure[end - 1] == '\n') end--
                                 if (end > start) {
                                     paint.getRunAdvance(
                                         plainForMeasure,
@@ -1816,6 +1823,17 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     text !is Spanned
             ) {
                 drawDynamicPlainLtr(canvas, activeDyn, color)
+            } else if (
+                activeDyn == null &&
+                    !hasBrush &&
+                    !layoutRtl &&
+                    !rtl &&
+                    style.align == TextNodeStyle.ALIGN_START &&
+                    text is String &&
+                    truncateAt() == null &&
+                    !containsTabOrRtl(text, 0, text.length)
+            ) {
+                drawStaticPlainLtr(canvas, l, text as String, color)
             } else {
                 val runs =
                     if (
@@ -1923,6 +1941,39 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             canvas.drawRenderNode(rn)
         }
         return fullChunks * TEXT_CHUNK_LINES
+    }
+
+    private fun isPlainAscii(s: String): Boolean {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (c !in ' '..'~' && c != '\n') return false
+        }
+        return true
+    }
+
+    private fun drawStaticPlainLtr(canvas: Canvas, layout: Layout, str: String, drawColor: Int) {
+        val visibleLines = min(layout.lineCount, maxLines)
+        val paint = layout.paint
+        val prevColor = paint.color
+        paint.color = drawColor
+        try {
+            for (line in 0 until visibleLines) {
+                val start = layout.getLineStart(line)
+                val end = layout.getLineVisibleEnd(line)
+                if (end > start && end <= str.length) {
+                    canvas.drawText(
+                        str,
+                        start,
+                        end,
+                        0f,
+                        layout.getLineBaseline(line).toFloat(),
+                        paint,
+                    )
+                }
+            }
+        } finally {
+            paint.color = prevColor
+        }
     }
 
     private fun drawPlainLtrRange(

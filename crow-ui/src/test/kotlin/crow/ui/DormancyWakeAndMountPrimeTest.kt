@@ -304,4 +304,55 @@ class DormancyWakeAndMountPrimeTest {
                 )
             }
     }
+
+    @Test
+    fun plainLtrStaticLayoutFastDrawMatchesLayoutDrawPixelForPixel() {
+        val text =
+            "Line 0 (drag to scroll, tap to select) wrapping cleanly across multiple lines with numbers 12345 and punctuation!"
+        for (style in listOf(
+            crow.ui.node.TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt(), lineHeightPx = 40f),
+            crow.ui.node.TextNodeStyle(
+                sizePx = 28f,
+                color = 0xFF1A1A1A.toInt(),
+                strikethrough = true,
+                letterSpacingEm = 0.05f,
+            ),
+        )) {
+            val node = TextNode(text, style).apply { width = LNode.WRAP }
+            node.measure(maxWidth = 260, maxHeight = LNode.INFINITE)
+            val layout = checkNotNull(node.currentLayout)
+            assertTrue(layout.lineCount >= 3, "text must wrap across multiple lines")
+
+            val w = 280
+            val h = node.measuredHeight + 20
+            val bmpFast =
+                android.graphics.Bitmap.createBitmap(
+                    w,
+                    h,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+            val bmpRef =
+                android.graphics.Bitmap.createBitmap(
+                    w,
+                    h,
+                    android.graphics.Bitmap.Config.ARGB_8888,
+                )
+            try {
+                node.drawContent(android.graphics.Canvas(bmpFast), 0f, 0f)
+                layout.paint.color = style.color
+                layout.draw(android.graphics.Canvas(bmpRef))
+                val pFast = IntArray(w * h)
+                val pRef = IntArray(w * h)
+                bmpFast.getPixels(pFast, 0, w, 0, 0, w, h)
+                bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+                assertTrue(
+                    pFast.contentEquals(pRef),
+                    "plain LTR StaticLayout fast draw must match Layout.draw pixel-for-pixel",
+                )
+            } finally {
+                bmpFast.recycle()
+                bmpRef.recycle()
+            }
+        }
+    }
 }
