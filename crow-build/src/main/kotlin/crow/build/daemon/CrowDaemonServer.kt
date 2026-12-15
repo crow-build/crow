@@ -2108,7 +2108,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     "missing_adb",
                     "Install Android SDK Platform-Tools via sdkmanager.",
                 )
-        val runner = AdbRunner(adbBin)
+        val runner = AdbRunner(adbBin, env)
         val devices = runner.listDetailedDevices()
         val resolvedDevice: String =
             if (!device.isNullOrBlank()) {
@@ -2529,11 +2529,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             effectiveRoots.add(fallback)
         }
 
-        // Forward to the app's dev agent, which listens on the app's abstract socket (no manifest:
-        // nothing to forward to; the reload reports it).
+        // Connect directly through adb's own protocol (host:transport:<serial> ->
+        // localabstract:crow-dev:<appId>) without `adb forward` (AGENTIC-CLOUD.md §5.3).
+        // Preserve the legacy forward seam only when tests inject devForwardToAgentOverride.
         val sdk = runCatching { AndroidSdkLocator.locate(projectDir) }.getOrNull()
         val appId = applicationId
-        if (appId != null) {
+        val useDirectAdb = appId != null && devForwardToAgentOverride == null
+        if (appId != null && !useDirectAdb) {
             forwardToDevAgent(sdk, port, appId, resolvedDevice, emitLog)
         }
         val reloadOptions =
@@ -2546,6 +2548,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 versionCodeOverride = versionCodeOverride,
                 versionNameOverride = versionNameOverride,
                 env = clientEnv,
+                adbApplicationId = if (useDirectAdb) appId else null,
+                adbSerial = if (useDirectAdb) resolvedDevice else null,
             )
         val warmStartNs = System.nanoTime()
         emitProgress(
@@ -3266,6 +3270,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 ?: File(".")
         val projectDir = (strParam(params, "projectDir")?.let(::File) ?: cwd).canonicalFile
         val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val adbTarget = if (useHeadless) null else resolveDaemonAdbTargetOrNull(params, projectDir)
         val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val filter = strParam(params, "filter")
@@ -3294,8 +3299,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 val rawMode = boolParam(params, "raw") == true || strParam(params, "mode") == "raw"
                 if (rawMode) {
                     val json =
-                        if (useHeadless) headlessSessionManager.inspectTree(projectDir, filter)
-                        else DevAgentClient.inspectTree(host, port, filter)
+                        when {
+                            useHeadless -> headlessSessionManager.inspectTree(projectDir, filter)
+                            adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                            else -> DevAgentClient.inspectTree(host, port, filter)
+                        }
                     jsonInspectResult("snapshot", json)
                 } else {
                     val text = strParam(params, "text")
@@ -3310,34 +3318,47 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     val qJson = ConfigNode.ObjectNode(qEntries).toCanonicalJson()
                     val isQuery = text != null || kind != null || within != null
                     val json =
-                        if (useHeadless) {
-                            if (isQuery) headlessSessionManager.semanticQuery(projectDir, qJson)
-                            else headlessSessionManager.semanticSnapshot(projectDir, qJson)
-                        } else {
-                            if (isQuery) DevAgentClient.semanticQuery(host, port, qJson)
-                            else DevAgentClient.semanticSnapshot(host, port, qJson)
+                        when {
+                            useHeadless ->
+                                if (isQuery) headlessSessionManager.semanticQuery(projectDir, qJson)
+                                else headlessSessionManager.semanticSnapshot(projectDir, qJson)
+                            adbTarget != null ->
+                                if (isQuery) DevAgentClient.semanticQuery(adbTarget, qJson)
+                                else DevAgentClient.semanticSnapshot(adbTarget, qJson)
+                            else ->
+                                if (isQuery) DevAgentClient.semanticQuery(host, port, qJson)
+                                else DevAgentClient.semanticSnapshot(host, port, qJson)
                         }
                     jsonInspectResult("snapshot", json)
                 }
             }
             "tree" -> {
                 val json =
-                    if (useHeadless) headlessSessionManager.inspectTree(projectDir, filter)
-                    else DevAgentClient.inspectTree(host, port, filter)
+                    when {
+                        useHeadless -> headlessSessionManager.inspectTree(projectDir, filter)
+                        adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                        else -> DevAgentClient.inspectTree(host, port, filter)
+                    }
                 jsonInspectResult("tree", json)
             }
             "signals",
             "graph" -> {
                 val json =
-                    if (useHeadless) headlessSessionManager.inspectGraph(projectDir, filter)
-                    else DevAgentClient.inspectGraph(host, port, filter)
+                    when {
+                        useHeadless -> headlessSessionManager.inspectGraph(projectDir, filter)
+                        adbTarget != null -> DevAgentClient.inspectGraph(adbTarget, filter)
+                        else -> DevAgentClient.inspectGraph(host, port, filter)
+                    }
                 jsonInspectResult("signals", json)
             }
             "hit-test",
             "hittest" -> {
                 val json =
-                    if (useHeadless) headlessSessionManager.hitTest(projectDir, x, y)
-                    else DevAgentClient.hitTest(host, port, x, y)
+                    when {
+                        useHeadless -> headlessSessionManager.hitTest(projectDir, x, y)
+                        adbTarget != null -> DevAgentClient.hitTest(adbTarget, x, y)
+                        else -> DevAgentClient.hitTest(host, port, x, y)
+                    }
                 jsonInspectResult("hit-test", json)
             }
             "screenshot",
@@ -3355,8 +3376,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 if (nodeTarget != null) optsEntries["node"] = ConfigNode.StringNode(nodeTarget)
                 val optsJson = ConfigNode.ObjectNode(optsEntries).toCanonicalJson()
                 val imgBytes =
-                    if (useHeadless) headlessSessionManager.screenshot(projectDir, optsJson)
-                    else DevAgentClient.screenshot(host, port, optsJson)
+                    when {
+                        useHeadless -> headlessSessionManager.screenshot(projectDir, optsJson)
+                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, optsJson)
+                        else -> DevAgentClient.screenshot(host, port, optsJson)
+                    }
                 if (imgBytes.isEmpty() || imgBytes[0] == '{'.code.toByte()) {
                     val msg =
                         if (imgBytes.isEmpty()) "Target returned empty screenshot payload"
@@ -3393,8 +3417,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             }
             "trace" -> {
                 val json =
-                    if (useHeadless) headlessSessionManager.captureTrace(projectDir, durationMs)
-                    else DevAgentClient.captureTrace(host, port, durationMs)
+                    when {
+                        useHeadless -> headlessSessionManager.captureTrace(projectDir, durationMs)
+                        adbTarget != null -> DevAgentClient.captureTrace(adbTarget, durationMs)
+                        else -> DevAgentClient.captureTrace(host, port, durationMs)
+                    }
                 if (!outPath.isNullOrBlank()) {
                     val outFile = resolvePath(cwd, outPath)
                     outFile.parentFile?.mkdirs()
@@ -3424,6 +3451,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private fun handleLiveAct(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
         val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val adbTarget = if (useHeadless) null else resolveDaemonAdbTargetOrNull(params, projectDir)
         val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val jsonClient = boolParam(params, "json") == true
@@ -3440,8 +3468,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         val trimmed = stepsRaw!!.trim()
                         if (trimmed.startsWith("[")) """{"steps":$trimmed}""" else trimmed
                     }
-                if (useHeadless) headlessSessionManager.semanticAct(projectDir, payloadJson)
-                else DevAgentClient.semanticAct(host, port, payloadJson)
+                when {
+                    useHeadless -> headlessSessionManager.semanticAct(projectDir, payloadJson)
+                    adbTarget != null -> DevAgentClient.semanticAct(adbTarget, payloadJson)
+                    else -> DevAgentClient.semanticAct(host, port, payloadJson)
+                }
             } else {
                 val filtered =
                     params.entries.filterKeys {
@@ -3450,11 +3481,15 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             it != "projectDir" &&
                             it != "json" &&
                             it != "deviceTarget" &&
-                            it != "mode"
+                            it != "mode" &&
+                            it != "env"
                     }
                 val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
-                if (useHeadless) headlessSessionManager.act(projectDir, payloadJson)
-                else DevAgentClient.act(host, port, payloadJson)
+                when {
+                    useHeadless -> headlessSessionManager.act(projectDir, payloadJson)
+                    adbTarget != null -> DevAgentClient.act(adbTarget, payloadJson)
+                    else -> DevAgentClient.act(host, port, payloadJson)
+                }
             }
         val parsedNode = parseDevAgentJson(replyJson)
         val parsedReply = parsedNode as? ConfigNode.ObjectNode
@@ -3486,6 +3521,28 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             "host" in params.entries || "port" in params.entries -> false
             else -> headlessSessionManager.hasSessionFor(projectDir)
         }
+    }
+
+    private fun resolveDaemonAdbTargetOrNull(
+        params: ConfigNode.ObjectNode,
+        projectDir: File,
+    ): DevAgentClient.AdbTarget? {
+        if ("host" in params.entries || "port" in params.entries) return null
+        val env = envParam(params)
+        val rawTarget =
+            (strParam(params, "deviceTarget") ?: strParam(params, "runtimeTarget"))
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val hasRemoteAdbEnv =
+            env?.keys?.any { it in crow.build.android.AdbDirectSocket.ADB_ENV_KEYS } == true ||
+                System.getenv("ADB_SERVER_SOCKET")?.isNotBlank() == true
+        if (rawTarget == null && !hasRemoteAdbEnv) return null
+        if (rawTarget.equals("headless", ignoreCase = true)) return null
+        val appId =
+            runCatching { ManifestLoader.load(projectDir).manifest.resolvedApplicationId }.getOrNull()
+                ?: return null
+        val serial = if (rawTarget.equals("device", ignoreCase = true)) null else rawTarget
+        return DevAgentClient.AdbTarget(applicationId = appId, serial = serial, env = env)
     }
 
     private fun handleLiveDevHeadless(
@@ -3825,6 +3882,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     headlessSessionManagerOverride = headlessSessionManager
                     cacheDir = File(config.crowHome, "cache")
                     crowHome = config.crowHome
+                    clientEnv = envParam(params)
                     ownsHotReloadService = false
                     projectLockRunner = { dir, block -> withProjectLock(dir, block) }
                 }

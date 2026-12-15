@@ -172,6 +172,9 @@ pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
     let adb = check_adb(sdk_dir.as_deref(), env);
     let adb_path = adb.ok.then(|| PathBuf::from(&adb.detail));
     checks.push(adb);
+    if let Some(route_check) = check_adb_route(adb_path.as_deref(), env) {
+        checks.push(route_check);
+    }
     if env.probe_devices {
         checks.push(check_devices(adb_path.as_deref()));
     }
@@ -1010,6 +1013,176 @@ fn check_adb(sdk_dir: Option<&Path>, env: &DoctorEnv) -> DoctorCheck {
     }
 }
 
+/// Checks remote/local ADB route (`ADB_SERVER_SOCKET` / `ANDROID_ADB_SERVER_*`), protocol version
+/// skew against the local `adb` binary, and round-trip latency (`AGENTIC-CLOUD.md §5.3`).
+pub(crate) fn check_adb_route(adb_path: Option<&Path>, env: &DoctorEnv) -> Option<DoctorCheck> {
+    let raw_socket = env
+        .env_vars
+        .get("ADB_SERVER_SOCKET")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let raw_addr = env
+        .env_vars
+        .get("ANDROID_ADB_SERVER_ADDRESS")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+    let raw_port = env
+        .env_vars
+        .get("ANDROID_ADB_SERVER_PORT")
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty());
+
+    let is_remote = raw_socket.is_some()
+        || raw_addr.is_some()
+        || raw_port.map(|p| p != "5037").unwrap_or(false);
+
+    if !is_remote && !env.probe_devices {
+        return None;
+    }
+
+    let (route_label, tcp_addr) = if let Some(spec) = raw_socket {
+        if let Some(rest) = spec.strip_prefix("tcp:") {
+            let addr = if rest.chars().all(|c| c.is_ascii_digit()) {
+                format!("127.0.0.1:{rest}")
+            } else if rest.contains(':') {
+                rest.to_string()
+            } else {
+                format!("{rest}:5037")
+            };
+            (format!("remote ({spec})"), Some(addr))
+        } else {
+            (format!("remote ({spec})"), None)
+        }
+    } else if is_remote {
+        let host = raw_addr.unwrap_or("127.0.0.1");
+        let port = raw_port.unwrap_or("5037");
+        (format!("remote (tcp:{host}:{port})"), Some(format!("{host}:{port}")))
+    } else {
+        ("local (127.0.0.1:5037)".to_string(), Some("127.0.0.1:5037".to_string()))
+    };
+
+    let Some(addr) = tcp_addr else {
+        return Some(DoctorCheck {
+            name: "adb route".into(),
+            ok: true,
+            detail: route_label,
+            hint: None,
+        });
+    };
+
+    if !env.probe_devices {
+        return Some(DoctorCheck {
+            name: "adb route".into(),
+            ok: true,
+            detail: route_label,
+            hint: None,
+        });
+    }
+
+    match probe_adb_tcp_version(&addr) {
+        Ok((server_ver, rtt_ms)) => {
+            let client_ver = adb_path.and_then(read_local_adb_protocol_version);
+            if let Some(cv) = client_ver {
+                if cv != server_ver {
+                    return Some(DoctorCheck {
+                        name: "adb route".into(),
+                        ok: false,
+                        detail: format!(
+                            "{route_label} — protocol skew: local adb 1.0.{cv} vs server 1.0.{server_ver} ({rtt_ms} ms RTT)"
+                        ),
+                        hint: Some(
+                            "Update platform-tools on the host and remote machine so both run matching adb protocol versions."
+                                .into(),
+                        ),
+                    });
+                }
+            }
+            Some(DoctorCheck {
+                name: "adb route".into(),
+                ok: true,
+                detail: format!("{route_label}, protocol 1.0.{server_ver}, {rtt_ms} ms RTT"),
+                hint: None,
+            })
+        }
+        Err(err) => {
+            if is_remote {
+                Some(DoctorCheck {
+                    name: "adb route".into(),
+                    ok: false,
+                    detail: format!("{route_label} unreachable: {err}"),
+                    hint: Some(
+                        "Ensure the remote adb server is running (e.g. 'adb -a nodaemon server') and the SSH -R tunnel or Tailscale route is active."
+                            .into(),
+                    ),
+                })
+            } else {
+                Some(DoctorCheck {
+                    name: "adb route".into(),
+                    ok: true,
+                    detail: format!("{route_label} (adb server not started yet)"),
+                    hint: None,
+                })
+            }
+        }
+    }
+}
+
+pub(crate) fn probe_adb_tcp_version(addr: &str) -> Result<(u32, u128), String> {
+    use std::io::{Read, Write};
+    use std::net::{TcpStream, ToSocketAddrs};
+    use std::time::{Duration, Instant};
+
+    let sock_addr = addr
+        .to_socket_addrs()
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or_else(|| format!("could not resolve '{addr}'"))?;
+    let started = Instant::now();
+    let mut stream =
+        TcpStream::connect_timeout(&sock_addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(2)));
+    stream
+        .write_all(b"000chost:version")
+        .map_err(|e| e.to_string())?;
+    let mut status = [0u8; 4];
+    stream.read_exact(&mut status).map_err(|e| e.to_string())?;
+    if &status != b"OKAY" {
+        return Err(format!("unexpected adb status '{}'", String::from_utf8_lossy(&status)));
+    }
+    let mut len_hex = [0u8; 4];
+    stream.read_exact(&mut len_hex).map_err(|e| e.to_string())?;
+    let len = usize::from_str_radix(std::str::from_utf8(&len_hex).unwrap_or(""), 16)
+        .map_err(|_| "invalid adb version length".to_string())?;
+    if len > 64 {
+        return Err(format!("unexpected adb version payload length {len}"));
+    }
+    let mut payload = vec![0u8; len];
+    stream.read_exact(&mut payload).map_err(|e| e.to_string())?;
+    let ver_str = std::str::from_utf8(&payload).unwrap_or("").trim();
+    let version = u32::from_str_radix(ver_str, 16)
+        .map_err(|_| format!("invalid adb hex version '{ver_str}'"))?;
+    Ok((version, started.elapsed().as_millis()))
+}
+
+fn read_local_adb_protocol_version(adb_path: &Path) -> Option<u32> {
+    let out = Command::new(adb_path).arg("version").output().ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    // Format: "Android Debug Bridge version 1.0.41"
+    for line in text.lines() {
+        if let Some(idx) = line.find("1.0.") {
+            let digits: String = line[idx + 4..]
+                .chars()
+                .take_while(|c| c.is_ascii_digit())
+                .collect();
+            if let Ok(v) = digits.parse::<u32>() {
+                return Some(v);
+            }
+        }
+    }
+    None
+}
+
 fn check_daemon(crow_home: &Path) -> DoctorCheck {
     match daemon::probe_status(crow_home) {
         DaemonStatus::Running { info, ping_ms } => DoctorCheck {
@@ -1292,5 +1465,40 @@ mod tests {
         assert!(!adb.ok, "expected PATH adb to be skipped under sdk_dir_override");
 
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn check_adb_route_detects_remote_version_and_latency() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let handle = std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().unwrap();
+            let mut req = [0u8; 16];
+            sock.read_exact(&mut req).unwrap();
+            assert_eq!(&req, b"000chost:version");
+            sock.write_all(b"OKAY00040029").unwrap();
+        });
+
+        let mut env_vars = BTreeMap::new();
+        env_vars.insert("ADB_SERVER_SOCKET".into(), format!("tcp:127.0.0.1:{port}"));
+        let env = DoctorEnv {
+            project_dir: PathBuf::from("."),
+            crow_home: PathBuf::from("/tmp/crow-adb-route-test"),
+            env_vars,
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: true,
+            sdk_dir_override: None,
+            compile_sdk_override: None,
+        };
+        let check = check_adb_route(None, &env).expect("expected adb route check");
+        assert!(check.ok, "{check:?}");
+        assert!(check.detail.contains("remote"), "{}", check.detail);
+        assert!(check.detail.contains("1.0.41"), "{}", check.detail);
+        assert!(check.detail.contains("ms RTT"), "{}", check.detail);
+        handle.join().unwrap();
     }
 }

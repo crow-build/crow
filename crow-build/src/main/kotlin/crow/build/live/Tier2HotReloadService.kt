@@ -1,5 +1,6 @@
 package crow.build.live
 
+import crow.build.android.AdbDirectSocket
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.androidBuildRoot
 import crow.build.android.clientEnvLookup
@@ -61,6 +62,13 @@ public data class Tier2HotReloadOptions(
     public val versionCodeOverride: Int? = null,
     public val versionNameOverride: String? = null,
     public val env: Map<String, String>? = null,
+    /**
+     * When set, connects directly through adb's own protocol (`host:transport:<adbSerial>` then
+     * `localabstract:crow-dev:<adbApplicationId>`) without `adb forward` (`AGENTIC-CLOUD.md §5.3`).
+     */
+    public val adbApplicationId: String? = null,
+    /** Optional ADB device serial paired with [adbApplicationId]. */
+    public val adbSerial: String? = null,
 )
 
 /**
@@ -561,6 +569,9 @@ public class Tier2HotReloadService : AutoCloseable {
         // the app's classes: index it so an edit it depends on restarts the app.
         reloader.indexInstalledReferences(debugClassesDir)
 
+        val adbAppId = options.adbApplicationId?.takeIf { it.isNotBlank() }
+        val adbSerial = options.adbSerial?.takeIf { it.isNotBlank() }
+        val adbEnv = options.env
         val pushClient =
             AndroidHotReloadClient(
                 compiler = compiler,
@@ -570,6 +581,18 @@ public class Tier2HotReloadService : AutoCloseable {
                 port = options.port,
                 host = options.host,
                 keepAlive = options.keepAlive,
+                socketFactory =
+                    if (adbAppId != null) {
+                        {
+                            AdbDirectSocket.openDevAgentTcpSocket(
+                                applicationId = adbAppId,
+                                serial = adbSerial,
+                                env = adbEnv,
+                            )
+                        }
+                    } else {
+                        null
+                    },
             )
 
         return ProjectSession(

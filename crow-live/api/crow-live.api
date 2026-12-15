@@ -4,6 +4,8 @@ public final class crow/live/AndroidHotReloadClient : java/lang/AutoCloseable {
 	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;Z)V
 	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZLkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZLkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun pushDelta (Ljava/util/List;I)Lcrow/live/AndroidHotReloadClient$PushResult;
 	public static synthetic fun pushDelta$default (Lcrow/live/AndroidHotReloadClient;Ljava/util/List;IILjava/lang/Object;)Lcrow/live/AndroidHotReloadClient$PushResult;

@@ -37,8 +37,36 @@ public final class crow/build/android/AdbCommandResult {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/build/android/AdbDirectConnection : java/lang/AutoCloseable {
+	public fun close ()V
+	public final fun getInput ()Ljava/io/InputStream;
+	public final fun getOutput ()Ljava/io/OutputStream;
+	public final fun setSoTimeout (I)V
+}
+
+public final class crow/build/android/AdbDirectSocket {
+	public static final field DEFAULT_ADB_HOST Ljava/lang/String;
+	public static final field DEFAULT_ADB_PORT I
+	public static final field DEFAULT_CONNECT_TIMEOUT_MS I
+	public static final field INSTANCE Lcrow/build/android/AdbDirectSocket;
+	public final fun getADB_ENV_KEYS ()Ljava/util/Set;
+	public final fun isRemoteEndpoint (Lcrow/build/android/AdbServerEndpoint;Ljava/util/Map;)Z
+	public static synthetic fun isRemoteEndpoint$default (Lcrow/build/android/AdbDirectSocket;Lcrow/build/android/AdbServerEndpoint;Ljava/util/Map;ILjava/lang/Object;)Z
+	public final fun openDevAgentConnection (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;II)Lcrow/build/android/AdbDirectConnection;
+	public static synthetic fun openDevAgentConnection$default (Lcrow/build/android/AdbDirectSocket;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;IIILjava/lang/Object;)Lcrow/build/android/AdbDirectConnection;
+	public final fun openDevAgentTcpSocket (Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;II)Ljava/net/Socket;
+	public static synthetic fun openDevAgentTcpSocket$default (Lcrow/build/android/AdbDirectSocket;Ljava/lang/String;Ljava/lang/String;Ljava/util/Map;IIILjava/lang/Object;)Ljava/net/Socket;
+	public final fun parseAdbServerSocket (Ljava/lang/String;)Lcrow/build/android/AdbServerEndpoint;
+	public final fun probeServer (Ljava/util/Map;I)Lcrow/build/android/AdbServerProbe;
+	public static synthetic fun probeServer$default (Lcrow/build/android/AdbDirectSocket;Ljava/util/Map;IILjava/lang/Object;)Lcrow/build/android/AdbServerProbe;
+	public final fun resolveEndpoint (Ljava/util/Map;)Lcrow/build/android/AdbServerEndpoint;
+	public static synthetic fun resolveEndpoint$default (Lcrow/build/android/AdbDirectSocket;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/android/AdbServerEndpoint;
+}
+
 public final class crow/build/android/AdbRunner {
 	public fun <init> (Ljava/io/File;)V
+	public fun <init> (Ljava/io/File;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun forwardToDevAgent (ILjava/lang/String;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
 	public static synthetic fun forwardToDevAgent$default (Lcrow/build/android/AdbRunner;ILjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
 	public final fun installApk (Ljava/io/File;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
@@ -46,6 +74,50 @@ public final class crow/build/android/AdbRunner {
 	public final fun launchActivity (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/AdbCommandResult;
 	public static synthetic fun launchActivity$default (Lcrow/build/android/AdbRunner;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/AdbCommandResult;
 	public final fun listDevices ()Ljava/util/List;
+}
+
+public abstract class crow/build/android/AdbServerEndpoint {
+}
+
+public final class crow/build/android/AdbServerEndpoint$LocalFilesystem : crow/build/android/AdbServerEndpoint {
+	public fun <init> (Ljava/nio/file/Path;)V
+	public final fun component1 ()Ljava/nio/file/Path;
+	public final fun copy (Ljava/nio/file/Path;)Lcrow/build/android/AdbServerEndpoint$LocalFilesystem;
+	public static synthetic fun copy$default (Lcrow/build/android/AdbServerEndpoint$LocalFilesystem;Ljava/nio/file/Path;ILjava/lang/Object;)Lcrow/build/android/AdbServerEndpoint$LocalFilesystem;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getPath ()Ljava/nio/file/Path;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AdbServerEndpoint$Tcp : crow/build/android/AdbServerEndpoint {
+	public fun <init> (Ljava/lang/String;I)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun copy (Ljava/lang/String;I)Lcrow/build/android/AdbServerEndpoint$Tcp;
+	public static synthetic fun copy$default (Lcrow/build/android/AdbServerEndpoint$Tcp;Ljava/lang/String;IILjava/lang/Object;)Lcrow/build/android/AdbServerEndpoint$Tcp;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getHost ()Ljava/lang/String;
+	public final fun getPort ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/AdbServerProbe {
+	public fun <init> (Lcrow/build/android/AdbServerEndpoint;IJZ)V
+	public final fun component1 ()Lcrow/build/android/AdbServerEndpoint;
+	public final fun component2 ()I
+	public final fun component3 ()J
+	public final fun component4 ()Z
+	public final fun copy (Lcrow/build/android/AdbServerEndpoint;IJZ)Lcrow/build/android/AdbServerProbe;
+	public static synthetic fun copy$default (Lcrow/build/android/AdbServerProbe;Lcrow/build/android/AdbServerEndpoint;IJZILjava/lang/Object;)Lcrow/build/android/AdbServerProbe;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getEndpoint ()Lcrow/build/android/AdbServerEndpoint;
+	public final fun getLatencyMs ()J
+	public final fun getProtocolVersion ()I
+	public fun hashCode ()I
+	public final fun isRemote ()Z
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/build/android/AndroidBuildOptions {
@@ -1337,14 +1409,16 @@ public final class crow/build/headless/WorkerTestOutcome {
 
 public final class crow/build/live/Tier2HotReloadOptions {
 	public fun <init> ()V
-	public fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)V
-	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Ljava/util/List;
 	public final fun component10 ()Lkotlin/jvm/functions/Function3;
 	public final fun component11 ()Ljava/lang/String;
 	public final fun component12 ()Ljava/lang/Integer;
 	public final fun component13 ()Ljava/lang/String;
 	public final fun component14 ()Ljava/util/Map;
+	public final fun component15 ()Ljava/lang/String;
+	public final fun component16 ()Ljava/lang/String;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()I
 	public final fun component4 ()Ljava/lang/Integer;
@@ -1353,9 +1427,11 @@ public final class crow/build/live/Tier2HotReloadOptions {
 	public final fun component7 ()Ljava/io/File;
 	public final fun component8 ()Ljava/util/List;
 	public final fun component9 ()Z
-	public final fun copy (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)Lcrow/build/live/Tier2HotReloadOptions;
-	public static synthetic fun copy$default (Lcrow/build/live/Tier2HotReloadOptions;Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/live/Tier2HotReloadOptions;
+	public final fun copy (Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/live/Tier2HotReloadOptions;
+	public static synthetic fun copy$default (Lcrow/build/live/Tier2HotReloadOptions;Ljava/util/List;Ljava/lang/String;ILjava/lang/Integer;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;ZLkotlin/jvm/functions/Function3;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/live/Tier2HotReloadOptions;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAdbApplicationId ()Ljava/lang/String;
+	public final fun getAdbSerial ()Ljava/lang/String;
 	public final fun getAndroidSdkDir ()Ljava/io/File;
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getChangedFiles ()Ljava/util/List;

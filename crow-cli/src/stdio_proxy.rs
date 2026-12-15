@@ -256,6 +256,7 @@ pub fn attach_lsp_session(
     let _ = stream.set_read_timeout(Some(ATTACH_HANDSHAKE_TIMEOUT));
     let params = JsonObjectBuilder::new()
         .str_field("projectDir", project_dir)
+        .field("env", crate::build_client_env_node())
         .build();
     let outcome = protocol::call_rpc(&mut stream, 0, 1, "lsp/attach", params, |_, _| {})?;
     validate_attach_outcome("lsp/attach", outcome)?;
@@ -276,6 +277,7 @@ pub fn attach_mcp_session(
         .str_field("projectDir", project_dir)
         .str_field("host", host)
         .int_field("port", i64::from(port))
+        .field("env", crate::build_client_env_node())
         .build();
     let outcome = protocol::call_rpc(&mut stream, 0, 1, "mcp/attach", params, |_, _| {})?;
     validate_attach_outcome("mcp/attach", outcome)?;

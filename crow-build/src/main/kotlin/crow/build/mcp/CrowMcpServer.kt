@@ -90,6 +90,9 @@ public class CrowMcpServer(
     /** Crow home directory used for daemon-private headless Unix sockets. */
     internal var crowHome: File = HeadlessSessionOptions.defaultCrowHome()
 
+    /** Client environment forwarded from `mcp/attach` (for `ADB_SERVER_SOCKET`, etc.). */
+    internal var clientEnv: Map<String, String>? = null
+
     /**
      * Set to `false` when [hotReloadService] is borrowed from `crow-daemon` so closing one MCP
      * session never tears down other sessions' warm hot-reload state (`DS-35`).
@@ -932,6 +935,7 @@ public class CrowMcpServer(
                                 if (raw.isNotBlank()) add(confinedSourceFile(projectDir, raw))
                             }
                     }
+                    val adbTarget = resolveAdbTargetOrNull(args, projectDir)
                     val res =
                         hotReloadService.reload(
                             projectDir = projectDir,
@@ -942,11 +946,17 @@ public class CrowMcpServer(
                                     port = port,
                                     minSdk = int(args, "minSdk"),
                                     cacheDir = cacheDir,
+                                    env = clientEnv,
+                                    adbApplicationId = adbTarget?.applicationId,
+                                    adbSerial = adbTarget?.serial,
                                 ),
                         )
                     val settledSnapshot =
                         if (res.ok) {
-                            runCatching { DevAgentClient.semanticSnapshot(host, port, "{}") }
+                            runCatching {
+                                if (adbTarget != null) DevAgentClient.semanticSnapshot(adbTarget, "{}")
+                                else DevAgentClient.semanticSnapshot(host, port, "{}")
+                            }
                                 .getOrNull()
                         } else {
                             null
@@ -977,11 +987,9 @@ public class CrowMcpServer(
                     if (res.ok && includeShot) {
                         val shotBytes =
                             runCatching {
-                                DevAgentClient.screenshot(
-                                    host,
-                                    port,
-                                    """{"format":"$shotFormat","quality":$shotQuality}""",
-                                )
+                                val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
+                                if (adbTarget != null) DevAgentClient.screenshot(adbTarget, opts)
+                                else DevAgentClient.screenshot(host, port, opts)
                             }
                                 .getOrNull()
                         toolResultWithOptionalImage(textJson, shotBytes, shotFormat, isError = false)
@@ -999,12 +1007,16 @@ public class CrowMcpServer(
                     )
                 }
                 val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 if (mode == "raw") {
                     val filter = str(args, "filter")
                     runDevAgentTool(host, port) {
                         val json =
-                            if (useHeadless) activeHeadlessSessionManager.inspectTree(projectDir, filter)
-                            else DevAgentClient.inspectTree(host, port, filter)
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.inspectTree(projectDir, filter)
+                                adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                                else -> DevAgentClient.inspectTree(host, port, filter)
+                            }
                         toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                     }
                 } else {
@@ -1024,12 +1036,16 @@ public class CrowMcpServer(
                     val isQuery = text != null || within != null || kind != null
                     runDevAgentTool(host, port) {
                         val json =
-                            if (useHeadless) {
-                                if (isQuery) activeHeadlessSessionManager.semanticQuery(projectDir, payloadJson)
-                                else activeHeadlessSessionManager.semanticSnapshot(projectDir, payloadJson)
-                            } else {
-                                if (isQuery) DevAgentClient.semanticQuery(host, port, payloadJson)
-                                else DevAgentClient.semanticSnapshot(host, port, payloadJson)
+                            when {
+                                useHeadless ->
+                                    if (isQuery) activeHeadlessSessionManager.semanticQuery(projectDir, payloadJson)
+                                    else activeHeadlessSessionManager.semanticSnapshot(projectDir, payloadJson)
+                                adbTarget != null ->
+                                    if (isQuery) DevAgentClient.semanticQuery(adbTarget, payloadJson)
+                                    else DevAgentClient.semanticSnapshot(adbTarget, payloadJson)
+                                else ->
+                                    if (isQuery) DevAgentClient.semanticQuery(host, port, payloadJson)
+                                    else DevAgentClient.semanticSnapshot(host, port, payloadJson)
                             }
                         toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                     }
@@ -1050,6 +1066,7 @@ public class CrowMcpServer(
                     modeArg == "pointer" ||
                         (modeArg == null && "action" in args.entries && "steps" !in args.entries)
                 val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 if (usePointer) {
                     val action = str(args, "action")?.trim()
                     if (action.isNullOrEmpty()) {
@@ -1074,15 +1091,21 @@ public class CrowMcpServer(
                             }
                         val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
                         val json =
-                            if (useHeadless) activeHeadlessSessionManager.act(projectDir, actionJson)
-                            else DevAgentClient.act(host, port, actionJson)
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.act(projectDir, actionJson)
+                                adbTarget != null -> DevAgentClient.act(adbTarget, actionJson)
+                                else -> DevAgentClient.act(host, port, actionJson)
+                            }
                         val ok = parseTopLevelOkOrDefault(json, default = false)
                         if (ok && includeShot) {
                             val shotBytes =
                                 runCatching {
                                     val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
-                                    if (useHeadless) activeHeadlessSessionManager.screenshot(projectDir, opts)
-                                    else DevAgentClient.screenshot(host, port, opts)
+                                    when {
+                                        useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, opts)
+                                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, opts)
+                                        else -> DevAgentClient.screenshot(host, port, opts)
+                                    }
                                 }
                                     .getOrNull()
                             toolResultWithOptionalImage(json, shotBytes, shotFormat, isError = false)
@@ -1100,15 +1123,21 @@ public class CrowMcpServer(
                         ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
                     runDevAgentTool(host, port) {
                         val json =
-                            if (useHeadless) activeHeadlessSessionManager.semanticAct(projectDir, payloadJson)
-                            else DevAgentClient.semanticAct(host, port, payloadJson)
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.semanticAct(projectDir, payloadJson)
+                                adbTarget != null -> DevAgentClient.semanticAct(adbTarget, payloadJson)
+                                else -> DevAgentClient.semanticAct(host, port, payloadJson)
+                            }
                         val ok = parseTopLevelOkOrDefault(json, default = false)
                         if (ok && includeShot) {
                             val shotBytes =
                                 runCatching {
                                     val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
-                                    if (useHeadless) activeHeadlessSessionManager.screenshot(projectDir, opts)
-                                    else DevAgentClient.screenshot(host, port, opts)
+                                    when {
+                                        useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, opts)
+                                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, opts)
+                                        else -> DevAgentClient.screenshot(host, port, opts)
+                                    }
                                 }
                                     .getOrNull()
                             toolResultWithOptionalImage(json, shotBytes, shotFormat, isError = false)
@@ -1121,28 +1150,37 @@ public class CrowMcpServer(
             "crow_inspect_signals" -> {
                 val useHeadless = resolveUseHeadless(args, projectDir)
                 val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 runDevAgentTool(host, port) {
                     val filter = str(args, "filter")
                     val json =
-                        if (useHeadless) activeHeadlessSessionManager.inspectGraph(projectDir, filter)
-                        else DevAgentClient.inspectGraph(host, port, filter)
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.inspectGraph(projectDir, filter)
+                            adbTarget != null -> DevAgentClient.inspectGraph(adbTarget, filter)
+                            else -> DevAgentClient.inspectGraph(host, port, filter)
+                        }
                     toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_trace" -> {
                 val useHeadless = resolveUseHeadless(args, projectDir)
                 val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 runDevAgentTool(host, port) {
                     val durationMs = (int(args, "durationMs") ?: 0).coerceIn(0, 10_000)
                     val json =
-                        if (useHeadless) activeHeadlessSessionManager.captureTrace(projectDir, durationMs)
-                        else DevAgentClient.captureTrace(host, port, durationMs)
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.captureTrace(projectDir, durationMs)
+                            adbTarget != null -> DevAgentClient.captureTrace(adbTarget, durationMs)
+                            else -> DevAgentClient.captureTrace(host, port, durationMs)
+                        }
                     toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_screenshot" -> {
                 val useHeadless = resolveUseHeadless(args, projectDir)
                 val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 val outPath = str(args, "out")
                 val nodeTarget = str(args, "node")?.takeIf { it.isNotBlank() }
                 val defaultWebp =
@@ -1177,8 +1215,11 @@ public class CrowMcpServer(
                 val optsJson = ConfigNode.ObjectNode(optsEntries).toCanonicalJson()
                 runDevAgentTool(host, port) {
                     val imgBytes =
-                        if (useHeadless) activeHeadlessSessionManager.screenshot(projectDir, optsJson)
-                        else DevAgentClient.screenshot(host, port, optsJson)
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, optsJson)
+                            adbTarget != null -> DevAgentClient.screenshot(adbTarget, optsJson)
+                            else -> DevAgentClient.screenshot(host, port, optsJson)
+                        }
                     if (imgBytes.isEmpty()) {
                         return@runDevAgentTool toolResultText(
                             """{"ok":false,"error":"Target returned empty screenshot payload"}""",
@@ -1239,6 +1280,24 @@ public class CrowMcpServer(
             "host" in args.entries || "port" in args.entries -> false
             else -> activeHeadlessSessionManager.hasSessionFor(projectDir)
         }
+    }
+
+    private fun resolveAdbTargetOrNull(
+        args: ConfigNode.ObjectNode,
+        projectDir: File,
+    ): DevAgentClient.AdbTarget? {
+        if ("host" in args.entries || "port" in args.entries) return null
+        val rawTarget = str(args, "target")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasRemoteAdbEnv =
+            clientEnv?.keys?.any { it in crow.build.android.AdbDirectSocket.ADB_ENV_KEYS } == true ||
+                System.getenv("ADB_SERVER_SOCKET")?.isNotBlank() == true
+        if (rawTarget == null && !hasRemoteAdbEnv) return null
+        if (rawTarget.equals("headless", ignoreCase = true)) return null
+        val appId =
+            runCatching { ManifestLoader.load(projectDir).manifest.resolvedApplicationId }.getOrNull()
+                ?: return null
+        val serial = if (rawTarget.equals("device", ignoreCase = true)) null else rawTarget
+        return DevAgentClient.AdbTarget(applicationId = appId, serial = serial, env = clientEnv)
     }
 
     private fun resolveScreenshotFormat(raw: String?, defaultWebp: Boolean): String {

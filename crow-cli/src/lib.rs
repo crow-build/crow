@@ -2277,7 +2277,7 @@ fn resolve_path_str(cwd: &Path, raw: &str) -> String {
 /// Captures the invoking shell's environment variables so the long-lived daemon expands
 /// `${env:...}` references and resolves release-signing credentials using the caller's environment
 /// rather than the stale environment from when the daemon started.
-fn build_client_env_node() -> JsonValue {
+pub(crate) fn build_client_env_node() -> JsonValue {
     let entries: Vec<(String, JsonValue)> = std::env::vars()
         .map(|(k, v)| (k, JsonValue::String(v)))
         .collect();
