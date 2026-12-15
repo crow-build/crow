@@ -73,7 +73,7 @@ gradle assembleRelease
 Build signed, R8-shrunk release APKs and Google Play App Bundles (`.aab`) directly with the CLI without Gradle. Release builds enable R8 shrinking by default (pass `--no-minify` to disable) and resolve signing credentials from `CROW_RELEASE_*` environment variables (including `CROW_RELEASE_STORE_BASE64`), then `keystore.properties`, then `android.signing` in `crow.jsonc` — never falling back to a debug keystore:
 
 ```bash
-crow keys new                                          # Generate a 0600 RSA 2048 upload keystore
+crow keys new                                          # 0600 RSA 2048 upload key + keystore.properties
 crow keys export-cert -o upload_cert.pem               # Export PEM cert for Play App Signing
 crow build --release --bundle --apks --locked          # Signed .aab + universal .apks
 crow publish --track internal --version-code auto --dry-run

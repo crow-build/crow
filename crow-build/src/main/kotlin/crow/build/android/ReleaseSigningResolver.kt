@@ -377,6 +377,7 @@ internal object ReleaseSigningResolver {
             append("  storePassword=<keystore-password>\n")
             append("  keyAlias=<key-alias>\n")
             append("  keyPassword=<key-password>\n")
+            append("Or run `crow keys new` to create an upload key and this file.\n")
         }
     }
 }

@@ -3687,7 +3687,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 "ok" to ConfigNode.BoolNode(true),
                 "output" to
                     ConfigNode.StringNode(
-                        "${summary.fidelityNotice}\nHeadless session '${summary.sessionId}' running (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x)."
+                        // The fidelity notice was already logged above: say it once.
+                        "Headless session '${summary.sessionId}' running (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x)."
                     ),
                 "sessionId" to ConfigNode.StringNode(summary.sessionId),
                 "status" to ConfigNode.StringNode(summary.status.wireName),

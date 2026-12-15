@@ -189,10 +189,12 @@ crow inspect snapshot
 
 ## Shipping to Google Play without Gradle
 
-Generate a dedicated Play upload keystore (stored `0600` under `~/.crow/keys/<applicationId>.jks`), export its upload certificate if needed, build a signed release `.aab`, and publish through Play Developer API v3:
+Generate a dedicated Play upload keystore (stored `0600` under `~/.crow/keys/<applicationId>.jks`, with its password in `<applicationId>.properties` beside it), export its upload certificate if needed, build a signed release `.aab`, and publish through Play Developer API v3.
+
+`crow keys new` never prints the key or its password: on an agent's machine, output goes into the model's transcript. It writes the project's gitignored `keystore.properties` (when there isn't one) so `crow build --release` signs right away, and prints a `fly secrets set` command that reads the values from those files when you run it. Cloud machines are disposable: back up both files off the machine before the first Play upload.
 
 ```bash
-# 1. Create an upload keystore and copy the printed `fly secrets set ...` command
+# 1. Create an upload keystore (configures keystore.properties; back up both printed files)
 crow keys new
 crow keys export-cert -o upload_cert.pem
 
