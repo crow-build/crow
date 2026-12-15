@@ -42,6 +42,7 @@ cd ../Crow-<task>
    - **Before a merge to `main`:** the full suite below, once, on the final commit, after merging `main` into the branch. Run it again only if the branch changes after that.
    ```bash
    ./scripts/check-public-tree.sh
+   ./scripts/check-doc-versions.sh
    gradle -p crow-codegen test && gradle -p build-logic test
    cd crow-cli && cargo test && cd ..
    gradle \
