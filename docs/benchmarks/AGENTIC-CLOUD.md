@@ -10,7 +10,7 @@ Phase 0 of [AGENTIC-CLOUD.md](../proposal/AGENTIC-CLOUD.md): Crow's agent loop m
 2. **Shared CPUs can't sustain builds.** A shared vCPU is guaranteed about 1/16 of a core and bursts on credit. The first cold build drained the credit on `shared-cpu-2x`. From then on, steal stayed at 89–93% (63% over the run), a Python loop ran 25× slower, a warm build took 89 s instead of 15 s, and the headless session missed its 60 s start timeout. Shared machines suit an idle box that builds rarely, not an agent loop.
 3. **Fly suspend keeps the session warm.** Suspended with a session open, then started: the machine didn't reboot (uptime continued) and the first press with a screenshot took **191 ms**, app state intact.
 4. **Cloudflare Containers run the loop as fast as Fly `performance-1x` but wake cold.** The closest allowed size is 1 vCPU / 3 GiB (Cloudflare requires 3 GiB per vCPU). Warm numbers match Fly within noise. A container that slept starts from the image with empty memory and disk. From the request to the first screenshot took **64 s** (container 3.6–5.6 s, then a cold headless session start 56 s, which compiles the app). Persisting the disk (snapshots, in beta) would cut the compile, but not the cold JVMs.
-5. **1 GB:** memory fits (see the table: no swap needed through the cold build with the 300 MiB stand-in), but the only 1 GB machines are shared-CPU, so they inherit verdict 2. Final numbers below once those runs finish.
+5. **1 GB isn't viable.** On Fly the only 1 GB machines are shared-CPU, and memory runs out on top of the throttling. With 1 GB of swap, everything ran at 952–963 MiB used and 125–440 MiB swapped: first build 27 min, warm build 6.7 min, `crow test` 7.5 min, then the headless session failed to start (140 s) and the release build's R8 step died after 61 min. Without swap the machine stopped answering SSH during the run, so no results came back. Agent work needs 2 GB.
 
 ## The loop
 
@@ -38,6 +38,20 @@ On dedicated CPUs, ten minutes of continuous edit → reload → press didn't sl
 
 Steady state with a session open on Fly perf-1x: daemon 676 MiB RSS, headless worker 466 MiB, agent stand-in 308 MiB.
 
+### 1 GB (Fly shared-1x, 1 GB + 1 GB swap)
+
+| | time | peak used | peak swap |
+|---|---|---|---|
+| `crow setup --headless` | 82 s | 672 MiB | 1 MiB |
+| first `crow build` | 1637 s | 963 MiB | 125 MiB |
+| `crow build`, nothing changed | 401 s | 963 MiB | 215 MiB |
+| `crow build` after an edit | 269 s | 961 MiB | 235 MiB |
+| `crow test` | 452 s | 952 MiB | 440 MiB |
+| headless session start | failed after 140 s | 958 MiB | 438 MiB |
+| `crow build --release --minify` | failed after 3676 s (R8) | 961 MiB | 423 MiB |
+
+The same machine without swap became unreachable over SSH mid-run; its results were lost.
+
 ## What Phase 0 found in Crow
 
 1. **An unchanged `crow build` redoes all the work:** it compiles, dexes and packages again (14.6 s on perf-1x, 3.3 s on an M-series Mac). It should notice that nothing changed and return in milliseconds.
@@ -51,7 +65,7 @@ From the plan's Phase 0 list: a real coding agent on the machine (a stand-in was
 
 ## Cost of this run
 
-Fly: about 3 machine-hours across six machines and two short image-copy machines, under $0.15. Cloudflare: about 40 minutes of one 1 vCPU / 3 GiB container plus two short ones, within the Workers Paid plan's included usage. The Fly app, the Worker and the registry images were deleted afterwards.
+Fly: about 6 machine-hours across six machines and two short image-copy machines, under $0.15. Cloudflare: about 40 minutes of one 1 vCPU / 3 GiB container plus two short ones, within the Workers Paid plan's included usage. The Fly app, the Worker and the registry images were deleted afterwards.
 
 ## Earlier: local Docker stand-in (2026-12-14)
 

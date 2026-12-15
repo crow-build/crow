@@ -1,0 +1,30 @@
+{"kind":"env","label":"s1x-1g-swap","nproc":1,"mem_total_mib":964,"swap_total_mib":1023,"cpu":"AMD EPYC","agent_mib":300,"kernel":"6.12.119-fly"}
+{"kind":"step","step":"install","ms":12631,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "install", "peak_used_mib": 543, "peak_swap_mib": 0, "seconds": 12.6}
+{"kind":"step","step":"setup","ms":82310,"rc":0,"steal_pct":null}
+{"kind":"step","step":"doctor","ms":14,"rc":0,"steal_pct":null}
+{"kind":"disk","after":"setup","crow_home_mib":317}
+{"kind": "mem", "step": "setup", "peak_used_mib": 672, "peak_swap_mib": 1, "seconds": 82.3}
+{"kind":"step","step":"new","ms":126,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "new", "peak_used_mib": 640, "peak_swap_mib": 1, "seconds": 0.1}
+{"kind":"step","step":"build_cold","ms":1637282,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "build_cold", "peak_used_mib": 963, "peak_swap_mib": 125, "seconds": 1637.6}
+{"kind":"step","step":"build_warm","ms":401441,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "build_warm", "peak_used_mib": 963, "peak_swap_mib": 215, "seconds": 403.1}
+{"kind":"step","step":"build_edit","ms":268562,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "build_edit", "peak_used_mib": 961, "peak_swap_mib": 235, "seconds": 269.0}
+{"kind":"step","step":"test","ms":451841,"rc":0,"steal_pct":null}
+{"kind": "rss", "at": "after_test", "procs": [{"rss_mib": 394, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx320m -XX:MaxMetaspaceSize=128m -XX:Reserve"}, {"rss_mib": 300, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 13, "cmd": "/.fly/hallpass"}, {"rss_mib": 6, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}, {"rss_mib": 1, "cmd": "head -8"}, {"rss_mib": 1, "cmd": "python3 /opt/p0/memwatch.py /work/results/.step /work/results/s1x-1g-swap.jsonl"}, {"rss_mib": 1, "cmd": "bash /opt/p0/bench.sh s1x-1g-swap 0"}]}
+{"kind": "mem", "step": "test", "peak_used_mib": 952, "peak_swap_mib": 440, "seconds": 455.1}
+{"kind": "mcp", "op": "session_start", "ms": 139846.0, "ok": false, "t": 1797373170.1, "error": "{\"clockFrozen\":false,\"darkTheme\":false,\"diagnostics\":[],\"error\":\"Timed out after 60000ms waiting for headless session to start:\\n\",\"fidelityNotice\":\"Headless Android 15 session (Skia native graphics): verifies layout, semantics, state, hot reload, persistence, and screenshots; real GPU shaders, camera, BLE, push, and OS system sheets still require a phone or emulator.\",\"fontScale\":1.0,\"locale\":\"en"}
+{"kind": "mcp_summary", "op": "session_start", "n": 1, "median_ms": 139846.0, "p90_ms": 139846.0, "max_ms": 139846.0}
+{"kind":"step","step":"headless_mcp","ms":142805,"rc":0,"steal_pct":null}
+{"kind": "rss", "at": "headless_steady", "procs": [{"rss_mib": 407, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx320m -XX:MaxMetaspaceSize=128m -XX:Reserve"}, {"rss_mib": 300, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 8, "cmd": "/.fly/hallpass"}, {"rss_mib": 6, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}, {"rss_mib": 2, "cmd": "head -8"}, {"rss_mib": 1, "cmd": "python3 /opt/p0/memwatch.py /work/results/.step /work/results/s1x-1g-swap.jsonl"}, {"rss_mib": 1, "cmd": "/fly/init"}]}
+{"kind": "mem", "step": "headless_mcp", "peak_used_mib": 958, "peak_swap_mib": 438, "seconds": 143.3}
+{"kind":"step","step":"keys","ms":38010,"rc":0,"steal_pct":null}
+{"kind": "mem", "step": "keys", "peak_used_mib": 911, "peak_swap_mib": 423, "seconds": 38.1}
+{"kind":"step","step":"release","ms":3675908,"rc":1,"steal_pct":null}
+{"kind": "rss", "at": "after_release", "procs": [{"rss_mib": 447, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx320m -XX:MaxMetaspaceSize=128m -XX:Reserve"}, {"rss_mib": 300, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 16, "cmd": "/.fly/hallpass"}, {"rss_mib": 6, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}, {"rss_mib": 2, "cmd": "head -8"}, {"rss_mib": 2, "cmd": "bash /opt/p0/bench.sh s1x-1g-swap 0"}, {"rss_mib": 1, "cmd": "/fly/init"}]}
+{"kind":"disk","after":"all","crow_home_mib":540,"project_mib":31}
+{"kind": "mem", "step": "release", "peak_used_mib": 961, "peak_swap_mib": 423, "seconds": 3679.2}
+{"kind":"done","label":"s1x-1g-swap"}
