@@ -150,6 +150,7 @@ The founder wants full agentic Android development on a cheap cloud machine (a 1
 3. Small-machine profile and agent-ready setup. 4. Headless device. 5. Remote phone. 6. Ship lane and `crow publish`. 7. Docs, recipes, container image.
 
 **Status (2026-12-15):** steps 1 and 3–7 merged (Gemini built in one pass, Claude reviewed and fixed seven bugs, among them unmasked secrets under layer transforms and `crow keys new` printing the upload key: [implementation review](proposal/reviews/agentic-cloud-implementation-review.md)). Checked live on a fresh app: headless session, MCP tools with inline WebP, hot reload, checkpoint and idle exit with a parked proxy, keys and signed release. Open: step 2 (real Fly Phase 0, needs the founder's go-ahead to create paid machines) and a Play test app for `crow publish`.
+- **Hardening (2026-12-15):** bounded all headless-session UNIX-socket client and worker calls with command-aware deadlines, fixed the idle-watchdog fake-clock hang race in `SmallMachineAndAgentSetupTest`, and added CI job timeouts, central 15-minute Gradle `Test` timeouts, and a `jcmd` hang-dump watchdog (`scripts/ci-hang-watchdog.sh`).
 
 ### Phase 1 — Building Blocks & Composable Behaviors (#1 Priority)
 Make Crow's underlying primitives so complete and effortless that any human or AI agent can compose a bespoke, 120 Hz native Android design system in hours:
