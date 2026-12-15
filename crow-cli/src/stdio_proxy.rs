@@ -21,7 +21,7 @@ use crate::daemon::{self, DaemonError};
 use crate::json::{self, JsonObjectBuilder, JsonValue};
 use crate::protocol::{
     self, Frame, ProtocolError, RpcOutcome, CHANNEL_LSP, CHANNEL_MCP, STREAM_SESSION_DATA,
-    STREAM_SESSION_EXIT,
+    STREAM_SESSION_EXIT, STREAM_SESSION_IDLE,
 };
 use crate::term::EXIT_INTERRUPTED;
 use crate::transport::DaemonStream;
@@ -641,8 +641,10 @@ where
     Err: Write,
     F: FnMut() -> Result<DaemonStream, DaemonError>,
 {
-    let mut writer_stream = connect()?;
+    let mut writer_stream: Option<DaemonStream> = Some(connect()?);
     let reader_stream = writer_stream
+        .as_ref()
+        .unwrap()
         .try_clone()
         .map_err(|e| DaemonError::Protocol(ProtocolError::Io(e)))?;
 
@@ -674,22 +676,27 @@ where
 
     let mut state = LspSessionState::default();
     let mut stdin_closed = false;
+    let mut parked = false;
     let mut consecutive_reconnects: usize = 0;
 
-    let mut try_reconnect = |writer_stream: &mut DaemonStream,
+    let mut try_reconnect = |writer_stream: &mut Option<DaemonStream>,
                              conn_gen: &mut u64,
                              consecutive_reconnects: &mut usize,
+                             parked: &mut bool,
                              state: &LspSessionState,
+                             from_idle: bool,
                              err: &mut Err|
      -> Result<(), DaemonError> {
-        if *consecutive_reconnects >= MAX_CONSECUTIVE_RECONNECTS {
-            return Err(DaemonError::Protocol(ProtocolError::InvalidFrame(
-                "crow-daemon disconnected repeatedly; giving up LSP reconnect".into(),
-            )));
+        if !from_idle {
+            if *consecutive_reconnects >= MAX_CONSECUTIVE_RECONNECTS {
+                return Err(DaemonError::Protocol(ProtocolError::InvalidFrame(
+                    "crow-daemon disconnected repeatedly; giving up LSP reconnect".into(),
+                )));
+            }
+            *consecutive_reconnects += 1;
+            let _ = writeln!(err, "crow lsp: crow-daemon disconnected; reconnecting...");
+            let _ = err.flush();
         }
-        *consecutive_reconnects += 1;
-        let _ = writeln!(err, "crow lsp: crow-daemon disconnected; reconnecting...");
-        let _ = err.flush();
 
         let mut new_stream = reconnect_with_backoff(&mut connect)?;
         state.replay_onto(&mut new_stream)?;
@@ -697,7 +704,11 @@ where
             .try_clone()
             .map_err(|e| DaemonError::Protocol(ProtocolError::Io(e)))?;
         *conn_gen += 1;
-        *writer_stream = new_stream;
+        *writer_stream = Some(new_stream);
+        *parked = false;
+        if from_idle {
+            *consecutive_reconnects = 0;
+        }
         let _ = spawn_daemon_reader(new_reader, *conn_gen, tx.clone());
         Ok(())
     };
@@ -711,16 +722,13 @@ where
                     stream_id: STREAM_SESSION_DATA,
                     payload: msg,
                 };
-                if protocol::write_frame(&mut writer_stream, &frame).is_err() {
+                if parked || writer_stream.is_none() {
                     if crate::term::is_interrupted() {
                         break Ok(EXIT_INTERRUPTED);
                     }
                     if state.exit_sent || state.shutdown_sent {
                         break Ok(if state.shutdown_sent { 0 } else { 1 });
                     }
-                    // Connection dropped before send completed: reconnect and replay (including
-                    // this message if it's in `open_docs` or `in_flight`; if it's another
-                    // notification, forward it directly after replay).
                     let is_tracked = state.in_flight.iter().any(|(_, b)| b == &frame.payload)
                         || state
                             .open_docs
@@ -730,26 +738,70 @@ where
                         &mut writer_stream,
                         &mut conn_gen,
                         &mut consecutive_reconnects,
+                        &mut parked,
                         &state,
+                        true,
                         err,
                     ) {
                         break Err(e);
                     }
                     if !is_tracked {
-                        let _ = protocol::write_frame(&mut writer_stream, &frame);
+                        if let Some(ws) = writer_stream.as_mut() {
+                            let _ = protocol::write_frame(ws, &frame);
+                        }
+                    }
+                    continue;
+                }
+                let write_failed = writer_stream
+                    .as_mut()
+                    .map_or(true, |ws| protocol::write_frame(ws, &frame).is_err());
+                if write_failed {
+                    if crate::term::is_interrupted() {
+                        break Ok(EXIT_INTERRUPTED);
+                    }
+                    if state.exit_sent || state.shutdown_sent {
+                        break Ok(if state.shutdown_sent { 0 } else { 1 });
+                    }
+                    let is_tracked = state.in_flight.iter().any(|(_, b)| b == &frame.payload)
+                        || state
+                            .open_docs
+                            .values()
+                            .any(|v| v.iter().any(|b| b == &frame.payload));
+                    if let Err(e) = try_reconnect(
+                        &mut writer_stream,
+                        &mut conn_gen,
+                        &mut consecutive_reconnects,
+                        &mut parked,
+                        &state,
+                        false,
+                        err,
+                    ) {
+                        break Err(e);
+                    }
+                    if !is_tracked {
+                        if let Some(ws) = writer_stream.as_mut() {
+                            let _ = protocol::write_frame(ws, &frame);
+                        }
                     }
                 }
             }
             Ok(ProxyEvent::StdinOversized) => {}
             Ok(ProxyEvent::StdinEof) => {
                 stdin_closed = true;
-                let _ = writer_stream.shutdown(Shutdown::Write);
+                if parked || writer_stream.is_none() {
+                    break Ok(if state.shutdown_sent { 0 } else { 0 });
+                }
+                if let Some(ws) = writer_stream.as_ref() {
+                    let _ = ws.shutdown(Shutdown::Write);
+                }
             }
             Ok(ProxyEvent::StdinError(e)) => {
                 let _ = writeln!(err, "crow lsp framing error: {e}");
                 let _ = err.flush();
                 stdin_closed = true;
-                let _ = writer_stream.shutdown(Shutdown::Write);
+                if let Some(ws) = writer_stream.as_ref() {
+                    let _ = ws.shutdown(Shutdown::Write);
+                }
                 break Ok(if state.shutdown_sent { 0 } else { 1 });
             }
             Ok(ProxyEvent::DaemonFrame(gen, frame)) => {
@@ -773,11 +825,25 @@ where
                             .unwrap_or(if state.shutdown_sent { 0 } else { 1 });
                         break Ok(code);
                     }
+                    STREAM_SESSION_IDLE => {
+                        // Daemon is going idle: park without reconnecting until the next message.
+                        parked = true;
+                        consecutive_reconnects = 0;
+                        if let Some(ws) = writer_stream.take() {
+                            let _ = ws.shutdown(Shutdown::Both);
+                        }
+                        if stdin_closed {
+                            break Ok(0);
+                        }
+                    }
                     _ => {}
                 }
             }
             Ok(ProxyEvent::DaemonClosed(gen)) => {
                 if gen != conn_gen {
+                    continue;
+                }
+                if parked {
                     continue;
                 }
                 if crate::term::is_interrupted() {
@@ -790,7 +856,9 @@ where
                     &mut writer_stream,
                     &mut conn_gen,
                     &mut consecutive_reconnects,
+                    &mut parked,
                     &state,
+                    false,
                     err,
                 ) {
                     break Err(e);
@@ -800,7 +868,9 @@ where
         }
     };
 
-    let _ = writer_stream.shutdown(Shutdown::Both);
+    if let Some(ws) = writer_stream {
+        let _ = ws.shutdown(Shutdown::Both);
+    }
     if stdin_closed {
         let _ = stdin_handle.join();
     }
@@ -907,8 +977,10 @@ where
     Err: Write,
     F: FnMut() -> Result<DaemonStream, DaemonError>,
 {
-    let mut writer_stream = connect()?;
+    let mut writer_stream: Option<DaemonStream> = Some(connect()?);
     let reader_stream = writer_stream
+        .as_ref()
+        .unwrap()
         .try_clone()
         .map_err(|e| DaemonError::Protocol(ProtocolError::Io(e)))?;
 
@@ -945,25 +1017,30 @@ where
 
     let mut state = McpSessionState::default();
     let mut stdin_closed = false;
+    let mut parked = false;
     let mut consecutive_reconnects: usize = 0;
 
-    let mut try_reconnect = |writer_stream: &mut DaemonStream,
+    let mut try_reconnect = |writer_stream: &mut Option<DaemonStream>,
                              conn_gen: &mut u64,
                              consecutive_reconnects: &mut usize,
+                             parked: &mut bool,
                              state: &mut McpSessionState,
+                             from_idle: bool,
                              out: &mut Out,
                              err: &mut Err|
      -> Result<(), DaemonError> {
-        // Never blindly re-execute in-flight MCP tool calls that may have side effects.
-        state.fail_in_flight(out);
-        if *consecutive_reconnects >= MAX_CONSECUTIVE_RECONNECTS {
-            return Err(DaemonError::Protocol(ProtocolError::InvalidFrame(
-                "crow-daemon disconnected repeatedly; giving up MCP reconnect".into(),
-            )));
+        if !from_idle {
+            // Never blindly re-execute in-flight MCP tool calls that may have side effects.
+            state.fail_in_flight(out);
+            if *consecutive_reconnects >= MAX_CONSECUTIVE_RECONNECTS {
+                return Err(DaemonError::Protocol(ProtocolError::InvalidFrame(
+                    "crow-daemon disconnected repeatedly; giving up MCP reconnect".into(),
+                )));
+            }
+            *consecutive_reconnects += 1;
+            let _ = writeln!(err, "crow mcp: crow-daemon disconnected; reconnecting...");
+            let _ = err.flush();
         }
-        *consecutive_reconnects += 1;
-        let _ = writeln!(err, "crow mcp: crow-daemon disconnected; reconnecting...");
-        let _ = err.flush();
 
         let mut new_stream = reconnect_with_backoff(&mut connect)?;
         state.replay_initialize_onto(&mut new_stream)?;
@@ -971,7 +1048,11 @@ where
             .try_clone()
             .map_err(|e| DaemonError::Protocol(ProtocolError::Io(e)))?;
         *conn_gen += 1;
-        *writer_stream = new_stream;
+        *writer_stream = Some(new_stream);
+        *parked = false;
+        if from_idle {
+            *consecutive_reconnects = 0;
+        }
         let _ = spawn_daemon_reader(new_reader, *conn_gen, tx.clone());
         Ok(())
     };
@@ -984,25 +1065,54 @@ where
                     stream_id: STREAM_SESSION_DATA,
                     payload: msg.clone(),
                 };
-                if protocol::write_frame(&mut writer_stream, &frame).is_err() {
+                if parked || writer_stream.is_none() {
                     if crate::term::is_interrupted() {
                         break Ok(EXIT_INTERRUPTED);
                     }
-                    // The previous connection died before we sent this message: reconnect first,
-                    // then send this new message cleanly on the fresh daemon.
                     if let Err(e) = try_reconnect(
                         &mut writer_stream,
                         &mut conn_gen,
                         &mut consecutive_reconnects,
+                        &mut parked,
                         &mut state,
+                        true,
                         out,
                         err,
                     ) {
                         break Err(e);
                     }
                     state.observe_outgoing(&msg);
-                    if let Err(e) = protocol::write_frame(&mut writer_stream, &frame) {
-                        break Err(DaemonError::Protocol(e));
+                    if let Some(ws) = writer_stream.as_mut() {
+                        if let Err(e) = protocol::write_frame(ws, &frame) {
+                            break Err(DaemonError::Protocol(e));
+                        }
+                    }
+                    continue;
+                }
+                let write_failed = writer_stream
+                    .as_mut()
+                    .map_or(true, |ws| protocol::write_frame(ws, &frame).is_err());
+                if write_failed {
+                    if crate::term::is_interrupted() {
+                        break Ok(EXIT_INTERRUPTED);
+                    }
+                    if let Err(e) = try_reconnect(
+                        &mut writer_stream,
+                        &mut conn_gen,
+                        &mut consecutive_reconnects,
+                        &mut parked,
+                        &mut state,
+                        false,
+                        out,
+                        err,
+                    ) {
+                        break Err(e);
+                    }
+                    state.observe_outgoing(&msg);
+                    if let Some(ws) = writer_stream.as_mut() {
+                        if let Err(e) = protocol::write_frame(ws, &frame) {
+                            break Err(DaemonError::Protocol(e));
+                        }
                     }
                 } else {
                     state.observe_outgoing(&msg);
@@ -1025,13 +1135,20 @@ where
             }
             Ok(ProxyEvent::StdinEof) => {
                 stdin_closed = true;
-                let _ = writer_stream.shutdown(Shutdown::Write);
+                if parked || writer_stream.is_none() {
+                    break Ok(0);
+                }
+                if let Some(ws) = writer_stream.as_ref() {
+                    let _ = ws.shutdown(Shutdown::Write);
+                }
             }
             Ok(ProxyEvent::StdinError(e)) => {
                 let _ = writeln!(err, "crow mcp stdin error: {e}");
                 let _ = err.flush();
                 stdin_closed = true;
-                let _ = writer_stream.shutdown(Shutdown::Write);
+                if let Some(ws) = writer_stream.as_ref() {
+                    let _ = ws.shutdown(Shutdown::Write);
+                }
                 break Ok(1);
             }
             Ok(ProxyEvent::DaemonFrame(gen, frame)) => {
@@ -1055,11 +1172,25 @@ where
                             .unwrap_or(0);
                         break Ok(code);
                     }
+                    STREAM_SESSION_IDLE => {
+                        // Daemon is going idle: park without reconnecting until the next message.
+                        parked = true;
+                        consecutive_reconnects = 0;
+                        if let Some(ws) = writer_stream.take() {
+                            let _ = ws.shutdown(Shutdown::Both);
+                        }
+                        if stdin_closed {
+                            break Ok(0);
+                        }
+                    }
                     _ => {}
                 }
             }
             Ok(ProxyEvent::DaemonClosed(gen)) => {
                 if gen != conn_gen {
+                    continue;
+                }
+                if parked {
                     continue;
                 }
                 if crate::term::is_interrupted() {
@@ -1076,7 +1207,9 @@ where
                     &mut writer_stream,
                     &mut conn_gen,
                     &mut consecutive_reconnects,
+                    &mut parked,
                     &mut state,
+                    false,
                     out,
                     err,
                 ) {
@@ -1087,7 +1220,9 @@ where
         }
     };
 
-    let _ = writer_stream.shutdown(Shutdown::Both);
+    if let Some(ws) = writer_stream {
+        let _ = ws.shutdown(Shutdown::Both);
+    }
     if stdin_closed {
         let _ = stdin_handle.join();
     }
@@ -1185,5 +1320,140 @@ mod tests {
             McpReadResult::Message(br#"{"id":2}"#.to_vec())
         );
         assert_eq!(read_mcp_line(&mut cursor).unwrap(), McpReadResult::Eof);
+    }
+
+    #[test]
+    fn mcp_proxy_parks_on_idle_and_survives_more_than_three_idle_cycles() {
+        use std::net::{TcpListener, TcpStream};
+        use std::sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        };
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let connect_count = Arc::new(AtomicUsize::new(0));
+        let connect_count_srv = Arc::clone(&connect_count);
+
+        // Mock daemon: serves initialize (+ one ping/call), then sends STREAM_SESSION_IDLE and
+        // closes, for 5 separate connections (strictly > MAX_CONSECUTIVE_RECONNECTS = 3).
+        let srv = thread::spawn(move || {
+            for cycle in 0..5usize {
+                let (mut sock, _) = listener.accept().unwrap();
+                let mut saw_init = false;
+                loop {
+                    let Ok(frame) = protocol::read_frame(&mut sock) else {
+                        break;
+                    };
+                    assert_eq!(frame.channel_kind, CHANNEL_MCP);
+                    assert_eq!(frame.stream_id, STREAM_SESSION_DATA);
+                    let txt = String::from_utf8_lossy(&frame.payload);
+                    if txt.contains("\"initialize\"") {
+                        saw_init = true;
+                        let reply = br#"{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2024-11-05"}}"#.to_vec();
+                        protocol::write_frame(
+                            &mut sock,
+                            &Frame {
+                                channel_kind: CHANNEL_MCP,
+                                stream_id: STREAM_SESSION_DATA,
+                                payload: reply,
+                            },
+                        )
+                        .unwrap();
+                        if cycle == 0 {
+                            // After initial initialize, go idle immediately!
+                            protocol::write_frame(
+                                &mut sock,
+                                &Frame {
+                                    channel_kind: CHANNEL_MCP,
+                                    stream_id: STREAM_SESSION_IDLE,
+                                    payload: Vec::new(),
+                                },
+                            )
+                            .unwrap();
+                            break;
+                        }
+                    } else {
+                        assert!(saw_init, "initialize must be replayed on wake cycle {cycle}");
+                        let parsed = json::parse(&txt).unwrap();
+                        let id = parsed.get("id").unwrap().to_json_string();
+                        let reply = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":{{"cycle":{cycle}}}}}"#);
+                        protocol::write_frame(
+                            &mut sock,
+                            &Frame {
+                                channel_kind: CHANNEL_MCP,
+                                stream_id: STREAM_SESSION_DATA,
+                                payload: reply.into_bytes(),
+                            },
+                        )
+                        .unwrap();
+                        // Go idle again after handling the call.
+                        protocol::write_frame(
+                            &mut sock,
+                            &Frame {
+                                channel_kind: CHANNEL_MCP,
+                                stream_id: STREAM_SESSION_IDLE,
+                                payload: Vec::new(),
+                            },
+                        )
+                        .unwrap();
+                        break;
+                    }
+                }
+            }
+            connect_count_srv.load(Ordering::SeqCst)
+        });
+
+        // Drive stdin lazily via a pipe so we verify the proxy stays parked (doesn't reconnect)
+        // until the next message actually arrives.
+        let (pipe_r, pipe_w) = os_pipe_pair();
+        let cc_check = Arc::clone(&connect_count);
+        let feeder = thread::spawn(move || {
+            let mut w = pipe_w;
+            writeln!(w, r#"{{"jsonrpc":"2.0","id":1,"method":"initialize","params":{{}}}}"#).unwrap();
+            w.flush().unwrap();
+            // Wait long enough that an immediate-reconnect bug would already have reconnected.
+            thread::sleep(Duration::from_millis(120));
+            assert_eq!(
+                cc_check.load(Ordering::SeqCst),
+                1,
+                "parked proxy must NOT reconnect while idle"
+            );
+            for i in 2..=5 {
+                writeln!(w, r#"{{"jsonrpc":"2.0","id":{i},"method":"tools/list","params":{{}}}}"#).unwrap();
+                w.flush().unwrap();
+                thread::sleep(Duration::from_millis(60));
+            }
+            drop(w);
+        });
+
+        let cc_conn = Arc::clone(&connect_count);
+        let mut out = Vec::new();
+        let mut err = Vec::new();
+        let code = run_mcp_proxy_io(pipe_r, &mut out, &mut err, move || {
+            cc_conn.fetch_add(1, Ordering::SeqCst);
+            let s = TcpStream::connect(addr)
+                .map_err(|e| DaemonError::Protocol(ProtocolError::Io(e)))?;
+            Ok(DaemonStream::Tcp {
+                stream: s,
+                has_read_timeout: false,
+            })
+        })
+        .unwrap();
+
+        feeder.join().unwrap();
+        let total_conns = srv.join().unwrap();
+        assert_eq!(code, 0);
+        assert_eq!(total_conns, 5, "expected 1 initial + 4 idle-wake connections");
+        let out_str = String::from_utf8(out).unwrap();
+        assert!(out_str.contains(r#""cycle":4"#), "all 4 post-idle calls must answer: {out_str}");
+    }
+
+    fn os_pipe_pair() -> (std::net::TcpStream, std::net::TcpStream) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let a = l.local_addr().unwrap();
+        let client = std::net::TcpStream::connect(a).unwrap();
+        let (server, _) = l.accept().unwrap();
+        (server, client)
     }
 }

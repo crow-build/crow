@@ -91,7 +91,14 @@ public class InProcessR8(private val r8Jar: File) {
 
             runR8InProcess(args)
         } finally {
-            generatedRulesFile?.let { runCatching { it.delete() } }
+            generatedRulesFile?.let {
+                try {
+                    it.delete()
+                } catch (_: Throwable) {}
+            }
+            // Drop the cached R8 classloader after every release shrink so its metaspace and
+            // loaded tables are reclaimable under small-machine memory budgets.
+            InProcessD8.evictCachedLoader(r8Jar)
         }
 
         val dexFiles =

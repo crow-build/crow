@@ -43,6 +43,7 @@ fn parses_setup_and_doctor_fix_flags_and_rejects_invalid_args() {
             sdk_dir: Some(PathBuf::from("/tmp/sdk")),
             api: Some("35".into()),
             emulator: Some(true),
+            headless: false,
             modify_path: false,
             json: true,
         }
@@ -175,7 +176,12 @@ done
 CMD="${{1:-}}"
 SUB="${{2:-}}"
 ARG="${{3:-}}"
+if [ "$ARG" = "--accept-licenses" ]; then
+    ARG="${{4:-}}"
+fi
 if [ "$CMD" = "sdk" ] && [ "$SUB" = "install" ]; then
+    mkdir -p "$SDK/licenses"
+    printf '24333f8a63b6825ea9c5514f83c2829b004d1fee\n' > "$SDK/licenses/android-sdk-license"
     echo "Installing $ARG (100%)"
     case "$ARG" in
         platform-tools)

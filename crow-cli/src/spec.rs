@@ -327,6 +327,11 @@ const SETUP_FLAGS: &[FlagSpec] = &[
         "Android API level to install (default: project compileSdk or 36)",
     ),
     FlagSpec::bool_flag(
+        "headless",
+        None,
+        "Cloud/VM headless setup: skip emulator, keep platform-tools, pre-fetch Robolectric/R8/bundletool and warm scaffold caches",
+    ),
+    FlagSpec::bool_flag(
         "emulator",
         None,
         "Also install and create a default Android emulator AVD via Google's android CLI",
@@ -1013,6 +1018,7 @@ Non-Crow skills are never touched.",
         notes: "With --json (without --yes), prints the setup plan without modifying disk. Pass --yes for non-interactive CI/scripted setup.",
         examples: &[
             "crow setup",
+            "crow setup --headless --yes",
             "crow setup --yes",
             "crow setup --emulator",
             "crow setup --json",

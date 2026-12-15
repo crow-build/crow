@@ -122,6 +122,7 @@ pub enum Command {
         sdk_dir: Option<PathBuf>,
         api: Option<String>,
         emulator: Option<bool>,
+        headless: bool,
         modify_path: bool,
         json: bool,
     },
@@ -462,6 +463,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "api" => "--api",
         "emulator" => "--emulator",
         "no-emulator" => "--no-emulator",
+        "headless" => "--headless",
         "no-path" => "--no-path",
         "standalone" => "--standalone",
         _ => long,
@@ -979,12 +981,19 @@ fn build_typed_command(
                     )));
                 }
             }
+            let headless = m.bool_flags.remove("headless").unwrap_or(false);
+            if headless && emulator == Some(true) {
+                return Err(CliError::usage(
+                    "Cannot combine --headless and --emulator on 'crow setup'",
+                ));
+            }
             let no_path = m.bool_flags.remove("no-path").unwrap_or(false);
             Ok(Command::Setup {
                 project_dir: PathBuf::from(project_or_dot()),
                 sdk_dir,
                 api,
-                emulator,
+                emulator: if headless { Some(false) } else { emulator },
+                headless,
                 modify_path: !no_path,
                 json,
             })

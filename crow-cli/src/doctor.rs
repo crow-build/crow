@@ -12,6 +12,8 @@ use std::process::Command;
 use crate::daemon::{self, DaemonStatus};
 use crate::error::CliError;
 use crate::json::{JsonObjectBuilder, JsonValue};
+use crate::memory_profile::{self, HostMemoryInfo, MemoryProfile};
+use crate::setup;
 use crate::style::Style;
 use crate::term::TermProfile;
 
@@ -175,6 +177,10 @@ pub fn diagnose(env: &DoctorEnv) -> DoctorReport {
     }
     checks.push(check_daemon_jars(&env.crow_home));
     checks.push(check_headless_runtime(&env.crow_home));
+    checks.push(check_memory(&memory_profile::detect_host_memory()));
+    checks.push(check_arch(env::consts::OS, env::consts::ARCH));
+    checks.push(check_disk(&env.crow_home));
+    checks.push(check_licenses(sdk_dir.as_deref()));
     checks.push(check_daemon(&env.crow_home));
 
     DoctorReport { checks }
@@ -679,16 +685,16 @@ fn check_daemon_jars(crow_home: &Path) -> DoctorCheck {
     }
 }
 
-/// Informational check reporting the offline Android 14 headless runtime cache location used by
-/// `crow test` (Robolectric `crow-ui-test`) and `crow preview --out`.
+/// Informational check reporting the offline Android 15 (SDK 35) headless runtime cache location
+/// used by `crow test`, `crow preview --out`, and `crow dev --headless`.
 fn check_headless_runtime(crow_home: &Path) -> DoctorCheck {
-    let sdk_dir = crow_home.join("cache").join("robolectric").join("sdk-34");
-    let sdk_jar = sdk_dir.join("android-all-instrumented-14-robolectric-10818077-i7.jar");
+    let sdk_dir = crow_home.join("cache").join("robolectric").join("sdk-35");
+    let sdk_jar = sdk_dir.join("android-all-instrumented-15-robolectric-14663667-2-i7.jar");
     let detail = if sdk_jar.is_file() {
         format!("cached ({})", sdk_dir.display())
     } else {
         format!(
-            "not cached yet ({}; downloads on first headless test or preview)",
+            "not cached yet ({}; downloads on first headless session/test/preview or 'crow setup --headless')",
             sdk_dir.display()
         )
     };
@@ -697,6 +703,152 @@ fn check_headless_runtime(crow_home: &Path) -> DoctorCheck {
         ok: true,
         detail,
         hint: None,
+    }
+}
+
+/// Checks host/container memory limit, active Crow memory profile, and swap trade-off.
+pub fn check_memory(info: &HostMemoryInfo) -> DoctorCheck {
+    let limit_str = match info.limit_bytes {
+        Some(b) => format!("{} MiB", b / (1024 * 1024)),
+        None => "undetected".into(),
+    };
+    let swap_str = match info.swap_total_bytes {
+        Some(0) => "swap: none".into(),
+        Some(s) => format!("swap: {} MiB", s / (1024 * 1024)),
+        None => "swap: unknown".into(),
+    };
+    let note = match info.profile {
+        MemoryProfile::Small1G | MemoryProfile::Small2G => {
+            if info.swap_total_bytes.unwrap_or(0) > 0 {
+                " — swap enabled (Fly suspend disabled; wakes are cold)"
+            } else {
+                " — no swap (Fly suspend ready; release builds stop any running headless session first)"
+            }
+        }
+        MemoryProfile::Standard => "",
+    };
+    DoctorCheck {
+        name: "memory".into(),
+        ok: true,
+        detail: format!("{limit_str}, profile: {}, {swap_str}{note}", info.profile.label()),
+        hint: None,
+    }
+}
+
+/// Checks host OS/architecture compatibility with Android SDK build-tools (`aapt2`) and
+/// platform-tools (`adb`).
+pub fn check_arch(os: &str, arch: &str) -> DoctorCheck {
+    match setup::check_host_architecture(os, arch) {
+        Ok(()) => DoctorCheck {
+            name: "arch".into(),
+            ok: true,
+            detail: format!("{os}/{arch}"),
+            hint: None,
+        },
+        Err(err) => DoctorCheck {
+            name: "arch".into(),
+            ok: false,
+            detail: format!("{os}/{arch} — {}", err.message),
+            hint: err.help,
+        },
+    }
+}
+
+/// Checks free disk space on the volume holding `CROW_HOME` (expects ≥ 2 GiB for JDK/SDK/caches).
+pub fn check_disk(path: &Path) -> DoctorCheck {
+    let probe = if path.exists() {
+        path
+    } else {
+        path.parent().unwrap_or_else(|| Path::new("."))
+    };
+    match available_disk_bytes(probe) {
+        Some(avail) => {
+            const MIN_RECOMMENDED_BYTES: u64 = 2 * 1024 * 1024 * 1024;
+            let gib = (avail as f64) / (1024.0 * 1024.0 * 1024.0);
+            if avail >= MIN_RECOMMENDED_BYTES {
+                DoctorCheck {
+                    name: "disk".into(),
+                    ok: true,
+                    detail: format!("{gib:.1} GiB free at {}", probe.display()),
+                    hint: None,
+                }
+            } else {
+                DoctorCheck {
+                    name: "disk".into(),
+                    ok: false,
+                    detail: format!("{gib:.1} GiB free at {} (< 2.0 GiB recommended)", probe.display()),
+                    hint: Some(
+                        "Free space or mount at least a 5 GB volume for CROW_HOME, ANDROID_HOME, JDK, and caches."
+                            .into(),
+                    ),
+                }
+            }
+        }
+        None => DoctorCheck {
+            name: "disk".into(),
+            ok: true,
+            detail: format!("free space unavailable for {}", probe.display()),
+            hint: None,
+        },
+    }
+}
+
+#[cfg(unix)]
+fn available_disk_bytes(path: &Path) -> Option<u64> {
+    use std::ffi::CString;
+    use std::os::unix::ffi::OsStrExt;
+    // Use `df -Pk` so we avoid libc struct layout differences across Linux/macOS/glibc/musl
+    // while keeping zero external crates.
+    let _ = CString::new(path.as_os_str().as_bytes()).ok()?;
+    let out = Command::new("df").arg("-Pk").arg(path).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let line = text.lines().nth(1)?;
+    let cols: Vec<&str> = line.split_whitespace().collect();
+    // POSIX `df -Pk`: Filesystem 1024-blocks Used Available Capacity Mounted-on
+    let avail_kb = cols.get(3)?.parse::<u64>().ok()?;
+    Some(avail_kb.saturating_mul(1024))
+}
+
+#[cfg(not(unix))]
+fn available_disk_bytes(_path: &Path) -> Option<u64> {
+    None
+}
+
+/// Checks whether Android SDK licenses have been accepted under `<sdk>/licenses/`.
+pub fn check_licenses(sdk_dir: Option<&Path>) -> DoctorCheck {
+    let Some(sdk) = sdk_dir else {
+        return DoctorCheck {
+            name: "licenses".into(),
+            ok: false,
+            detail: "Android SDK not found".into(),
+            hint: Some("Run 'crow setup --headless --yes' to install the Android SDK and accept licenses.".into()),
+        };
+    };
+    let license_file = sdk.join("licenses").join("android-sdk-license");
+    if license_file.is_file()
+        && fs::metadata(&license_file)
+            .map(|m| m.len() > 0)
+            .unwrap_or(false)
+    {
+        DoctorCheck {
+            name: "licenses".into(),
+            ok: true,
+            detail: format!("accepted ({})", license_file.display()),
+            hint: None,
+        }
+    } else {
+        DoctorCheck {
+            name: "licenses".into(),
+            ok: false,
+            detail: format!("android-sdk-license missing under {}", sdk.join("licenses").display()),
+            hint: Some(
+                "Run 'crow setup --headless --yes' or 'sdkmanager --licenses' to accept the Android SDK license."
+                    .into(),
+            ),
+        }
     }
 }
 
@@ -931,6 +1083,12 @@ mod tests {
         fs::write(pt.join("adb"), b"").unwrap();
         fs::create_dir_all(sdk_dir.join("platforms/android-36")).unwrap();
         fs::write(sdk_dir.join("platforms/android-36/android.jar"), b"").unwrap();
+        fs::create_dir_all(sdk_dir.join("licenses")).unwrap();
+        fs::write(
+            sdk_dir.join("licenses/android-sdk-license"),
+            "24333f8a63b6825ea9c5514f83c2829b004d1fee\n",
+        )
+        .unwrap();
         fs::create_dir_all(crow_home.join("lib")).unwrap();
         fs::write(crow_home.join("lib/crow-build-0.1.0.jar"), b"").unwrap();
         fs::write(
@@ -971,6 +1129,10 @@ mod tests {
                 "adb",
                 "daemon jars",
                 "headless",
+                "memory",
+                "arch",
+                "disk",
+                "licenses",
                 "crow-daemon",
             ]
         );
@@ -980,8 +1142,9 @@ mod tests {
         assert!(report.checks[4].detail.contains("apksigner"));
         assert!(report.checks[5].detail.contains("API 36"));
         assert!(report.checks[6].detail.contains("adb"));
-        assert!(report.checks[8].detail.contains("robolectric/sdk-34"));
-        assert!(report.checks[9].detail.contains("stopped"));
+        assert!(report.checks[8].detail.contains("robolectric/sdk-35"));
+        assert!(report.checks[12].detail.contains("accepted"));
+        assert!(report.checks[13].detail.contains("stopped"));
 
         // The project's compileSdk decides which android.jar is needed; a missing one says
         // exactly what to install.

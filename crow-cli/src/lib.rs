@@ -12,6 +12,7 @@ pub mod doctor;
 pub mod error;
 pub mod human;
 pub mod json;
+pub mod memory_profile;
 pub mod new_cmd;
 pub mod preview_output;
 pub mod progress;
@@ -450,6 +451,7 @@ where
                     sdk_dir: None,
                     api: None,
                     emulator: None,
+                    headless: false,
                     modify_path: true,
                     yes: caps.yes,
                     json,
@@ -480,6 +482,7 @@ where
                             sdk_dir: None,
                             api: None,
                             emulator: None,
+                            headless: false,
                             modify_path: true,
                             yes: false,
                             json: false,
@@ -499,6 +502,7 @@ where
             sdk_dir,
             api,
             emulator,
+            headless,
             modify_path,
             json,
         } => {
@@ -509,7 +513,8 @@ where
                 crow_home: crow_home.to_path_buf(),
                 sdk_dir: resolved_sdk,
                 api,
-                emulator,
+                emulator: if headless { Some(false) } else { emulator },
+                headless,
                 modify_path,
                 yes: caps.yes,
                 json,

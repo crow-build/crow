@@ -10,8 +10,10 @@ import crow.build.android.AndroidSdkTools
 import crow.build.android.BuildCancellation
 import crow.build.android.BuildCancelledException
 import crow.build.android.BuildProgressEvent
+import crow.build.android.BundletoolToolchain
 import crow.build.android.K2BuildCompiler
 import crow.build.android.ManifestDiagnostics
+import crow.build.android.R8Toolchain
 import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
 import crow.build.android.clientEnvLookup
@@ -19,6 +21,8 @@ import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
 import crow.build.headless.PreviewRunner
+import crow.build.headless.RobolectricToolchain
+import crow.build.templates.ProjectScaffolder
 import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
@@ -98,7 +102,13 @@ public data class CrowDaemonConfig(
             } ?: CrowVersion.CURRENT
 
         public fun defaultIdleTimeoutMs(): Long {
-            val mins = System.getenv("CROW_DAEMON_IDLE_MINUTES")?.toLongOrNull() ?: 30L
+            val defaultMins =
+                if (MemoryProfile.current().isSmall) {
+                    MemoryProfile.SMALL_DEFAULT_IDLE_MINUTES
+                } else {
+                    MemoryProfile.STANDARD_DEFAULT_IDLE_MINUTES
+                }
+            val mins = System.getenv("CROW_DAEMON_IDLE_MINUTES")?.toLongOrNull() ?: defaultMins
             return mins.coerceAtLeast(1L) * 60_000L
         }
     }
@@ -118,10 +128,47 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val cleanedUp = AtomicBoolean(false)
     private val shutdownRemovedInfo = AtomicBoolean(false)
     private val activeRequests = AtomicInteger(0)
+    private val inFlightProtocolCalls = AtomicInteger(0)
     private val clientIdCounter = AtomicInteger(0)
-    private val lastActivityMs = AtomicLong(System.currentTimeMillis())
+    /** Monotonic clock source (injectable for deterministic idle-exit tests). */
+    internal var clockNanos: () -> Long = System::nanoTime
+    /** Active memory profile (injectable for deterministic small-machine tests). */
+    internal var memoryProfile: ResolvedMemoryProfile = MemoryProfile.current()
+    /**
+     * Hook invoked before forking a heavy JVM (test/preview/R8/bundletool) or exiting on idle so
+     * running headless sessions are checkpointed and stopped first.
+     */
+    internal var onCheckpointHeadlessSessions: () -> Unit = {}
+    /** Hook reporting whether any headless session is actively executing a command right now. */
+    internal var hasActiveHeadlessWork: () -> Boolean = { false }
+    private val lastActivityNanos = AtomicLong(System.nanoTime())
     private val startedAtMs = System.currentTimeMillis()
     private val startedAtIso = Instant.ofEpochMilli(startedAtMs).toString()
+    private val heavyJobLock = ReentrantLock()
+
+    private fun touchActivity() {
+        lastActivityNanos.set(clockNanos())
+    }
+
+    internal fun <T> withHeavyJob(forksJvm: Boolean, block: () -> T): T {
+        if (!memoryProfile.isSmall) {
+            return block()
+        }
+        heavyJobLock.lock()
+        try {
+            if (forksJvm) {
+                try {
+                    onCheckpointHeadlessSessions()
+                } catch (_: Throwable) {
+                    // Best-effort checkpoint before forking a heavy JVM.
+                }
+            }
+            return block()
+        } finally {
+            heavyJobLock.unlock()
+            System.gc()
+        }
+    }
 
     private class DevSessionEntry(
         val port: Int,
@@ -140,6 +187,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val startedAt: String,
         val startedAtMs: Long,
         val closeable: AutoCloseable,
+        @Volatile var notifyIdle: (() -> Unit)? = null,
     ) : AutoCloseable by closeable
 
     private sealed class PendingProtocolSession(val entry: ProtocolSessionEntry) {
@@ -394,6 +442,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun startIdleWatchdog() {
         if (config.idleTimeoutMs <= 0L) return
+        touchActivity()
         val checkIntervalMs = (config.idleTimeoutMs / 4L).coerceIn(50L, 15_000L)
         val exec = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "crow-daemon-idle").apply { isDaemon = true }
@@ -402,20 +451,56 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         exec.scheduleAtFixedRate(
             {
                 if (!running.get()) return@scheduleAtFixedRate
-                val idleMs = System.currentTimeMillis() - lastActivityMs.get()
-                if (
-                    activeRequests.get() == 0 &&
-                        devSessions.isEmpty() &&
-                        protocolSessions.isEmpty() &&
-                        idleMs >= config.idleTimeoutMs
-                ) {
-                    stop()
+                val idleMs = (clockNanos() - lastActivityNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                val canIdleExit =
+                    if (memoryProfile.isSmall) {
+                        // In `small`, attached-but-idle MCP/LSP proxies and quiet headless
+                        // sessions do not keep the daemon resident; only in-flight requests/calls
+                        // or active headless commands hold it awake.
+                        activeRequests.get() == 0 &&
+                            inFlightProtocolCalls.get() == 0 &&
+                            devSessions.isEmpty() &&
+                            !hasActiveHeadlessWork() &&
+                            idleMs >= config.idleTimeoutMs
+                    } else {
+                        activeRequests.get() == 0 &&
+                            inFlightProtocolCalls.get() == 0 &&
+                            devSessions.isEmpty() &&
+                            protocolSessions.isEmpty() &&
+                            !hasActiveHeadlessWork() &&
+                            idleMs >= config.idleTimeoutMs
+                    }
+                if (canIdleExit) {
+                    performIdleShutdown()
                 }
             },
             checkIntervalMs,
             checkIntervalMs,
             TimeUnit.MILLISECONDS,
         )
+    }
+
+    private fun performIdleShutdown() {
+        try {
+            onCheckpointHeadlessSessions()
+        } catch (_: Throwable) {
+            // Best-effort checkpoint before idle exit.
+        }
+        for (entry in protocolSessions.values) {
+            try {
+                entry.notifyIdle?.invoke()
+            } catch (_: Throwable) {
+                // Best-effort idle notification so proxies park cleanly.
+            }
+        }
+        if (protocolSessions.isNotEmpty()) {
+            try {
+                Thread.sleep(25L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        stop()
     }
 
     private fun handleClient(channel: SocketChannel, expectedToken: String) {
@@ -476,7 +561,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     } catch (_: Throwable) {
                         break
                     }
-                lastActivityMs.set(System.currentTimeMillis())
+                touchActivity()
                 when (frame.channelKind) {
                     DaemonFraming.CHANNEL_RPC -> {
                         activeRequests.incrementAndGet()
@@ -504,7 +589,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             throw t
                         } finally {
                             activeRequests.decrementAndGet()
-                            lastActivityMs.set(System.currentTimeMillis())
+                            touchActivity()
                         }
                         val attached = pendingSession
                         if (attached != null) {
@@ -523,7 +608,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         } finally {
             timeoutFuture?.cancel(false)
             activeClients.remove(channel)
-            lastActivityMs.set(System.currentTimeMillis())
+            touchActivity()
             runCatching { channel.close() }
         }
     }
@@ -688,6 +773,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         ConfigNode.IntNode(devSessions.size.toLong()),
                                     "crowVersion" to ConfigNode.StringNode(config.crowVersion),
                                     "endpoint" to ConfigNode.StringNode(di?.endpoint.orEmpty()),
+                                    "memoryProfile" to ConfigNode.StringNode(memoryProfile.label),
                                     "ok" to ConfigNode.BoolNode(true),
                                     "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
                                     "protocolVersion" to
@@ -876,23 +962,25 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 "daemon pid=${ProcessHandle.current().pid()} build/android project=${projectDir.absolutePath} variant=${if (release) "release" else "debug"}"
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    androidPipeline.build(
-                                        projectDir = projectDir,
-                                        options =
-                                            AndroidBuildOptions(
-                                                release = release,
-                                                minify = minify,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                flavor = flavor,
-                                                versionCodeOverride = versionCodeOverride,
-                                                versionNameOverride = versionNameOverride,
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = release) {
+                                    withProjectLock(projectDir) {
+                                        androidPipeline.build(
+                                            projectDir = projectDir,
+                                            options =
+                                                AndroidBuildOptions(
+                                                    release = release,
+                                                    minify = minify,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    flavor = flavor,
+                                                    versionCodeOverride = versionCodeOverride,
+                                                    versionNameOverride = versionNameOverride,
+                                                    env = clientEnv,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
@@ -973,19 +1061,21 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     (filter?.let { " filter=$it" }.orEmpty())
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    testRunner.run(
-                                        projectDir = projectDir,
-                                        options =
-                                            TestRunner.Options(
-                                                filter = filter,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = true) {
+                                    withProjectLock(projectDir) {
+                                        testRunner.run(
+                                            projectDir = projectDir,
+                                            options =
+                                                TestRunner.Options(
+                                                    filter = filter,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    env = clientEnv,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
@@ -1086,22 +1176,24 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     (filter?.let { " filter=$it" }.orEmpty())
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    previewRunner.run(
-                                        projectDir = projectDir,
-                                        options =
-                                            PreviewRunner.Options(
-                                                outDir = outDir,
-                                                filter = filter,
-                                                density = density,
-                                                dumpTree = dumpTree,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = true) {
+                                    withProjectLock(projectDir) {
+                                        previewRunner.run(
+                                            projectDir = projectDir,
+                                            options =
+                                                PreviewRunner.Options(
+                                                    outDir = outDir,
+                                                    filter = filter,
+                                                    density = density,
+                                                    dumpTree = dumpTree,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    env = clientEnv,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
@@ -1867,6 +1959,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "live/reload" -> handleLiveReload(params)
                         "live/inspect" -> handleLiveInspect(params)
                         "live/act" -> handleLiveAct(params)
+                        "setup/warmHeadless" -> handleWarmHeadless(params, ::emitProgress)
                         "lsp/attach" -> handleLspAttach(params, onAttachSession)
                         "mcp/attach" -> handleMcpAttach(params, onAttachSession)
                         else -> return rpcError(idNode, -32601, "Unknown method '$method'")
@@ -3369,7 +3462,140 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         if (protocolSessions.remove(entry.id, entry)) {
             runCatching { entry.close() }
         }
-        lastActivityMs.set(System.currentTimeMillis())
+        touchActivity()
+    }
+
+    private fun handleWarmHeadless(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val cacheDir = File(config.crowHome, "cache")
+        val warmed = ArrayList<String>()
+        val warnings = ArrayList<String>()
+        val warmScaffolds = boolParam(params, "warmScaffolds") ?: true
+        val locked = boolParam(params, "locked") ?: false
+        val startNs = System.nanoTime()
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching Android 15 headless runtime (SDK ${RobolectricToolchain.DEFAULT_SDK})",
+                percent = 15,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        RobolectricToolchain.ensureOfflineSdkDir(
+            cacheDir = cacheDir,
+            locked = locked,
+            onProgress = { msg ->
+                emitProgress(
+                    BuildProgressEvent(
+                        phase = "setup",
+                        message = msg,
+                        percent = 30,
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                    )
+                )
+            },
+        )
+        warmed += "robolectric-sdk-${RobolectricToolchain.DEFAULT_SDK}"
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching R8 ${R8Toolchain.VERSION}",
+                percent = 45,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        if (!locked || R8Toolchain.isCached(cacheDir)) {
+            R8Toolchain.jar(
+                cacheDir = cacheDir,
+                fallback = File(cacheDir, "r8-missing.jar"),
+                onFallback = { msg -> warnings += msg },
+            )
+            warmed += "r8-${R8Toolchain.VERSION}"
+        }
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching bundletool ${BundletoolToolchain.VERSION}",
+                percent = 60,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        BundletoolToolchain.ensureJar(cacheDir = cacheDir, locked = locked)
+        warmed += "bundletool-${BundletoolToolchain.VERSION}"
+
+        if (warmScaffolds) {
+            val resolver = MavenResolver(cacheDir = cacheDir)
+            val tmpRoot = Files.createTempDirectory("crow-warm-scaffolds-").toFile()
+            try {
+                val systems =
+                    listOf(
+                        ProjectScaffolder.DesignSystem.None,
+                        ProjectScaffolder.DesignSystem.Material3,
+                        ProjectScaffolder.DesignSystem.Lens,
+                    )
+                systems.forEachIndexed { idx, ds ->
+                    BuildCancellation.checkCancelled()
+                    val dsName = ds.name.lowercase()
+                    emitProgress(
+                        BuildProgressEvent(
+                            phase = "setup",
+                            message = "Warming dependency cache for '$dsName' template",
+                            percent = 65 + (idx * 10),
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                        )
+                    )
+                    val res =
+                        ProjectScaffolder.scaffold(
+                            ProjectScaffolder.Request(
+                                name = "warm-$dsName",
+                                designSystem = ds,
+                                cwd = tmpRoot,
+                            ),
+                            crowVersion = config.crowVersion,
+                        )
+                    val loaded = ManifestLoader.load(res.projectDir)
+                    runCatching {
+                            resolver.resolve(
+                                projectDir = res.projectDir,
+                                manifest = loaded.manifest,
+                                query = ResolutionQuery.AndroidTest,
+                                locked = locked,
+                            )
+                            warmed += "scaffold-$dsName"
+                        }
+                        .onFailure { err ->
+                            warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
+                        }
+                }
+            } finally {
+                try {
+                    tmpRoot.deleteRecursively()
+                } catch (_: Throwable) {}
+            }
+        }
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Headless runtimes ready",
+                percent = 100,
+                status = BuildProgressEvent.STATUS_DONE,
+            )
+        )
+        val durationMs = (System.nanoTime() - startNs) / 1_000_000L
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "durationMs" to ConfigNode.IntNode(durationMs),
+                "ok" to ConfigNode.BoolNode(true),
+                "warmed" to ConfigNode.ArrayNode(warmed.map(ConfigNode::StringNode)),
+                "warnings" to ConfigNode.ArrayNode(warnings.map(ConfigNode::StringNode)),
+            )
+        )
     }
 
     private fun serveProtocolSession(
@@ -3377,6 +3603,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         send: (DaemonFrame) -> Unit,
         session: PendingProtocolSession,
     ) {
+        val channelKind =
+            when (session) {
+                is PendingProtocolSession.Lsp -> DaemonFraming.CHANNEL_LSP
+                is PendingProtocolSession.Mcp -> DaemonFraming.CHANNEL_MCP
+            }
+        session.entry.notifyIdle = {
+            send(
+                DaemonFrame(
+                    channelKind = channelKind,
+                    streamId = DaemonFraming.STREAM_SESSION_IDLE,
+                    payload = ByteArray(0),
+                )
+            )
+        }
         try {
             when (session) {
                 is PendingProtocolSession.Lsp -> {
@@ -3396,11 +3636,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 ) {
                                     return@serveMessages null
                                 }
-                                lastActivityMs.set(System.currentTimeMillis())
+                                touchActivity()
                                 frame.payload.decodeToString()
                             },
                             writeMessage = { json ->
-                                lastActivityMs.set(System.currentTimeMillis())
+                                touchActivity()
                                 send(
                                     DaemonFrame(
                                         channelKind = DaemonFraming.CHANNEL_LSP,
@@ -3408,6 +3648,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         payload = json.encodeToByteArray(),
                                     )
                                 )
+                            },
+                            onBusyChanged = { busy ->
+                                if (busy) {
+                                    inFlightProtocolCalls.incrementAndGet()
+                                } else {
+                                    inFlightProtocolCalls.decrementAndGet()
+                                }
+                                touchActivity()
                             },
                         )
                     if (running.get()) {
@@ -3436,11 +3684,17 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         ) {
                             break
                         }
-                        lastActivityMs.set(System.currentTimeMillis())
+                        touchActivity()
                         val raw = frame.payload.decodeToString().trim()
                         if (raw.isEmpty()) continue
-                        val reply = session.server.handleMessage(raw)
-                        lastActivityMs.set(System.currentTimeMillis())
+                        inFlightProtocolCalls.incrementAndGet()
+                        val reply =
+                            try {
+                                session.server.handleMessage(raw)
+                            } finally {
+                                inFlightProtocolCalls.decrementAndGet()
+                                touchActivity()
+                            }
                         if (reply != null) {
                             send(
                                 DaemonFrame(
@@ -3465,6 +3719,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             }
         } finally {
+            session.entry.notifyIdle = null
             cleanupProtocolSession(session.entry)
         }
     }

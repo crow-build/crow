@@ -53,6 +53,11 @@ public object DaemonFraming {
     public const val STREAM_SESSION_DATA: Int = 0
     /** Stream ID carrying a 4-byte big-endian exit code when a protocol session ends cleanly. */
     public const val STREAM_SESSION_EXIT: Int = 1
+    /**
+     * Stream ID sent by `crow-daemon` to attached LSP/MCP proxies before an idle shutdown so they
+     * park instead of reconnecting immediately (`AGENTIC-CLOUD.md §5.4`).
+     */
+    public const val STREAM_SESSION_IDLE: Int = 2
 
     /** Encodes a clean protocol-session exit payload: `[u32be exitCode]`. */
     public fun encodeSessionExitPayload(exitCode: Int): ByteArray =

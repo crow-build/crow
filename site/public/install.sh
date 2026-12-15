@@ -268,6 +268,16 @@ cp "${EXTRACT_DIR}/bin/crow" "$BIN_NEW"
 chmod 755 "$BIN_NEW"
 mv "$BIN_NEW" "${BIN_DIR}/crow"
 
+# Link crow into /usr/local/bin when writable so non-login-shell agents (MCP/CI) find it on PATH.
+if [ "$CHANNEL" = "stable" ] && [ "${CROW_NO_MODIFY_PATH:-0}" != "1" ]; then
+    SYSTEM_BIN_DIR="${CROW_SYSTEM_BIN_DIR:-/usr/local/bin}"
+    if [ "$SYSTEM_BIN_DIR" != "$BIN_DIR" ] && [ -d "$SYSTEM_BIN_DIR" ] && [ -w "$SYSTEM_BIN_DIR" ]; then
+        if ln -sf "${BIN_DIR}/crow" "${SYSTEM_BIN_DIR}/crow" 2>/dev/null; then
+            printf 'Linked %s -> %s\n' "${SYSTEM_BIN_DIR}/crow" "${BIN_DIR}/crow"
+        fi
+    fi
+fi
+
 escape_posix_sq() {
     printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }

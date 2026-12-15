@@ -2,6 +2,7 @@ package crow.build.headless
 
 import crow.build.android.BuildCancellation
 import crow.build.android.TestCaseResult
+import crow.build.daemon.MemoryProfile
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 
@@ -252,18 +253,21 @@ public object HeadlessWorker {
             argFile.writeText("-cp\n${quoteArgfileToken(cpString)}\n")
 
             val javaBin = resolveJavaExecutable()
+            val memoryFlags =
+                MemoryProfile.workerJvmFlags(MemoryProfile.current(), shortLived = true)
             val cmd =
-                listOf(
-                    javaBin.absolutePath,
-                    "-Djava.awt.headless=true",
-                    "--add-opens=java.base/java.io=ALL-UNNAMED",
-                    "-Drobolectric.offline=true",
-                    "-Drobolectric.dependency.dir=${offlineSdkDir.absolutePath}",
-                    "@${argFile.absolutePath}",
-                    WORKER_MAIN_CLASS,
-                    requestFile.absolutePath,
-                    responseFile.absolutePath,
-                )
+                buildList {
+                    add(javaBin.absolutePath)
+                    addAll(memoryFlags)
+                    add("-Djava.awt.headless=true")
+                    add("--add-opens=java.base/java.io=ALL-UNNAMED")
+                    add("-Drobolectric.offline=true")
+                    add("-Drobolectric.dependency.dir=${offlineSdkDir.absolutePath}")
+                    add("@${argFile.absolutePath}")
+                    add(WORKER_MAIN_CLASS)
+                    add(requestFile.absolutePath)
+                    add(responseFile.absolutePath)
+                }
 
             val pb = ProcessBuilder(cmd).directory(canonicalDir).redirectErrorStream(true)
             val (exitCode, output) =

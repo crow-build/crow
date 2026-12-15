@@ -476,5 +476,22 @@ public class InProcessD8(
                 URLClassLoader(arrayOf(d8Jar.toURI().toURL()), ClassLoader.getPlatformClassLoader())
             }
         }
+
+        /**
+         * Drops and closes the cached [URLClassLoader] for [d8Jar] so R8/D8 metaspace and heap
+         * allocations can be reclaimed after a release build (`AGENTIC-CLOUD.md §5.4`).
+         */
+        internal fun evictCachedLoader(d8Jar: File) {
+            val key = "${d8Jar.canonicalPath}:${d8Jar.lastModified()}:${d8Jar.length()}"
+            loaderCache.remove(key)?.let { loader ->
+                try {
+                    loader.close()
+                } catch (_: Throwable) {
+                    // Best-effort close on eviction.
+                }
+            }
+        }
+
+        internal fun cachedLoaderCount(): Int = loaderCache.size
     }
 }

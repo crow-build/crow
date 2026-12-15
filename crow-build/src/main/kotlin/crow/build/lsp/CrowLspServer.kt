@@ -198,6 +198,7 @@ public class CrowLspServer(
     internal fun serveMessages(
         readMessage: () -> String?,
         writeMessage: (String) -> Unit,
+        onBusyChanged: (Boolean) -> Unit = {},
     ): Int {
         fun emit(payload: ConfigNode.ObjectNode) {
             val json = payload.toCanonicalJson()
@@ -207,12 +208,27 @@ public class CrowLspServer(
         }
         while (true) {
             val rawMessage = readMessage() ?: break
+            onBusyChanged(true)
+            try {
+                val exit = processSingleMessage(rawMessage, ::emit)
+                if (exit != null) return exit
+            } finally {
+                onBusyChanged(false)
+            }
+        }
+        return if (shutdownRequested) 0 else 1
+    }
+
+    private fun processSingleMessage(
+        rawMessage: String,
+        emit: (ConfigNode.ObjectNode) -> Unit,
+    ): Int? {
             val parsedAny = runCatching {
                 JsoncParser.parse(rawMessage, "lsp-request")
             }
                 .getOrElse { err ->
                     emit(rpcError(ConfigNode.NullNode(), -32700, "Parse error: ${err.message}"))
-                    continue
+                    return null
                 }
             val parsed =
                 parsedAny as? ConfigNode.ObjectNode
@@ -224,7 +240,7 @@ public class CrowLspServer(
                                 "Invalid Request: expected JSON object",
                             )
                         )
-                        continue
+                        return null
                     }
 
             val method = (parsed.entries["method"] as? ConfigNode.StringNode)?.value
@@ -238,7 +254,7 @@ public class CrowLspServer(
                         "Invalid Request: 'id' must be a string, integer, or null",
                     )
                 )
-                continue
+                return null
             }
             val idNode = rawId ?: ConfigNode.NullNode()
 
@@ -246,7 +262,7 @@ public class CrowLspServer(
                 if (hasId) {
                     emit(rpcError(idNode, -32600, "Invalid Request: missing 'method'"))
                 }
-                continue
+                return null
             }
 
             val rawParams = parsed.entries["params"]
@@ -265,7 +281,7 @@ public class CrowLspServer(
                                 )
                             )
                         }
-                        continue
+                        return null
                     }
                 }
 
@@ -276,14 +292,14 @@ public class CrowLspServer(
             if (!hasId) {
                 if (initialized && !shutdownRequested) {
                     try {
-                        handleNotification(method, params, ::emit)
+                        handleNotification(method, params, emit)
                     } catch (e: Exception) {
                         System.err.println(
                             "crow-lsp notification error ($method): ${e.message ?: e::class.simpleName}"
                         )
                     }
                 }
-                continue
+                return null
             }
 
             val response =
@@ -303,8 +319,7 @@ public class CrowLspServer(
                     )
                 }
             emit(response)
-        }
-        return if (shutdownRequested) 0 else 1
+            return null
     }
 
     /** Stops the background diagnostics executor (when `asyncDiagnostics = true`). */
