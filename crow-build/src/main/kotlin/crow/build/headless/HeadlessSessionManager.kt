@@ -1254,9 +1254,18 @@ public class HeadlessSessionManager(
             baos.toByteArray()
         }
 
-    private fun containsTimeDependentStep(argsJson: String): Boolean {
-        val lower = argsJson.lowercase()
-        return "\"waitfor\"" in lower || "\"wait\"" in lower || "\"delay\"" in lower
+    /**
+     * Whether an act's steps wait on time (`waitFor`, `waitUntil`), which can never finish while the
+     * session clock is frozen. Reads the steps' `action` fields: a button labelled "Wait" is a tap.
+     */
+    internal fun containsTimeDependentStep(argsJson: String): Boolean {
+        val steps =
+            runCatching { WorkerJson.parseObject(argsJson)["steps"] as? List<*> }.getOrNull()
+                ?: return false
+        return steps.any { step ->
+            val action = ((step as? Map<*, *>)?.get("action") as? String)?.lowercase()
+            action == "waitfor" || action == "waituntil"
+        }
     }
 
     private fun workerCodeSourceLocation(): File? {
