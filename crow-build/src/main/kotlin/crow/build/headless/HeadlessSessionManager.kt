@@ -30,6 +30,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
 
@@ -118,6 +120,17 @@ public class HeadlessSessionManager(
     private val k2Compiler: K2BuildCompiler = K2BuildCompiler(),
 ) : AutoCloseable {
     internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+    internal var startNoProgressTimeoutMs: Long = DEFAULT_START_NO_PROGRESS_TIMEOUT_MS
+    internal var startMaxTimeoutMs: Long = DEFAULT_START_MAX_TIMEOUT_MS
+    internal var workerProcessLauncher: ((cmd: List<String>, workDir: File) -> Process)? = null
+
+    internal data class WorkerStartWaitResult(
+        val readyPayload: Map<String, Any?>?,
+        val lastPhase: String,
+        val errorMessage: String?,
+        val outputTail: StringBuilder,
+        val readerThread: Thread,
+    )
 
     private class ManagedSession(
         val sessionId: String,
@@ -232,6 +245,7 @@ public class HeadlessSessionManager(
                 sessionDir = sessionDir,
                 options = options,
                 compiled = compiled,
+                onProgress = onProgress,
             )
         }
     }
@@ -990,6 +1004,7 @@ public class HeadlessSessionManager(
         sessionDir: File,
         options: HeadlessSessionOptions,
         compiled: CompiledHeadlessApp,
+        onProgress: (BuildProgressEvent) -> Unit = {},
     ): HeadlessSessionSummary {
         val uniqueSockKey =
             "${options.sessionId}-${Integer.toHexString(canonicalDir.path.hashCode())}-${ProcessHandle.current().pid()}"
@@ -1047,63 +1062,36 @@ public class HeadlessSessionManager(
                 add(readyFile.absolutePath)
             }
 
-        val proc = ProcessBuilder(cmd).directory(canonicalDir).redirectErrorStream(true).start()
+        val proc =
+            workerProcessLauncher?.invoke(cmd, canonicalDir)
+                ?: ProcessBuilder(cmd).directory(canonicalDir).redirectErrorStream(true).start()
         runCatching { proc.outputStream.close() }
 
-        val outputTail = StringBuilder()
-        val readerThread =
-            Thread(
-                    {
-                        try {
-                            proc.inputStream.bufferedReader().use { r ->
-                                val buf = CharArray(2048)
-                                while (true) {
-                                    val n = r.read(buf)
-                                    if (n < 0) break
-                                    synchronized(outputTail) {
-                                        outputTail.append(buf, 0, n)
-                                        if (outputTail.length > 16_384) {
-                                            outputTail.delete(0, outputTail.length - 8_192)
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (_: Throwable) {}
-                    },
-                    "crow-headless-log-${options.sessionId}",
-                )
-                .apply {
-                    isDaemon = true
-                    start()
-                }
-
-        val timeoutMs = if (MemoryProfile.current().isSmall) 60_000L else 30_000L
-        val deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L
-        var readyPayload: Map<String, Any?>? = null
-        while (System.nanoTime() < deadlineNanos) {
-            if (readyFile.isFile && readyFile.length() > 0L) {
-                readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
-                if (readyPayload != null) break
-            }
-            if (!proc.isAlive) {
-                // Give readyFile one brief check after exit.
-                if (readyFile.isFile && readyFile.length() > 0L) {
-                    readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
-                }
-                break
-            }
-            Thread.sleep(50L)
-        }
+        val waitResult =
+            awaitWorkerStartup(
+                proc = proc,
+                readyFile = readyFile,
+                sessionId = options.sessionId,
+                noProgressTimeoutMs = startNoProgressTimeoutMs,
+                maxTimeoutMs = startMaxTimeoutMs,
+                onPhase = { phase ->
+                    onProgress(
+                        BuildProgressEvent(
+                            phase = "headless",
+                            message = "Headless session startup: $phase",
+                        )
+                    )
+                },
+            )
+        val readyPayload = waitResult.readyPayload
+        val outputTail = waitResult.outputTail
+        val readerThread = waitResult.readerThread
 
         if (readyPayload == null || readyPayload["ok"] != true) {
-            val tail = synchronized(outputTail) { outputTail.toString().trim().takeLast(2000) }
             val err =
                 (readyPayload?.get("errorMessage") as? String)
-                    ?: if (!proc.isAlive) {
-                        "Headless session worker exited with code ${proc.exitValue()}:\n$tail"
-                    } else {
-                        "Timed out after ${timeoutMs}ms waiting for headless session to start:\n$tail"
-                    }
+                    ?: waitResult.errorMessage
+                    ?: "Headless session failed to start (last phase: ${waitResult.lastPhase})"
             runCatching { proc.destroyForcibly() }
             runCatching { Files.deleteIfExists(socketPath) }
             return HeadlessSessionSummary(
@@ -1278,5 +1266,131 @@ public class HeadlessSessionManager(
         val isWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
         val exe = File(javaHome, if (isWin) "bin/java.exe" else "bin/java")
         return if (exe.isFile) exe else File(if (isWin) "java.exe" else "java")
+    }
+
+    internal companion object {
+        internal const val DEFAULT_START_NO_PROGRESS_TIMEOUT_MS: Long = 60_000L
+        internal const val DEFAULT_START_MAX_TIMEOUT_MS: Long = 300_000L
+
+        /**
+         * Waits for a spawned headless worker process to write [readyFile], extending the deadline
+         * whenever the worker reports a new startup phase via [HeadlessSessionWorker.PHASE_LINE_PREFIX]
+         * on stderr, bounded by [noProgressTimeoutMs] between phases and [maxTimeoutMs] overall.
+         */
+        internal fun awaitWorkerStartup(
+            proc: Process,
+            readyFile: File,
+            sessionId: String,
+            noProgressTimeoutMs: Long = DEFAULT_START_NO_PROGRESS_TIMEOUT_MS,
+            maxTimeoutMs: Long = DEFAULT_START_MAX_TIMEOUT_MS,
+            pollIntervalMs: Long = 25L,
+            onPhase: (String) -> Unit = {},
+            clockNanos: () -> Long = System::nanoTime,
+        ): WorkerStartWaitResult {
+            val outputTail = StringBuilder()
+            val startNanos = clockNanos()
+            val lastProgressNanos = AtomicLong(startNanos)
+            val lastPhase = AtomicReference(HeadlessSessionWorker.PHASE_PROCESS_SPAWNED)
+
+            val readerThread =
+                Thread(
+                        {
+                            try {
+                                proc.inputStream.bufferedReader().use { reader ->
+                                    while (true) {
+                                        val line = reader.readLine() ?: break
+                                        if (line.startsWith(HeadlessSessionWorker.PHASE_LINE_PREFIX)) {
+                                            val phase =
+                                                line.removePrefix(HeadlessSessionWorker.PHASE_LINE_PREFIX).trim()
+                                            if (phase.isNotEmpty()) {
+                                                lastPhase.set(phase)
+                                                lastProgressNanos.set(clockNanos())
+                                                runCatching { onPhase(phase) }
+                                            }
+                                            continue
+                                        }
+                                        synchronized(outputTail) {
+                                            outputTail.append(line).append('\n')
+                                            if (outputTail.length > 16_384) {
+                                                outputTail.delete(0, outputTail.length - 8_192)
+                                            }
+                                        }
+                                    }
+                                }
+                            } catch (_: Throwable) {}
+                        },
+                        "crow-headless-log-$sessionId",
+                    )
+                    .apply {
+                        isDaemon = true
+                        start()
+                    }
+
+            val noProgressNanos = noProgressTimeoutMs.coerceAtLeast(1L) * 1_000_000L
+            val maxNanos = maxTimeoutMs.coerceAtLeast(noProgressTimeoutMs.coerceAtLeast(1L)) * 1_000_000L
+            var readyPayload: Map<String, Any?>? = null
+            var failureReason: String? = null
+
+            while (true) {
+                if (readyFile.isFile && readyFile.length() > 0L) {
+                    readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
+                    if (readyPayload != null) break
+                }
+                if (!proc.isAlive) {
+                    runCatching { readerThread.join(500L) }
+                    if (readyFile.isFile && readyFile.length() > 0L) {
+                        readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
+                    }
+                    if (readyPayload == null) {
+                        val phase = lastPhase.get()
+                        val exitCode = runCatching { proc.exitValue() }.getOrDefault(-1)
+                        val tail = synchronized(outputTail) { outputTail.toString().trim().takeLast(2000) }
+                        failureReason =
+                            buildString {
+                                append("Headless session worker exited with code $exitCode during phase '$phase'")
+                                if (tail.isNotBlank()) append(":\n").append(tail)
+                            }
+                    }
+                    break
+                }
+                val now = clockNanos()
+                val totalElapsedNanos = now - startNanos
+                val stalledNanos = now - lastProgressNanos.get()
+                if (totalElapsedNanos >= maxNanos || stalledNanos >= noProgressNanos) {
+                    val phase = lastPhase.get()
+                    val elapsedMs = totalElapsedNanos / 1_000_000L
+                    val stalledMs = stalledNanos / 1_000_000L
+                    runCatching { proc.destroyForcibly() }
+                    runCatching { proc.waitFor(2, TimeUnit.SECONDS) }
+                    runCatching { readerThread.join(500L) }
+                    val tail = synchronized(outputTail) { outputTail.toString().trim().takeLast(2000) }
+                    failureReason =
+                        buildString {
+                            if (totalElapsedNanos >= maxNanos && stalledNanos < noProgressNanos) {
+                                append(
+                                    "Timed out after ${maxTimeoutMs}ms overall cap waiting for headless session to start " +
+                                        "(last phase: $phase, elapsed: ${elapsedMs}ms)"
+                                )
+                            } else {
+                                append(
+                                    "Timed out after ${noProgressTimeoutMs}ms with no progress waiting for headless session to start " +
+                                        "(last phase: $phase, stalled: ${stalledMs}ms, elapsed: ${elapsedMs}ms)"
+                                )
+                            }
+                            if (tail.isNotBlank()) append(":\n").append(tail)
+                        }
+                    break
+                }
+                Thread.sleep(pollIntervalMs)
+            }
+
+            return WorkerStartWaitResult(
+                readyPayload = readyPayload,
+                lastPhase = lastPhase.get(),
+                errorMessage = failureReason,
+                outputTail = outputTail,
+                readerThread = readerThread,
+            )
+        }
     }
 }
