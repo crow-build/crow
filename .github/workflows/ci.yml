@@ -36,6 +36,9 @@ jobs:
       - name: Check public repository tree hygiene
         run: ./scripts/check-public-tree.sh
 
+      - name: Check README, docs and skills show the current version
+        run: ./scripts/test-check-doc-versions.sh && ./scripts/check-doc-versions.sh
+
       - name: Validate Agent Skills and API freshness
         run: python3 .agents/scripts/validate_skills.py
 
