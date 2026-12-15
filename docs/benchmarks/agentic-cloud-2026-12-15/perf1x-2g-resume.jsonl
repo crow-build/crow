@@ -1,0 +1,4 @@
+{"kind": "mcp", "op": "first_act_after_resume", "ms": 24404.5, "ok": true, "t": 1797371260.7, "image_bytes": 7024}
+{"kind": "mcp_summary", "op": "first_act_after_resume", "n": 1, "median_ms": 24404.5, "p90_ms": 24404.5, "max_ms": 24404.5}
+{"kind": "mcp", "op": "first_act_after_resume", "ms": 191.3, "ok": true, "t": 1797371373.1, "image_bytes": 7096}
+{"kind": "mcp_summary", "op": "first_act_after_resume", "n": 1, "median_ms": 191.3, "p90_ms": 191.3, "max_ms": 191.3}

@@ -1,19 +1,88 @@
-# Agentic Cloud Phase 0 Measurements (Local Docker Stand-In)
+# Agentic cloud: Phase 0 results (2026-12-15)
+
+Phase 0 of [AGENTIC-CLOUD.md](../proposal/AGENTIC-CLOUD.md): Crow's agent loop measured on real cloud machines. Harness: [benchmarks/agentic-cloud](../../benchmarks/agentic-cloud/README.md). Raw data: [agentic-cloud-2026-12-15/](agentic-cloud-2026-12-15/) (one `.jsonl` per run).
+
+**Build:** `main` at `ed5f77d1`, packaged as pre-release `0.1.4-p0`: the linux-x64 CLI archive and the libraries from `validateLocalStaging`, installed with `site/public/install.sh`. **App:** `crow new bench --design-system lens`. **Agent:** a 300 MiB resident process stood in for the coding agent on every machine (a real agent wasn't run: it needs credentials on the machine). **Runs:** one per machine; latencies are medians of 10 calls unless noted. Fly region `iad`; Cloudflare placed the container itself.
+
+## Verdicts
+
+1. **Recommended machine: Fly `performance-1x`, 2 GB, no swap.** The whole loop fits (peak 1.64 GiB with the 300 MiB agent stand-in, during the release build), nothing swaps, so the machine can suspend, and a dedicated CPU doesn't throttle. $0.046 an hour while running; storage only while suspended.
+2. **Shared CPUs can't sustain builds.** A shared vCPU is guaranteed about 1/16 of a core and bursts on credit. The first cold build drained the credit on `shared-cpu-2x`. From then on, steal stayed at 89–93% (63% over the run), a Python loop ran 25× slower, a warm build took 89 s instead of 15 s, and the headless session missed its 60 s start timeout. Shared machines suit an idle box that builds rarely, not an agent loop.
+3. **Fly suspend keeps the session warm.** Suspended with a session open, then started: the machine didn't reboot (uptime continued) and the first press with a screenshot took **191 ms**, app state intact.
+4. **Cloudflare Containers run the loop as fast as Fly `performance-1x` but wake cold.** The closest allowed size is 1 vCPU / 3 GiB (Cloudflare requires 3 GiB per vCPU). Warm numbers match Fly within noise. A container that slept starts from the image with empty memory and disk. From the request to the first screenshot took **64 s** (container 3.6–5.6 s, then a cold headless session start 56 s, which compiles the app). Persisting the disk (snapshots, in beta) would cut the compile, but not the cold JVMs.
+5. **1 GB isn't viable.** On Fly the only 1 GB machines are shared-CPU, and memory runs out on top of the throttling. With 1 GB of swap, everything ran at 952–963 MiB used and 125–440 MiB swapped: first build 27 min, warm build 6.7 min, `crow test` 7.5 min, then the headless session failed to start (140 s) and the release build's R8 step died after 61 min. Without swap the machine stopped answering SSH during the run, so no results came back. Agent work needs 2 GB.
+
+## The loop
+
+| | Fly perf-1x 2 GB | Fly perf-2x 4 GB | CF 1 vCPU 3 GiB | Fly shared-2x 2 GB |
+|---|---|---|---|---|
+| `crow setup --headless` | 44.5 s | 25.5 s | baked into image | 58.9 s |
+| first `crow build` (cold) | 103.6 s | 44.4 s | 99.9 s | 332.0 s |
+| `crow build`, nothing changed | 14.6 s | 6.7 s | 14.6 s | 89.1 s |
+| `crow build` after an edit | 11.9 s | 5.3 s | 12.8 s | 83.0 s |
+| `crow test` | 18.6 s | 11.3 s | 24.9 s | 122.3 s |
+| `crow build --release --minify` (session open) | 68.8 s | 28.4 s | 61.6 s | not reached |
+| headless session start | 15.1 s | 6.4 s | 13.4 s | timed out (60 s) |
+| snapshot | 10 ms | 5 ms | 7 ms | |
+| press | 26 ms | 11 ms | 18 ms | |
+| press + screenshot (WebP) | 88 ms | 62 ms | 81 ms | |
+| screenshot | 57 ms | 45 ms | 60 ms | |
+| hot reload + screenshot (first 3) | 2.5 s | 1.2 s | 2.5 s | |
+| hot reload + screenshot, 10 min loop, median (p90) | 0.78 s (1.17 s) | not run | 0.81 s (1.13 s) | |
+| press + screenshot, 10 min loop, median (p90) | 55 ms (108 ms) | not run | 55 ms (103 ms) | |
+| checkpoint | 1.1 s | 0.7 s | 0.9 s | |
+| first press after a checkpoint (restore) | 14.5 s | 6.0 s | 12.8 s | |
+| peak used memory (whole machine, with 300 MiB agent) | 1.64 GiB (release) | 1.97 GiB | 1.84 GiB | 1.45 GiB (test) |
+
+On dedicated CPUs, ten minutes of continuous edit → reload → press didn't slow down: the reload median fell from 1.4 s in the first minute to 0.7 s in the last as the JIT warmed (Fly perf-1x 1439 → 696 ms, Cloudflare 1362 → 627 ms).
+
+Steady state with a session open on Fly perf-1x: daemon 676 MiB RSS, headless worker 466 MiB, agent stand-in 308 MiB.
+
+### 1 GB (Fly shared-1x, 1 GB + 1 GB swap)
+
+| | time | peak used | peak swap |
+|---|---|---|---|
+| `crow setup --headless` | 82 s | 672 MiB | 1 MiB |
+| first `crow build` | 1637 s | 963 MiB | 125 MiB |
+| `crow build`, nothing changed | 401 s | 963 MiB | 215 MiB |
+| `crow build` after an edit | 269 s | 961 MiB | 235 MiB |
+| `crow test` | 452 s | 952 MiB | 440 MiB |
+| headless session start | failed after 140 s | 958 MiB | 438 MiB |
+| `crow build --release --minify` | failed after 3676 s (R8) | 961 MiB | 423 MiB |
+
+The same machine without swap became unreachable over SSH mid-run; its results were lost.
+
+## What Phase 0 found in Crow
+
+1. **An unchanged `crow build` redoes all the work:** it compiles, dexes and packages again (14.6 s on perf-1x, 3.3 s on an M-series Mac). It should notice that nothing changed and return in milliseconds.
+2. **The headless session's start timeout is fixed** (60 s in the small profile). It should scale with the machine, or report progress instead of failing.
+3. **Restoring a checkpoint costs 6–15 s on one or two vCPUs**, paid on the first press after a release build or an idle exit. It's the slowest step an agent meets during a session.
+4. **The first hot reloads after start take 2.5 s** on one vCPU, before the JIT warms (0.7 s later).
+
+## Not measured yet
+
+From the plan's Phase 0 list: a real coding agent on the machine (a stand-in was used), 512 MiB, SerialGC vs G1, forked vs in-process R8, `gradle bundleRelease` on the same app, screenshots vs a phone (SSIM), and a Fly cold stop (as opposed to suspend). Linux arm64 was settled by the audit below: Google ships no arm64 `aapt2` or `adb` for Linux. One run per machine, so no variance yet.
+
+## Cost of this run
+
+Fly: about 6 machine-hours across six machines and two short image-copy machines, under $0.15. Cloudflare: about 40 minutes of one 1 vCPU / 3 GiB container plus two short ones, within the Workers Paid plan's included usage. The Fly app, the Worker and the registry images were deleted afterwards.
+
+## Earlier: local Docker stand-in (2026-12-14)
 
 > **Important:** Every measurement below was collected locally on Apple Silicon macOS inside Docker (`--platform linux/amd64`, `--memory-swap` equal to `--memory`, no swap) using Rosetta/QEMU x86_64 emulation. **Wall times are NOT representative of a native x86_64 Linux VM** (emulation is several times slower than native x86_64). **Memory (RSS and cgroup anonymous usage) IS representative** of Linux x86_64 process footprints.
 >
-> **Real Fly.io Phase 0 (`shared-cpu-1x` / `shared-cpu-2x` at 512 MiB, 1 GiB, 2 GiB with Claude Code running alongside Crow, 10-minute sustained burst throttling, Fly suspend/resume, and SSIM vs phone) remains OPEN for founder verification.**
+> The real-machine runs above supersede this section's wall times; its memory figures and the arm64 audit still stand.
 
 Raw data: [agentic-cloud-docker-phase0.jsonl](agentic-cloud-docker-phase0.jsonl).
 
-## Environment
+### Environment
 
 - Host: macOS on Apple Silicon (`aarch64`), Docker Engine 29.10.1
 - Container image: `eclipse-temurin:21-jdk-jammy` (`--platform linux/amd64`)
 - Memory limits tested: `1g` (`1073741824` B, swap disabled) and `2g` (`2147483648` B, swap disabled)
 - Workload: `crow new benchapp` -> `crow build` (cold) -> `crow build` (warm Kotlin edit) -> `crow test` (JVM + Robolectric headless UI) -> `crow build --release` (R8 minified) -> headless device steady state (after Step 4)
 
-## Linux arm64 (`aarch64`) Binary Audit
+### Linux arm64 (`aarch64`) Binary Audit
 
 Checked 2026-12-14 against Google's Android SDK repository (`dl.google.com/android/repository/repository2-3.xml`) and Robolectric 4.18.1's native runtime artifact (`org.robolectric:nativeruntime-dist-compat:1.0.20`):
 
@@ -25,7 +94,7 @@ Checked 2026-12-14 against Google's Android SDK repository (`dl.google.com/andro
 
 Conclusion: Linux `arm64` cannot run `crow-build` without x86_64 emulation because Google does not publish Linux `arm64` `aapt2` or `adb` binaries. `crow setup` and `crow doctor` fail fast on `linux/aarch64` naming those exact missing binaries.
 
-## Baseline (Before Small-Machine Memory Profile)
+### Baseline (Before Small-Machine Memory Profile)
 
 No JVM memory flags on `crow-daemon` or `HeadlessWorker`, no R8 classloader eviction, no `System.gc()` after heavy jobs.
 
@@ -46,7 +115,7 @@ No JVM memory flags on `crow-daemon` or `HeadlessWorker`, no R8 classloader evic
 - Uncapped `crow-daemon` + `HeadlessWorker` OOM-kill on `1g` without swap during both `build_warm_edit` and `release_minify`.
 - On `2g` without swap, `release_minify` peaks at **1,760.5 MiB** RSS (and `test` at **1,632.0 MiB**), leaving < 300 MiB for a coding agent + OS kernel.
 
-## After Small-Machine Memory Profile & Headless Device
+### After Small-Machine Memory Profile & Headless Device
 
 Auto-detected `small-2g` (in `2g` container) and `small-1g` (in `1g` container) from cgroup v2 `memory.max`, with SerialGC, capped heap/metaspace/code-cache, C1-only short-lived workers (`-XX:TieredStopAtLevel=1`), serialized heavy jobs, loader-cache eviction, and Android 15 (SDK 35) Skia headless device.
 

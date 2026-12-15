@@ -1,0 +1,6 @@
+{"kind":"step","step":"cold_new","ms":1111,"rc":0}
+{"kind": "mcp", "op": "cold_session_start", "ms": 55766.6, "ok": true, "t": 1797371705.5}
+{"kind": "mcp", "op": "cold_first_act_screenshot", "ms": 1142.4, "ok": true, "t": 1797371706.6, "image_bytes": 6874}
+{"kind": "mcp_summary", "op": "cold_session_start", "n": 1, "median_ms": 55766.6, "p90_ms": 55766.6, "max_ms": 55766.6}
+{"kind": "mcp_summary", "op": "cold_first_act_screenshot", "n": 1, "median_ms": 1142.4, "p90_ms": 1142.4, "max_ms": 1142.4}
+{"kind":"step","step":"cold_total","ms":58158,"rc":0}
