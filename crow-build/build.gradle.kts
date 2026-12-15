@@ -66,6 +66,7 @@ val headlessStageModules =
         "crow-inject",
         "crow-ui",
         "crow-agent-bridge",
+        "crow-live-android",
         "crow-ui-test",
         "crow-symbols",
         "crow-material3",
