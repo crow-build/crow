@@ -97,24 +97,30 @@ tasks.withType<Test>().configureEach {
 val parityTest =
     tasks.register<Test>("parityTest") {
         description =
-            "Builds apps/showcase with crow-build and compares it with Gradle's debug APK."
+            "Builds apps/showcase with crow-build and compares it with Gradle's debug APK (and release AAB when signing env is set)."
         group = "verification"
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath = sourceSets.test.get().runtimeClasspath
         filter { includeTestsMatching("crow.build.parity.*") }
-        dependsOn(":apps:showcase:assembleDebug", ":apps:showcase:bundleRelease", ":publishToLocalStaging")
+        dependsOn(":apps:showcase:assembleDebug", ":publishToLocalStaging")
         systemProperty(
             "crow.parity.gradleApk",
             rootProject
                 .file("apps/showcase/build/outputs/apk/debug/showcase-debug.apk")
                 .absolutePath,
         )
-        systemProperty(
-            "crow.parity.gradleAab",
-            rootProject
-                .file("apps/showcase/build/outputs/bundle/release/showcase-release.aab")
-                .absolutePath,
-        )
+        // The release App Bundle comparison needs Gradle's signed release AAB, and release signing
+        // never falls back to a debug key: it runs when release signing env is set
+        // (scripts/check-build-parity.sh supplies a throwaway key) and is skipped otherwise.
+        if (providers.environmentVariable("CROW_RELEASE_STORE_FILE").isPresent) {
+            dependsOn(":apps:showcase:bundleRelease")
+            systemProperty(
+                "crow.parity.gradleAab",
+                rootProject
+                    .file("apps/showcase/build/outputs/bundle/release/showcase-release.aab")
+                    .absolutePath,
+            )
+        }
         systemProperty("crow.parity.project", rootProject.file("apps/showcase").absolutePath)
         systemProperty(
             "crow.parity.repo",

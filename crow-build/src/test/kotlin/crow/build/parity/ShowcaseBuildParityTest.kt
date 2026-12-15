@@ -324,7 +324,10 @@ class ShowcaseBuildParityTest {
         val projectDir = System.getProperty("crow.parity.project")?.let(::File)
         val repo = System.getProperty("crow.parity.repo")?.let(::File)
         if (gradleAab == null || projectDir == null || repo == null) {
-            println("Skipping showcaseReleaseBundleMatchesGradle: run `gradle checkBuildParity`")
+            println(
+                "Skipping showcaseReleaseBundleMatchesGradle: run scripts/check-build-parity.sh " +
+                    "(Gradle's release AAB needs release signing)"
+            )
             return
         }
         assertTrue(gradleAab.isFile, "Gradle's release AAB is missing: $gradleAab")
