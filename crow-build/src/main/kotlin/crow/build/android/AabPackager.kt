@@ -412,6 +412,15 @@ public object AabPackager {
         if (direct.isFile) return direct
         val parentBin = File(File(javaHome).parentFile ?: File(javaHome), "bin/$toolName$suffix")
         if (parentBin.isFile) return parentBin
-        return File("$toolName$suffix")
+        val onPath =
+            System.getenv("PATH").orEmpty().split(File.pathSeparatorChar).asSequence()
+                .filter { it.isNotBlank() }
+                .map { File(it, "$toolName$suffix") }
+                .firstOrNull { it.isFile && it.canExecute() }
+        return onPath
+            ?: throw IllegalStateException(
+                "'$toolName' was not found next to the running Java ($javaHome) or on PATH. " +
+                    "Install a full JDK 17+ (a JRE has no jarsigner), or run 'crow setup'."
+            )
     }
 }

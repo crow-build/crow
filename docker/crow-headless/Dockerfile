@@ -1,7 +1,8 @@
 # Crow headless Android 15 development container (Linux x86_64)
 # Build locally (do NOT publish without pinned release artifacts):
 #   docker build --platform linux/amd64 -f docker/crow-headless/Dockerfile -t crow-headless .
-FROM --platform=linux/amd64 eclipse-temurin:21-jre-jammy
+# A full JDK: App Bundles are signed with jarsigner, which a JRE does not ship.
+FROM --platform=linux/amd64 eclipse-temurin:21-jdk-jammy
 
 ENV DEBIAN_FRONTEND=noninteractive \
     CROW_HOME=/opt/crow-home \
