@@ -605,6 +605,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     )
                                 )
                             }
+                            // Set before `activeRequests` drops so an idle shutdown that runs
+                            // before `serveProtocolSession` still parks this proxy.
                             pendingSession?.let { pending ->
                                 val chKind =
                                     when (pending) {
@@ -4347,20 +4349,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         send: (DaemonFrame) -> Unit,
         session: PendingProtocolSession,
     ) {
-        val channelKind =
-            when (session) {
-                is PendingProtocolSession.Lsp -> DaemonFraming.CHANNEL_LSP
-                is PendingProtocolSession.Mcp -> DaemonFraming.CHANNEL_MCP
-            }
-        session.entry.notifyIdle = {
-            send(
-                DaemonFrame(
-                    channelKind = channelKind,
-                    streamId = DaemonFraming.STREAM_SESSION_IDLE,
-                    payload = ByteArray(0),
-                )
-            )
-        }
+        // `notifyIdle` was set by the RPC loop before it released `activeRequests`, so an idle
+        // shutdown can't run between the attach and this point without notifying the proxy.
         try {
             when (session) {
                 is PendingProtocolSession.Lsp -> {
