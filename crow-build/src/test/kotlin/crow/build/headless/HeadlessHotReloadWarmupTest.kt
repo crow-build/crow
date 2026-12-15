@@ -12,12 +12,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * Verifies Gap C — background hot-reload K2 JIT warm-up and incremental Kotlin fast path:
+ * Verifies the background hot-reload K2 JIT warm-up:
  * - Background warm-up completes off the critical path right after a headless session starts.
  * - Warm-up does not mutate app state, semantic tree, or rendered screenshots (pixel-identical PNG).
- * - The first real Kotlin edit hot-reloads via the incremental fast path, applies the edit, and
- *   preserves live UI state.
- * - Resource edits still bypass the Kotlin fast path and trigger checkpoint-restart cleanly.
+ * - The first real Kotlin edit applies and preserves live UI state.
+ * - Resource edits trigger checkpoint-restart cleanly.
+ * - An edit to one file updates other files that inlined its constants.
  */
 class HeadlessHotReloadWarmupTest {
     private val localRepoUrl: String by lazy {
@@ -100,7 +100,7 @@ class HeadlessHotReloadWarmupTest {
                 "Warm-up must not alter rendered screenshots",
             )
 
-            // 3. First real Kotlin edit -> incremental fast path applies edit keeping counter state = 1.
+            // 3. First real Kotlin edit applies keeping counter state = 1.
             val homeKt =
                 File(proj, "src/main/kotlin")
                     .walkTopDown()
@@ -114,7 +114,6 @@ class HeadlessHotReloadWarmupTest {
             val reloadRes = manager.hotReload(proj, opts)
             assertTrue(reloadRes.ok, "First real reload failed: $reloadRes")
             assertEquals("classes", reloadRes.reloadedVia)
-            assertTrue(manager.lastHotReloadFastPath, "Expected incremental Kotlin fast path on first edit")
 
             val snapAfterReload = manager.semanticSnapshot(proj)
             val treeAfterReload = manager.inspectTree(proj)
@@ -127,14 +126,70 @@ class HeadlessHotReloadWarmupTest {
                 "Screenshot must reflect the applied Kotlin edit",
             )
 
-            // 4. Resource edit bypasses Kotlin fast path and performs checkpoint-restart.
+            // 4. A resource edit performs checkpoint-restart.
             stringsFile.writeText(stringsFile.readText().replace("V1", "V2"))
             val resReload = manager.hotReload(proj, opts)
             assertTrue(resReload.ok, "Resource reload failed: $resReload")
             assertEquals("checkpoint-restart", resReload.reloadedVia)
             assertTrue(resReload.resourceChanged)
-            assertFalse(manager.lastHotReloadFastPath, "Resource edit must bypass Kotlin fast path")
 
+            manager.stop(proj)
+        } finally {
+            manager.close()
+            root.deleteRecursively()
+        }
+    }
+
+    /**
+     * A hot reload that edits only one file must still update every file that inlined something
+     * from it: Kotlin copies `const val` values (and `inline` function bodies) into their callers,
+     * so recompiling just the edited file would leave the screen showing the old value.
+     */
+    @Test
+    fun editingAConstInAnotherFileUpdatesTheScreenThatInlinesIt() {
+        val sdkTools = runCatching { AndroidSdkLocator.locate(File(".")) }.getOrNull() ?: return
+        val root = Files.createTempDirectory("crow-reload-const-").toFile()
+        val manager = HeadlessSessionManager().apply { hotReloadWarmupEnabled = false }
+        try {
+            val proj =
+                ProjectScaffolder.scaffold(
+                        ProjectScaffolder.Request(
+                            name = "const-demo",
+                            designSystem = ProjectScaffolder.DesignSystem.None,
+                            cwd = root,
+                        ),
+                        crowVersion = crowVersion,
+                    )
+                    .projectDir
+            injectLocalRepo(File(proj, "crow.jsonc"))
+            val homeKt =
+                File(proj, "src/main/kotlin").walkTopDown().first {
+                    it.isFile && it.name == "HomeScreen.kt"
+                }
+            val pkg = Regex("""^package\s+([\w.]+)""", RegexOption.MULTILINE).find(homeKt.readText())!!.groupValues[1]
+            val greetingKt = File(homeKt.parentFile, "Greeting.kt")
+            greetingKt.writeText("package $pkg\n\nconst val GREETING: String = \"Greeting Version One\"\n")
+            val home = homeKt.readText()
+            check("\"Welcome to Const Demo\"" in home) { "scaffold title changed: $home" }
+            homeKt.writeText(home.replace("\"Welcome to Const Demo\"", "GREETING"))
+
+            val opts =
+                HeadlessSessionOptions(
+                    profile = HeadlessDeviceProfile.resolve(device = "phone", density = 1.5f),
+                    androidSdkDir = sdkTools.sdkDir,
+                    cacheDir = MavenResolver.defaultCacheDir(),
+                    crowHome = File(root, "crow-home").apply { mkdirs() },
+                    crowCompilerPluginJar = compilerPluginJar,
+                )
+            val started = manager.startOrResume(proj, opts)
+            assertTrue(started.ok, "Start failed: ${started.errorMessage}")
+            assertTrue("Greeting Version One" in manager.inspectTree(proj))
+
+            greetingKt.writeText(greetingKt.readText().replace("Version One", "Version Two"))
+            val reload = manager.hotReload(proj, opts)
+            assertTrue(reload.ok, "Reload failed: $reload")
+            val tree = manager.inspectTree(proj)
+            assertTrue("Greeting Version Two" in tree, "Screen still shows the old inlined const: $tree")
             manager.stop(proj)
         } finally {
             manager.close()
