@@ -197,10 +197,11 @@ public final class crow/build/android/AndroidBuildPipelineKt {
 }
 
 public final class crow/build/android/AndroidBuildResult {
-	public fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;)V
-	public synthetic fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;Z)V
+	public synthetic fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component10 ()Ljava/io/File;
+	public final fun component11 ()Z
 	public final fun component2 ()Ljava/io/File;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -209,8 +210,8 @@ public final class crow/build/android/AndroidBuildResult {
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/io/File;
 	public final fun component9 ()Ljava/io/File;
-	public final fun copy (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;)Lcrow/build/android/AndroidBuildResult;
-	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildResult;ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
+	public final fun copy (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;Z)Lcrow/build/android/AndroidBuildResult;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildResult;ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ZILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAabFile ()Ljava/io/File;
 	public final fun getApkFile ()Ljava/io/File;
@@ -222,6 +223,7 @@ public final class crow/build/android/AndroidBuildResult {
 	public final fun getLaunchActivity ()Ljava/lang/String;
 	public final fun getMappingFile ()Ljava/io/File;
 	public final fun getOk ()Z
+	public final fun getUpToDate ()Z
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
