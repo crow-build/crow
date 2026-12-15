@@ -28,6 +28,8 @@ import java.io.File
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
+import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
@@ -123,6 +125,14 @@ public class HeadlessSessionManager(
     internal var startNoProgressTimeoutMs: Long = DEFAULT_START_NO_PROGRESS_TIMEOUT_MS
     internal var startMaxTimeoutMs: Long = DEFAULT_START_MAX_TIMEOUT_MS
     internal var workerProcessLauncher: ((cmd: List<String>, workDir: File) -> Process)? = null
+    internal var cdsEnabled: Boolean = true
+    internal var cdsArchiveOverride: File? = null
+    internal var lastCdsReused: Boolean = false
+        private set
+    internal var lastCdsArchiveFile: File? = null
+        private set
+    internal var lastCompileCacheHit: Boolean = false
+        private set
 
     internal data class WorkerStartWaitResult(
         val readyPayload: Map<String, Any?>?,
@@ -156,6 +166,8 @@ public class HeadlessSessionManager(
         var crash: Map<String, Any?>? = null,
         val outputTail: StringBuilder = StringBuilder(),
         var outputReaderThread: Thread? = null,
+        var cdsCanonicalArchive: File? = null,
+        var cdsStagingArchive: File? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, ManagedSession>()
@@ -210,7 +222,7 @@ public class HeadlessSessionManager(
                 return summarize(existing)
             }
             if (existing != null && existing.process?.isAlive == true) {
-                stopWorkerProcess(existing, graceful = !wipeData)
+                stopWorkerProcess(existing, graceful = true)
             }
 
             val sessionDir =
@@ -710,7 +722,14 @@ public class HeadlessSessionManager(
         if (session.process?.isAlive == true) {
             runCatching { session.process?.destroyForcibly() }
             runCatching { session.process?.waitFor(2, TimeUnit.SECONDS) }
+            session.cdsStagingArchive?.let { runCatching { it.delete() } }
+        } else {
+            val canonical = session.cdsCanonicalArchive
+            if (canonical != null) {
+                HeadlessCdsCache.commitStagingArchive(session.cdsStagingArchive, canonical)
+            }
         }
+        session.cdsStagingArchive = null
         if (sock != null) runCatching { Files.deleteIfExists(sock) }
         session.process = null
         session.socketPath = null
@@ -732,7 +751,14 @@ public class HeadlessSessionManager(
             if (!runCatching { session.process?.waitFor(3, TimeUnit.SECONDS) == true }.getOrDefault(false)) {
                 runCatching { session.process?.destroyForcibly() }
             }
+            session.cdsStagingArchive?.let { runCatching { it.delete() } }
+        } else {
+            val canonical = session.cdsCanonicalArchive
+            if (canonical != null) {
+                HeadlessCdsCache.commitStagingArchive(session.cdsStagingArchive, canonical)
+            }
         }
+        session.cdsStagingArchive = null
         if (sock != null) runCatching { Files.deleteIfExists(sock) }
         session.process = null
         session.socketPath = null
@@ -792,6 +818,8 @@ public class HeadlessSessionManager(
     private data class CompiledHeadlessApp(
         val ok: Boolean,
         val mainClassesDir: File,
+        val sessionBuildDir: File,
+        val compileFingerprint: String,
         val resourceFingerprint: String,
         val classHashes: Map<String, String>,
         val workerClasspath: List<File>,
@@ -926,36 +954,61 @@ public class HeadlessSessionManager(
                 .distinctBy { it.canonicalPath }
 
         val mainClassesDir = File(buildRoot, "main-classes")
-        if (mainClassesDir.exists()) mainClassesDir.deleteRecursively()
-        mainClassesDir.mkdirs()
-
-        val compileRes =
-            k2Compiler.compile(
+        val compileStampFile = File(buildRoot, "compile-stamp.json")
+        val compileFingerprint =
+            computeHeadlessCompileFingerprint(
                 moduleName = "${manifest.kotlinModuleName}_headless",
-                sources = allMainSources,
-                classpath = compileClasspath,
-                outputDir = mainClassesDir,
                 jvmTarget = manifest.crow.jvmTarget,
-                crowCompilerPluginJar = options.crowCompilerPluginJar,
-                hotReload = true,
-            )
-        if (!compileRes.ok) {
-            return CompiledHeadlessApp(
-                ok = false,
-                mainClassesDir = mainClassesDir,
-                resourceFingerprint = resourceFingerprint,
-                classHashes = emptyMap(),
-                workerClasspath = emptyList(),
-                offlineSdkDir = options.cacheDir,
-                mergedManifest = testResources.mergedManifest,
                 applicationId = manifest.resolvedApplicationId,
-                diagnostics = compileRes.diagnostics,
-                errorMessage =
-                    compileRes.diagnostics.joinToString("\n") { d ->
-                        val loc = if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
-                        "$loc${d.message}"
-                    }.ifBlank { "Kotlin compilation failed" },
+                resourceFingerprint = resourceFingerprint,
+                sources = allMainSources,
+                compileClasspath = compileClasspath,
+                pluginJar = options.crowCompilerPluginJar,
             )
+
+        val cachedHashes = tryReadValidCompileStamp(compileStampFile, compileFingerprint, mainClassesDir)
+        val finalClassHashes: Map<String, String>
+        if (cachedHashes != null) {
+            lastCompileCacheHit = true
+            finalClassHashes = cachedHashes
+        } else {
+            lastCompileCacheHit = false
+            if (compileStampFile.exists()) runCatching { compileStampFile.delete() }
+            if (mainClassesDir.exists()) mainClassesDir.deleteRecursively()
+            mainClassesDir.mkdirs()
+
+            val compileRes =
+                k2Compiler.compile(
+                    moduleName = "${manifest.kotlinModuleName}_headless",
+                    sources = allMainSources,
+                    classpath = compileClasspath,
+                    outputDir = mainClassesDir,
+                    jvmTarget = manifest.crow.jvmTarget,
+                    crowCompilerPluginJar = options.crowCompilerPluginJar,
+                    hotReload = true,
+                )
+            if (!compileRes.ok) {
+                return CompiledHeadlessApp(
+                    ok = false,
+                    mainClassesDir = mainClassesDir,
+                    sessionBuildDir = buildRoot,
+                    compileFingerprint = compileFingerprint,
+                    resourceFingerprint = resourceFingerprint,
+                    classHashes = emptyMap(),
+                    workerClasspath = emptyList(),
+                    offlineSdkDir = options.cacheDir,
+                    mergedManifest = testResources.mergedManifest,
+                    applicationId = manifest.resolvedApplicationId,
+                    diagnostics = compileRes.diagnostics,
+                    errorMessage =
+                        compileRes.diagnostics.joinToString("\n") { d ->
+                            val loc = if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
+                            "$loc${d.message}"
+                        }.ifBlank { "Kotlin compilation failed" },
+                )
+            }
+            finalClassHashes = hashClassFiles(mainClassesDir)
+            writeCompileStamp(compileStampFile, compileFingerprint, finalClassHashes)
         }
 
         val offlineSdkDir =
@@ -970,7 +1023,7 @@ public class HeadlessSessionManager(
                 File(canonicalDir, "src/main/resources"),
             )
                 .filter { it.isDirectory }
-        val workerCodeSource = workerCodeSourceLocation()
+        val workerCodeLocations = workerCodeSourceLocations()
         val workerClasspath =
             buildList {
                 add(mainClassesDir)
@@ -980,8 +1033,8 @@ public class HeadlessSessionManager(
                 add(testResources.rClassesJar)
                 addAll(runtimeLibs)
                 add(androidJar)
-                if (workerCodeSource != null && workerCodeSource.exists()) {
-                    add(workerCodeSource)
+                for (loc in workerCodeLocations) {
+                    if (loc.exists()) add(loc)
                 }
             }
                 .filter { it.exists() }
@@ -990,8 +1043,10 @@ public class HeadlessSessionManager(
         return CompiledHeadlessApp(
             ok = true,
             mainClassesDir = mainClassesDir,
+            sessionBuildDir = buildRoot,
+            compileFingerprint = compileFingerprint,
             resourceFingerprint = resourceFingerprint,
-            classHashes = hashClassFiles(mainClassesDir),
+            classHashes = finalClassHashes,
             workerClasspath = workerClasspath,
             offlineSdkDir = offlineSdkDir,
             mergedManifest = testResources.mergedManifest,
@@ -1042,20 +1097,51 @@ public class HeadlessSessionManager(
             )
         reqFile.writeText(WorkerJson.encode(payload))
 
-        val cpString = compiled.workerClasspath.joinToString(File.pathSeparator) { it.absolutePath }
-        argFile.writeText("-cp\n${HeadlessWorker.quoteArgfileToken(cpString)}\n")
-
         val javaBin = resolveJavaExecutable()
         val memFlags = MemoryProfile.workerJvmFlags(MemoryProfile.current(), shortLived = false)
+        // Use C1-only compilation on the headless session worker: avoids C2 startup CPU/RSS
+        // spikes (~50-90 MiB lower RSS) while keeping act/screenshot/reload latency fast.
+        val baseJvmFlags =
+            buildList {
+                addAll(memFlags)
+                if ("-XX:TieredStopAtLevel=1" !in memFlags) {
+                    add("-XX:TieredStopAtLevel=1")
+                }
+                add("--add-opens=java.base/java.io=ALL-UNNAMED")
+            }
+
+        val cdsPlan =
+            HeadlessCdsCache.prepare(
+                cacheDir = options.cacheDir,
+                sessionBuildDir = compiled.sessionBuildDir,
+                classpath = compiled.workerClasspath,
+                projectDirsFingerprint = "${compiled.compileFingerprint}:${compiled.resourceFingerprint}",
+                javaBin = javaBin,
+                baseJvmFlags = baseJvmFlags,
+                enabled = cdsEnabled,
+                overrideArchiveFile = cdsArchiveOverride,
+            )
+        lastCdsReused = cdsPlan.reusingArchive
+        lastCdsArchiveFile = cdsPlan.archiveFile
+
+        val cpString = cdsPlan.jarClasspath.joinToString(File.pathSeparator) { it.absolutePath }
+        argFile.writeText("-cp\n${HeadlessWorker.quoteArgfileToken(cpString)}\n")
+
+        val nativeLibCacheDir = File(options.cacheDir, "robolectric/native-lib")
+        val disableConscrypt = !projectConfiguresConscryptMode(canonicalDir)
         val cmd =
             buildList {
                 add(javaBin.absolutePath)
-                addAll(memFlags)
+                addAll(baseJvmFlags)
+                addAll(cdsPlan.jvmFlags)
                 add("-Djava.awt.headless=true")
                 add("-Dcrow.headless.session=${options.sessionId}")
-                add("--add-opens=java.base/java.io=ALL-UNNAMED")
+                add("-D${CrowCachedNativeRuntimeLoader.PROP_NATIVE_LIB_CACHE_DIR}=${nativeLibCacheDir.absolutePath}")
                 add("-Drobolectric.offline=true")
                 add("-Drobolectric.dependency.dir=${compiled.offlineSdkDir.absolutePath}")
+                if (disableConscrypt) {
+                    add("-Drobolectric.conscryptMode=OFF")
+                }
                 add("@${argFile.absolutePath}")
                 add("crow.build.headless.WorkerMain")
                 add(reqFile.absolutePath)
@@ -1094,6 +1180,11 @@ public class HeadlessSessionManager(
                     ?: "Headless session failed to start (last phase: ${waitResult.lastPhase})"
             runCatching { proc.destroyForcibly() }
             runCatching { Files.deleteIfExists(socketPath) }
+            cdsPlan.stagingArchiveFile?.let { runCatching { it.delete() } }
+            val startupOut = synchronized(outputTail) { outputTail.toString() }
+            if (cdsPlan.reusingArchive) {
+                HeadlessCdsCache.invalidateIfRejected(cdsPlan.archiveFile, startupOut)
+            }
             return HeadlessSessionSummary(
                 ok = false,
                 sessionId = options.sessionId,
@@ -1101,6 +1192,13 @@ public class HeadlessSessionManager(
                 status = HeadlessSessionStatus.CRASHED,
                 errorMessage = err,
             )
+        }
+
+        if (cdsPlan.reusingArchive) {
+            val startupOut = synchronized(outputTail) { outputTail.toString() }
+            if (HeadlessCdsCache.invalidateIfRejected(cdsPlan.archiveFile, startupOut)) {
+                lastCdsReused = false
+            }
         }
 
         val managed =
@@ -1126,6 +1224,8 @@ public class HeadlessSessionManager(
                 restoreWarning = readyPayload["restoreWarning"] as? String,
                 outputTail = outputTail,
                 outputReaderThread = readerThread,
+                cdsCanonicalArchive = if (cdsEnabled) cdsPlan.archiveFile else null,
+                cdsStagingArchive = cdsPlan.stagingArchiveFile,
             )
         sessions[canonicalDir.path] = managed
         return summarize(managed)
@@ -1256,10 +1356,108 @@ public class HeadlessSessionManager(
         }
     }
 
-    private fun workerCodeSourceLocation(): File? {
-        val loc = HeadlessSessionManager::class.java.protectionDomain?.codeSource?.location ?: return null
-        return runCatching { File(loc.toURI()) }.getOrNull()
+    private fun computeHeadlessCompileFingerprint(
+        moduleName: String,
+        jvmTarget: Int,
+        applicationId: String,
+        resourceFingerprint: String,
+        sources: List<File>,
+        compileClasspath: List<File>,
+        pluginJar: File?,
+    ): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        fun feed(s: String) {
+            md.update(s.encodeToByteArray())
+            md.update(0)
+        }
+        feed("headless-compile-v1")
+        feed(moduleName)
+        feed(jvmTarget.toString())
+        feed(applicationId)
+        feed(resourceFingerprint)
+        if (pluginJar != null && pluginJar.isFile) {
+            feed("plugin:${pluginJar.canonicalPath}:${pluginJar.length()}:${pluginJar.lastModified()}")
+        } else {
+            feed("plugin:none")
+        }
+        for (src in sources.sortedBy { it.canonicalPath }) {
+            feed("src:${src.canonicalPath}:${src.length()}:${CrowLock.sha256Hex(src)}")
+        }
+        for (cp in compileClasspath) {
+            if (cp.isFile) {
+                feed("cp:${cp.canonicalPath}:${cp.length()}:${cp.lastModified()}")
+            } else if (cp.isDirectory) {
+                feed("cpdir:${cp.canonicalPath}:${cp.lastModified()}")
+            }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
     }
+
+    private fun tryReadValidCompileStamp(
+        stampFile: File,
+        expectedFingerprint: String,
+        mainClassesDir: File,
+    ): Map<String, String>? {
+        if (!stampFile.isFile || !mainClassesDir.isDirectory) return null
+        val parsed = runCatching { WorkerJson.parseObject(stampFile.readText()) }.getOrNull() ?: return null
+        if (parsed["fingerprint"] != expectedFingerprint) return null
+        val rawHashes = parsed["classHashes"] as? Map<*, *> ?: return null
+        if (rawHashes.isEmpty()) return null
+        val out = LinkedHashMap<String, String>(rawHashes.size)
+        for ((k, v) in rawHashes) {
+            val rel = k as? String ?: return null
+            val hash = v as? String ?: return null
+            val f = File(mainClassesDir, rel)
+            if (!f.isFile || f.length() <= 0L) return null
+            out[rel] = hash
+        }
+        return out
+    }
+
+    private fun writeCompileStamp(
+        stampFile: File,
+        fingerprint: String,
+        classHashes: Map<String, String>,
+    ) {
+        val payload =
+            linkedMapOf<String, Any?>(
+                "fingerprint" to fingerprint,
+                "classHashes" to classHashes,
+            )
+        runCatching { WorkerMain.writeResponseAtomically(stampFile, payload) }
+    }
+
+    private fun projectConfiguresConscryptMode(projectDir: File): Boolean {
+        val propsFile = File(projectDir, "src/test/resources/robolectric.properties")
+        if (!propsFile.isFile) return false
+        val props = Properties()
+        return runCatching {
+            propsFile.inputStream().use(props::load)
+            !props.getProperty("conscryptMode").isNullOrBlank()
+        }
+            .getOrDefault(false)
+    }
+
+    private fun workerCodeSourceLocations(): List<File> =
+        buildList {
+            val loc = HeadlessSessionManager::class.java.protectionDomain?.codeSource?.location
+            if (loc != null) {
+                runCatching { File(loc.toURI()) }.getOrNull()?.let { add(it) }
+            }
+            // In Gradle test runs, META-INF/services/org.robolectric.pluginapi.NativeRuntimeLoader
+            // lives in build/resources/main rather than build/classes/kotlin/main.
+            val serviceUrl =
+                HeadlessSessionManager::class.java
+                    .classLoader
+                    ?.getResource("META-INF/services/org.robolectric.pluginapi.NativeRuntimeLoader")
+            if (serviceUrl != null && serviceUrl.protocol == "file") {
+                runCatching { File(serviceUrl.toURI()).parentFile?.parentFile?.parentFile }
+                    .getOrNull()
+                    ?.takeIf { it.isDirectory }
+                    ?.let { add(it) }
+            }
+        }
+            .distinctBy { it.canonicalPath }
 
     private fun resolveJavaExecutable(): File {
         val javaHome = System.getProperty("java.home")
