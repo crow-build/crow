@@ -426,4 +426,68 @@ class CrowDevAgentSemanticTest {
             owner.dispose()
         }
     }
+
+    /**
+     * A wait that never matches answers with the bridge's own actionable timeout message, not the
+     * socket thread's generic backstop (which used to race it with the same budget and win).
+     */
+    @Test
+    fun semanticWaitTimeoutKeepsTheBridgesActionableMessage() {
+        val (view, owner) =
+            mountView {
+                installAgentBridge(AgentPolicy(timeoutMillis = 1_000L))
+                Column(Modifier.fillMaxSize()) { Text("Count: 0") }
+            }
+        val mainQueue = LinkedBlockingQueue<Runnable>()
+        val agent =
+            CrowDevAgent(
+                    endpoint = DevAgentEndpoint.LoopbackTcp(0),
+                    rootProvider = { view.root },
+                    hostProvider = { view },
+                    mainThreadRunner = { mainQueue.add(it) },
+                )
+                .start()
+        try {
+            val replyRef = AtomicReference<String>()
+            val done = CountDownLatch(1)
+            Thread {
+                    try {
+                        Socket("127.0.0.1", agent.boundPort).use { sock ->
+                            sock.soTimeout = 10_000
+                            val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+                            val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                            val req =
+                                """{"steps":[{"action":"waitFor","text":"Count: 5"}]}"""
+                                    .encodeToByteArray()
+                            out.writeInt(DevAgentProtocol.CMD_SEMANTIC_ACT)
+                            out.writeInt(req.size)
+                            out.write(req)
+                            out.flush()
+                            assertEquals(DevAgentProtocol.EVT_SEMANTIC_ACT_RESULT, inp.readInt())
+                            replyRef.set(
+                                ByteArray(inp.readInt()).also { inp.readFully(it) }.decodeToString()
+                            )
+                            out.writeInt(DevAgentProtocol.CMD_QUIT)
+                            out.flush()
+                        }
+                    } finally {
+                        done.countDown()
+                    }
+                }
+                .start()
+            // The device bridge's deadline runs on the main looper's clock: advance it per pump.
+            val looper = org.robolectric.shadows.ShadowLooper.shadowMainLooper()
+            assertTrue(
+                pumpUntil(mainQueue, timeoutMs = 5_000L) {
+                    looper.idleFor(java.time.Duration.ofMillis(16))
+                    done.count == 0L
+                }
+            )
+            val reply = assertNotNull(replyRef.get())
+            assertTrue("to appear" in reply && "Count: 5" in reply, reply)
+        } finally {
+            agent.close()
+            owner.dispose()
+        }
+    }
 }

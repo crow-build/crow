@@ -58,10 +58,8 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.Runnable
-import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 
 /**
  * [ProcessKey] under which [CrowDevAgent] attaches to a debug [ProcessHost] (`TOOLING.md §3.2`).
@@ -840,7 +838,11 @@ public class CrowDevAgent(
 
         CoroutineScope(job + mainCoroutineDispatcher).launch {
             try {
-                val reply = withTimeout(timeoutMs) { bridge.call(AgentTool.ACT, argsJson) }
+                // No coroutine timeout here: the bridge enforces its own wait deadlines and answers
+                // with an actionable message ("waiting for \"Saved\" to appear"). A guard with the
+                // same budget raced it and replaced that message with a generic one. The wall-clock
+                // backstop below still ends an act the bridge never answers (a hung approval).
+                val reply = bridge.call(AgentTool.ACT, argsJson)
                 resultRef.set(reply)
             } catch (ce: CancellationException) {
                 errorRef.set(ce)
@@ -851,7 +853,8 @@ public class CrowDevAgent(
             }
         }
 
-        val deadlineNanos = System.nanoTime() + (timeoutMs + 1_000L) * 1_000_000L
+        // Wall-clock backstop only for a bridge that never answers: well past its own deadline.
+        val deadlineNanos = System.nanoTime() + (timeoutMs + ACT_BACKSTOP_GRACE_MS) * 1_000_000L
         while (doneLatch.count > 0L) {
             if (!running.get()) {
                 job.cancel()
@@ -875,9 +878,6 @@ public class CrowDevAgent(
         }
 
         val err = errorRef.get()
-        if (err is TimeoutCancellationException) {
-            return """{"ok":false,"error":{"message":"Timed out after ${timeoutMs}ms waiting for semantic act"}}"""
-        }
         if (err is CancellationException) {
             return """{"ok":false,"error":{"message":"Semantic act was cancelled"}}"""
         }
@@ -948,6 +948,9 @@ public class CrowDevAgent(
         private const val MAX_DEX_BYTES: Int = 64 * 1024 * 1024
         private const val MAX_CMD_BYTES: Int = 4 * 1024 * 1024
         private const val HEADLESS_AGENT_TIMEOUT_MS: Long = 15_000L
+
+        /** How long past the bridge's own act deadline the socket thread waits before giving up. */
+        private const val ACT_BACKSTOP_GRACE_MS: Long = 2_000L
         private const val HEADLESS_SETTLE_MAX_FRAMES: Int = 125
 
         /**
