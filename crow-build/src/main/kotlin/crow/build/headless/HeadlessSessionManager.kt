@@ -31,7 +31,10 @@ import java.nio.file.Path
 import java.security.MessageDigest
 import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 import java.util.zip.ZipEntry
@@ -133,6 +136,25 @@ public class HeadlessSessionManager(
         private set
     internal var lastCompileCacheHit: Boolean = false
         private set
+    internal var hotReloadWarmupEnabled: Boolean = true
+    internal var hotReloadWarmupPasses: Int = DEFAULT_HOT_RELOAD_WARMUP_PASSES
+    internal var lastHotReloadFastPath: Boolean = false
+        private set
+
+    private val closed = AtomicBoolean(false)
+    private val k2WarmupCompletedPasses = AtomicInteger(0)
+    private val warmupInFlight = AtomicBoolean(false)
+    private val warmupCancelRequested = AtomicBoolean(false)
+    private val warmupDoneLatch = AtomicReference<CountDownLatch?>(null)
+
+    /** Returns how many background K2 warm-up passes have finished in this manager. */
+    internal fun completedWarmupPasses(): Int = k2WarmupCompletedPasses.get()
+
+    /** Waits for any in-flight background hot-reload warm-up thread to finish (used by tests). */
+    internal fun awaitHotReloadWarmup(timeoutMs: Long = 30_000L): Boolean {
+        val latch = warmupDoneLatch.get() ?: return true
+        return latch.await(timeoutMs, TimeUnit.MILLISECONDS)
+    }
 
     internal data class WorkerStartWaitResult(
         val readyPayload: Map<String, Any?>?,
@@ -168,6 +190,14 @@ public class HeadlessSessionManager(
         var outputReaderThread: Thread? = null,
         var cdsCanonicalArchive: File? = null,
         var cdsStagingArchive: File? = null,
+        var moduleName: String = "",
+        var jvmTarget: Int = 17,
+        var compileClasspath: List<File> = emptyList(),
+        var sourceHashes: Map<String, String> = emptyMap(),
+        var nonSourceStamp: String = "",
+        var routesEnabled: Boolean = false,
+        var sessionBuildDir: File? = null,
+        var sourceLayout: SourceLayout? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, ManagedSession>()
@@ -391,6 +421,12 @@ public class HeadlessSessionManager(
                     errorMessage = "No headless session running for ${canonicalDir.path}",
                 )
             val effectiveOptions = options ?: active.options
+            // Yield any background K2 warm-up immediately so the real reload never waits behind extra passes.
+            warmupCancelRequested.set(true)
+            lastHotReloadFastPath = false
+
+            tryFastKotlinHotReload(canonicalDir, active, effectiveOptions)?.let { return it }
+
             val compiled =
                 compileProjectForHeadless(canonicalDir, effectiveOptions, onProgress)
                     ?: return HeadlessHotReloadOutcome(
@@ -428,6 +464,14 @@ public class HeadlessSessionManager(
 
             val changedClassFiles = diffChangedClasses(compiled.mainClassesDir, compiled.classHashes, active.classHashes)
             active.classHashes = compiled.classHashes
+            active.sourceHashes = compiled.sourceHashes
+            active.nonSourceStamp = compiled.nonSourceStamp
+            active.compileClasspath = compiled.compileClasspath
+            active.moduleName = compiled.moduleName
+            active.jvmTarget = compiled.jvmTarget
+            active.routesEnabled = compiled.routesEnabled
+            active.sessionBuildDir = compiled.sessionBuildDir
+            active.sourceLayout = compiled.sourceLayout
             if (changedClassFiles.isEmpty()) {
                 return HeadlessHotReloadOutcome(
                     ok = true,
@@ -627,6 +671,8 @@ public class HeadlessSessionManager(
         }
 
     override fun close() {
+        closed.set(true)
+        warmupCancelRequested.set(true)
         for ((_, session) in sessions) {
             runCatching { stopWorkerProcess(session, graceful = true) }
         }
@@ -711,6 +757,7 @@ public class HeadlessSessionManager(
     }
 
     private fun checkpointLocked(session: ManagedSession) {
+        warmupCancelRequested.set(true)
         val sock = session.socketPath
         val tok = session.authToken
         if (sock != null && tok != null && session.process?.isAlive == true) {
@@ -826,6 +873,14 @@ public class HeadlessSessionManager(
         val offlineSdkDir: File,
         val mergedManifest: File,
         val applicationId: String,
+        val moduleName: String = "",
+        val jvmTarget: Int = 17,
+        val compileClasspath: List<File> = emptyList(),
+        val allMainSources: List<File> = emptyList(),
+        val sourceHashes: Map<String, String> = emptyMap(),
+        val nonSourceStamp: String = "",
+        val routesEnabled: Boolean = false,
+        val sourceLayout: SourceLayout? = null,
         val diagnostics: List<CompileDiagnostic> = emptyList(),
         val errorMessage: String? = null,
     )
@@ -1040,6 +1095,10 @@ public class HeadlessSessionManager(
                 .filter { it.exists() }
                 .distinctBy { it.canonicalPath }
 
+        val sourceHashes = hashSourceFiles(mainSources)
+        val nonSourceStamp = computeNonSourceStamp(canonicalDir)
+        val routesEnabled = manifest.routes.enabled || manifest.crow.routes
+
         return CompiledHeadlessApp(
             ok = true,
             mainClassesDir = mainClassesDir,
@@ -1051,6 +1110,14 @@ public class HeadlessSessionManager(
             offlineSdkDir = offlineSdkDir,
             mergedManifest = testResources.mergedManifest,
             applicationId = manifest.resolvedApplicationId,
+            moduleName = "${manifest.kotlinModuleName}_headless",
+            jvmTarget = manifest.crow.jvmTarget,
+            compileClasspath = compileClasspath,
+            allMainSources = allMainSources,
+            sourceHashes = sourceHashes,
+            nonSourceStamp = nonSourceStamp,
+            routesEnabled = routesEnabled,
+            sourceLayout = layout,
         )
     }
 
@@ -1226,8 +1293,17 @@ public class HeadlessSessionManager(
                 outputReaderThread = readerThread,
                 cdsCanonicalArchive = if (cdsEnabled) cdsPlan.archiveFile else null,
                 cdsStagingArchive = cdsPlan.stagingArchiveFile,
+                moduleName = compiled.moduleName,
+                jvmTarget = compiled.jvmTarget,
+                compileClasspath = compiled.compileClasspath,
+                sourceHashes = compiled.sourceHashes,
+                nonSourceStamp = compiled.nonSourceStamp,
+                routesEnabled = compiled.routesEnabled,
+                sessionBuildDir = compiled.sessionBuildDir,
+                sourceLayout = compiled.sourceLayout,
             )
         sessions[canonicalDir.path] = managed
+        scheduleHotReloadWarmup(compiled, options)
         return summarize(managed)
     }
 
@@ -1356,6 +1432,270 @@ public class HeadlessSessionManager(
         }
     }
 
+    /**
+     * Fast path for Kotlin-only headless hot reloads: when manifest, lockfile, resources, and
+     * assets are untouched, compiles only the edited `.kt` file(s) against the existing
+     * `main-classes/` directory without re-running manifest parsing, dependency resolution,
+     * `TestResourcesBuilder`, or full-module compilation.
+     *
+     * Returns `null` to fall back transparently to a full [compileProjectForHeadless] whenever
+     * non-source inputs changed, files were deleted, `@CrowApp`/`@CrowApplication` changed, routes
+     * are enabled, or incremental single-file compilation fails.
+     */
+    private fun tryFastKotlinHotReload(
+        canonicalDir: File,
+        active: ManagedSession,
+        effectiveOptions: HeadlessSessionOptions,
+    ): HeadlessHotReloadOutcome? {
+        if (active.routesEnabled || active.moduleName.isBlank() || active.compileClasspath.isEmpty()) {
+            return null
+        }
+        if (!active.mainClassesDir.isDirectory || effectiveOptions.env != active.options.env) {
+            return null
+        }
+        val currentNonSourceStamp = computeNonSourceStamp(canonicalDir)
+        if (currentNonSourceStamp != active.nonSourceStamp) {
+            return null
+        }
+
+        val currentSources = active.sourceLayout?.mainSources() ?: return null
+        if (currentSources.isEmpty()) return null
+        val currentSourceHashes = hashSourceFiles(currentSources)
+
+        val previousPaths = active.sourceHashes.keys
+        val currentPaths = currentSourceHashes.keys
+        // File deletions require full recompile so stale .class files are cleaned up.
+        if (previousPaths.any { it !in currentPaths }) return null
+
+        val changedSources =
+            currentSources.filter { f ->
+                val key = f.canonicalPath
+                active.sourceHashes[key] != currentSourceHashes[key]
+            }
+        if (changedSources.isEmpty()) {
+            lastHotReloadFastPath = true
+            return HeadlessHotReloadOutcome(
+                ok = true,
+                reloadedVia = "unchanged",
+                rawAgentReport =
+                    """{"ok":true,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":0,"error":null,"needsRestart":false}""",
+            )
+        }
+
+        // Entry-point annotation edits may alter generated CrowActivity/CrowApplication/manifest.
+        for (src in changedSources) {
+            val text = runCatching { src.readText() }.getOrNull() ?: return null
+            if ("@CrowApp" in text || "@CrowApplication" in text) return null
+        }
+
+        val deltaOutDir = Files.createTempDirectory("crow-headless-delta-").toFile()
+        try {
+            val incrementalClasspath =
+                buildList {
+                    add(active.mainClassesDir)
+                    addAll(active.compileClasspath)
+                }
+            val compileRes =
+                k2Compiler.compile(
+                    moduleName = active.moduleName,
+                    sources = changedSources,
+                    classpath = incrementalClasspath,
+                    outputDir = deltaOutDir,
+                    jvmTarget = active.jvmTarget,
+                    crowCompilerPluginJar = effectiveOptions.crowCompilerPluginJar,
+                    hotReload = true,
+                )
+            if (!compileRes.ok) {
+                // Fall back to full compile for cross-file internal/signature changes or exact full diagnostics.
+                return null
+            }
+
+            val deltaHashes = hashClassFiles(deltaOutDir)
+            val changedRelPaths =
+                deltaHashes.entries
+                    .filter { (rel, hash) -> active.classHashes[rel] != hash }
+                    .map { it.key }
+            if (changedRelPaths.isEmpty()) {
+                active.sourceHashes = currentSourceHashes
+                lastHotReloadFastPath = true
+                return HeadlessHotReloadOutcome(
+                    ok = true,
+                    reloadedVia = "unchanged",
+                    rawAgentReport =
+                        """{"ok":true,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":0,"error":null,"needsRestart":false}""",
+                )
+            }
+
+            // Copy updated delta classes into mainClassesDir so future incremental reloads see them.
+            val changedFiles = ArrayList<File>(changedRelPaths.size)
+            val mergedHashes = LinkedHashMap(active.classHashes)
+            for (rel in changedRelPaths) {
+                val srcClass = File(deltaOutDir, rel)
+                val dstClass = File(active.mainClassesDir, rel)
+                dstClass.parentFile?.mkdirs()
+                srcClass.copyTo(dstClass, overwrite = true)
+                mergedHashes[rel] = deltaHashes.getValue(rel)
+                changedFiles += dstClass
+            }
+            // Invalidate compile-stamp.json since mainClassesDir was patched incrementally.
+            active.sessionBuildDir?.let { buildDir ->
+                val stamp = File(buildDir, "compile-stamp.json")
+                if (stamp.exists()) runCatching { stamp.delete() }
+            }
+
+            val jarBytes = packClassesJar(active.mainClassesDir, changedFiles)
+            val sock = active.socketPath ?: error("Missing headless socket path")
+            val tok = active.authToken ?: error("Missing headless auth token")
+            val reportJson = HeadlessSessionSocket.reloadClasses(sock, tok, jarBytes)
+            val parsed = runCatching { WorkerJson.parseObject(reportJson) }.getOrNull()
+            val ok = (parsed?.get("ok") as? Boolean) ?: false
+            val needsRestart = (parsed?.get("needsRestart") as? Boolean) ?: false
+
+            active.classHashes = mergedHashes
+            active.sourceHashes = currentSourceHashes
+
+            if (needsRestart) {
+                // Let the full path perform checkpoint-restart cleanly.
+                return null
+            }
+
+            lastHotReloadFastPath = true
+            return HeadlessHotReloadOutcome(
+                ok = ok,
+                reloadedVia = "classes",
+                resourceChanged = false,
+                needsRestart = false,
+                rawAgentReport = reportJson,
+                errorMessage = if (ok) null else (parsed?.get("error") as? String),
+            )
+        } finally {
+            runCatching { deltaOutDir.deleteRecursively() }
+        }
+    }
+
+    /**
+     * Warms the in-process K2 + `crow-compiler` JIT off the critical path right after a headless
+     * session starts so the agent's first real `crow_hot_reload` runs at steady-state speed.
+     *
+     * Compiles a scratch copy of the project sources into a throwaway temp directory; never touches
+     * the live worker, `HotRegistry`, `main-classes/`, app state, or screenshots, and yields
+     * immediately if a real hot reload, checkpoint, or shutdown arrives.
+     */
+    private fun scheduleHotReloadWarmup(
+        compiled: CompiledHeadlessApp,
+        options: HeadlessSessionOptions,
+    ) {
+        if (!hotReloadWarmupEnabled || closed.get()) return
+        val targetPasses = hotReloadWarmupPasses.coerceAtLeast(0)
+        if (targetPasses <= 0 || k2WarmupCompletedPasses.get() >= targetPasses) return
+        if (compiled.allMainSources.isEmpty() || compiled.compileClasspath.isEmpty()) return
+        if (!warmupInFlight.compareAndSet(false, true)) return
+
+        warmupCancelRequested.set(false)
+        val latch = CountDownLatch(1)
+        warmupDoneLatch.set(latch)
+
+        val moduleName = compiled.moduleName.ifBlank { "crow_warmup" }
+        val jvmTarget = compiled.jvmTarget
+        val classpath = compiled.compileClasspath.toList()
+        val pluginJar = options.crowCompilerPluginJar
+        val sourceSnapshots =
+            compiled.allMainSources.mapNotNull { src ->
+                runCatching { src.name to src.readBytes() }.getOrNull()
+            }
+        if (sourceSnapshots.isEmpty()) {
+            warmupInFlight.set(false)
+            latch.countDown()
+            return
+        }
+
+        Thread(
+                {
+                    val scratchRoot = runCatching { Files.createTempDirectory("crow-k2-warmup-").toFile() }.getOrNull()
+                    try {
+                        if (scratchRoot == null) return@Thread
+                        val srcDir = File(scratchRoot, "src").apply { mkdirs() }
+                        val outDir = File(scratchRoot, "out").apply { mkdirs() }
+                        val scratchSources =
+                            sourceSnapshots.mapIndexed { idx, (name, bytes) ->
+                                File(srcDir, "s${idx}_$name").apply { writeBytes(bytes) }
+                            }
+                        while (
+                            !closed.get() &&
+                                !warmupCancelRequested.get() &&
+                                k2WarmupCompletedPasses.get() < targetPasses
+                        ) {
+                            runCatching {
+                                k2Compiler.compile(
+                                    moduleName = moduleName,
+                                    sources = scratchSources,
+                                    classpath = classpath,
+                                    outputDir = outDir,
+                                    jvmTarget = jvmTarget,
+                                    crowCompilerPluginJar = pluginJar,
+                                    hotReload = true,
+                                )
+                            }
+                            k2WarmupCompletedPasses.incrementAndGet()
+                        }
+                    } finally {
+                        if (scratchRoot != null) {
+                            runCatching { scratchRoot.deleteRecursively() }
+                        }
+                        warmupInFlight.set(false)
+                        latch.countDown()
+                    }
+                },
+                "crow-headless-k2-warmup",
+            )
+            .apply {
+                isDaemon = true
+                priority = Thread.MIN_PRIORITY
+                start()
+            }
+    }
+
+    private fun hashSourceFiles(sources: List<File>): Map<String, String> {
+        val out = LinkedHashMap<String, String>(sources.size)
+        for (src in sources.sortedBy { it.canonicalPath }) {
+            out[src.canonicalPath] = CrowLock.sha256Hex(src)
+        }
+        return out
+    }
+
+    private fun computeNonSourceStamp(canonicalDir: File): String {
+        val md = MessageDigest.getInstance("SHA-256")
+        fun feedFile(f: File) {
+            if (f.isFile) {
+                md.update("f:${f.canonicalPath}:${f.length()}:${f.lastModified()}\n".encodeToByteArray())
+            } else {
+                md.update("m:${f.path}\n".encodeToByteArray())
+            }
+        }
+        fun feedDir(dir: File) {
+            if (!dir.isDirectory) {
+                md.update("d-none:${dir.path}\n".encodeToByteArray())
+                return
+            }
+            dir.walkTopDown()
+                .filter { it.isFile && !it.name.startsWith(".") }
+                .sortedBy { it.canonicalPath }
+                .forEach { feedFile(it) }
+        }
+        feedFile(File(canonicalDir, "crow.jsonc"))
+        feedFile(File(canonicalDir, "crow.toml"))
+        feedFile(File(canonicalDir, CrowLock.FILENAME))
+        feedFile(File(canonicalDir, "src/main/AndroidManifest.xml"))
+        feedFile(File(canonicalDir, "AndroidManifest.xml"))
+        feedDir(File(canonicalDir, "src/main/res"))
+        feedDir(File(canonicalDir, "src/res"))
+        feedDir(File(canonicalDir, "src/main/assets"))
+        feedDir(File(canonicalDir, "src/assets"))
+        feedDir(File(canonicalDir, "src/test/resources"))
+        feedDir(File(canonicalDir, "src/main/resources"))
+        return md.digest().take(12).joinToString("") { "%02x".format(it) }
+    }
+
     private fun computeHeadlessCompileFingerprint(
         moduleName: String,
         jvmTarget: Int,
@@ -1469,6 +1809,7 @@ public class HeadlessSessionManager(
     internal companion object {
         internal const val DEFAULT_START_NO_PROGRESS_TIMEOUT_MS: Long = 60_000L
         internal const val DEFAULT_START_MAX_TIMEOUT_MS: Long = 300_000L
+        internal const val DEFAULT_HOT_RELOAD_WARMUP_PASSES: Int = 4
 
         /**
          * Waits for a spawned headless worker process to write [readyFile], extending the deadline
