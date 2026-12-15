@@ -293,6 +293,7 @@ public final class crow/live/LiveProtocol {
 	public static final field CMD_INSPECT_TREE I
 	public static final field CMD_QUIT I
 	public static final field CMD_RELOAD I
+	public static final field CMD_RELOAD_CLASSES I
 	public static final field CMD_SEMANTIC_ACT I
 	public static final field CMD_SEMANTIC_QUERY I
 	public static final field CMD_SEMANTIC_SNAPSHOT I
@@ -302,6 +303,7 @@ public final class crow/live/LiveProtocol {
 	public static final field EVT_HIT_TEST I
 	public static final field EVT_INSPECT_GRAPH I
 	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_RELOAD_CLASSES_RESULT I
 	public static final field EVT_SEMANTIC_ACT_RESULT I
 	public static final field EVT_SEMANTIC_QUERY I
 	public static final field EVT_SEMANTIC_SNAPSHOT I

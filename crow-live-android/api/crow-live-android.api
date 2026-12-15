@@ -1,3 +1,14 @@
+public abstract interface class crow/live/android/AgentConnectionHandle : java/lang/AutoCloseable {
+	public abstract fun getInput ()Ljava/io/InputStream;
+	public abstract fun getOutput ()Ljava/io/OutputStream;
+	public abstract fun isPeerDisconnected ()Z
+	public abstract fun setSoTimeout (I)V
+}
+
+public abstract interface class crow/live/android/AgentTransport : java/lang/AutoCloseable {
+	public abstract fun accept ()Lcrow/live/android/AgentConnectionHandle;
+}
+
 public final class crow/live/android/AndroidSignalGraphInspector {
 	public static final field INSTANCE Lcrow/live/android/AndroidSignalGraphInspector;
 	public final fun captureGraphJson (Ljava/lang/String;)Ljava/lang/String;
@@ -25,11 +36,18 @@ public final class crow/live/android/AndroidTreeInspector {
 	public static synthetic fun performActionJson$default (Lcrow/live/android/AndroidTreeInspector;Lcrow/ui/node/LNode;Ljava/lang/String;Lcrow/ui/node/CrowView;ILjava/lang/Object;)Ljava/lang/String;
 }
 
+public abstract interface class crow/live/android/CodeLoader {
+	public abstract fun load ([BLjava/lang/ClassLoader;Z)Lcrow/live/android/LoadedCodeResult;
+}
+
 public final class crow/live/android/CrowDevAgent : java/lang/AutoCloseable {
 	public static final field Companion Lcrow/live/android/CrowDevAgent$Companion;
 	public static final field DEFAULT_PORT I
 	public fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;)V
 	public synthetic fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/live/android/AgentTransport;Lcrow/live/android/CodeLoader;ZZ)V
+	public synthetic fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/live/android/AgentTransport;Lcrow/live/android/CodeLoader;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun applyDeltaClasses ([B)Ljava/lang/String;
 	public final fun applyDeltaDex ([B)Ljava/lang/String;
 	public fun close ()V
 	public final fun isRunning ()Z
@@ -76,6 +94,7 @@ public final class crow/live/android/DevAgentProtocol {
 	public static final field CMD_INSPECT_GRAPH I
 	public static final field CMD_INSPECT_TREE I
 	public static final field CMD_QUIT I
+	public static final field CMD_RELOAD_CLASSES I
 	public static final field CMD_SEMANTIC_ACT I
 	public static final field CMD_SEMANTIC_QUERY I
 	public static final field CMD_SEMANTIC_SNAPSHOT I
@@ -85,6 +104,7 @@ public final class crow/live/android/DevAgentProtocol {
 	public static final field EVT_HIT_TEST I
 	public static final field EVT_INSPECT_GRAPH I
 	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_RELOAD_CLASSES_RESULT I
 	public static final field EVT_SEMANTIC_ACT_RESULT I
 	public static final field EVT_SEMANTIC_QUERY I
 	public static final field EVT_SEMANTIC_SNAPSHOT I
@@ -92,5 +112,11 @@ public final class crow/live/android/DevAgentProtocol {
 	public static final field EVT_TRACE_DATA I
 	public static final field EVT_TREE_DUMP I
 	public static final field INSTANCE Lcrow/live/android/DevAgentProtocol;
+}
+
+public final class crow/live/android/LoadedCodeResult {
+	public fun <init> (Ljava/lang/ClassLoader;Ljava/util/Set;)V
+	public final fun getClassNames ()Ljava/util/Set;
+	public final fun getLoader ()Ljava/lang/ClassLoader;
 }
 

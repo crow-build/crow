@@ -1,5 +1,6 @@
 package crow.live.android
 
+import android.graphics.Rect
 import android.net.LocalServerSocket
 import android.net.LocalSocket
 import android.net.LocalSocketAddress
@@ -8,7 +9,10 @@ import android.os.Looper
 import android.os.Process
 import android.system.ErrnoException
 import android.system.OsConstants
+import android.view.Window
 import crow.agent.bridge.AgentBridge
+import crow.agent.bridge.AgentPolicy
+import crow.agent.bridge.AgentResolveResult
 import crow.agent.bridge.AgentTool
 import crow.agent.bridge.agentBridge
 import crow.agent.bridge.createPrivateAgentBridge
@@ -47,6 +51,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.ZipInputStream
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -83,6 +88,7 @@ public object DevAgentProtocol {
     public const val CMD_SEMANTIC_SNAPSHOT: Int = 15
     public const val CMD_SEMANTIC_QUERY: Int = 16
     public const val CMD_SEMANTIC_ACT: Int = 17
+    public const val CMD_RELOAD_CLASSES: Int = 18
 
     public const val EVT_TREE_DUMP: Int = 103
     public const val EVT_SNAPSHOT_OK: Int = 104
@@ -94,6 +100,62 @@ public object DevAgentProtocol {
     public const val EVT_SEMANTIC_SNAPSHOT: Int = 110
     public const val EVT_SEMANTIC_QUERY: Int = 111
     public const val EVT_SEMANTIC_ACT_RESULT: Int = 112
+    public const val EVT_RELOAD_CLASSES_RESULT: Int = 113
+}
+
+/**
+ * One accepted client connection over an [AgentTransport]. Uses only JDK types so `crow-build`'s
+ * headless Robolectric worker can implement it across classloaders via `java.lang.reflect.Proxy`.
+ */
+public interface AgentConnectionHandle : AutoCloseable {
+    /** Stream carrying framed LiveProtocol commands and reload payloads from the client. */
+    public val input: InputStream
+    /** Stream carrying framed LiveProtocol events and reload reports back to the client. */
+    public val output: OutputStream
+    /** Configures a read timeout in milliseconds (0 = blocking). */
+    public fun setSoTimeout(timeoutMs: Int)
+    /**
+     * Probes whether the peer has closed the connection without blocking indefinitely (for example
+     * via NIO `Selector` on Unix domain sockets, where `setSoTimeout` is ignored).
+     */
+    public fun isPeerDisconnected(): Boolean
+}
+
+/**
+ * Pluggable transport seam for [CrowDevAgent] (`AGENTIC-CLOUD.md §5.1`).
+ *
+ * Android builds use abstract Unix sockets (`LocalServerSocket` with peer-UID checks); headless
+ * Robolectric sessions supply a daemon-private Unix domain socket with token authentication from
+ * `crow-build` without adding JDK 16+ APIs to `crow-live-android`.
+ */
+public interface AgentTransport : AutoCloseable {
+    /** Blocks until the next authenticated client connects, or throws once closed. */
+    public fun accept(): AgentConnectionHandle
+}
+
+/** Result returned by a [CodeLoader] when defining a hot-reload delta generation. */
+public class LoadedCodeResult(
+    public val loader: ClassLoader?,
+    public val classNames: Set<String>,
+)
+
+/**
+ * Pluggable code-loading seam for [CrowDevAgent] (`AGENTIC-CLOUD.md §5.1`).
+ *
+ * Android builds define DEX bytes via `InMemoryDexClassLoader`; headless Robolectric sessions
+ * define JVM `.class` JARs (`CMD_RELOAD_CLASSES`) over the same generation-routed parent loader.
+ */
+public interface CodeLoader {
+    /**
+     * Defines all classes in [payload] (either DEX bytes when [isClassJar] is `false` or a JAR of
+     * JVM `.class` entries when [isClassJar] is `true`) over [parentLoader], returning the new
+     * loader and the set of binary class names it defines.
+     */
+    public fun load(
+        payload: ByteArray,
+        parentLoader: ClassLoader,
+        isClassJar: Boolean,
+    ): LoadedCodeResult
 }
 
 /** Where a [CrowDevAgent] listens. */
@@ -131,14 +193,18 @@ internal const val SHELL_UID: Int = 2000
 internal fun isTrustedDevAgentPeer(peerUid: Int, ownUid: Int): Boolean =
     peerUid == ownUid || peerUid == SHELL_UID || peerUid == ROOT_UID
 
-/** One accepted client's streams. */
+/** One accepted client's streams (wraps either built-in Android/TCP sockets or an [AgentConnectionHandle]). */
 private class AgentConnection(
     val input: InputStream,
     val output: OutputStream,
     private val setSoTimeoutFn: (Int) -> Unit,
+    private val disconnectProbeFn: ((BufferedInputStream) -> Boolean)? = null,
     private val closeable: AutoCloseable,
 ) : AutoCloseable {
     fun setSoTimeout(timeoutMs: Int) = setSoTimeoutFn(timeoutMs)
+
+    fun probeDisconnected(bufferedIn: BufferedInputStream): Boolean? =
+        disconnectProbeFn?.invoke(bufferedIn)
 
     override fun close() = closeable.close()
 }
@@ -180,6 +246,21 @@ private class LocalAgentListener(private val name: String) : AgentListener {
         runCatching { LocalSocket().use { it.connect(LocalSocketAddress(name)) } }
         runCatching { server.close() }
     }
+}
+
+private class TransportAgentListener(private val transport: AgentTransport) : AgentListener {
+    override fun accept(): AgentConnection {
+        val h = transport.accept()
+        return AgentConnection(
+            input = h.input,
+            output = h.output,
+            setSoTimeoutFn = { ms -> h.setSoTimeout(ms) },
+            disconnectProbeFn = { _ -> h.isPeerDisconnected() },
+            closeable = h,
+        )
+    }
+
+    override fun close() = transport.close()
 }
 
 private class TcpAgentListener(port: Int) : AgentListener {
@@ -230,6 +311,47 @@ public class CrowDevAgent(
     private val actionHandler: ((String) -> String)? = null,
     private val hostProvider: () -> CrowView? = { null },
 ) : AutoCloseable {
+    private var customTransport: AgentTransport? = null
+    private var customCodeLoader: CodeLoader? = null
+    private var windowProvider: () -> Window? = { null }
+    private var headlessMode: Boolean = false
+    private var captureOnMainThread: Boolean = false
+
+    /**
+     * Secondary constructor allowing [CrowDevAgentStarter] and headless workers to wire [windowProvider],
+     * pluggable [transport] / [codeLoader], and [headless] runtime policy (`AGENTIC-CLOUD.md §5.1`).
+     */
+    public constructor(
+        endpoint: DevAgentEndpoint,
+        parentClassLoader: ClassLoader =
+            CrowDevAgent::class.java.classLoader ?: ClassLoader.getSystemClassLoader(),
+        rootProvider: () -> LNode? = { null },
+        screenshotProvider: () -> ByteArray? = { null },
+        mainThreadRunner: (() -> Unit) -> Unit = defaultMainThreadRunner(),
+        dexBodyLoader: ((ByteArray) -> Map<String, HotBody>)? = null,
+        actionHandler: ((String) -> String)? = null,
+        hostProvider: () -> CrowView? = { null },
+        windowProvider: () -> Window? = { null },
+        transport: AgentTransport? = null,
+        codeLoader: CodeLoader? = null,
+        headless: Boolean = false,
+        captureOnMainThread: Boolean = headless,
+    ) : this(
+        endpoint = endpoint,
+        parentClassLoader = parentClassLoader,
+        rootProvider = rootProvider,
+        screenshotProvider = screenshotProvider,
+        mainThreadRunner = mainThreadRunner,
+        dexBodyLoader = dexBodyLoader,
+        actionHandler = actionHandler,
+        hostProvider = hostProvider,
+    ) {
+        this.windowProvider = windowProvider
+        this.customTransport = transport
+        this.customCodeLoader = codeLoader
+        this.headlessMode = headless
+        this.captureOnMainThread = captureOnMainThread
+    }
     private val running = AtomicBoolean(false)
 
     /**
@@ -268,11 +390,12 @@ public class CrowDevAgent(
     public fun start(): CrowDevAgent {
         if (!running.compareAndSet(false, true)) return this
         val server: AgentListener =
-            when (endpoint) {
-                is DevAgentEndpoint.AbstractSocket -> LocalAgentListener(endpoint.name)
-                is DevAgentEndpoint.LoopbackTcp ->
-                    TcpAgentListener(endpoint.port).also { boundPort = it.port }
-            }
+            customTransport?.let { TransportAgentListener(it) }
+                ?: when (endpoint) {
+                    is DevAgentEndpoint.AbstractSocket -> LocalAgentListener(endpoint.name)
+                    is DevAgentEndpoint.LoopbackTcp ->
+                        TcpAgentListener(endpoint.port).also { boundPort = it.port }
+                }
         listener = server
         val t =
             Thread(
@@ -370,11 +493,9 @@ public class CrowDevAgent(
                     writeFrame(output, DevAgentProtocol.EVT_TREE_DUMP, dump.encodeToByteArray())
                 }
                 DevAgentProtocol.CMD_SNAPSHOT_PNG -> {
-                    readLengthPrefixedBytes(input, MAX_CMD_BYTES)
-                    // Off the main thread: a provider waits for the frame copy, which needs the
-                    // main thread free to keep drawing.
-                    val png = screenshotProvider() ?: ByteArray(0)
-                    writeFrame(output, DevAgentProtocol.EVT_SNAPSHOT_OK, png)
+                    val reqBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                    val payload = handleScreenshotCommand(reqBytes)
+                    writeFrame(output, DevAgentProtocol.EVT_SNAPSHOT_OK, payload)
                 }
                 DevAgentProtocol.CMD_INSPECT_TREE -> {
                     val filterBytes = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
@@ -402,7 +523,8 @@ public class CrowDevAgent(
                 }
                 DevAgentProtocol.CMD_TRACE_CAPTURE -> {
                     val durationMs = input.readInt().toLong()
-                    val json = AndroidTreeInspector.captureTraceJson(durationMs)
+                    val rawJson = AndroidTreeInspector.captureTraceJson(durationMs)
+                    val json = if (headlessMode) stripHeadlessTraceDurations(rawJson) else rawJson
                     writeFrame(output, DevAgentProtocol.EVT_TRACE_DATA, json.encodeToByteArray())
                 }
                 DevAgentProtocol.CMD_ACT -> {
@@ -449,6 +571,15 @@ public class CrowDevAgent(
                         output,
                         DevAgentProtocol.EVT_SEMANTIC_ACT_RESULT,
                         json.encodeToByteArray(),
+                    )
+                }
+                DevAgentProtocol.CMD_RELOAD_CLASSES -> {
+                    val jarBytes = readLengthPrefixedBytes(input, MAX_DEX_BYTES)
+                    val replyJson = applyDeltaClasses(jarBytes)
+                    writeFrame(
+                        output,
+                        DevAgentProtocol.EVT_RELOAD_CLASSES_RESULT,
+                        replyJson.encodeToByteArray(),
                     )
                 }
                 DevAgentProtocol.CMD_QUIT -> return
@@ -520,6 +651,141 @@ public class CrowDevAgent(
             }
         }
 
+    /**
+     * Loads a JAR of JVM `.class` files (`CMD_RELOAD_CLASSES`) over the generation-routed
+     * [HidingParentClassLoader], discovers `@HotComponent` bodies, invokes [HotRegistry.reload] +
+     * [flush] on the main thread, and returns a JSON [HotReloadReport]. Used by headless sessions.
+     */
+    public fun applyDeltaClasses(jarBytes: ByteArray): String =
+        synchronized(applyLock) {
+            val startNanos = System.nanoTime()
+            var deltaClasses: Set<String> = emptySet()
+            try {
+                val gen = generations.incrementAndGet()
+                val loaded =
+                    loadDeltaClassesGeneration(
+                        jarBytes = jarBytes,
+                        parentClassLoader = parentClassLoader,
+                        routes = routes,
+                        generation = gen,
+                        customLoader = customCodeLoader,
+                    )
+                deltaClasses = loaded.classNames
+                val report = runOnMainSync {
+                    val r = HotRegistry.reload(loaded.bodies)
+                    flush()
+                    r
+                }
+                if (report.succeeded) {
+                    loaded.loader?.let { loader ->
+                        for (name in loaded.classNames) routes[name] =
+                            Route(loaded.generation, loader)
+                    }
+                }
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+                formatHotReloadReportJson(
+                    report,
+                    elapsedMs,
+                    needsRestart = report.error?.let { needsRestart(it, deltaClasses) } == true,
+                )
+            } catch (t: Throwable) {
+                val elapsedMs = (System.nanoTime() - startNanos) / 1_000_000L
+                val msg = "${t::class.simpleName}: ${t.message ?: "class reload failed"}"
+                val restart = needsRestart(t, deltaClasses)
+                """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)},"needsRestart":$restart}"""
+            }
+        }
+
+    private fun handleScreenshotCommand(reqBytes: ByteArray): ByteArray {
+        val optsText = if (reqBytes.isNotEmpty()) reqBytes.decodeToString().trim() else ""
+        val format = extractJsonString(optsText, "format") ?: "png"
+        val quality = extractJsonInt(optsText, "quality") ?: WindowCapture.DEFAULT_WEBP_QUALITY
+        val nodeTarget = extractJsonString(optsText, "node")?.takeIf { it.isNotBlank() }
+
+        val win = windowProvider()
+        if (win == null) {
+            if (nodeTarget != null) {
+                return """{"ok":false,"error":"No active window available to capture node '$nodeTarget'"}"""
+                    .encodeToByteArray()
+            }
+            return screenshotProvider() ?: ByteArray(0)
+        }
+
+        // Collect secret/hidden rects and optional resolved node crop rect on the main thread.
+        data class CapturePrep(
+            val maskRects: List<Rect>,
+            val cropRect: Rect?,
+            val errorJson: String?,
+        )
+        val prep = runOnMainSync {
+            val decor = win.peekDecorView()
+            val masks =
+                if (decor != null) WindowCapture.collectSecretAndHiddenWindowRects(decor)
+                else emptyList()
+            if (nodeTarget == null) {
+                CapturePrep(masks, null, null)
+            } else {
+                val bridge = resolveSemanticBridgeOnMain()
+                val host = hostProvider()
+                if (bridge == null || host == null) {
+                    CapturePrep(
+                        masks,
+                        null,
+                        """{"ok":false,"error":"No active CrowView window attached"}""",
+                    )
+                } else {
+                    when (val res = bridge.resolveBounds(nodeTarget)) {
+                        is AgentResolveResult.Failed ->
+                            CapturePrep(
+                                masks,
+                                null,
+                                """{"ok":false,"error":${quoteJson(res.message)}}""",
+                            )
+                        is AgentResolveResult.Found -> {
+                            val loc = IntArray(2)
+                            host.getLocationInWindow(loc)
+                            val rect =
+                                Rect(
+                                    loc[0] + res.boundsLeft,
+                                    loc[1] + res.boundsTop,
+                                    loc[0] + res.boundsRight,
+                                    loc[1] + res.boundsBottom,
+                                )
+                            CapturePrep(masks, rect, null)
+                        }
+                    }
+                }
+            }
+        }
+        if (prep.errorJson != null) {
+            return prep.errorJson.encodeToByteArray()
+        }
+
+        val captured =
+            if (captureOnMainThread) {
+                runOnMainSync {
+                    WindowCapture.captureWindowImage(
+                        window = win,
+                        maskRects = prep.maskRects,
+                        captureOnMainThread = true,
+                        format = format,
+                        quality = quality,
+                        cropRectInWindow = prep.cropRect,
+                    )
+                }
+            } else {
+                WindowCapture.captureWindowImage(
+                    window = win,
+                    maskRects = prep.maskRects,
+                    captureOnMainThread = false,
+                    format = format,
+                    quality = quality,
+                    cropRectInWindow = prep.cropRect,
+                )
+            }
+        return captured ?: ByteArray(0)
+    }
+
     @OptIn(CrowSemanticsSpi::class)
     private fun resolveSemanticBridgeOnMain(): AgentBridge? {
         val host = hostProvider() ?: return null
@@ -529,7 +795,17 @@ public class CrowDevAgent(
         if (existing != null && privateBridgeWindow?.get() === window) {
             return existing
         }
-        val created = createPrivateAgentBridge(window)
+        val created =
+            if (headlessMode) {
+                createPrivateAgentBridge(
+                    window = window,
+                    policy = AgentPolicy(timeoutMillis = HEADLESS_AGENT_TIMEOUT_MS),
+                    maxSettleFrames = HEADLESS_SETTLE_MAX_FRAMES,
+                    useWallClockDeadlines = true,
+                )
+            } else {
+                createPrivateAgentBridge(window)
+            }
         privateBridgeWindow = WeakReference(window)
         privateBridge = created
         return created
@@ -614,6 +890,7 @@ public class CrowDevAgent(
     }
 
     private fun isClientDisconnected(conn: AgentConnection, input: BufferedInputStream): Boolean {
+        conn.probeDisconnected(input)?.let { return it }
         return try {
             conn.setSoTimeout(50)
             input.mark(1)
@@ -670,6 +947,84 @@ public class CrowDevAgent(
         private const val MIN_DEX_BYTES: Int = 112
         private const val MAX_DEX_BYTES: Int = 64 * 1024 * 1024
         private const val MAX_CMD_BYTES: Int = 4 * 1024 * 1024
+        private const val HEADLESS_AGENT_TIMEOUT_MS: Long = 15_000L
+        private const val HEADLESS_SETTLE_MAX_FRAMES: Int = 125
+
+        /**
+         * Strips wall/GPU timing fields (`tsUs`, `durationUs`) from a trace capture JSON and marks
+         * `"headless":true` so headless sessions never emit misleading performance numbers
+         * (`AGENTIC-CLOUD.md §5.1`).
+         */
+        internal fun stripHeadlessTraceDurations(traceJson: String): String {
+            var s =
+                traceJson
+                    .replace(Regex(""",\s*"(?:tsUs|durationUs)"\s*:\s*-?\d+(?:\.\d+)?"""), "")
+                    .replace(Regex(""""(?:tsUs|durationUs)"\s*:\s*-?\d+(?:\.\d+)?\s*,\s*"""), "")
+            if (s.startsWith("{") && !s.contains("\"headless\"")) {
+                s = """{"headless":true,""" + s.substring(1)
+            }
+            return s
+        }
+
+        private fun extractJsonString(json: String, key: String): String? {
+            if (json.isEmpty()) return null
+            val m = Regex(""""$key"\s*:\s*"((?:[^"\\]|\\.)*)"""").find(json) ?: return null
+            return m.groupValues[1].replace("\\\"", "\"").replace("\\\\", "\\")
+        }
+
+        private fun extractJsonInt(json: String, key: String): Int? {
+            if (json.isEmpty()) return null
+            val m = Regex(""""$key"\s*:\s*(-?\d+)""").find(json) ?: return null
+            return m.groupValues[1].toIntOrNull()
+        }
+
+        internal fun loadDeltaClassesGeneration(
+            jarBytes: ByteArray,
+            parentClassLoader: ClassLoader,
+            routes: Map<String, Route>,
+            generation: Int,
+            customLoader: CodeLoader? = null,
+        ): LoadedDelta {
+            val entries = readClassJarEntries(jarBytes)
+            val classNames = entries.keys.toSet()
+            if (classNames.isEmpty()) {
+                return LoadedDelta(emptyMap(), null, classNames, generation)
+            }
+            val hidingParent =
+                HidingParentClassLoader(parentClassLoader, classNames, routes, generation)
+            val loader: ClassLoader? =
+                if (customLoader != null) {
+                    val res = customLoader.load(jarBytes, hidingParent, true)
+                    res.loader
+                } else {
+                    ByteArrayClassLoader(entries, hidingParent)
+                }
+            if (loader == null) {
+                return LoadedDelta(emptyMap(), null, classNames, generation)
+            }
+            return LoadedDelta(
+                discoverHotBodies(loader, classNames),
+                loader,
+                classNames,
+                generation,
+            )
+        }
+
+        private fun readClassJarEntries(jarBytes: ByteArray): Map<String, ByteArray> {
+            val out = LinkedHashMap<String, ByteArray>()
+            ZipInputStream(jarBytes.inputStream()).use { zis ->
+                while (true) {
+                    val entry = zis.nextEntry ?: break
+                    if (!entry.isDirectory && entry.name.endsWith(".class")) {
+                        val binaryName =
+                            entry.name.removeSuffix(".class").replace('/', '.')
+                        out[binaryName] = zis.readBytes()
+                    }
+                    zis.closeEntry()
+                }
+            }
+            return out
+        }
 
         /** Formats a [HotReloadReport] and elapsed duration into the canonical agent JSON reply. */
         public fun formatHotReloadReportJson(
@@ -897,6 +1252,16 @@ internal class Route(val generation: Int, val loader: ClassLoader)
  * defined it, else from [app], so new code shares the latest version of each edited class and the
  * app's types and state. Resources always come from the app.
  */
+internal class ByteArrayClassLoader(
+    private val classes: Map<String, ByteArray>,
+    parent: ClassLoader,
+) : ClassLoader(parent) {
+    override fun findClass(name: String): Class<*> {
+        val bytes = classes[name] ?: throw ClassNotFoundException(name)
+        return defineClass(name, bytes, 0, bytes.size)
+    }
+}
+
 internal class HidingParentClassLoader(
     private val app: ClassLoader,
     private val deltaClasses: Set<String>,

@@ -2738,6 +2738,7 @@ public final class crow/ui/SemanticWindow {
 	public final fun perform (ILcrow/ui/SemanticAction;)Z
 	public final fun requestFrame (Lkotlin/jvm/functions/Function0;)V
 	public final fun root ()Lcrow/ui/SemanticNode;
+	public final fun secretAndHiddenRects ()Ljava/util/List;
 	public final fun setAttachedAgentBridge (Ljava/lang/Object;)V
 	public final fun watch (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
 }

@@ -6,6 +6,7 @@ import android.content.ContentProvider
 import android.content.ContentValues
 import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.view.View
 import android.view.ViewGroup
@@ -26,6 +27,9 @@ import java.lang.ref.WeakReference
  */
 public class CrowDevAgentStarter : ContentProvider() {
     override fun onCreate(): Boolean {
+        // Under Robolectric (unit tests, previews, and headless sessions), the host worker starts
+        // and drives CrowDevAgent itself; never bind an Android LocalServerSocket here.
+        if (isRobolectricRuntime()) return true
         val app = context?.applicationContext as? Application ?: return false
         val front = FrontHostTracker()
         app.registerActivityLifecycleCallbacks(front)
@@ -37,6 +41,7 @@ public class CrowDevAgentStarter : ContentProvider() {
                     rootProvider = { front.host()?.root },
                     screenshotProvider = { front.window()?.let(::captureWindowPng) },
                     hostProvider = { front.host() },
+                    windowProvider = { front.window() },
                 )
                 .start()
         return true
@@ -63,9 +68,13 @@ public class CrowDevAgentStarter : ContentProvider() {
         selectionArgs: Array<out String>?,
     ): Int = 0
 
-    private companion object {
+    internal companion object {
         /** The process's agent; held so it lives as long as the process. */
         @Volatile var agent: CrowDevAgent? = null
+
+        internal fun isRobolectricRuntime(): Boolean =
+            Build.FINGERPRINT.equals("robolectric", ignoreCase = true) ||
+                System.getProperty("crow.headless.session") != null
     }
 }
 

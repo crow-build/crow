@@ -660,4 +660,102 @@ internal object SemanticsTree {
             )
         }
     }
+
+    /**
+     * Collects ancestor-clipped host-coordinate rectangles (`[left, top, right, bottom]`) for every
+     * visible node inside an `agentSecret()`, `agentHidden()`, or password subtree, including
+     * layout containers with no semantics of their own (`AGENTIC-CLOUD.md §5.0`).
+     */
+    fun collectSecretAndHiddenRects(host: CrowView, root: LNode): List<IntArray> {
+        val out = ArrayList<IntArray>()
+        val viewportW = if (host.width > 0) host.width else root.measuredWidth
+        val viewportH = if (host.height > 0) host.height else root.measuredHeight
+        val rootClip = Rect(0, 0, viewportW, viewportH)
+        val scratchBox = IntArray(4)
+
+        fun visit(
+            node: LNode,
+            originX: Int,
+            originY: Int,
+            clip: Rect,
+            inheritedMask: Boolean,
+        ) {
+            if (node.isHidden || node.isDormant || node.isUnplaced || node is OverlayCatcherNode) {
+                return
+            }
+            val masked =
+                inheritedMask ||
+                    node.isAgentSecret ||
+                    node.isAgentHidden ||
+                    (node is TextFieldNode && node.isPassword)
+
+            node.ownBox(scratchBox)
+            val boxLeft = originX + scratchBox[0]
+            val boxTop = originY + scratchBox[1]
+            val boxRight = originX + scratchBox[2]
+            val boxBottom = originY + scratchBox[3]
+
+            val clipped = Rect(boxLeft, boxTop, boxRight, boxBottom)
+            val visible = clipped.intersect(clip) && !clipped.isEmpty
+
+            val clipsChildren = isScrollableContainer(node) || node.isClipped
+            if (masked && visible) {
+                out += intArrayOf(clipped.left, clipped.top, clipped.right, clipped.bottom)
+                // Entire subtree lies within this clipped rect unless children extend beyond it;
+                // continue walking unclipped children only when clipsChildren is false.
+                if (clipsChildren) return
+            }
+
+            val childClip =
+                if (clipsChildren) {
+                    if (!visible) return
+                    clipped
+                } else {
+                    clip
+                }
+
+            val sx = node.childScrollOffsetX
+            val sy = if (node.offsetsChildrenY) node.scrollY else 0
+            when (node) {
+                is LazyListNode -> {
+                    for (p in node.layout.placed) {
+                        val child = node.nodes[p.key] ?: continue
+                        visit(
+                            child,
+                            originX - sx + child.x + child.offsetX,
+                            originY - sy + child.y + child.offsetY,
+                            childClip,
+                            masked,
+                        )
+                    }
+                }
+                is LazyGridNode -> {
+                    for (p in node.layout.placed) {
+                        val child = node.nodes[p.key] ?: continue
+                        visit(
+                            child,
+                            originX - sx + child.x + child.offsetX,
+                            originY - sy + child.y + child.offsetY,
+                            childClip,
+                            masked,
+                        )
+                    }
+                }
+                else -> {
+                    forEachVisualChild(node) { child ->
+                        visit(
+                            child,
+                            originX - sx + child.x + child.offsetX,
+                            originY - sy + child.y + child.offsetY,
+                            childClip,
+                            masked,
+                        )
+                    }
+                }
+            }
+        }
+
+        visit(root, root.x, root.y, rootClip, inheritedMask = false)
+        return out
+    }
 }
