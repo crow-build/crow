@@ -53,6 +53,12 @@ Device profiles: `phone` (`411x914 dp`, default), `tablet` (`1024x768 dp`), `fol
 - **Verified headlessly:** app startup, navigation, layout, semantics (`AgentBridge`), reactive state, `SharedPreferences` & `crow-store` persistence across checkpoints, Kotlin hot reload (`CMD_RELOAD_CLASSES`), resource edits via checkpoint-restart, dark theme / locale / fontScale config changes, and secret-masked PNG/WebP screenshots.
 - **Requires a real phone or emulator:** real GPU / AGSL shader visuals, HWUI elevation shadows, `SurfaceView` video playback, camera, BLE, push notifications, and OS system sheets.
 
+### Startup reliability and performance
+
+- **Progress-aware startup timeout:** the headless worker reports startup phases (`jvm_started`, `robolectric_sandbox_init`, `robolectric_sandbox_ready`, `app_classes_loaded`, `activity_created`, `first_frame`, `agent_ready`). Startup waits as long as phases keep advancing (failing after 60 s with no progress or a 5-minute overall cap) and includes the last phase reached and recent worker stderr in CLI and MCP errors.
+- **Fast start and checkpoint restore:** `crow-daemon` caches headless compile outputs across unchanged starts, caches the extracted Robolectric native Skia library under `~/.crow/cache/robolectric/native-lib/`, creates and reuses a HotSpot AppCDS archive (`-XX:SharedArchiveFile`) keyed by JDK and classpath with automatic fallback if missing/stale/corrupt, skips Conscrypt OpenSSL initialization unless `robolectric.properties` enables it, and runs the worker with C1-only JIT (`-XX:TieredStopAtLevel=1`).
+- **Fast first hot reloads:** once a headless session reaches `RUNNING`, `crow-daemon` warms the in-process K2 compiler in the background on a scratch copy (without touching app state or screenshots) and compiles Kotlin-only `crow_hot_reload` edits incrementally against existing class outputs, falling back to a full build on resource/manifest/route changes or compile errors.
+
 ### Driving from CLI or MCP
 
 ```bash
