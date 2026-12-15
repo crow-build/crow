@@ -7,6 +7,7 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
 import java.io.IOException
+import java.net.SocketTimeoutException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -17,6 +18,11 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.security.SecureRandom
+import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * Viewport & system-bar geometry for a `crow dev --headless` session (`AGENTIC-CLOUD.md §5.1`).
@@ -148,8 +154,24 @@ public object HeadlessSessionSocket {
     internal const val MAX_SUN_PATH_BYTES: Int = 100
     internal const val CHANNEL_LIVE: String = "LIVE"
     internal const val CHANNEL_CTRL: String = "CTRL"
+    internal const val GRACE_TIMEOUT_MS: Long = 15_000L
+    internal const val CONTROL_FAST_TIMEOUT_MS: Long = 15_000L
+    internal const val CONTROL_STOP_TIMEOUT_MS: Long = 10_000L
+    internal const val CONTROL_DEFAULT_TIMEOUT_MS: Long = 30_000L
+    internal const val CONTROL_CHECKPOINT_TIMEOUT_MS: Long = 35_000L
+    internal const val LIVE_DEFAULT_TIMEOUT_MS: Long = 30_000L
+    internal const val LIVE_SCREENSHOT_TIMEOUT_MS: Long = 45_000L
+    internal const val LIVE_RELOAD_TIMEOUT_MS: Long = 45_000L
+    internal const val LIVE_ACT_DEFAULT_TIMEOUT_MS: Long = 35_000L
+    internal const val LIVE_ACT_WAIT_DEFAULT_TIMEOUT_MS: Long = 5 * 60_000L + GRACE_TIMEOUT_MS
+    internal const val LIVE_ACT_MAX_TIMEOUT_MS: Long = 10 * 60_000L + GRACE_TIMEOUT_MS
     private const val MAX_FRAME_BYTES: Int = 32 * 1024 * 1024
     private val rng = SecureRandom()
+    private val deadlineScheduler: ScheduledExecutorService by lazy {
+        Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "crow-headless-deadline").apply { isDaemon = true }
+        }
+    }
 
     /** Generates a 32-byte (64 hex char) random session authentication token. */
     public fun generateToken(): String {
@@ -243,15 +265,39 @@ public object HeadlessSessionSocket {
         socketPath: Path,
         token: String,
         command: Map<String, Any?>,
+    ): Map<String, Any?> =
+        sendControl(
+            socketPath = socketPath,
+            token = token,
+            command = command,
+            timeoutMs = controlDeadlineMs(command),
+        )
+
+    internal fun sendControl(
+        socketPath: Path,
+        token: String,
+        command: Map<String, Any?>,
+        timeoutMs: Long,
     ): Map<String, Any?> {
-        openAuthenticatedChannel(socketPath, token, CHANNEL_CTRL).use { ch ->
+        val cmdName =
+            (command["cmd"] as? String)?.takeIf { it.isNotBlank() }?.let { "control '$it'" }
+                ?: "control command"
+        return withAuthenticatedChannelDeadline(
+            socketPath = socketPath,
+            token = token,
+            channelType = CHANNEL_CTRL,
+            commandName = cmdName,
+            timeoutMs = timeoutMs,
+        ) { ch, timedOut ->
             val payload = (WorkerJson.encode(command) + "\n").encodeToByteArray()
             writeFully(ch, payload)
             val reader = Channels.newInputStream(ch).bufferedReader(Charsets.UTF_8)
-            val line =
-                reader.readLine()
-                    ?: throw IOException("Headless session closed control connection before replying")
-            return WorkerJson.parseObject(line)
+            val line = reader.readLine()
+            if (line == null) {
+                if (timedOut.get()) throw timeoutException(cmdName, timeoutMs)
+                throw IOException("Headless session closed control connection before replying to $cmdName")
+            }
+            WorkerJson.parseObject(line)
         }
     }
 
@@ -260,24 +306,46 @@ public object HeadlessSessionSocket {
         socketPath: Path,
         token: String,
         block: (DataOutputStream, DataInputStream) -> T,
-    ): T {
-        openAuthenticatedChannel(socketPath, token, CHANNEL_LIVE).use { ch ->
+    ): T =
+        exchangeLive(
+            socketPath = socketPath,
+            token = token,
+            commandName = "live command",
+            timeoutMs = LIVE_DEFAULT_TIMEOUT_MS,
+            block = block,
+        )
+
+    internal fun <T> exchangeLive(
+        socketPath: Path,
+        token: String,
+        commandName: String,
+        timeoutMs: Long,
+        block: (DataOutputStream, DataInputStream) -> T,
+    ): T =
+        withAuthenticatedChannelDeadline(
+            socketPath = socketPath,
+            token = token,
+            channelType = CHANNEL_LIVE,
+            commandName = commandName,
+            timeoutMs = timeoutMs,
+        ) { ch, timedOut ->
             val out = DataOutputStream(BufferedOutputStream(Channels.newOutputStream(ch)))
             val inp = DataInputStream(BufferedInputStream(Channels.newInputStream(ch)))
-            return try {
+            try {
                 block(out, inp)
             } finally {
-                runCatching {
-                    out.writeInt(LiveProtocol.CMD_QUIT)
-                    out.flush()
+                if (!timedOut.get()) {
+                    try {
+                        out.writeInt(LiveProtocol.CMD_QUIT)
+                        out.flush()
+                    } catch (_: Throwable) {}
                 }
             }
         }
-    }
 
     /** Sends `CMD_RELOAD_CLASSES` with a `.class` JAR and returns the raw JSON report. */
     public fun reloadClasses(socketPath: Path, token: String, jarBytes: ByteArray): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "reloadClasses", LIVE_RELOAD_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_RELOAD_CLASSES)
             out.writeInt(jarBytes.size)
             out.write(jarBytes)
@@ -287,7 +355,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_SEMANTIC_SNAPSHOT` over the headless Unix socket. */
     public fun semanticSnapshot(socketPath: Path, token: String, argsJson: String = "{}"): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "semanticSnapshot", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_SEMANTIC_SNAPSHOT)
             val bytes = argsJson.encodeToByteArray()
             out.writeInt(bytes.size)
@@ -298,7 +366,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_SEMANTIC_QUERY` over the headless Unix socket. */
     public fun semanticQuery(socketPath: Path, token: String, argsJson: String = "{}"): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "semanticQuery", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_SEMANTIC_QUERY)
             val bytes = argsJson.encodeToByteArray()
             out.writeInt(bytes.size)
@@ -309,7 +377,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_SEMANTIC_ACT` over the headless Unix socket. */
     public fun semanticAct(socketPath: Path, token: String, argsJson: String): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "semanticAct", semanticActDeadlineMs(argsJson)) { out, inp ->
             out.writeInt(LiveProtocol.CMD_SEMANTIC_ACT)
             val bytes = argsJson.encodeToByteArray()
             out.writeInt(bytes.size)
@@ -320,7 +388,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_SNAPSHOT_PNG` with optional JSON options (`format`, `quality`, `node`). */
     public fun screenshot(socketPath: Path, token: String, optionsJson: String = ""): ByteArray =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "screenshot", LIVE_SCREENSHOT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
             val bytes = optionsJson.encodeToByteArray()
             out.writeInt(bytes.size)
@@ -331,7 +399,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_INSPECT_TREE` over the headless Unix socket. */
     public fun inspectTree(socketPath: Path, token: String, filter: String? = null): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "inspectTree", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_INSPECT_TREE)
             val bytes = filter?.encodeToByteArray() ?: ByteArray(0)
             out.writeInt(bytes.size)
@@ -342,7 +410,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_INSPECT_GRAPH` over the headless Unix socket. */
     public fun inspectGraph(socketPath: Path, token: String, filter: String? = null): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "inspectGraph", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_INSPECT_GRAPH)
             val bytes = filter?.encodeToByteArray() ?: ByteArray(0)
             out.writeInt(bytes.size)
@@ -353,7 +421,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_HIT_TEST` over the headless Unix socket. */
     public fun hitTest(socketPath: Path, token: String, x: Float, y: Float): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "hitTest", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_HIT_TEST)
             out.writeFloat(x)
             out.writeFloat(y)
@@ -363,7 +431,7 @@ public object HeadlessSessionSocket {
 
     /** Sends `CMD_TRACE_CAPTURE` over the headless Unix socket (durations stripped in headless mode). */
     public fun captureTrace(socketPath: Path, token: String, durationMs: Int): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "captureTrace", traceDeadlineMs(durationMs)) { out, inp ->
             out.writeInt(LiveProtocol.CMD_TRACE_CAPTURE)
             out.writeInt(durationMs)
             out.flush()
@@ -372,7 +440,7 @@ public object HeadlessSessionSocket {
 
     /** Sends legacy `CMD_ACT` over the headless Unix socket. */
     public fun act(socketPath: Path, token: String, actionJson: String): String =
-        exchangeLive(socketPath, token) { out, inp ->
+        exchangeLive(socketPath, token, "act", LIVE_DEFAULT_TIMEOUT_MS) { out, inp ->
             out.writeInt(LiveProtocol.CMD_ACT)
             val bytes = actionJson.encodeToByteArray()
             out.writeInt(bytes.size)
@@ -381,21 +449,120 @@ public object HeadlessSessionSocket {
             readExpectedBytes(inp, LiveProtocol.EVT_ACT_RESULT).decodeToString()
         }
 
-    private fun openAuthenticatedChannel(
+    internal fun controlDeadlineMs(command: Map<String, Any?>): Long =
+        when (command["cmd"] as? String) {
+            "status",
+            "logs" -> CONTROL_FAST_TIMEOUT_MS
+            "stop" -> CONTROL_STOP_TIMEOUT_MS
+            "checkpoint" -> CONTROL_CHECKPOINT_TIMEOUT_MS
+            "clock" ->
+                when (command["action"] as? String) {
+                    "freeze",
+                    "unfreeze" -> CONTROL_FAST_TIMEOUT_MS
+                    "advance" -> {
+                        val advanceMs =
+                            ((command["ms"] as? Number)?.toLong() ?: 0L).coerceIn(0L, 60_000L)
+                        maxOf(CONTROL_DEFAULT_TIMEOUT_MS, advanceMs + GRACE_TIMEOUT_MS)
+                    }
+                    else -> CONTROL_DEFAULT_TIMEOUT_MS
+                }
+            "config",
+            "permissions" -> CONTROL_DEFAULT_TIMEOUT_MS
+            else -> CONTROL_DEFAULT_TIMEOUT_MS
+        }
+
+    internal fun semanticActDeadlineMs(argsJson: String): Long {
+        val parsed = runCatching { WorkerJson.parseObject(argsJson) }.getOrNull()
+        val topTimeout =
+            ((parsed?.get("timeoutMs") ?: parsed?.get("timeoutMillis")) as? Number)
+                ?.toLong()
+                ?.coerceAtLeast(0L)
+                ?: 0L
+        val steps = parsed?.get("steps") as? List<*>
+        var hasWait = false
+        var stepTimeoutSum = 0L
+        if (steps != null) {
+            for (rawStep in steps) {
+                val step = rawStep as? Map<*, *> ?: continue
+                val action = (step["action"] as? String)?.lowercase(Locale.ROOT)
+                if (action == "waitfor" || action == "waituntil") {
+                    hasWait = true
+                }
+                val stepTimeout =
+                    ((step["timeoutMs"] ?: step["timeoutMillis"]) as? Number)
+                        ?.toLong()
+                        ?.coerceAtLeast(0L)
+                        ?: 0L
+                stepTimeoutSum = (stepTimeoutSum + stepTimeout).coerceAtMost(LIVE_ACT_MAX_TIMEOUT_MS)
+            }
+        }
+        val explicitBudget = maxOf(topTimeout, stepTimeoutSum)
+        return when {
+            explicitBudget > 0L ->
+                (explicitBudget + GRACE_TIMEOUT_MS).coerceIn(GRACE_TIMEOUT_MS, LIVE_ACT_MAX_TIMEOUT_MS)
+            hasWait -> LIVE_ACT_WAIT_DEFAULT_TIMEOUT_MS
+            else -> LIVE_ACT_DEFAULT_TIMEOUT_MS
+        }
+    }
+
+    internal fun traceDeadlineMs(durationMs: Int): Long =
+        durationMs.coerceAtLeast(0).toLong() + LIVE_DEFAULT_TIMEOUT_MS
+
+    private inline fun <T> withAuthenticatedChannelDeadline(
         socketPath: Path,
         token: String,
         channelType: String,
-    ): SocketChannel {
+        commandName: String,
+        timeoutMs: Long,
+        block: (SocketChannel, AtomicBoolean) -> T,
+    ): T {
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
         val ch = SocketChannel.open(StandardProtocolFamily.UNIX)
+        val timedOut = AtomicBoolean(false)
+        val deadlineTask =
+            deadlineScheduler.schedule(
+                {
+                    timedOut.set(true)
+                    try {
+                        ch.close()
+                    } catch (_: Throwable) {}
+                },
+                effectiveTimeoutMs,
+                TimeUnit.MILLISECONDS,
+            )
         try {
             ch.connect(UnixDomainSocketAddress.of(socketPath))
             writeFully(ch, "$token\n$channelType\n".encodeToByteArray())
-            return ch
+            return block(ch, timedOut)
         } catch (t: Throwable) {
-            runCatching { ch.close() }
+            if (timedOut.get()) {
+                throw timeoutException(commandName, effectiveTimeoutMs, t)
+            }
             throw t
+        } finally {
+            deadlineTask.cancel(false)
+            try {
+                ch.close()
+            } catch (_: Throwable) {}
         }
     }
+
+    private fun timeoutException(
+        commandName: String,
+        timeoutMs: Long,
+        cause: Throwable? = null,
+    ): SocketTimeoutException {
+        val msg =
+            "Headless session did not reply to $commandName within ${formatDeadline(timeoutMs)} (worker may be stuck; `crow_session restart`)"
+        return SocketTimeoutException(msg).apply { if (cause != null) initCause(cause) }
+    }
+
+    private fun formatDeadline(timeoutMs: Long): String =
+        when {
+            timeoutMs >= 1_000L && timeoutMs % 1_000L == 0L -> "${timeoutMs / 1_000L}s"
+            timeoutMs >= 1_000L -> "%.1fs".format(Locale.US, timeoutMs / 1_000.0)
+            else -> "${timeoutMs}ms"
+        }
 
     private fun writeFully(ch: SocketChannel, bytes: ByteArray) {
         val buf = ByteBuffer.wrap(bytes)

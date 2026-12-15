@@ -11,6 +11,7 @@ import java.lang.reflect.InvocationHandler
 import java.lang.reflect.InvocationTargetException
 import java.lang.reflect.Method
 import java.lang.reflect.Proxy
+import java.net.SocketTimeoutException
 import java.net.StandardProtocolFamily
 import java.net.UnixDomainSocketAddress
 import java.nio.ByteBuffer
@@ -22,6 +23,7 @@ import java.nio.file.AtomicMoveNotSupportedException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
 import java.time.Duration
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
@@ -51,6 +53,104 @@ import org.robolectric.util.TempDirectory
 internal object HeadlessSessionWorker {
     internal const val PROP_SESSION_REQUEST: String = "crow.headless.session.request"
     internal const val PROP_SESSION_READY: String = "crow.headless.session.ready"
+    internal const val CLIENT_HANDSHAKE_TIMEOUT_MS: Long = 5_000L
+    internal const val CLIENT_CTRL_READ_TIMEOUT_MS: Long = 5_000L
+    internal const val CLIENT_CTRL_WRITE_TIMEOUT_MS: Long = 5_000L
+    internal const val MAX_CONCURRENT_CLIENT_THREADS: Int = 32
+
+    /**
+     * Reads one UTF-8 line (terminated by `\n` or EOF) from [channel] using a non-blocking
+     * [Selector] bounded by [timeoutMs], restoring blocking mode on exit so `LIVE` channels can
+     * transition cleanly to [UnixSocketAgentConnection]. Reads 1 byte at a time so bytes after `\n`
+     * are never over-consumed.
+     */
+    internal fun readLineUtf8(
+        channel: SocketChannel,
+        maxBytes: Int,
+        timeoutMs: Long = CLIENT_HANDSHAKE_TIMEOUT_MS,
+    ): String? {
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
+        val deadlineNanos = System.nanoTime() + effectiveTimeoutMs * 1_000_000L
+        val baos = ByteArrayOutputStream(64)
+        val one = ByteBuffer.allocate(1)
+        channel.configureBlocking(false)
+        try {
+            Selector.open().use { selector ->
+                val key = channel.register(selector, SelectionKey.OP_READ)
+                try {
+                    while (baos.size() < maxBytes) {
+                        one.clear()
+                        val n = channel.read(one)
+                        if (n < 0) {
+                            return if (baos.size() == 0) null else baos.toString(Charsets.UTF_8)
+                        }
+                        if (n > 0) {
+                            val b = one.get(0).toInt()
+                            if (b == '\n'.code) return baos.toString(Charsets.UTF_8)
+                            if (b != '\r'.code) baos.write(b)
+                            continue
+                        }
+                        val remainingNanos = deadlineNanos - System.nanoTime()
+                        if (remainingNanos <= 0L) {
+                            throw SocketTimeoutException(
+                                "Headless worker timed out after ${effectiveTimeoutMs}ms waiting for client line"
+                            )
+                        }
+                        val waitMs = ((remainingNanos + 999_999L) / 1_000_000L).coerceAtLeast(1L)
+                        selector.select(waitMs)
+                        selector.selectedKeys().clear()
+                    }
+                    return baos.toString(Charsets.UTF_8)
+                } finally {
+                    key.cancel()
+                    selector.selectNow()
+                }
+            }
+        } finally {
+            if (channel.isOpen) {
+                runCatching { channel.configureBlocking(true) }
+            }
+        }
+    }
+
+    /** Writes [bytes] to [channel] using a non-blocking [Selector] bounded by [timeoutMs]. */
+    internal fun writeFullyWithTimeout(
+        channel: SocketChannel,
+        bytes: ByteArray,
+        timeoutMs: Long = CLIENT_CTRL_WRITE_TIMEOUT_MS,
+    ) {
+        val effectiveTimeoutMs = timeoutMs.coerceAtLeast(1L)
+        val deadlineNanos = System.nanoTime() + effectiveTimeoutMs * 1_000_000L
+        val buf = ByteBuffer.wrap(bytes)
+        channel.configureBlocking(false)
+        try {
+            Selector.open().use { selector ->
+                val key = channel.register(selector, SelectionKey.OP_WRITE)
+                try {
+                    while (buf.hasRemaining()) {
+                        val written = channel.write(buf)
+                        if (written > 0) continue
+                        val remainingNanos = deadlineNanos - System.nanoTime()
+                        if (remainingNanos <= 0L) {
+                            throw SocketTimeoutException(
+                                "Headless worker timed out after ${effectiveTimeoutMs}ms writing control reply"
+                            )
+                        }
+                        val waitMs = ((remainingNanos + 999_999L) / 1_000_000L).coerceAtLeast(1L)
+                        selector.select(waitMs)
+                        selector.selectedKeys().clear()
+                    }
+                } finally {
+                    key.cancel()
+                    selector.selectNow()
+                }
+            }
+        } finally {
+            if (channel.isOpen) {
+                runCatching { channel.configureBlocking(true) }
+            }
+        }
+    }
 
     fun runSessionMode(requestFile: File, responseFile: File) {
         System.setProperty(PROP_SESSION_REQUEST, requestFile.absolutePath)
@@ -509,7 +609,6 @@ public class HeadlessSessionSuite {
                         )
                         sessionStatus.set(HeadlessSessionStatus.CHECKPOINTED)
                     }
-                    stopping.set(true)
                     linkedMapOf(
                         "ok" to true,
                         "status" to HeadlessSessionStatus.CHECKPOINTED.wireName,
@@ -523,7 +622,6 @@ public class HeadlessSessionSuite {
                         runCatching { controller.javaClass.getMethod("destroy").invoke(controller) }
                         sessionStatus.set(HeadlessSessionStatus.STOPPED)
                     }
-                    stopping.set(true)
                     linkedMapOf("ok" to true, "status" to HeadlessSessionStatus.STOPPED.wireName)
                 }
                 else -> linkedMapOf("ok" to false, "error" to "Unknown control command '$cmd'")
@@ -531,6 +629,8 @@ public class HeadlessSessionSuite {
         }
 
         // Accept thread validating token and dispatching CTRL vs LIVE channels.
+        val activeClientThreads = AtomicInteger(0)
+        val expectedTokenBytes = authToken.encodeToByteArray()
         val acceptThread =
             Thread(
                     {
@@ -541,28 +641,65 @@ public class HeadlessSessionSuite {
                                 } catch (_: Throwable) {
                                     break
                                 }
+                            if (activeClientThreads.incrementAndGet() > HeadlessSessionWorker.MAX_CONCURRENT_CLIENT_THREADS) {
+                                activeClientThreads.decrementAndGet()
+                                runCatching { client.close() }
+                                continue
+                            }
                             Thread(
                                     {
                                         try {
-                                            val tokenLine = readLineUtf8(client, 256)
-                                            if (tokenLine != authToken) {
+                                            val tokenLine =
+                                                HeadlessSessionWorker.readLineUtf8(
+                                                    client,
+                                                    256,
+                                                    HeadlessSessionWorker.CLIENT_HANDSHAKE_TIMEOUT_MS,
+                                                )
+                                            val tokenValid =
+                                                tokenLine != null &&
+                                                    MessageDigest.isEqual(
+                                                        tokenLine.encodeToByteArray(),
+                                                        expectedTokenBytes,
+                                                    )
+                                            if (!tokenValid) {
                                                 runCatching { client.close() }
                                                 return@Thread
                                             }
-                                            val channelKind = readLineUtf8(client, 32)
+                                            val channelKind =
+                                                HeadlessSessionWorker.readLineUtf8(
+                                                    client,
+                                                    32,
+                                                    HeadlessSessionWorker.CLIENT_HANDSHAKE_TIMEOUT_MS,
+                                                )
                                             when (channelKind) {
                                                 HeadlessSessionSocket.CHANNEL_LIVE -> {
-                                                    liveConnections.offer(UnixSocketAgentConnection(client))
+                                                    if (stopping.get()) {
+                                                        runCatching { client.close() }
+                                                    } else {
+                                                        liveConnections.offer(UnixSocketAgentConnection(client))
+                                                    }
                                                 }
                                                 HeadlessSessionSocket.CHANNEL_CTRL -> {
+                                                    var shouldStopAfterReply = false
                                                     try {
-                                                        val cmdLine = readLineUtf8(client, 1_048_576)
+                                                        val cmdLine =
+                                                            HeadlessSessionWorker.readLineUtf8(
+                                                                client,
+                                                                1_048_576,
+                                                                HeadlessSessionWorker.CLIENT_CTRL_READ_TIMEOUT_MS,
+                                                            )
                                                         val reply =
                                                             if (cmdLine.isNullOrBlank()) {
                                                                 linkedMapOf("ok" to false, "error" to "Empty control command")
                                                             } else {
                                                                 try {
-                                                                    handleControlCommand(WorkerJson.parseObject(cmdLine))
+                                                                    val parsedCmd = WorkerJson.parseObject(cmdLine)
+                                                                    val cmdName = parsedCmd["cmd"] as? String
+                                                                    val res = handleControlCommand(parsedCmd)
+                                                                    if (cmdName == "checkpoint" || cmdName == "stop") {
+                                                                        shouldStopAfterReply = true
+                                                                    }
+                                                                    res
                                                                 } catch (t: Throwable) {
                                                                     linkedMapOf(
                                                                         "ok" to false,
@@ -571,16 +708,24 @@ public class HeadlessSessionSuite {
                                                                 }
                                                             }
                                                         val bytes = (WorkerJson.encode(reply) + "\n").encodeToByteArray()
-                                                        val buf = ByteBuffer.wrap(bytes)
-                                                        while (buf.hasRemaining()) client.write(buf)
+                                                        HeadlessSessionWorker.writeFullyWithTimeout(
+                                                            client,
+                                                            bytes,
+                                                            HeadlessSessionWorker.CLIENT_CTRL_WRITE_TIMEOUT_MS,
+                                                        )
                                                     } finally {
                                                         runCatching { client.close() }
+                                                        if (shouldStopAfterReply) {
+                                                            stopping.set(true)
+                                                        }
                                                     }
                                                 }
                                                 else -> runCatching { client.close() }
                                             }
                                         } catch (_: Throwable) {
                                             runCatching { client.close() }
+                                        } finally {
+                                            activeClientThreads.decrementAndGet()
                                         }
                                     },
                                     "crow-headless-conn",
@@ -700,6 +845,10 @@ public class HeadlessSessionSuite {
             stopping.set(true)
             runCatching { devAgent.javaClass.getMethod("close").invoke(devAgent) }
             runCatching { serverChannel.close() }
+            while (true) {
+                val leftover = liveConnections.poll() ?: break
+                runCatching { leftover.close() }
+            }
             runCatching { Files.deleteIfExists(socketPath) }
             runCatching { acceptThread.interrupt() }
         }
@@ -1124,23 +1273,6 @@ public class HeadlessSessionSuite {
             }
         }
         return out
-    }
-
-    private fun readLineUtf8(channel: SocketChannel, maxBytes: Int): String? {
-        val baos = ByteArrayOutputStream(64)
-        val one = ByteBuffer.allocate(1)
-        while (baos.size() < maxBytes) {
-            one.clear()
-            val n = channel.read(one)
-            if (n < 0) {
-                return if (baos.size() == 0) null else baos.toString(Charsets.UTF_8)
-            }
-            if (n == 0) continue
-            val b = one.get(0).toInt()
-            if (b == '\n'.code) break
-            if (b != '\r'.code) baos.write(b)
-        }
-        return baos.toString(Charsets.UTF_8)
     }
 }
 
