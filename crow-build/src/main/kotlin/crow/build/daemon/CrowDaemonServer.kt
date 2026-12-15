@@ -155,6 +155,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     internal var onCheckpointHeadlessSessions: () -> Unit = {}
     /** Hook reporting whether any headless session is actively executing a command right now. */
     internal var hasActiveHeadlessWork: () -> Boolean = { false }
+    /** Number of currently open client sockets (used by tests to wait for EOF cleanup deterministically). */
+    internal fun activeClientCount(): Int = activeClients.size
     private val lastActivityNanos = AtomicLong(System.nanoTime())
     private val startedAtMs = System.currentTimeMillis()
     private val startedAtIso = Instant.ofEpochMilli(startedAtMs).toString()
@@ -603,6 +605,22 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     )
                                 )
                             }
+                            pendingSession?.let { pending ->
+                                val chKind =
+                                    when (pending) {
+                                        is PendingProtocolSession.Lsp -> DaemonFraming.CHANNEL_LSP
+                                        is PendingProtocolSession.Mcp -> DaemonFraming.CHANNEL_MCP
+                                    }
+                                pending.entry.notifyIdle = {
+                                    send(
+                                        DaemonFrame(
+                                            channelKind = chKind,
+                                            streamId = DaemonFraming.STREAM_SESSION_IDLE,
+                                            payload = ByteArray(0),
+                                        )
+                                    )
+                                }
+                            }
                         } catch (t: Throwable) {
                             pendingSession?.let { cleanupProtocolSession(it.entry) }
                             pendingSession = null
@@ -627,8 +645,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             // Client disconnected or protocol error.
         } finally {
             timeoutFuture?.cancel(false)
-            activeClients.remove(channel)
             touchActivity()
+            activeClients.remove(channel)
             runCatching { channel.close() }
         }
     }
