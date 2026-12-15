@@ -845,7 +845,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "build/apk" -> {
                             val projectDir = File(strParam(params, "projectDir") ?: ".")
                             val release = boolParam(params, "release") ?: false
-                            val minify = boolParam(params, "minify") ?: false
+                            val explicitMinify = boolParam(params, "minify")
+                            val noMinify = boolParam(params, "noMinify") ?: false
+                            if (explicitMinify == true && noMinify) {
+                                throw InvalidParamsException(
+                                    "Cannot combine 'minify: true' with 'noMinify: true'"
+                                )
+                            }
+                            val minify = if (noMinify) false else (explicitMinify ?: release)
                             val locked = boolParam(params, "locked") ?: false
                             val flavor = strParam(params, "flavor")?.takeIf { it.isNotBlank() }
                             val versionCodeOverride =

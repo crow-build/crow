@@ -97,7 +97,7 @@ public data class BuildProgressEvent(
 /** Configuration options for [AndroidBuildPipeline.build]. */
 public data class AndroidBuildOptions(
     public val release: Boolean = false,
-    public val minify: Boolean = false,
+    public val minify: Boolean = release,
     public val locked: Boolean = false,
     public val androidSdkDir: File? = null,
     public val cacheDir: File = MavenResolver.defaultCacheDir(),
@@ -317,6 +317,18 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             )
 
             val variantName = if (options.release) "release" else "debug"
+            if (options.release) {
+                // Fail fast on missing release signing credentials (never fall back to debug key).
+                ReleaseSigningResolver.resolve(
+                        projectDir = canonicalDir,
+                        manifest = manifest,
+                        options = options,
+                        signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
+                        flavorName = activeFlavor,
+                        materializeBase64 = false,
+                    )
+                    .close()
+            }
             val buildRoot = androidBuildRoot(canonicalDir, activeFlavor, variantName).apply { mkdirs() }
             val runtimeQuery = flavorRuntimeQuery(loaded.manifest, activeFlavor)
 
@@ -1046,21 +1058,23 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 outputUnsignedApk = unsignedApk,
             )
 
-            val creds =
-                resolveSigningCredentials(
-                    canonicalDir,
-                    manifest,
-                    options,
+            ReleaseSigningResolver.resolve(
+                    projectDir = canonicalDir,
+                    manifest = manifest,
+                    options = options,
                     signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
                     flavorName = activeFlavor,
+                    materializeBase64 = true,
                 )
-            ApkSigner.signApk(
-                sdkTools = sdkTools,
-                unsignedApk = unsignedApk,
-                signedApk = signedApk,
-                credentials = creds,
-                minSdk = manifest.android.minSdk,
-            )
+                .use { resolved ->
+                    ApkSigner.signApk(
+                        sdkTools = sdkTools,
+                        unsignedApk = unsignedApk,
+                        signedApk = signedApk,
+                        credentials = resolved.credentials,
+                        minSdk = manifest.android.minSdk,
+                    )
+                }
             finishStep("Packaged and signed APK", percent = 100)
 
             val totalMs = (System.nanoTime() - startNs) / 1_000_000L
@@ -1300,82 +1314,6 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 errorMessage = t.message ?: t::class.simpleName,
             )
         }
-    }
-
-    private fun resolveSigningCredentials(
-        projectDir: File,
-        manifest: CrowManifest,
-        options: AndroidBuildOptions,
-        signingEnvPrefix: String? = null,
-        flavorName: String = "",
-    ): KeystoreCredentials {
-        if (options.release && !signingEnvPrefix.isNullOrBlank()) {
-            val env = options.envLookup()
-            val storeFileEnv = env("${signingEnvPrefix}_STORE_FILE")
-            val storePassEnv = env("${signingEnvPrefix}_STORE_PASSWORD")
-            val keyAliasEnv = env("${signingEnvPrefix}_KEY_ALIAS")
-            val keyPassEnv = env("${signingEnvPrefix}_KEY_PASSWORD")
-            if (
-                !storeFileEnv.isNullOrBlank() &&
-                    !storePassEnv.isNullOrBlank() &&
-                    !keyAliasEnv.isNullOrBlank()
-            ) {
-                return KeystoreCredentials(
-                    keystoreFile = resolvePath(projectDir, storeFileEnv),
-                    keyAlias = keyAliasEnv,
-                    storePassword = storePassEnv,
-                    keyPassword = keyPassEnv?.takeIf { it.isNotBlank() } ?: storePassEnv,
-                )
-            }
-            val flavorProps =
-                if (flavorName.isNotEmpty()) File(projectDir, "keystore.$flavorName.properties")
-                else null
-            if (flavorProps != null && flavorProps.isFile) {
-                val props = java.util.Properties().apply { flavorProps.inputStream().use(::load) }
-                val sf = props.getProperty("storeFile")?.trim()
-                val sp = props.getProperty("storePassword")?.trim()
-                val ka = props.getProperty("keyAlias")?.trim()
-                val kp = props.getProperty("keyPassword")?.trim()
-                if (!sf.isNullOrBlank() && !sp.isNullOrBlank() && !ka.isNullOrBlank()) {
-                    return KeystoreCredentials(
-                        keystoreFile = resolvePath(projectDir, sf),
-                        keyAlias = ka,
-                        storePassword = sp,
-                        keyPassword = kp?.takeIf { it.isNotBlank() } ?: sp,
-                    )
-                }
-            }
-        }
-        val cfg = manifest.android.signing
-        if (options.release && cfg != null && cfg.storeFile.isNotBlank()) {
-            val storePassEnv =
-                cfg.storePasswordEnv?.takeIf { it.isNotBlank() }
-                    ?: throw IllegalStateException(
-                        "Release signing requires 'android.signing.storePasswordEnv' (or 'passwordEnv') to be set in crow.jsonc"
-                    )
-            val storePass =
-                options.envLookup()(storePassEnv)?.takeIf { it.isNotEmpty() }
-                    ?: throw IllegalStateException(
-                        "Release signing requires environment variable '$storePassEnv' to be set"
-                    )
-            val keyPassEnvName = cfg.keyPasswordEnv?.takeIf { it.isNotBlank() }
-            val keyPass =
-                if (keyPassEnvName != null) {
-                    options.envLookup()(keyPassEnvName)?.takeIf { it.isNotEmpty() }
-                        ?: throw IllegalStateException(
-                            "Release signing requires environment variable '$keyPassEnvName' to be set"
-                        )
-                } else {
-                    storePass
-                }
-            return KeystoreCredentials(
-                keystoreFile = resolvePath(projectDir, cfg.storeFile),
-                keyAlias = cfg.keyAlias,
-                storePassword = storePass,
-                keyPassword = keyPass,
-            )
-        }
-        return ApkSigner.ensureDebugKeystore(options.keystoreFile)
     }
 
     internal fun discoverAndroidKotlinSources(

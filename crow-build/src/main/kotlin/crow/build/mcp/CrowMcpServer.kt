@@ -295,7 +295,12 @@ public class CrowMcpServer(
                             "minify" to
                                 prop(
                                     "boolean",
-                                    "Enable in-process R8 shrinking and optimization on release builds (default: false).",
+                                    "Enable in-process R8 shrinking and optimization on release builds (default: true for release, false for debug).",
+                                ),
+                            "noMinify" to
+                                prop(
+                                    "boolean",
+                                    "Disable R8 shrinking on a release build (default: false).",
                                 ),
                             "locked" to
                                 prop(
@@ -558,13 +563,30 @@ public class CrowMcpServer(
 
         return when (name) {
             "crow_build" -> {
+                val release = bool(args, "release") ?: false
+                val explicitMinify = bool(args, "minify")
+                val noMinify = bool(args, "noMinify") ?: false
+                if (explicitMinify == true && noMinify) {
+                    return toolResultText(
+                        obj(
+                                "ok" to ConfigNode.BoolNode(false),
+                                "error" to
+                                    ConfigNode.StringNode(
+                                        "Cannot combine 'minify: true' with 'noMinify: true'"
+                                    ),
+                            )
+                            .toCanonicalJson(),
+                        isError = true,
+                    )
+                }
+                val minify = if (noMinify) false else (explicitMinify ?: release)
                 val res =
                     buildPipeline.build(
                         projectDir = projectDir,
                         options =
                             AndroidBuildOptions(
-                                release = bool(args, "release") ?: false,
-                                minify = bool(args, "minify") ?: false,
+                                release = release,
+                                minify = minify,
                                 locked = bool(args, "locked") ?: false,
                                 cacheDir = cacheDir,
                             ),

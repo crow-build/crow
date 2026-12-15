@@ -276,14 +276,16 @@ public object ApkSigner {
                                         "2048",
                                         "-validity",
                                         "10000",
-                                        "-storepass",
-                                        "android",
-                                        "-keypass",
-                                        "android",
+                                        "-storepass:env",
+                                        "CROW_KS_PASS",
+                                        "-keypass:env",
+                                        "CROW_KEY_PASS",
                                         "-dname",
                                         "CN=Android Debug,O=Android,C=US",
                                     )
                                 val pb = ProcessBuilder(cmd).redirectErrorStream(true)
+                                pb.environment()["CROW_KS_PASS"] = "android"
+                                pb.environment()["CROW_KEY_PASS"] = "android"
                                 val (rc, out) =
                                     BuildCancellation.runTrackedProcess(pb) { proc ->
                                         runCatching { proc.outputStream.close() }

@@ -146,6 +146,27 @@ class MilestoneBBuildAndMcpTest {
                 )
             assertTrue(debugRes.ok, "Debug build failed: ${debugRes.errorMessage}")
 
+            // Release build without signing credentials must hard-fail, never fall back to debug key.
+            val unsignedRelease =
+                pipeline.build(
+                    projectDir = projectDir,
+                    options =
+                        AndroidBuildOptions(
+                            release = true,
+                            minify = true,
+                            androidSdkDir = sdkTools.sdkDir,
+                            crowCompilerPluginJar = null,
+                            writeLockfile = false,
+                            env = emptyMap(),
+                        ),
+                )
+            assertFalse(unsignedRelease.ok)
+            assertTrue(
+                unsignedRelease.errorMessage.orEmpty().contains("CROW_RELEASE_STORE_FILE"),
+                "Expected signing credential hint, got: ${unsignedRelease.errorMessage}",
+            )
+
+            val releaseKeystore = ApkSigner.ensureDebugKeystore(File(projectDir, "release.jks"))
             val r8Res =
                 pipeline.build(
                     projectDir = projectDir,
@@ -156,6 +177,14 @@ class MilestoneBBuildAndMcpTest {
                             androidSdkDir = sdkTools.sdkDir,
                             crowCompilerPluginJar = null,
                             writeLockfile = false,
+                            env =
+                                mapOf(
+                                    "CROW_RELEASE_STORE_FILE" to
+                                        releaseKeystore.keystoreFile.absolutePath,
+                                    "CROW_RELEASE_STORE_PASSWORD" to releaseKeystore.storePassword,
+                                    "CROW_RELEASE_KEY_ALIAS" to releaseKeystore.keyAlias,
+                                    "CROW_RELEASE_KEY_PASSWORD" to releaseKeystore.keyPassword,
+                                ),
                         ),
                 )
             assertTrue(r8Res.ok, "R8 release build failed: ${r8Res.errorMessage}")

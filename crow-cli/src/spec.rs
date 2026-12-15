@@ -377,8 +377,9 @@ const ADD_FLAGS: &[FlagSpec] = &[
 ];
 
 const BUILD_FLAGS: &[FlagSpec] = &[
-    FlagSpec::bool_flag("release", None, "Build a release APK"),
-    FlagSpec::bool_flag("minify", None, "Enable R8 shrinking (release builds)"),
+    FlagSpec::bool_flag("release", None, "Build a release APK (R8 minification enabled by default)"),
+    FlagSpec::bool_flag("minify", None, "Enable R8 shrinking (default on with --release)"),
+    FlagSpec::bool_flag("no-minify", None, "Disable R8 shrinking on a release build"),
     FlagSpec::bool_flag(
         "locked",
         None,
@@ -832,7 +833,11 @@ pub const COMMANDS: &[CommandSpec] = &[
         args: &[],
         flags: BUILD_FLAGS,
         notes: "",
-        examples: &["crow build", "crow build --release --minify -o app.apk"],
+        examples: &[
+            "crow build",
+            "crow build --release -o app.apk",
+            "crow build --release --no-minify -o app-unminified.apk",
+        ],
     },
     CommandSpec {
         name: "test",

@@ -444,6 +444,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "release" => "--release",
         "test" => "--test",
         "minify" => "--minify",
+        "no-minify" => "--no-minify",
         "locked" => "--locked",
         "out" => "--out",
         "filter" => "--filter",
@@ -1068,9 +1069,24 @@ fn build_typed_command(
                 Some(raw) => Some(parse_version_code(&raw)?),
                 None => None,
             };
+            let release = m.bool_flags.remove("release").unwrap_or(false);
+            let explicit_minify = m.bool_flags.remove("minify").unwrap_or(false);
+            let no_minify = m.bool_flags.remove("no-minify").unwrap_or(false);
+            if explicit_minify && no_minify {
+                return Err(CliError::usage(
+                    "Cannot combine --minify and --no-minify on 'crow build'",
+                ));
+            }
+            let minify = if no_minify {
+                false
+            } else if explicit_minify {
+                true
+            } else {
+                release
+            };
             Ok(Command::Build {
-                release: m.bool_flags.remove("release").unwrap_or(false),
-                minify: m.bool_flags.remove("minify").unwrap_or(false),
+                release,
+                minify,
                 locked: m.bool_flags.remove("locked").unwrap_or(false),
                 flavor: m.value_flags.remove("flavor"),
                 version_code,
@@ -1563,7 +1579,7 @@ mod tests {
             cmd(&["build", "--release", "--locked"]),
             Command::Build {
                 release: true,
-                minify: false,
+                minify: true,
                 locked: true,
                 flavor: None,
                 version_code: None,
@@ -1573,6 +1589,21 @@ mod tests {
                 json: false,
             }
         );
+        assert_eq!(
+            cmd(&["build", "--release", "--no-minify"]),
+            Command::Build {
+                release: true,
+                minify: false,
+                locked: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                project_dir: ".".into(),
+                out: None,
+                json: false,
+            }
+        );
+        assert!(parse_args(&["build", "--release", "--minify", "--no-minify"]).is_err());
         assert_eq!(
             cmd(&[
                 "build",
