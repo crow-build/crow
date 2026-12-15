@@ -1,0 +1,17 @@
+// Copy to wrangler.jsonc and replace <account-id>; the image is pushed by the Phase 0 copy step
+// (README.md), not built here, because this connection uploads too slowly for a 2.5 GB image.
+{
+  "name": "crow-phase0-bench",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-01",
+  "containers": [
+    {
+      "class_name": "Bench",
+      "image": "registry.cloudflare.com/<account-id>/crow-p0:baked2",
+      "instance_type": { "vcpu": 1, "memory_mib": 3072, "disk_mb": 10000 },
+      "max_instances": 3
+    }
+  ],
+  "durable_objects": { "bindings": [{ "name": "BENCH", "class_name": "Bench" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Bench"] }]
+}

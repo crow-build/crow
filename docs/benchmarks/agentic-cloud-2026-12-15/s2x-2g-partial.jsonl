@@ -1,0 +1,18 @@
+{"kind":"env","label":"s2x-2g","nproc":2,"mem_total_mib":1970,"swap_total_mib":0,"cpu":"AMD EPYC","agent_mib":300,"kernel":"6.12.119-fly"}
+{"kind":"step","step":"install","ms":5773,"rc":0}
+{"kind": "mem", "step": "install", "peak_used_mib": 615, "peak_swap_mib": 0, "seconds": 5.7}
+{"kind":"step","step":"setup","ms":58932,"rc":0}
+{"kind":"step","step":"doctor","ms":11,"rc":0}
+{"kind":"disk","after":"setup","crow_home_mib":317}
+{"kind":"step","step":"new","ms":67,"rc":0}
+{"kind": "mem", "step": "setup", "peak_used_mib": 791, "peak_swap_mib": 0, "seconds": 59.0}
+{"kind":"step","step":"build_cold","ms":331975,"rc":0}
+{"kind": "mem", "step": "build_cold", "peak_used_mib": 1196, "peak_swap_mib": 0, "seconds": 332.1}
+{"kind":"step","step":"build_warm","ms":89053,"rc":0}
+{"kind": "mem", "step": "build_warm", "peak_used_mib": 1242, "peak_swap_mib": 0, "seconds": 89.2}
+{"kind":"step","step":"build_edit","ms":83049,"rc":0}
+{"kind": "mem", "step": "build_edit", "peak_used_mib": 1257, "peak_swap_mib": 0, "seconds": 83.1}
+{"kind":"step","step":"test","ms":122324,"rc":0}
+{"kind": "mem", "step": "test", "peak_used_mib": 1452, "peak_swap_mib": 0, "seconds": 122.7}
+{"kind": "mcp", "op": "session_start", "ms": 86966.0, "ok": false, "t": 1797369484.7, "error": "Timed out after 60000ms waiting for headless session to start"}
+{"kind":"cpu","note":"/proc/stat after the run: user 23520, system 3514, idle 58212, iowait 7127, steal 160667 jiffies; vmstat during idle-ish sampling: st 89-93%; python 5M-iteration loop 8.48 s","steal_pct_cumulative":63}
