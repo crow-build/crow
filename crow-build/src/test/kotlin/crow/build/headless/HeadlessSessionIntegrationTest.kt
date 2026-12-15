@@ -170,12 +170,24 @@ class HeadlessSessionIntegrationTest {
                     crowCompilerPluginJar = compilerPluginJar,
                 )
 
-            // 1. Start headless session.
-            val started = manager.startOrResume(proj, opts)
+            // 1. Start headless session and verify progress phases are reported.
+            val startupPhases = mutableListOf<String>()
+            val started =
+                manager.startOrResume(proj, opts) { ev ->
+                    if (ev.phase == "headless") {
+                        startupPhases += ev.message
+                    }
+                }
             assertTrue(
                 started.ok,
                 "Headless session failed to start: ${started.errorMessage}\n${started.diagnostics}",
             )
+            for (expected in listOf("jvm_started", "robolectric_sandbox_ready", "app_classes_loaded", "activity_created", "first_frame")) {
+                assertTrue(
+                    startupPhases.any { expected in it },
+                    "Expected startup phase '$expected' in $startupPhases",
+                )
+            }
             assertEquals(HeadlessSessionStatus.RUNNING, started.status)
             assertEquals(411, started.widthDp)
             assertEquals(914, started.heightDp)

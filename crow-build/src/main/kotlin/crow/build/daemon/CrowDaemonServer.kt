@@ -3812,14 +3812,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             }
         val raw = WorkerJson.encode(resultMap)
         val ok = resultMap["ok"] == true
-        return ConfigNode.ObjectNode(
-            linkedMapOf(
+        val resObj =
+            linkedMapOf<String, ConfigNode>(
                 "data" to parseDevAgentJson(raw),
                 "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
                 "ok" to ConfigNode.BoolNode(ok),
                 "output" to ConfigNode.StringNode(raw),
             )
-        )
+        if (!ok) {
+            val errMsg = (resultMap["error"] as? String)?.takeIf { it.isNotBlank() }
+            if (errMsg != null) {
+                resObj["error"] = DaemonErrorEnvelope.errorNode("headless_start_failed", errMsg)
+            }
+        }
+        return ConfigNode.ObjectNode(resObj)
     }
 
     private fun handleLiveLogs(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
