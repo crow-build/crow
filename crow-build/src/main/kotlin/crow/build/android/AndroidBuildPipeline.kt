@@ -305,6 +305,12 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 "R8 minification (--minify) requires a release build (--release)"
             }
             val manifestLoadStartNs = System.nanoTime()
+            currentPhase = "manifest"
+            currentPhaseLabel = "Loading manifest"
+            currentPhasePercent = 5
+            currentPhaseSubStep = false
+            currentPhaseStartNs = manifestLoadStartNs
+            currentPhaseOpen = true
             val loaded = ManifestLoader.load(canonicalDir)
             val resolvedFlavor =
                 loaded.manifest.resolveFlavor(
@@ -319,6 +325,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             appId = resolvedFlavor.applicationId
             val manifestLoadMs = (System.nanoTime() - manifestLoadStartNs) / 1_000_000L
+            currentPhaseOpen = false
 
             val variantName = if (options.release) "release" else "debug"
             val buildRoot = androidBuildRoot(canonicalDir, activeFlavor, variantName)
@@ -333,6 +340,12 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 BuildFingerprint.computeSigningDigest(canonicalDir, resolvedFlavor, options)
 
             val sdkStartNs = System.nanoTime()
+            currentPhase = "sdk"
+            currentPhaseLabel = "Locating Android SDK tools"
+            currentPhasePercent = 10
+            currentPhaseSubStep = true
+            currentPhaseStartNs = sdkStartNs
+            currentPhaseOpen = true
             val sdkTools =
                 AndroidSdkLocator.locate(
                     projectDir = canonicalDir,
@@ -341,6 +354,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             val androidJar =
                 sdkTools.androidJar(manifest.android.compileSdk, manifest.android.compileSdkMinor)
             val sdkLocateMs = (System.nanoTime() - sdkStartNs) / 1_000_000L
+            currentPhaseOpen = false
 
             val androidKt =
                 discoverAndroidKotlinSources(canonicalDir, manifest, activeFlavor.ifEmpty { null })
