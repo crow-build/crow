@@ -75,5 +75,5 @@ Each step is its own branch, verified per AGENTS.md (full suite, plus an emulato
 
 ## 7. Open questions
 
-- **`crow-build`'s release pipeline** (R8 + release signing exists today): keep it as a fast local release check covered by the parity test, or delete it so there's exactly one shipping path? Recommendation: keep it until step 2 shows the gap, then decide.
+- **`crow-build`'s release pipeline** (R8 + release signing exists today): keep it as a fast local release check covered by the parity test, or delete it so there's exactly one shipping path? Recommendation: keep it until step 2 shows the gap, then decide. **Decided 2026-12-14 ([AGENTIC-CLOUD.md](AGENTIC-CLOUD.md) §5.6):** keep it and finish it as a release lane for one base-module apps (AAB, signing, `crow publish`), because Gradle + AGP doesn't fit on the small cloud machines agents develop on; everything outside that boundary stays on Gradle + AGP.
 - **Hot reload from Studio's Run button** (a Gradle task that hands off to `crow-daemon`) is possible later; not part of this plan.
