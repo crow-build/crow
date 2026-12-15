@@ -747,6 +747,7 @@ public class CrowMcpServer(
                                 (res.mappingFile?.absolutePath?.let(ConfigNode::StringNode)
                                     ?: ConfigNode.NullNode()),
                             "ok" to ConfigNode.BoolNode(res.ok),
+                            "upToDate" to ConfigNode.BoolNode(res.upToDate),
                         )
                         .withPluginWarning()
                 toolResultText(payload.toCanonicalJson(), isError = !res.ok)

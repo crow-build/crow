@@ -33,14 +33,19 @@ public object R8Toolchain {
         cacheDir: File,
         sharedCacheDir: File = MavenResolver.defaultCacheDir(),
         sha256: String = SHA256,
-    ): Boolean {
+    ): Boolean = cachedJarOrNull(cacheDir, sharedCacheDir, sha256) != null
+
+    /**
+     * Returns the locally cached R8 jar without hitting the network, or `null` when absent.
+     */
+    internal fun cachedJarOrNull(
+        cacheDir: File,
+        sharedCacheDir: File = MavenResolver.defaultCacheDir(),
+        sha256: String = SHA256,
+    ): File? {
         val local = File(cacheDir, "artifacts/$sha256/r8-$VERSION.jar")
-        if (local.isFile) return true
-        if (sharedCacheDir.canonicalFile != cacheDir.canonicalFile) {
-            val shared = File(sharedCacheDir, "artifacts/$sha256/r8-$VERSION.jar")
-            if (shared.isFile) return true
-        }
-        return false
+        if (local.isFile && MavenResolver.isFileVerified(local, sha256)) return local
+        return sharedCopy(sharedCacheDir, cacheDir, sha256)
     }
 
     /**

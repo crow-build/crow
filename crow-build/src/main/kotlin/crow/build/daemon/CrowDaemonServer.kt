@@ -1028,7 +1028,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
-                                "build/android (${if (release) "release" else "debug"}${if (bundle) " bundle" else ""}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
+                                "build/android (${if (release) "release" else "debug"}${if (bundle) " bundle" else ""}): ${if (res.ok) if (res.upToDate) "up-to-date" else "ok" else "failed"} (${res.durationMs} ms)",
                             )
                             val primaryArtifact: File? = res.aabFile ?: res.apkFile
                             val finalArtifact: File? =
@@ -1082,7 +1082,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 if (finalAab != null) {
                                                     val apksNote =
                                                         res.apksFile?.let { "\nBuilt universal APKS: ${it.absolutePath}" }.orEmpty()
-                                                    "Built Android App Bundle: ${finalAab.absolutePath} (${res.durationMs} ms)$apksNote"
+                                                    if (res.upToDate) {
+                                                        "Android App Bundle is up to date: ${finalAab.absolutePath} (${res.durationMs} ms)$apksNote"
+                                                    } else {
+                                                        "Built Android App Bundle: ${finalAab.absolutePath} (${res.durationMs} ms)$apksNote"
+                                                    }
+                                                } else if (res.upToDate) {
+                                                    "Android APK is up to date: ${finalApk?.absolutePath} (${res.durationMs} ms)"
                                                 } else {
                                                     "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
                                                 }
@@ -1090,6 +1096,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                 res.errorMessage ?: "Android build failed"
                                             }
                                         ),
+                                    "upToDate" to ConfigNode.BoolNode(res.upToDate),
                                 )
                             if (!res.ok) {
                                 val err =

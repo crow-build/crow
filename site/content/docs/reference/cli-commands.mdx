@@ -55,7 +55,7 @@ crow new <name> [options]
 
 ### `crow build`
 
-Build an Android APK via `crow-daemon` without Gradle.
+Build an Android APK via `crow-daemon` without Gradle. When every build input (sources, resources, manifest, lockfile/dependencies, flags, signing config, and tool versions) and the output artifact match the saved build fingerprint, `crow build` skips all stages and prints `Up to date` (with `"upToDate": true` under `--json`).
 
 ```text
 crow build [options] [-- <extra-args...>]
