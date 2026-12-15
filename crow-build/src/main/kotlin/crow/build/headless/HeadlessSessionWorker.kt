@@ -3,6 +3,8 @@ package crow.build.headless
 import java.io.BufferedReader
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileDescriptor
+import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
@@ -39,8 +41,11 @@ import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Test
 import org.junit.runner.JUnitCore
 import org.junit.runner.RunWith
+import org.junit.runners.model.FrameworkMethod
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.experimental.LazyApplication
+import org.robolectric.internal.AndroidSandbox
+import org.robolectric.internal.bytecode.Sandbox
 import org.robolectric.util.TempDirectory
 
 /**
@@ -53,10 +58,36 @@ import org.robolectric.util.TempDirectory
 internal object HeadlessSessionWorker {
     internal const val PROP_SESSION_REQUEST: String = "crow.headless.session.request"
     internal const val PROP_SESSION_READY: String = "crow.headless.session.ready"
+    internal const val PHASE_LINE_PREFIX: String = "__CROW_HEADLESS_PHASE__:"
+    internal const val PHASE_PROCESS_SPAWNED: String = "process_spawned"
+    internal const val PHASE_JVM_STARTED: String = "jvm_started"
+    internal const val PHASE_SANDBOX_INIT: String = "robolectric_sandbox_init"
+    internal const val PHASE_SANDBOX_READY: String = "robolectric_sandbox_ready"
+    internal const val PHASE_APP_CLASSES_LOADED: String = "app_classes_loaded"
+    internal const val PHASE_ACTIVITY_CREATED: String = "activity_created"
+    internal const val PHASE_FIRST_FRAME: String = "first_frame"
+    internal const val PHASE_AGENT_READY: String = "agent_ready"
     internal const val CLIENT_HANDSHAKE_TIMEOUT_MS: Long = 5_000L
     internal const val CLIENT_CTRL_READ_TIMEOUT_MS: Long = 5_000L
     internal const val CLIENT_CTRL_WRITE_TIMEOUT_MS: Long = 5_000L
     internal const val MAX_CONCURRENT_CLIENT_THREADS: Int = 32
+
+    private val rawStderrLock = Any()
+    private val rawStderr = FileOutputStream(FileDescriptor.err)
+
+    /**
+     * Emits a startup progress phase line directly to fd 2 (`stderr`) so [HeadlessSessionManager]
+     * can distinguish slow-but-progressing startups from hung workers even if `System.err` is
+     * redirected inside the Robolectric sandbox.
+     */
+    internal fun emitStartupPhase(phase: String) {
+        synchronized(rawStderrLock) {
+            runCatching {
+                rawStderr.write("$PHASE_LINE_PREFIX$phase\n".encodeToByteArray())
+                rawStderr.flush()
+            }
+        }
+    }
 
     /**
      * Reads one UTF-8 line (terminated by `\n` or EOF) from [channel] using a non-blocking
@@ -153,6 +184,7 @@ internal object HeadlessSessionWorker {
     }
 
     fun runSessionMode(requestFile: File, responseFile: File) {
+        emitStartupPhase(PHASE_JVM_STARTED)
         System.setProperty(PROP_SESSION_REQUEST, requestFile.absolutePath)
         System.setProperty(PROP_SESSION_READY, responseFile.absolutePath)
         val req = WorkerJson.parseObject(requestFile.readText())
@@ -210,13 +242,34 @@ internal class PersistentSessionTempDirectory(private val appDataDir: File) :
 }
 
 /**
+ * Custom [RobolectricTestRunner] for [HeadlessSessionSuite] that reports Robolectric sandbox
+ * initialization phases back to [HeadlessSessionManager] for progress-aware startup timeouts.
+ */
+internal class HeadlessSessionRunner(testClass: Class<*>) : RobolectricTestRunner(testClass) {
+    private val sandboxInitEmitted = AtomicBoolean(false)
+
+    override fun getSandbox(method: FrameworkMethod): AndroidSandbox {
+        if (sandboxInitEmitted.compareAndSet(false, true)) {
+            HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_SANDBOX_INIT)
+        }
+        return super.getSandbox(method)
+    }
+
+    override fun beforeTest(sandbox: Sandbox, method: FrameworkMethod, bootstrappedMethod: Method) {
+        super.beforeTest(sandbox, method, bootstrappedMethod)
+        HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_SANDBOX_READY)
+    }
+
+}
+
+/**
  * Synthetic JUnit/Robolectric entry point executed inside the forked worker JVM for
  * `crow dev --headless`.
  *
  * Uses `@LazyApplication(ON)` so [PersistentSessionTempDirectory] and initial device qualifiers
  * take effect BEFORE `Application.onCreate()` runs.
  */
-@RunWith(RobolectricTestRunner::class)
+@RunWith(HeadlessSessionRunner::class)
 @LazyApplication(LazyApplication.LazyLoad.ON)
 public class HeadlessSessionSuite {
 
@@ -336,6 +389,7 @@ public class HeadlessSessionSuite {
         val activityClass = Class.forName(activityClassName, true, loader)
         val intentCls = Class.forName("android.content.Intent", true, loader)
         val bundleCls = Class.forName("android.os.Bundle", true, loader)
+        HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_APP_CLASSES_LOADED)
 
         var restoredFromCheckpoint = false
         var restoreWarning: String? = null
@@ -397,6 +451,7 @@ public class HeadlessSessionSuite {
         if (restoreWarning != null) {
             logBuffer.append("W", "CrowHeadless", restoreWarning)
         }
+        HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_ACTIVITY_CREATED)
 
         // Apply synthetic WindowInsets and settle initial frames.
         applyWindowInsets(activity, profile, loader)
@@ -405,6 +460,7 @@ public class HeadlessSessionSuite {
         val idleForMethod = shadowMain.javaClass.getMethod("idleFor", Duration::class.java)
         idleMethod.invoke(shadowMain)
         repeat(4) { idleForMethod.invoke(shadowMain, Duration.ofMillis(16)) }
+        HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_FIRST_FRAME)
 
         // 3. Start daemon-private Unix domain socket server multiplexing CTRL and LIVE channels.
         HeadlessSessionSocket.ensurePrivateSocketDir(socketPath.parent)
@@ -764,6 +820,7 @@ public class HeadlessSessionSuite {
         )
 
         // Signal readiness to HeadlessSessionManager.
+        HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_AGENT_READY)
         WorkerMain.writeResponseAtomically(
             File(readyPath),
             linkedMapOf(

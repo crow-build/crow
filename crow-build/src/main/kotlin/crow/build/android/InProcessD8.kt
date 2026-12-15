@@ -174,11 +174,21 @@ public class InProcessD8(
             )
         }
 
-        // 2. Dex app classes into an intermediate archive (so desugaring has full classpath), then
-        // merge. Only report these sub-stages when cold pre-dexing ran so warm builds stay calm.
-        val finalInputs = ArrayList<File>()
-        val tmpAppDexDir = Files.createTempDirectory("crow-app-dex-").toFile()
-        try {
+        // 2. For debug builds on native-multidex APIs (minSdk >= 21), pre-merge the library DEX
+        // archives once into the global cache and only dex app classes on each edit, avoiding a
+        // full multi-megabyte library DEX merge on every Kotlin edit. Release builds and minSdk <
+        // 21 keep a single merged pass for minimal dex count.
+        if (!release && minSdk >= 21 && preDexedArchives.isNotEmpty()) {
+            val libShas = libWithCache.map { (_, sha, _) -> sha }
+            val mergedLibDir =
+                ensureMergedLibraryDex(
+                    libCacheDir = libCacheDir,
+                    libShas = libShas,
+                    preDexedArchives = preDexedArchives,
+                    minSdk = minSdk,
+                    emitProgress = toPreDexTotal > 0,
+                    emit = ::emit,
+                )
             if (appInputs.isNotEmpty()) {
                 if (toPreDexTotal > 0) {
                     emit(
@@ -190,11 +200,9 @@ public class InProcessD8(
                         )
                     )
                 }
-                val appDexZip = File(tmpAppDexDir, "app.dex.zip")
                 val appArgs =
                     ArrayList<String>().apply {
-                        add(if (release) "--release" else "--debug")
-                        if (preDexedArchives.isNotEmpty()) add("--intermediate")
+                        add("--debug")
                         add("--min-api")
                         add(minSdk.toString())
                         add("--lib")
@@ -204,43 +212,106 @@ public class InProcessD8(
                             add(lib.absolutePath)
                         }
                         add("--output")
-                        add(
-                            if (preDexedArchives.isNotEmpty()) appDexZip.absolutePath
-                            else outputDir.absolutePath
-                        )
+                        add(outputDir.absolutePath)
                         for (inp in appInputs) add(inp.absolutePath)
                     }
                 runD8InProcess(appArgs)
-                if (preDexedArchives.isNotEmpty()) {
-                    finalInputs += appDexZip
-                }
             }
-
-            if (preDexedArchives.isNotEmpty()) {
-                finalInputs.addAll(preDexedArchives)
-                if (toPreDexTotal > 0) {
-                    emit(
-                        BuildProgressEvent(
-                            phase = "dex",
-                            message = "Merging ${finalInputs.size} dex archives",
-                            percent = 89,
-                            status = BuildProgressEvent.STATUS_RUNNING,
+            val appDexFiles =
+                outputDir
+                    .listFiles()
+                    ?.filter { it.isFile && it.extension == "dex" }
+                    ?.sortedWith(compareBy({ dexIndexOf(it.name) }, { it.name }))
+                    .orEmpty()
+            val libDexFiles =
+                mergedLibDir
+                    .listFiles()
+                    ?.filter { it.isFile && it.extension == "dex" }
+                    ?.sortedWith(compareBy({ dexIndexOf(it.name) }, { it.name }))
+                    .orEmpty()
+            check(libDexFiles.isNotEmpty()) {
+                "Cached pre-merged library DEX directory has no .dex files: ${mergedLibDir.absolutePath}"
+            }
+            var nextIndex = appDexFiles.size + 1
+            for (libDex in libDexFiles) {
+                val targetName = if (nextIndex == 1) "classes.dex" else "classes$nextIndex.dex"
+                Files.copy(
+                    libDex.toPath(),
+                    File(outputDir, targetName).toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                )
+                nextIndex++
+            }
+        } else {
+            // Dex app classes into an intermediate archive (so desugaring has full classpath), then
+            // merge. Only report these sub-stages when cold pre-dexing ran so warm builds stay
+            // calm.
+            val finalInputs = ArrayList<File>()
+            val tmpAppDexDir = Files.createTempDirectory("crow-app-dex-").toFile()
+            try {
+                if (appInputs.isNotEmpty()) {
+                    if (toPreDexTotal > 0) {
+                        emit(
+                            BuildProgressEvent(
+                                phase = "dex",
+                                message = "Dexing app classes",
+                                percent = 89,
+                                status = BuildProgressEvent.STATUS_RUNNING,
+                            )
                         )
-                    )
-                }
-                val mergeArgs =
-                    ArrayList<String>().apply {
-                        add(if (release) "--release" else "--debug")
-                        add("--min-api")
-                        add(minSdk.toString())
-                        add("--output")
-                        add(outputDir.absolutePath)
-                        for (dexIn in finalInputs) add(dexIn.absolutePath)
                     }
-                runD8InProcess(mergeArgs)
+                    val appDexZip = File(tmpAppDexDir, "app.dex.zip")
+                    val appArgs =
+                        ArrayList<String>().apply {
+                            add(if (release) "--release" else "--debug")
+                            if (preDexedArchives.isNotEmpty()) add("--intermediate")
+                            add("--min-api")
+                            add(minSdk.toString())
+                            add("--lib")
+                            add(androidJar.absolutePath)
+                            for (lib in validLibs) {
+                                add("--classpath")
+                                add(lib.absolutePath)
+                            }
+                            add("--output")
+                            add(
+                                if (preDexedArchives.isNotEmpty()) appDexZip.absolutePath
+                                else outputDir.absolutePath
+                            )
+                            for (inp in appInputs) add(inp.absolutePath)
+                        }
+                    runD8InProcess(appArgs)
+                    if (preDexedArchives.isNotEmpty()) {
+                        finalInputs += appDexZip
+                    }
+                }
+
+                if (preDexedArchives.isNotEmpty()) {
+                    finalInputs.addAll(preDexedArchives)
+                    if (toPreDexTotal > 0) {
+                        emit(
+                            BuildProgressEvent(
+                                phase = "dex",
+                                message = "Merging ${finalInputs.size} dex archives",
+                                percent = 89,
+                                status = BuildProgressEvent.STATUS_RUNNING,
+                            )
+                        )
+                    }
+                    val mergeArgs =
+                        ArrayList<String>().apply {
+                            add(if (release) "--release" else "--debug")
+                            add("--min-api")
+                            add(minSdk.toString())
+                            add("--output")
+                            add(outputDir.absolutePath)
+                            for (dexIn in finalInputs) add(dexIn.absolutePath)
+                        }
+                    runD8InProcess(mergeArgs)
+                }
+            } finally {
+                tmpAppDexDir.deleteRecursively()
             }
-        } finally {
-            tmpAppDexDir.deleteRecursively()
         }
 
         val dexFiles =
@@ -386,6 +457,88 @@ public class InProcessD8(
         }
     }
 
+    private fun ensureMergedLibraryDex(
+        libCacheDir: File,
+        libShas: List<String>,
+        preDexedArchives: List<File>,
+        minSdk: Int,
+        emitProgress: Boolean,
+        emit: (BuildProgressEvent) -> Unit,
+    ): File {
+        val mergeKey =
+            BuildFingerprint.Hasher().putList("libShas", libShas.sorted()).digestHex()
+        val targetDir = File(libCacheDir, "merged-$mergeKey")
+        val marker = File(targetDir, MERGED_MARKER_FILE)
+        if (marker.isFile) return targetDir
+
+        val lock = mergeLocks.computeIfAbsent(targetDir.canonicalPath) { Any() }
+        synchronized(lock) {
+            if (marker.isFile) return targetDir
+            if (emitProgress) {
+                emit(
+                    BuildProgressEvent(
+                        phase = "dex",
+                        message = "Merging ${preDexedArchives.size} dex archives",
+                        percent = 89,
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                    )
+                )
+            }
+            val tmpDir =
+                File(
+                    libCacheDir,
+                    "merged-$mergeKey.tmp-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}",
+                )
+            tmpDir.mkdirs()
+            try {
+                val mergeArgs =
+                    ArrayList<String>().apply {
+                        add("--debug")
+                        add("--min-api")
+                        add(minSdk.toString())
+                        add("--output")
+                        add(tmpDir.absolutePath)
+                        for (dexIn in preDexedArchives) add(dexIn.absolutePath)
+                    }
+                runD8InProcess(mergeArgs)
+                val produced =
+                    tmpDir.listFiles()?.filter { it.isFile && it.extension == "dex" }.orEmpty()
+                check(produced.isNotEmpty()) {
+                    "InProcessD8 library merge produced no .dex files in ${tmpDir.absolutePath}"
+                }
+                val tmpMarker = File(tmpDir, MERGED_MARKER_FILE).apply { writeText("ok\n") }
+                targetDir.parentFile?.mkdirs()
+                if (targetDir.exists() && !marker.isFile) {
+                    targetDir.deleteRecursively()
+                }
+                val moved =
+                    try {
+                        Files.move(
+                            tmpDir.toPath(),
+                            targetDir.toPath(),
+                            StandardCopyOption.ATOMIC_MOVE,
+                        )
+                        true
+                    } catch (_: Exception) {
+                        false
+                    }
+                if (!moved && !marker.isFile) {
+                    tmpMarker.delete()
+                    if (targetDir.exists()) targetDir.deleteRecursively()
+                    tmpDir.copyRecursively(targetDir, overwrite = true)
+                    File(targetDir, MERGED_MARKER_FILE).writeText("ok\n")
+                }
+                return targetDir
+            } finally {
+                if (tmpDir.exists()) {
+                    try {
+                        tmpDir.deleteRecursively()
+                    } catch (_: Throwable) {}
+                }
+            }
+        }
+    }
+
     private fun moveFileAtomically(tmp: File, dest: File) {
         dest.parentFile?.mkdirs()
         try {
@@ -417,8 +570,10 @@ public class InProcessD8(
     }
 
     public companion object {
+        private const val MERGED_MARKER_FILE: String = ".merged-ok"
         private val loaderCache = ConcurrentHashMap<String, URLClassLoader>()
         private val versionCache = ConcurrentHashMap<String, String>()
+        private val mergeLocks = ConcurrentHashMap<String, Any>()
         private val tmpCounter = AtomicLong(0L)
         private val SAFE_VERSION = Regex("""[A-Za-z0-9._-]+""")
         private val DEX_INDEX_REGEX = Regex("""^classes(\d*)\.dex$""")
