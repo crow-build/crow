@@ -6,6 +6,8 @@ import crow.build.templates.ProjectScaffolder
 import crow.codegen.manifest.ConfigNode
 import crow.codegen.manifest.JsoncParser
 import java.io.File
+import java.nio.channels.SelectionKey
+import java.nio.channels.Selector
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -286,12 +288,38 @@ class SmallMachineAndAgentSetupTest {
                     "daemon must NOT idle-exit while monotonic clock is frozen",
                 )
 
-                // Allow the daemon's status-client handler to finish its EOF cleanup before advancing clock.
-                Thread.sleep(100)
+                // Wait deterministically until the daemon finishes EOF cleanup (including
+                // touchActivity()) for the short-lived status client before advancing the fake
+                // monotonic clock; otherwise a late touchActivity() would reset lastActivityNanos
+                // to the already-advanced fakeClock and prevent the idle watchdog from ever firing.
+                val cleanupDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (server.activeClientCount() > 1 && System.nanoTime() < cleanupDeadline) {
+                    Thread.sleep(10)
+                }
+                assertEquals(
+                    1,
+                    server.activeClientCount(),
+                    "status client handler did not finish EOF cleanup within 5s",
+                )
+
                 // Advance monotonic clock past idleTimeoutMs: daemon must checkpoint, send
                 // STREAM_SESSION_IDLE to the attached MCP proxy, and exit.
                 fakeClock.addAndGet(500_000_000L) // +500 ms
-                val idleFrame = DaemonFraming.readFrame(client.rawChannel())
+                val ch = client.rawChannel()
+                ch.configureBlocking(false)
+                val readable =
+                    Selector.open().use { sel ->
+                        val key = ch.register(sel, SelectionKey.OP_READ)
+                        try {
+                            sel.select(5_000L) > 0
+                        } finally {
+                            key.cancel()
+                            sel.selectNow()
+                        }
+                    }
+                ch.configureBlocking(true)
+                assertTrue(readable, "timed out waiting 5s for STREAM_SESSION_IDLE from daemon")
+                val idleFrame = DaemonFraming.readFrame(ch)
                 assertNotNull(idleFrame, "attached MCP proxy must receive STREAM_SESSION_IDLE")
                 assertEquals(DaemonFraming.CHANNEL_MCP, idleFrame.channelKind)
                 assertEquals(DaemonFraming.STREAM_SESSION_IDLE, idleFrame.streamId)

@@ -75,6 +75,7 @@ class CrowMcpHeadlessTest {
         val sdkTools = runCatching { AndroidSdkLocator.locate(File(".")) }.getOrNull() ?: return
         val root = Files.createTempDirectory("crow-mcp-headless-").toFile()
         val sessionMgr = HeadlessSessionManager()
+        var server: CrowMcpServer? = null
         try {
             val scaffolded =
                 ProjectScaffolder.scaffold(
@@ -96,17 +97,18 @@ class CrowMcpHeadlessTest {
                     )
             )
 
-            val server =
+            val mcpServer =
                 CrowMcpServer(defaultProjectDir = proj).apply {
                     headlessSessionManagerOverride = sessionMgr
                     cacheDir = MavenResolver.defaultCacheDir()
                     crowHome = File(root, "crow-home").apply { mkdirs() }
                 }
+            server = mcpServer
 
             fun callTool(id: Int, name: String, argsJson: String): ConfigNode.ObjectNode {
                 val raw =
                     requireNotNull(
-                        server.handleMessage(
+                        mcpServer.handleMessage(
                             """{"jsonrpc":"2.0","id":$id,"method":"tools/call","params":{"name":"$name","arguments":$argsJson}}"""
                         )
                     )
@@ -170,8 +172,8 @@ class CrowMcpHeadlessTest {
             val stopRes = callTool(7, "crow_session", """{"action":"stop"}""")
             assertEquals(false, (stopRes.entries["isError"] as ConfigNode.BoolNode).value)
             assertNotNull(sdkTools.sdkDir)
-            server.close()
         } finally {
+            server?.close()
             sessionMgr.close()
             root.deleteRecursively()
         }

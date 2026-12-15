@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     `kotlin-dsl`
 }
@@ -12,4 +14,10 @@ dependencies {
     implementation("org.jetbrains.kotlin:kotlin-build-tools-api:${libs.versions.kotlin.get()}")
     implementation("org.jetbrains.dokka:dokka-gradle-plugin:${libs.versions.dokka.get()}")
     testImplementation(kotlin("test"))
+}
+
+allprojects {
+    tasks.withType<Test>().configureEach {
+        timeout.set(Duration.ofMinutes(15))
+    }
 }

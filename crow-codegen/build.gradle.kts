@@ -1,3 +1,4 @@
+import java.time.Duration
 import java.util.Properties
 import java.util.zip.GZIPInputStream
 import org.gradle.api.publish.maven.MavenPublication
@@ -148,6 +149,10 @@ val javadocJar =
 
 dependencies {
     testImplementation(kotlin("test"))
+}
+
+tasks.withType<Test>().configureEach {
+    timeout.set(Duration.ofMinutes(15))
 }
 
 publishing {
