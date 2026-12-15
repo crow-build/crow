@@ -318,6 +318,18 @@ internal object BuildFingerprint {
         }
     }
 
+    /**
+     * A [Hasher] seeded with the fingerprint schema and Crow's toolchain identity. Every stage stamp
+     * starts from it: a new crow-build can change compiler, aapt2, D8 or signing flags without any
+     * input file changing, and those stages must rerun after an upgrade.
+     */
+    fun stageHasher(): Hasher =
+        Hasher()
+            .put("schemaVersion", SCHEMA_VERSION)
+            .put("crowVersion", toolVersionOverrideForTests ?: CrowVersion.CURRENT)
+            .put("crowBuildCodeSource", codeSourceIdentity(AndroidBuildPipeline::class.java))
+            .put("crowCodegenCodeSource", codeSourceIdentity(ManifestLoader::class.java))
+
     fun sha256Hex(text: String): String = sha256Hex(text.encodeToByteArray())
 
     fun sha256Hex(bytes: ByteArray): String =

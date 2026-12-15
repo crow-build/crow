@@ -430,11 +430,16 @@ class IncrementalBuildTest {
             assertTrue(rMinUtd.ok && rMinUtd.upToDate, "Second unchanged --release --minify build must be up to date")
 
             // 6. Compiler / tool version change:
-            // 6a. Simulated Crow/daemon version upgrade forces rebuild.
+            // 6a. Simulated Crow/daemon version upgrade reruns every stage: a new crow-build can
+            // change compiler, aapt2, D8 or signing flags without any input file changing.
             try {
                 BuildFingerprint.toolVersionOverrideForTests = "9.9.9-upgrade"
-                val rVer = pipeline.build(proj, debugOpts)
+                val verPhases = ArrayList<String>()
+                val rVer = pipeline.build(proj, debugOpts) { verPhases += it.phase }
                 assertTrue(rVer.ok && !rVer.upToDate, "Tool/daemon version change must trigger rebuild")
+                for (stage in listOf("aapt2", "r-class", "compile", "dex", "package")) {
+                    assertTrue(stage in verPhases, "Version change must rerun $stage, got: $verPhases")
+                }
             } finally {
                 BuildFingerprint.toolVersionOverrideForTests = null
             }

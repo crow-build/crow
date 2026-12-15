@@ -870,7 +870,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     referenceEpochMillis = prevRefEpochMs,
                 )
             val aapt2InputHash =
-                BuildFingerprint.Hasher().apply {
+                BuildFingerprint.stageHasher().apply {
                     put("aapt2", BuildFingerprint.toolFileIdentity(sdkTools.aapt2))
                     put("androidJar", BuildFingerprint.toolFileIdentity(androidJar))
                     put("mergedManifest", BuildFingerprint.sha256Hex(mergedManifestXml))
@@ -1044,8 +1044,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             val rClassesJarFile = File(buildRoot, "r-classes.jar")
             val rClassAppPkg = manifest.packageName.ifBlank { appId }
             val rClassInputHash =
-                BuildFingerprint.Hasher().apply {
-                    put("crowBuild", BuildFingerprint.codeSourceIdentity(AndroidBuildPipeline::class.java))
+                BuildFingerprint.stageHasher().apply {
                     put("appPackage", rClassAppPkg)
                     put("appRTxt", CrowLock.sha256Hex(linkResult.rTxt))
                     putList(
@@ -1108,7 +1107,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 K2BuildCompiler.ensureKotlinStdlibOnClasspath(compileClasspath)
             val rClassesJarSha256 = CrowLock.sha256Hex(rClassesJar)
             val compileInputHash =
-                BuildFingerprint.Hasher().apply {
+                BuildFingerprint.stageHasher().apply {
                     put("kotlinVersion", CrowVersion.KOTLIN)
                     put(
                         "crowCompilerPlugin",
@@ -1335,7 +1334,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     emptyList()
                 }
             val dexInputHash =
-                BuildFingerprint.Hasher().apply {
+                BuildFingerprint.stageHasher().apply {
                     put("useR8", useR8)
                     put("release", options.release)
                     put("minSdk", manifest.android.minSdk)
@@ -2210,7 +2209,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         sdkTools: AndroidSdkTools,
         signingDigest: String,
     ): String =
-        BuildFingerprint.Hasher().apply {
+        BuildFingerprint.stageHasher().apply {
             put("buildBundle", buildBundle)
             put("apks", apks)
             put("release", release)
