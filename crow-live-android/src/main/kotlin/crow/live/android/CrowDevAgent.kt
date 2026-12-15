@@ -1244,14 +1244,7 @@ internal class LoadedDelta(
 /** Where the newest version of a reloaded class lives: the delta generation and its loader. */
 internal class Route(val generation: Int, val loader: ClassLoader)
 
-/**
- * The parent of a hot-reload delta's [InMemoryDexClassLoader] (generation [generation]). A class
- * loader asks its parent first, and the app's loader has older versions of the delta's classes
- * ([deltaClasses]), so those are hidden here and load from the delta itself, unless a newer
- * generation has replaced one since ([routes]). Every other class comes from the delta that last
- * defined it, else from [app], so new code shares the latest version of each edited class and the
- * app's types and state. Resources always come from the app.
- */
+/** ClassLoader backed by in-memory `.class` byte arrays for headless JVM hot reload. */
 internal class ByteArrayClassLoader(
     private val classes: Map<String, ByteArray>,
     parent: ClassLoader,
@@ -1262,6 +1255,14 @@ internal class ByteArrayClassLoader(
     }
 }
 
+/**
+ * The parent of a hot-reload delta's loader (generation [generation]). A class
+ * loader asks its parent first, and the app's loader has older versions of the delta's classes
+ * ([deltaClasses]), so those are hidden here and load from the delta itself, unless a newer
+ * generation has replaced one since ([routes]). Every other class comes from the delta that last
+ * defined it, else from [app], so new code shares the latest version of each edited class and the
+ * app's types and state. Resources always come from the app.
+ */
 internal class HidingParentClassLoader(
     private val app: ClassLoader,
     private val deltaClasses: Set<String>,

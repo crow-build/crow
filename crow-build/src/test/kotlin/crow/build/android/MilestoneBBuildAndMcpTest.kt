@@ -650,6 +650,8 @@ class MilestoneBBuildAndMcpTest {
                             "crow_inspect_signals",
                             "crow_trace",
                             "crow_screenshot",
+                            "crow_session",
+                            "crow_logs",
                         ),
                         toolNames,
                     )

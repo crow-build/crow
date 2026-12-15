@@ -201,7 +201,7 @@ class ShipLaneTest {
             "-----BEGIN PRIVATE KEY-----\n" +
                 Base64.getMimeEncoder(64, "\n".toByteArray()).encodeToString(kp.private.encoded) +
                 "\n-----END PRIVATE KEY-----\n"
-        val account = PlayServiceAccount("crow-bot@example.iam.gserviceaccount.com", pkcs8Pem)
+        val account = PlayServiceAccount("crow-bot@example.com", pkcs8Pem)
 
         val requests = CopyOnWriteArrayList<String>()
         val editSeq = AtomicInteger(0)

@@ -3495,7 +3495,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     if (stepsNode is ConfigNode.ArrayNode) {
                         ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
                     } else {
-                        val trimmed = stepsRaw!!.trim()
+                        val trimmed = stepsRaw.orEmpty().trim()
                         if (trimmed.startsWith("[")) """{"steps":$trimmed}""" else trimmed
                     }
                 when {

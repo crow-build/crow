@@ -7,8 +7,8 @@ import java.io.File
  * checkpoint-before-fork, and idle exit (`docs/proposal/AGENTIC-CLOUD.md §5.4`).
  *
  * Detection reads cgroup v2 `memory.max`, cgroup v1 `memory.limit_in_bytes`, and `/proc/meminfo`
- * `MemTotal`, taking the smallest positive finite value. Hosts at or below [SMALL_THRESHOLD_BYTES]
- * (2.5 GiB) select [MemoryProfileKind.SMALL] with two tiers:
+ * `MemTotal`, taking the smallest positive finite value. Hosts at or below
+ * [MemoryProfile.SMALL_THRESHOLD_BYTES] (2.5 GiB) select [MemoryProfileKind.SMALL] with two tiers:
  * - [SmallTier.ONE_GIB] (≤ 1.5 GiB)
  * - [SmallTier.TWO_GIB] (> 1.5 GiB and ≤ 2.5 GiB)
  *

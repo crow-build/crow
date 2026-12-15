@@ -122,6 +122,7 @@ public class HeadlessSessionSuite {
 
     /** Boots the app, starts `CrowDevAgent` over a private Unix socket, and pumps the main loop. */
     @Test
+    // Reflection bridge into SandboxClassLoader and WorkerJson maps require erased Map<String, Any?> casts.
     @Suppress("UNCHECKED_CAST")
     public fun runHeadlessSession() {
         val reqPath =

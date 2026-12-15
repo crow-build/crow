@@ -231,12 +231,10 @@ public class PlayPublisher(
             val tracks = (parsed["tracks"] as? List<*>) ?: emptyList<Any?>()
             var maxCode = 0
             for (rawTrack in tracks) {
-                @Suppress("UNCHECKED_CAST")
-                val tm = rawTrack as? Map<String, Any?> ?: continue
+                val tm = rawTrack as? Map<*, *> ?: continue
                 val releases = (tm["releases"] as? List<*>) ?: continue
                 for (rawRel in releases) {
-                    @Suppress("UNCHECKED_CAST")
-                    val rm = rawRel as? Map<String, Any?> ?: continue
+                    val rm = rawRel as? Map<*, *> ?: continue
                     val codes = (rm["versionCodes"] as? List<*>) ?: continue
                     for (c in codes) {
                         val v =

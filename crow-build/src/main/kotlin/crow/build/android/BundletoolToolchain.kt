@@ -45,7 +45,7 @@ public object BundletoolToolchain {
 
     /**
      * Ensures the SHA-256-verified `bundletool-all-<VERSION>.jar` exists in [cacheDir] and returns
-     * its file path. Reuses a verified copy from [sharedCacheDir] when available.
+     * its file path. Reuses a verified copy from the shared cache directory when available.
      */
     public fun ensureJar(
         cacheDir: File = MavenResolver.defaultCacheDir(),

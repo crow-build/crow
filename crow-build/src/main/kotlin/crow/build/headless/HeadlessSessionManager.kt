@@ -286,18 +286,21 @@ public class HeadlessSessionManager(
         synchronized(lockFor(canonicalDir)) {
             val s = sessions[canonicalDir.path]?.let(::refreshState)
             if (s != null) {
-                if (s.status == HeadlessSessionStatus.RUNNING && s.socketPath != null && s.authToken != null) {
+                val sockPath = s.socketPath
+                val token = s.authToken
+                if (s.status == HeadlessSessionStatus.RUNNING && sockPath != null && token != null) {
                     val live =
                         runCatching {
                             HeadlessSessionSocket.sendControl(
-                                s.socketPath!!,
-                                s.authToken!!,
+                                sockPath,
+                                token,
                                 mapOf("cmd" to "status"),
                             )
                         }
                             .getOrNull()
                     if (live != null && live["ok"] == true) {
                         s.clockFrozen = (live["clockFrozen"] as? Boolean) ?: s.clockFrozen
+                        // WorkerJson always decodes JSON objects with String keys.
                         @Suppress("UNCHECKED_CAST")
                         val crashMap = live["crash"] as? Map<String, Any?>
                         if (crashMap != null) {
@@ -512,10 +515,12 @@ public class HeadlessSessionManager(
         val canonicalDir = projectDir.canonicalFile
         synchronized(lockFor(canonicalDir)) {
             val s = sessions[canonicalDir.path]?.let(::refreshState)
-            if (s != null && s.status == HeadlessSessionStatus.RUNNING && s.socketPath != null && s.authToken != null) {
+            val sockPath = s?.socketPath
+            val token = s?.authToken
+            if (s != null && s.status == HeadlessSessionStatus.RUNNING && sockPath != null && token != null) {
                 return HeadlessSessionSocket.sendControl(
-                    s.socketPath!!,
-                    s.authToken!!,
+                    sockPath,
+                    token,
                     linkedMapOf(
                         "cmd" to "logs",
                         "cursor" to cursor,
