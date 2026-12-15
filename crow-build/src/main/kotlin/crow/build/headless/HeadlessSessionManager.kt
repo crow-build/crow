@@ -1496,7 +1496,7 @@ public class HeadlessSessionManager(
             }
     }
 
-    private fun computeHeadlessCompileFingerprint(
+    internal fun computeHeadlessCompileFingerprint(
         moduleName: String,
         jvmTarget: Int,
         applicationId: String,
@@ -1511,6 +1511,9 @@ public class HeadlessSessionManager(
             md.update(0)
         }
         feed("headless-compile-v1")
+        // A new Crow can compile the same sources differently (compiler flags, plugin wiring).
+        feed("crow:${crow.codegen.CrowVersion.CURRENT}|kotlin:${crow.codegen.CrowVersion.KOTLIN}")
+        feed("crow-build:${codeSourceIdentity(HeadlessSessionManager::class.java)}")
         feed(moduleName)
         feed(jvmTarget.toString())
         feed(applicationId)
@@ -1527,10 +1530,23 @@ public class HeadlessSessionManager(
             if (cp.isFile) {
                 feed("cp:${cp.canonicalPath}:${cp.length()}:${cp.lastModified()}")
             } else if (cp.isDirectory) {
-                feed("cpdir:${cp.canonicalPath}:${cp.lastModified()}")
+                // A directory's own mtime doesn't change when a file inside it is edited.
+                feed("cpdir:${cp.canonicalPath}")
+                cp.walkTopDown()
+                    .filter { it.isFile }
+                    .sortedBy { it.path }
+                    .forEach { feed("cpfile:${it.path}:${it.length()}:${it.lastModified()}") }
             }
         }
         return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    /** Identity of the jar (path, size, mtime) or class directory a class was loaded from. */
+    private fun codeSourceIdentity(cls: Class<*>): String {
+        val loc = cls.protectionDomain?.codeSource?.location ?: return "unknown"
+        val file = runCatching { File(loc.toURI()) }.getOrNull() ?: return loc.toString()
+        return if (file.isFile) "${file.canonicalPath}:${file.length()}:${file.lastModified()}"
+        else file.canonicalPath
     }
 
     private fun tryReadValidCompileStamp(

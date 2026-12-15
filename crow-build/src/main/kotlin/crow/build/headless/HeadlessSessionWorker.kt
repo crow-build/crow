@@ -45,7 +45,6 @@ import org.junit.runners.model.FrameworkMethod
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.experimental.LazyApplication
 import org.robolectric.internal.AndroidSandbox
-import org.robolectric.internal.bytecode.InstrumentationConfiguration
 import org.robolectric.internal.bytecode.Sandbox
 import org.robolectric.util.TempDirectory
 
@@ -249,18 +248,6 @@ internal class PersistentSessionTempDirectory(private val appDataDir: File) :
 internal class HeadlessSessionRunner(testClass: Class<*>) : RobolectricTestRunner(testClass) {
     private val sandboxInitEmitted = AtomicBoolean(false)
 
-    override fun createClassLoaderConfig(method: FrameworkMethod): InstrumentationConfiguration {
-        val base = super.createClassLoaderConfig(method)
-        if (System.getProperty("crow.headless.fastClassLoader") == "false") {
-            return base
-        }
-        val builder = InstrumentationConfiguration.Builder(base)
-        for (pkg in PURE_JVM_PACKAGES) {
-            builder.doNotAcquirePackage(pkg)
-        }
-        return builder.build()
-    }
-
     override fun getSandbox(method: FrameworkMethod): AndroidSandbox {
         if (sandboxInitEmitted.compareAndSet(false, true)) {
             HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_SANDBOX_INIT)
@@ -273,24 +260,6 @@ internal class HeadlessSessionRunner(testClass: Class<*>) : RobolectricTestRunne
         HeadlessSessionWorker.emitStartupPhase(HeadlessSessionWorker.PHASE_SANDBOX_READY)
     }
 
-    companion object {
-        // Pure-JVM packages (zero android.* references, enforced by checkCorePurity) that can be
-        // loaded directly by the AppClassLoader (and thus served from AppCDS) instead of being
-        // re-read, ASM-inspected, and re-defined inside Robolectric's SandboxClassLoader.
-        private val PURE_JVM_PACKAGES =
-            listOf(
-                "crow.signals.",
-                "crow.color.",
-                "crow.schema.",
-                "crow.state.",
-                "crow.motion.",
-                "crow.inject.",
-                "crow.router.",
-                "crow.query.",
-                "crow.runtime.",
-                "com.google.common.",
-            )
-    }
 }
 
 /**
