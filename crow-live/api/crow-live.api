@@ -4,6 +4,8 @@ public final class crow/live/AndroidHotReloadClient : java/lang/AutoCloseable {
 	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;IILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;Z)V
 	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZLkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Lcrow/live/WarmK2Compiler;Ljava/io/File;ILjava/lang/String;ZLkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
 	public final fun pushDelta (Ljava/util/List;I)Lcrow/live/AndroidHotReloadClient$PushResult;
 	public static synthetic fun pushDelta$default (Lcrow/live/AndroidHotReloadClient;Ljava/util/List;IILjava/lang/Object;)Lcrow/live/AndroidHotReloadClient$PushResult;
@@ -293,6 +295,7 @@ public final class crow/live/LiveProtocol {
 	public static final field CMD_INSPECT_TREE I
 	public static final field CMD_QUIT I
 	public static final field CMD_RELOAD I
+	public static final field CMD_RELOAD_CLASSES I
 	public static final field CMD_SEMANTIC_ACT I
 	public static final field CMD_SEMANTIC_QUERY I
 	public static final field CMD_SEMANTIC_SNAPSHOT I
@@ -302,6 +305,7 @@ public final class crow/live/LiveProtocol {
 	public static final field EVT_HIT_TEST I
 	public static final field EVT_INSPECT_GRAPH I
 	public static final field EVT_INSPECT_TREE I
+	public static final field EVT_RELOAD_CLASSES_RESULT I
 	public static final field EVT_SEMANTIC_ACT_RESULT I
 	public static final field EVT_SEMANTIC_QUERY I
 	public static final field EVT_SEMANTIC_SNAPSHOT I

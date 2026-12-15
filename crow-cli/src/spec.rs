@@ -225,13 +225,40 @@ const NEW_FLAGS: &[FlagSpec] = &[
 ];
 
 const DEV_FLAGS: &[FlagSpec] = &[
+    FlagSpec::bool_flag(
+        "headless",
+        None,
+        "Run in a headless Android 15 session (no phone or emulator required)",
+    ),
     FlagSpec::value_flag(
         "device",
         Some('s'),
-        "<serial>",
+        "<serial|profile>",
         &[],
         None,
-        "Target ADB device serial",
+        "Target ADB device serial, or headless device profile (phone, tablet, foldable, small)",
+    ),
+    FlagSpec::value_flag(
+        "size",
+        None,
+        "<WxH>",
+        &[],
+        None,
+        "Headless viewport size in dp, e.g. 411x914",
+    ),
+    FlagSpec::value_flag(
+        "density",
+        None,
+        "<float>",
+        &[],
+        None,
+        "Headless display density multiplier (default: 1.5)",
+    ),
+    FlagSpec::bool_flag("dark", None, "Start headless session in dark theme"),
+    FlagSpec::bool_flag(
+        "detach",
+        None,
+        "Start headless session in the daemon and return immediately",
     ),
     FlagSpec::value_flag(
         "port",
@@ -327,6 +354,11 @@ const SETUP_FLAGS: &[FlagSpec] = &[
         "Android API level to install (default: project compileSdk or 36)",
     ),
     FlagSpec::bool_flag(
+        "headless",
+        None,
+        "Cloud/VM headless setup: skip emulator, keep platform-tools, pre-fetch Robolectric/R8/bundletool and warm scaffold caches",
+    ),
+    FlagSpec::bool_flag(
         "emulator",
         None,
         "Also install and create a default Android emulator AVD via Google's android CLI",
@@ -377,8 +409,11 @@ const ADD_FLAGS: &[FlagSpec] = &[
 ];
 
 const BUILD_FLAGS: &[FlagSpec] = &[
-    FlagSpec::bool_flag("release", None, "Build a release APK"),
-    FlagSpec::bool_flag("minify", None, "Enable R8 shrinking (release builds)"),
+    FlagSpec::bool_flag("release", None, "Build a release APK/AAB (R8 minification enabled by default)"),
+    FlagSpec::bool_flag("minify", None, "Enable R8 shrinking (default on with --release)"),
+    FlagSpec::bool_flag("no-minify", None, "Disable R8 shrinking on a release build"),
+    FlagSpec::bool_flag("bundle", None, "Package a signed Android App Bundle (.aab) via pinned bundletool"),
+    FlagSpec::bool_flag("apks", None, "Also generate a universal sideloadable .apks archive from the .aab"),
     FlagSpec::bool_flag(
         "locked",
         None,
@@ -526,6 +561,14 @@ const SCHEMA_FLAGS: &[FlagSpec] = &[FlagSpec::value_flag(
 
 const INSPECT_SUBCOMMANDS: &[SubcommandSpec] = &[
     SubcommandSpec {
+        name: "snapshot",
+        aliases: &[],
+        usage_args: "",
+        summary: "Capture the live semantic AgentBridge snapshot or query",
+        args: &[],
+        flags: &[],
+    },
+    SubcommandSpec {
         name: "tree",
         aliases: &[],
         usage_args: "",
@@ -545,7 +588,7 @@ const INSPECT_SUBCOMMANDS: &[SubcommandSpec] = &[
         name: "screenshot",
         aliases: &["png"],
         usage_args: "",
-        summary: "Capture a PNG screenshot from the running app",
+        summary: "Capture a secret-masked PNG or WebP screenshot (optionally cropped to --node)",
         args: &[],
         flags: &[],
     },
@@ -568,6 +611,75 @@ const INSPECT_SUBCOMMANDS: &[SubcommandSpec] = &[
 ];
 
 const INSPECT_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "target",
+        None,
+        "<headless|device|serial>",
+        &[],
+        None,
+        "Runtime target: headless, device, or adb serial (auto-selects active headless session)",
+    ),
+    FlagSpec::value_flag(
+        "text",
+        None,
+        "<q>",
+        &[],
+        None,
+        "Semantic snapshot text query",
+    ),
+    FlagSpec::value_flag(
+        "kind",
+        None,
+        "<kind>",
+        &[],
+        None,
+        "Semantic snapshot component kind filter (e.g. button, textField)",
+    ),
+    FlagSpec::value_flag(
+        "within",
+        None,
+        "<scope>",
+        &[],
+        None,
+        "Semantic snapshot enclosing container ref or label",
+    ),
+    FlagSpec::value_flag(
+        "from",
+        None,
+        "<n>",
+        &[],
+        None,
+        "Zero-based pagination offset for semantic snapshot",
+    ),
+    FlagSpec::bool_flag(
+        "raw",
+        None,
+        "Return low-level LNode tree instead of semantic snapshot",
+    ),
+    FlagSpec::value_flag(
+        "node",
+        None,
+        "<ref|label>",
+        &[],
+        None,
+        "Crop screenshot to a semantic node ref or label",
+    ),
+    FlagSpec::value_flag(
+        "format",
+        None,
+        "<png|webp>",
+        &[],
+        None,
+        "Screenshot image format (png or webp)",
+    ),
+    FlagSpec::value_flag(
+        "quality",
+        None,
+        "<1..100>",
+        &[],
+        None,
+        "WebP quality (default: 85)",
+    ),
     FlagSpec::value_flag(
         "host",
         None,
@@ -598,7 +710,7 @@ const INSPECT_FLAGS: &[FlagSpec] = &[
         "<path>",
         &[],
         None,
-        "Output file path (screenshot PNG or trace JSON)",
+        "Output file path (screenshot PNG/WebP or trace JSON)",
     ),
     FlagSpec::value_flag(
         "duration",
@@ -610,6 +722,181 @@ const INSPECT_FLAGS: &[FlagSpec] = &[
     ),
     FlagSpec::value_flag("x", None, "<px>", &[], None, "X coordinate for hit-test"),
     FlagSpec::value_flag("y", None, "<px>", &[], None, "Y coordinate for hit-test"),
+];
+
+const ACT_TAP_ARGS: &[ArgSpec] = &[ArgSpec {
+    name: "target",
+    required: true,
+    multiple: false,
+    summary: "Semantic ref or visible label to tap",
+}];
+
+const ACT_TYPE_ARGS: &[ArgSpec] = &[
+    ArgSpec {
+        name: "target",
+        required: true,
+        multiple: false,
+        summary: "Semantic ref or label of text field",
+    },
+    ArgSpec {
+        name: "value",
+        required: true,
+        multiple: false,
+        summary: "Text to enter",
+    },
+];
+
+const ACT_SCROLL_ARGS: &[ArgSpec] = &[ArgSpec {
+    name: "target",
+    required: false,
+    multiple: false,
+    summary: "Optional semantic ref or label of scrollable container",
+}];
+
+const ACT_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "tap",
+        aliases: &["press"],
+        usage_args: "<target>",
+        summary: "Press a button or semantic component",
+        args: ACT_TAP_ARGS,
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "type",
+        aliases: &["set-text"],
+        usage_args: "<target> <value>",
+        summary: "Enter text into a text field",
+        args: ACT_TYPE_ARGS,
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "scroll",
+        aliases: &[],
+        usage_args: "[target]",
+        summary: "Scroll a container (--direction up|down|left|right)",
+        args: ACT_SCROLL_ARGS,
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "back",
+        aliases: &[],
+        usage_args: "",
+        summary: "Navigate back",
+        args: &[],
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "wait",
+        aliases: &["wait-for"],
+        usage_args: "",
+        summary: "Wait until --text or --kind appears (or disappears with --absent)",
+        args: &[],
+        flags: &[],
+    },
+];
+
+const ACT_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "target",
+        None,
+        "<headless|device|serial>",
+        &[],
+        None,
+        "Runtime target: headless, device, or adb serial",
+    ),
+    FlagSpec::value_flag(
+        "steps",
+        None,
+        "<json>",
+        &[],
+        None,
+        "Raw JSON array of semantic AgentBridge steps",
+    ),
+    FlagSpec::value_flag(
+        "direction",
+        None,
+        "<up|down|left|right>",
+        &[],
+        Some("down"),
+        "Scroll direction for 'crow act scroll' (default: down)",
+    ),
+    FlagSpec::value_flag("text", None, "<q>", &[], None, "Text to wait for in 'crow act wait'"),
+    FlagSpec::value_flag("kind", None, "<kind>", &[], None, "Component kind to wait for in 'crow act wait'"),
+    FlagSpec::bool_flag("absent", None, "Wait until the matching text/kind disappears"),
+    FlagSpec::value_flag("host", None, "<host>", &[], Some("127.0.0.1"), "Target loopback host"),
+    FlagSpec::value_flag("port", None, "<port>", &[], Some("19876"), "Target port"),
+];
+
+const KEYS_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "new",
+        aliases: &[],
+        usage_args: "",
+        summary: "Generate a new RSA 2048 Google Play upload keystore",
+        args: &[],
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "export-cert",
+        aliases: &["cert"],
+        usage_args: "",
+        summary: "Export the PEM upload certificate for Google Play App Signing",
+        args: &[],
+        flags: &[],
+    },
+];
+
+const KEYS_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag("alias", None, "<name>", &[], Some("upload"), "Key alias (default: upload)"),
+    FlagSpec::value_flag("dname", None, "<dn>", &[], None, "Certificate distinguished name"),
+    FlagSpec::value_flag("flavor", None, "<name>", &[], None, "Product flavor for export-cert"),
+    FlagSpec::value_flag("out", Some('o'), "<path>", &[], None, "Output keystore or PEM file path"),
+    FlagSpec::bool_flag("overwrite", None, "Overwrite an existing keystore file"),
+];
+
+const PUBLISH_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "track",
+        None,
+        "<internal|alpha|beta|production|custom>",
+        &[],
+        Some("internal"),
+        "Google Play track (aliases: closed -> alpha, open -> beta; default: internal)",
+    ),
+    FlagSpec::bool_flag("draft", None, "Create a draft release (required on draft Play Console apps)"),
+    FlagSpec::value_flag("rollout", None, "<0..1>", &[], None, "Staged rollout fraction (e.g. 0.1)"),
+    FlagSpec::value_flag(
+        "notes",
+        None,
+        "<lang=text>",
+        &[],
+        None,
+        "Release notes entry in '<bcp47>=<text>' format (<= 500 chars)",
+    ),
+    FlagSpec::bool_flag(
+        "changes-not-sent-for-review",
+        None,
+        "Commit edit without sending changes for Play review",
+    ),
+    FlagSpec::bool_flag(
+        "confirm-production",
+        None,
+        "Required confirmation flag when publishing to the 'production' track",
+    ),
+    FlagSpec::bool_flag("dry-run", None, "Validate with Play edits.validate and delete the edit without committing"),
+    FlagSpec::bool_flag("no-minify", None, "Disable R8 shrinking on the published bundle"),
+    FlagSpec::value_flag("flavor", None, "<name>", &[], None, "Product flavor to publish"),
+    FlagSpec::value_flag(
+        "version-code",
+        None,
+        "<int|auto>",
+        &[],
+        None,
+        "Explicit integer versionCode or 'auto' (highest on Play + 1)",
+    ),
+    FlagSpec::value_flag("version-name", None, "<str>", &[], None, "Override android.versionName"),
+    FlagSpec::value_flag("aab", None, "<path>", &[], None, "Upload an existing signed .aab instead of rebuilding"),
 ];
 
 const MCP_FLAGS: &[FlagSpec] = &[
@@ -824,15 +1111,55 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "build",
         group: CommandGroup::BuildAndTest,
         usage_args: "",
-        summary: "Build an Android APK",
-        about: "Compiles Kotlin sources, resources, and DEX bytecode into a signed Android APK without Gradle.",
+        summary: "Build an Android APK or App Bundle (.aab)",
+        about: "Compiles Kotlin sources, resources, and DEX bytecode into a signed Android APK or Google Play App Bundle (.aab) without Gradle.",
         accepts_json: true,
         case_insensitive_subcommand: false,
         subcommands: &[],
         args: &[],
         flags: BUILD_FLAGS,
         notes: "",
-        examples: &["crow build", "crow build --release --minify -o app.apk"],
+        examples: &[
+            "crow build",
+            "crow build --release -o app.apk",
+            "crow build --release --bundle -o app.aab",
+            "crow build --release --bundle --apks",
+        ],
+    },
+    CommandSpec {
+        name: "keys",
+        group: CommandGroup::BuildAndTest,
+        usage_args: "<new|export-cert>",
+        summary: "Generate and inspect Google Play upload keystores",
+        about: "Creates RSA 2048 Play upload keystores with strict 0600 permissions and exports PEM certificates for Play App Signing.",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: KEYS_SUBCOMMANDS,
+        args: &[],
+        flags: KEYS_FLAGS,
+        notes: "",
+        examples: &[
+            "crow keys new",
+            "crow keys export-cert -o upload_cert.pem",
+        ],
+    },
+    CommandSpec {
+        name: "publish",
+        group: CommandGroup::BuildAndTest,
+        usage_args: "",
+        summary: "Build, preflight, and publish an App Bundle to Google Play",
+        about: "Builds a signed release .aab, runs offline Play-readiness preflight checks, and publishes via the Google Play Android Publisher API v3.",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: &[],
+        args: &[],
+        flags: PUBLISH_FLAGS,
+        notes: "",
+        examples: &[
+            "crow publish --track internal --dry-run",
+            "crow publish --track internal --version-code auto --draft",
+            "crow publish --track production --rollout 0.1 --confirm-production",
+        ],
     },
     CommandSpec {
         name: "test",
@@ -911,9 +1238,9 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "inspect",
         group: CommandGroup::InspectAndEditor,
-        usage_args: "<tree|signals|screenshot|trace|hit-test>",
-        summary: "Inspect a live app's UI, signals, or screenshots",
-        about: "Queries a running Crow app over its local dev agent for UI hierarchies, signal graphs, screenshots, traces, or hit-test results.",
+        usage_args: "<snapshot|tree|signals|screenshot|trace|hit-test>",
+        summary: "Inspect a live app's semantics, UI, signals, or screenshots",
+        about: "Queries a running Crow app (headless session or Android device) for semantic snapshots, UI hierarchies, signal graphs, screenshots, traces, or hit-test results.",
         accepts_json: true,
         case_insensitive_subcommand: true,
         subcommands: INSPECT_SUBCOMMANDS,
@@ -921,9 +1248,29 @@ pub const COMMANDS: &[CommandSpec] = &[
         flags: INSPECT_FLAGS,
         notes: "",
         examples: &[
+            "crow inspect snapshot --target headless",
+            "crow inspect screenshot -o screen.png --node Increment",
             "crow inspect tree",
-            "crow inspect screenshot -o screen.png",
             "crow inspect hit-test --x 120 --y 340",
+        ],
+    },
+    CommandSpec {
+        name: "act",
+        group: CommandGroup::InspectAndEditor,
+        usage_args: "<tap|type|scroll|back|wait> | --steps <json>",
+        summary: "Drive a live app via semantic AgentBridge actions",
+        about: "Executes semantic AgentBridge steps (tap, type, scroll, back, wait, or raw --steps JSON) against a headless session or connected Android device.",
+        accepts_json: true,
+        case_insensitive_subcommand: true,
+        subcommands: ACT_SUBCOMMANDS,
+        args: &[],
+        flags: ACT_FLAGS,
+        notes: "",
+        examples: &[
+            "crow act tap Increment --target headless",
+            "crow act type Email alice@example.com",
+            "crow act wait --text Saved",
+            "crow act --steps '[{\"action\":\"press\",\"target\":\"Increment\"}]'",
         ],
     },
     CommandSpec {
@@ -1008,6 +1355,7 @@ Non-Crow skills are never touched.",
         notes: "With --json (without --yes), prints the setup plan without modifying disk. Pass --yes for non-interactive CI/scripted setup.",
         examples: &[
             "crow setup",
+            "crow setup --headless --yes",
             "crow setup --yes",
             "crow setup --emulator",
             "crow setup --json",

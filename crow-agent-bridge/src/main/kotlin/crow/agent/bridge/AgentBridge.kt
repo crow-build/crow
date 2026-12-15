@@ -18,10 +18,14 @@ import crow.ui.ChangeOrigin
 import crow.ui.CrowSemanticsSpi
 import crow.ui.SemanticAction
 import crow.ui.SemanticFrame
+import crow.ui.SemanticNode
 import crow.ui.SemanticWindow
 import crow.ui.UiClock
 import crow.ui.UiThread
 import crow.ui.semanticWindow
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.math.abs
 import kotlin.math.max
@@ -80,6 +84,26 @@ public fun createPrivateAgentBridge(window: SemanticWindow): AgentBridge =
     AgentBridge(window, AgentPolicy())
 
 /**
+ * Creates a private, non-installed [AgentBridge] for [window] with custom [policy],
+ * [maxSettleFrames] (for example 125 frames = 2 s virtual in a fast-forwarding headless session),
+ * and optional wall-time deadlines ([useWallClockDeadlines] = `true` in live headless sessions so
+ * fast-forwarded animation frames never spend the wall-time act/wait deadline while
+ * `HeadlessApp.agent()` unit tests keep deterministic virtual time).
+ */
+public fun createPrivateAgentBridge(
+    window: SemanticWindow,
+    policy: AgentPolicy,
+    maxSettleFrames: Int = 600,
+    useWallClockDeadlines: Boolean = false,
+): AgentBridge =
+    AgentBridge(
+        window = window,
+        policy = policy,
+        maxSettleFrames = maxSettleFrames.coerceAtLeast(1),
+        useWallClockDeadlines = useWallClockDeadlines,
+    )
+
+/**
  * In-process semantic agent bridge for a Crow UI window (AGENT-BRIDGE.md).
  *
  * Reads the window's semantics tree through [SemanticWindow], resolves targets in a Unicode-aware
@@ -91,6 +115,8 @@ public fun createPrivateAgentBridge(window: SemanticWindow): AgentBridge =
 public class AgentBridge internal constructor(
     private val window: SemanticWindow,
     private val policy: AgentPolicy,
+    private val maxSettleFrames: Int = MAX_SETTLE_FRAMES,
+    private val useWallClockDeadlines: Boolean = false,
 ) {
     private class ActQueueWaiter(
         val cont: CancellableContinuation<Boolean>,
@@ -142,6 +168,71 @@ public class AgentBridge internal constructor(
     /** Overall policy timeout budget in milliseconds configured on this bridge's [AgentPolicy]. */
     public val timeoutMillis: Long
         get() = policy.timeoutMillis
+
+    /**
+     * Resolves [target] through the bridge's exact tiered resolver and returns its host-coordinate
+     * pixel bounds (used for node-cropped screenshots so ambiguous, hidden, missing, or off-screen
+     * targets produce the same actionable errors as `act`). Must be called on the UI thread.
+     */
+    public fun resolveBounds(target: String): AgentResolveResult {
+        val screen = captureAndRecord()
+        return when (val resolved = AgentResolver.resolve(target, screen, tombstones)) {
+            is AgentResolver.Resolution.Failed -> AgentResolveResult.Failed(resolved.message)
+            is AgentResolver.Resolution.Found -> {
+                val rec = resolved.record
+                val comp = rec.component
+                val raw = rec.rawNode
+                if (comp.offScreen || !raw.isVisibleToUser) {
+                    AgentResolveResult.Failed(
+                        "${describe(comp)} is off-screen and cannot be captured"
+                    )
+                } else if (raw.boundsRight <= raw.boundsLeft || raw.boundsBottom <= raw.boundsTop) {
+                    AgentResolveResult.Failed(
+                        "${describe(comp)} has empty bounds (${raw.boundsLeft},${raw.boundsTop}..${raw.boundsRight},${raw.boundsBottom})"
+                    )
+                } else {
+                    AgentResolveResult.Found(
+                        component = comp,
+                        boundsLeft = raw.boundsLeft,
+                        boundsTop = raw.boundsTop,
+                        boundsRight = raw.boundsRight,
+                        boundsBottom = raw.boundsBottom,
+                    )
+                }
+            }
+        }
+    }
+
+    private fun currentDeadlineClockMs(): Long =
+        if (useWallClockDeadlines) {
+            System.nanoTime() / 1_000_000L
+        } else {
+            UiClock.uptimeMillis()
+        }
+
+    private fun scheduleDeadlineCallback(delayMs: Long, block: () -> Unit): () -> Unit {
+        val clamped = delayMs.coerceAtLeast(0L)
+        if (!useWallClockDeadlines) {
+            return UiThread.postDelayed(clamped, block)
+        }
+        val cancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val future =
+            wallClockScheduler.schedule(
+                {
+                    if (!cancelled.get()) {
+                        UiThread.post {
+                            if (!cancelled.get()) block()
+                        }
+                    }
+                },
+                clamped,
+                TimeUnit.MILLISECONDS,
+            )
+        return {
+            cancelled.set(true)
+            future.cancel(false)
+        }
+    }
 
     /**
      * Model-facing tool descriptors (`agent_snapshot`, `agent_query`, `agent_act`) with JSON Schema
@@ -373,14 +464,16 @@ public class AgentBridge internal constructor(
                 }
             }
 
-            // Leading-only rule (§8): WaitUntil steps may only appear as a leading prefix.
+            // Leading-only rule (§8): WaitUntil and WaitFor steps may only appear as a leading prefix.
             var waitCount = 0
-            while (waitCount < steps.size && steps[waitCount].action is AgentAction.WaitUntil) {
+            while (waitCount < steps.size && isLeadingWaitAction(steps[waitCount].action)) {
                 waitCount++
             }
             for (i in waitCount until steps.size) {
-                if (steps[i].action is AgentAction.WaitUntil) {
-                    val msg = "waitUntil steps may only come first in an act"
+                val a = steps[i].action
+                if (isLeadingWaitAction(a)) {
+                    val name = if (a is AgentAction.WaitFor) "waitFor" else "waitUntil"
+                    val msg = "$name steps may only come first in an act"
                     return@onUiThread failPreFlight(
                         index = i,
                         step = steps[i],
@@ -468,17 +561,40 @@ public class AgentBridge internal constructor(
         )
     }
 
-    private class WatchedCondition(
-        val stepIndex: Int,
-        val step: AgentStep,
-        val action: AgentAction.WaitUntil,
-        val nodeId: Int,
-        val ref: String,
-        val label: String?,
-        val kind: AgentKind,
-        val confirm: String?,
-        val initialBefore: Map<AgentKey, AgentValue>,
-    )
+    private fun isLeadingWaitAction(action: AgentAction): Boolean =
+        action is AgentAction.WaitUntil || action is AgentAction.WaitFor
+
+    private sealed class WatchedCondition {
+        abstract val stepIndex: Int
+        abstract val step: AgentStep
+        abstract val ref: String?
+        abstract val label: String?
+        abstract val confirm: String?
+        abstract val initialBefore: Map<AgentKey, AgentValue>
+
+        class Until(
+            override val stepIndex: Int,
+            override val step: AgentStep,
+            val action: AgentAction.WaitUntil,
+            val nodeId: Int,
+            override val ref: String,
+            override val label: String?,
+            val kind: AgentKind,
+            override val confirm: String?,
+            override val initialBefore: Map<AgentKey, AgentValue>,
+        ) : WatchedCondition()
+
+        class For(
+            override val stepIndex: Int,
+            override val step: AgentStep,
+            val action: AgentAction.WaitFor,
+        ) : WatchedCondition() {
+            override val ref: String? = null
+            override val label: String? = action.text ?: action.kind?.serialName
+            override val confirm: String? = null
+            override val initialBefore: Map<AgentKey, AgentValue> = emptyMap()
+        }
+    }
 
     private sealed class ConditionCheckResult {
         data class Satisfied(val states: List<Map<AgentKey, AgentValue>>) : ConditionCheckResult()
@@ -512,7 +628,7 @@ public class AgentBridge internal constructor(
     ): AgentActResult {
         // Fixed deadline captured once at entry; never resets across watch -> queue -> re-check (§8).
         val budgetMs = policy.timeoutMillis.coerceAtLeast(0L)
-        val deadlineMs = UiClock.uptimeMillis() + budgetMs
+        val deadlineMs = currentDeadlineClockMs() + budgetMs
 
         // 1. Validate arguments of every step before watching or executing (§4).
         for (i in steps.indices) {
@@ -561,55 +677,63 @@ public class AgentBridge internal constructor(
             )
         }
 
-        // 3. Resolve all leading wait targets immediately and reject redacted secret keys (§7, §8).
-        val resolveScreen = captureAndRecord()
+        // 3. Resolve all leading WaitUntil targets immediately (and register WaitFor predicates) (§7, §8).
+        var resolveScreen: ResolvedScreen? = null
         val watched = ArrayList<WatchedCondition>(waitCount)
         for (i in 0 until waitCount) {
             val step = steps[i]
-            val action = step.action as AgentAction.WaitUntil
-            val resolved = AgentResolver.resolve(step.target, resolveScreen, tombstones)
-            if (resolved is AgentResolver.Resolution.Failed) {
-                return failPreFlight(
-                    index = i,
-                    step = step,
-                    ref = null,
-                    label = null,
-                    confirm = null,
-                    isSecret = false,
-                    before = emptyMap(),
-                    message = resolved.message,
-                    totalSteps = steps.size,
-                )
+            when (val action = step.action) {
+                is AgentAction.WaitUntil -> {
+                    val screen = resolveScreen ?: captureAndRecord().also { resolveScreen = it }
+                    val resolved = AgentResolver.resolve(step.target, screen, tombstones)
+                    if (resolved is AgentResolver.Resolution.Failed) {
+                        return failPreFlight(
+                            index = i,
+                            step = step,
+                            ref = null,
+                            label = null,
+                            confirm = null,
+                            isSecret = false,
+                            before = emptyMap(),
+                            message = resolved.message,
+                            totalSteps = steps.size,
+                        )
+                    }
+                    val rec = (resolved as AgentResolver.Resolution.Found).record
+                    val comp = rec.component
+                    val beforeState = extractStateMap(comp)
+                    if (isRedactedKey(comp, action.key)) {
+                        val msg = "Can't inspect a secret (${describe(comp)})"
+                        return failPreFlight(
+                            index = i,
+                            step = step,
+                            ref = comp.ref,
+                            label = comp.label,
+                            confirm = comp.confirm,
+                            isSecret = true,
+                            before = beforeState,
+                            message = msg,
+                            totalSteps = steps.size,
+                        )
+                    }
+                    watched +=
+                        WatchedCondition.Until(
+                            stepIndex = i,
+                            step = step,
+                            action = action,
+                            nodeId = rec.rawNode.id,
+                            ref = comp.ref,
+                            label = comp.label,
+                            kind = comp.kind,
+                            confirm = comp.confirm,
+                            initialBefore = beforeState,
+                        )
+                }
+                is AgentAction.WaitFor -> {
+                    watched += WatchedCondition.For(stepIndex = i, step = step, action = action)
+                }
+                else -> error("Unexpected non-wait step in leading wait prefix: $action")
             }
-            val rec = (resolved as AgentResolver.Resolution.Found).record
-            val comp = rec.component
-            val beforeState = extractStateMap(comp)
-            if (isRedactedKey(comp, action.key)) {
-                val msg = "Can't inspect a secret (${describe(comp)})"
-                return failPreFlight(
-                    index = i,
-                    step = step,
-                    ref = comp.ref,
-                    label = comp.label,
-                    confirm = comp.confirm,
-                    isSecret = true,
-                    before = beforeState,
-                    message = msg,
-                    totalSteps = steps.size,
-                )
-            }
-            watched +=
-                WatchedCondition(
-                    stepIndex = i,
-                    step = step,
-                    action = action,
-                    nodeId = rec.rawNode.id,
-                    ref = comp.ref,
-                    label = comp.label,
-                    kind = comp.kind,
-                    confirm = comp.confirm,
-                    initialBefore = beforeState,
-                )
         }
 
         val waitedForSteps = steps.subList(0, waitCount).toList()
@@ -683,7 +807,7 @@ public class AgentBridge internal constructor(
                         // queue and go back to watching with the SAME deadline.
                         releasedEarly = true
                         unlockAct()
-                        if (UiClock.uptimeMillis() >= deadlineMs) {
+                        if (currentDeadlineClockMs() >= deadlineMs) {
                             return failWaitCondition(
                                 cond = recheck.firstUnmet,
                                 isSecret = false,
@@ -745,7 +869,7 @@ public class AgentBridge internal constructor(
                     initialCheck.message,
                 )
             is ConditionCheckResult.StillWaiting -> {
-                val remainingMs = deadlineMs - UiClock.uptimeMillis()
+                val remainingMs = deadlineMs - currentDeadlineClockMs()
                 if (remainingMs <= 0L) {
                     return WaitOutcome.Failed(
                         condition = initialCheck.firstUnmet,
@@ -811,7 +935,7 @@ public class AgentBridge internal constructor(
                                     deferToNextFrame = fromPostDraw,
                                 )
                             is ConditionCheckResult.StillWaiting -> {
-                                if (UiClock.uptimeMillis() >= deadlineMs) {
+                                if (currentDeadlineClockMs() >= deadlineMs) {
                                     finish(
                                         WaitOutcome.Failed(
                                             check.firstUnmet,
@@ -851,8 +975,8 @@ public class AgentBridge internal constructor(
                     activeWaitCancels += hook
 
                     cancelTimeout =
-                        UiThread.postDelayed(remainingMs) {
-                            if (finished) return@postDelayed
+                        scheduleDeadlineCallback(remainingMs) {
+                            if (finished) return@scheduleDeadlineCallback
                             when (val finalCheck = evaluateWatchedConditions(watched)) {
                                 is ConditionCheckResult.Satisfied ->
                                     finish(WaitOutcome.Satisfied, deferToNextFrame = false)
@@ -912,47 +1036,74 @@ public class AgentBridge internal constructor(
         var firstUnmetInert = false
         var firstUnmetActual: AgentValue? = null
 
+        var rootSnapshot: SemanticNode? = null
         for (cond in watched) {
-            val raw = window.nodeById(cond.nodeId)
-            if (raw == null || raw.isAgentHidden) {
-                return ConditionCheckResult.Failed(
-                    condition = cond,
-                    isSecret = false,
-                    message = "${describeWatched(cond)} disappeared while waiting",
-                )
-            }
-            val comp = AgentSnapshotBuilder.buildSingle(raw)
-            if (comp == null) {
-                return ConditionCheckResult.Failed(
-                    condition = cond,
-                    isSecret = false,
-                    message = "${describeWatched(cond)} disappeared while waiting",
-                )
-            }
-            if (isRedactedKey(comp, cond.action.key)) {
-                return ConditionCheckResult.Failed(
-                    condition = cond,
-                    isSecret = true,
-                    message = "Can't inspect a secret (${describe(comp)})",
-                )
-            }
-            if (raw.isInert) {
-                if (firstUnmet == null) {
-                    firstUnmet = cond
-                    firstUnmetInert = true
-                    firstUnmetActual = null
+            when (cond) {
+                is WatchedCondition.Until -> {
+                    val raw = window.nodeById(cond.nodeId)
+                    if (raw == null || raw.isAgentHidden) {
+                        return ConditionCheckResult.Failed(
+                            condition = cond,
+                            isSecret = false,
+                            message = "${describeWatched(cond)} disappeared while waiting",
+                        )
+                    }
+                    val comp = AgentSnapshotBuilder.buildSingle(raw)
+                    if (comp == null) {
+                        return ConditionCheckResult.Failed(
+                            condition = cond,
+                            isSecret = false,
+                            message = "${describeWatched(cond)} disappeared while waiting",
+                        )
+                    }
+                    if (isRedactedKey(comp, cond.action.key)) {
+                        return ConditionCheckResult.Failed(
+                            condition = cond,
+                            isSecret = true,
+                            message = "Can't inspect a secret (${describe(comp)})",
+                        )
+                    }
+                    if (raw.isInert) {
+                        if (firstUnmet == null) {
+                            firstUnmet = cond
+                            firstUnmetInert = true
+                            firstUnmetActual = null
+                        }
+                        continue
+                    }
+                    val actual = readKey(comp, cond.action.key)
+                    if (!evaluateCondition(actual, cond.action.op, cond.action.value)) {
+                        if (firstUnmet == null) {
+                            firstUnmet = cond
+                            firstUnmetInert = false
+                            firstUnmetActual = actual
+                        }
+                    } else if (firstUnmet == null) {
+                        states += extractStateMap(comp)
+                    }
                 }
-                continue
-            }
-            val actual = readKey(comp, cond.action.key)
-            if (!evaluateCondition(actual, cond.action.op, cond.action.value)) {
-                if (firstUnmet == null) {
-                    firstUnmet = cond
-                    firstUnmetInert = false
-                    firstUnmetActual = actual
+                is WatchedCondition.For -> {
+                    val root = rootSnapshot ?: window.root().also { rootSnapshot = it }
+                    val match = scanTreeForWaitFor(root, cond.action)
+                    if (match.foundInertOnly) {
+                        if (firstUnmet == null) {
+                            firstUnmet = cond
+                            firstUnmetInert = true
+                            firstUnmetActual = null
+                        }
+                        continue
+                    }
+                    val satisfied = if (cond.action.absent) !match.foundActive else match.foundActive
+                    if (!satisfied) {
+                        if (firstUnmet == null) {
+                            firstUnmet = cond
+                            firstUnmetInert = false
+                            firstUnmetActual = null
+                        }
+                    } else if (firstUnmet == null) {
+                        states += emptyMap()
+                    }
                 }
-            } else if (firstUnmet == null) {
-                states += extractStateMap(comp)
             }
         }
 
@@ -963,21 +1114,101 @@ public class AgentBridge internal constructor(
         }
     }
 
+    private data class WaitForScanResult(val foundActive: Boolean, val foundInertOnly: Boolean)
+
+    private fun scanTreeForWaitFor(
+        root: SemanticNode,
+        action: AgentAction.WaitFor,
+    ): WaitForScanResult {
+        var foundActive = false
+        var foundInert = false
+
+        fun visit(node: SemanticNode) {
+            if (foundActive) return
+            // Skip agentSecret and agentHidden subtrees completely (zero secret oracles).
+            if (node.isAgentHidden || node.isAgentSecret || node.isPassword) return
+
+            val kindMatches =
+                if (action.kind == null) {
+                    true
+                } else {
+                    AgentSnapshotBuilder.buildSingle(node)?.kind == action.kind
+                }
+            val textMatches =
+                if (action.text == null) {
+                    true
+                } else {
+                    nodeMatchesFoldedText(node, action.text)
+                }
+
+            if (kindMatches && textMatches && (action.kind != null || node.id >= 0)) {
+                if (node.isInert) {
+                    foundInert = true
+                } else {
+                    foundActive = true
+                    return
+                }
+            }
+            for (child in node.children) {
+                visit(child)
+                if (foundActive) return
+            }
+        }
+
+        visit(root)
+        return WaitForScanResult(
+            foundActive = foundActive,
+            foundInertOnly = !foundActive && foundInert,
+        )
+    }
+
+    private fun nodeMatchesFoldedText(node: SemanticNode, query: String): Boolean {
+        if (AgentTextMatch.matches(node.text, query)) return true
+        if (AgentTextMatch.matches(node.contentDescription, query)) return true
+        if (AgentTextMatch.matches(node.fieldLabel, query)) return true
+        if (AgentTextMatch.matches(node.paneTitle, query)) return true
+        if (AgentTextMatch.matches(node.stateDescription, query)) return true
+        if (AgentTextMatch.matches(node.error, query)) return true
+        return false
+    }
+
     private fun formatTimeoutMessage(
         unmet: ConditionCheckResult.StillWaiting,
         budgetMs: Long,
     ): String {
-        val cond = unmet.firstUnmet
-        return if (unmet.inert) {
-            "Timed out after ${budgetMs}ms waiting for ${describeWatched(cond)}: target is inert under a modal"
-        } else {
-            val actualDesc = unmet.lastActual?.let { " (last value: ${formatValue(it)})" }.orEmpty()
-            "Timed out after ${budgetMs}ms waiting for ${cond.action.key.serialName} on " +
-                "${describeWatched(cond)} ${cond.action.op.symbol} ${formatValue(cond.action.value)}$actualDesc"
+        return when (val cond = unmet.firstUnmet) {
+            is WatchedCondition.Until ->
+                if (unmet.inert) {
+                    "Timed out after ${budgetMs}ms waiting for ${describeWatched(cond)}: target is inert under a modal"
+                } else {
+                    val actualDesc =
+                        unmet.lastActual?.let { " (last value: ${formatValue(it)})" }.orEmpty()
+                    "Timed out after ${budgetMs}ms waiting for ${cond.action.key.serialName} on " +
+                        "${describeWatched(cond)} ${cond.action.op.symbol} ${formatValue(cond.action.value)}$actualDesc"
+                }
+            is WatchedCondition.For -> {
+                val subject = describeWaitForPredicate(cond.action)
+                if (unmet.inert) {
+                    "Timed out after ${budgetMs}ms waiting for $subject: matching node is inert under a modal"
+                } else if (cond.action.absent) {
+                    "Timed out after ${budgetMs}ms waiting for $subject to disappear"
+                } else {
+                    "Timed out after ${budgetMs}ms waiting for $subject to appear"
+                }
+            }
         }
     }
 
-    private fun describeWatched(cond: WatchedCondition): String =
+    private fun describeWaitForPredicate(action: AgentAction.WaitFor): String =
+        when {
+            action.text != null && action.kind != null ->
+                "${action.kind.serialName} matching \"${action.text}\""
+            action.text != null -> "\"${action.text}\""
+            action.kind != null -> "kind:${action.kind.serialName}"
+            else -> "target"
+        }
+
+    private fun describeWatched(cond: WatchedCondition.Until): String =
         if (!cond.label.isNullOrBlank() && cond.label != REDACTED_TEXT) {
             "${cond.label} (${cond.ref})"
         } else {
@@ -1051,13 +1282,13 @@ public class AgentBridge internal constructor(
             actLocked = true
             return true
         }
-        val remainingMs = deadlineMs - UiClock.uptimeMillis()
+        val remainingMs = deadlineMs - currentDeadlineClockMs()
         if (remainingMs <= 0L) return false
         return suspendCancellableCoroutine { cont ->
             val waiter = ActQueueWaiter(cont)
             actQueue.addLast(waiter)
             val cancelTimer =
-                UiThread.postDelayed(remainingMs) {
+                scheduleDeadlineCallback(remainingMs) {
                     if (actQueue.remove(waiter) && cont.isActive) {
                         cont.resume(false)
                     }
@@ -1272,7 +1503,7 @@ public class AgentBridge internal constructor(
         // so layout dirty flags and exit animations are captured before settling.
         flush()
         // Settle animations triggered while `allow` ran (e.g. approval sheet dismissing).
-        tracker.settleAfterBlock(window)
+        tracker.settleAfterBlock(window, maxSettleFrames)
         return null
     }
 
@@ -1603,7 +1834,8 @@ public class AgentBridge internal constructor(
             }
             is AgentAction.Back,
             is AgentAction.Expect,
-            is AgentAction.WaitUntil -> finishFail("Unsupported action ${action::class.simpleName}")
+            is AgentAction.WaitUntil,
+            is AgentAction.WaitFor -> finishFail("Unsupported action ${action::class.simpleName}")
         }
     }
 
@@ -1635,6 +1867,12 @@ public class AgentBridge internal constructor(
                                 "waitUntil '${a.op.symbol}' operator requires a finite numeric value"
                         }
                     else -> null
+                }
+            is AgentAction.WaitFor ->
+                if (a.text.isNullOrBlank() && a.kind == null) {
+                    "waitFor requires at least one of 'text' or 'kind'"
+                } else {
+                    null
                 }
             else -> null
         }
@@ -2019,7 +2257,7 @@ public class AgentBridge internal constructor(
             tracker.close()
             return SettleOutcome(performed = false, timedOut = false)
         }
-        val timedOut = tracker.settleAfterBlock(window)
+        val timedOut = tracker.settleAfterBlock(window, maxSettleFrames)
         return SettleOutcome(performed = true, timedOut = timedOut)
     }
 
@@ -2059,7 +2297,7 @@ public class AgentBridge internal constructor(
             }
         }
 
-        suspend fun settleAfterBlock(window: SemanticWindow): Boolean {
+        suspend fun settleAfterBlock(window: SemanticWindow, maxFrames: Int): Boolean {
             blockDone = true
             try {
                 val timeScale = Motion.timeScale
@@ -2081,7 +2319,7 @@ public class AgentBridge internal constructor(
                 var frames = 0
                 var captureOpen = true
 
-                while (frames < MAX_SETTLE_FRAMES && System.nanoTime() < deadlineNanos) {
+                while (frames < maxFrames && System.nanoTime() < deadlineNanos) {
                     currentCoroutineContext().ensureActive()
                     startedSinceCheck = false
                     val layoutPending = awaitFrameEnd(window)
@@ -2166,6 +2404,7 @@ public class AgentBridge internal constructor(
             is AgentAction.Back -> "go back"
             is AgentAction.Expect -> "check"
             is AgentAction.WaitUntil -> "wait for"
+            is AgentAction.WaitFor -> "wait for"
         }
 
     private fun describe(c: AgentComponent): String =
@@ -2184,5 +2423,11 @@ public class AgentBridge internal constructor(
         private const val MAX_TOMBSTONES = 500
         private const val MAX_SCROLL_VIEWPORTS = 50
         private const val MAX_SETTLE_FRAMES = 600
+
+        private val wallClockScheduler: ScheduledExecutorService by lazy {
+            Executors.newSingleThreadScheduledExecutor { r ->
+                Thread(r, "crow-agent-bridge-deadline").apply { isDaemon = true }
+            }
+        }
     }
 }

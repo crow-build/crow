@@ -68,28 +68,18 @@ gradle bundleRelease
 gradle assembleRelease
 ```
 
-### Zero-Gradle release APKs (`crow build --release --minify`)
+### Zero-Gradle release APKs, App Bundles (`.aab`), and Google Play (`crow publish`)
 
-To build a signed, R8-shrunk release APK directly with the CLI (no AAB), add `android.signing` in `crow.jsonc` referencing environment variable names (never plaintext passwords):
-
-```jsonc title="crow.jsonc"
-{
-  "android": {
-    "signing": {
-      "storeFile": "../keys/release.jks",
-      "keyAlias": "upload",
-      "storePasswordEnv": "CROW_RELEASE_STORE_PASSWORD",
-      "keyPasswordEnv": "CROW_RELEASE_KEY_PASSWORD"
-    }
-  }
-}
-```
-
-Then run:
+Build signed, R8-shrunk release APKs and Google Play App Bundles (`.aab`) directly with the CLI without Gradle. Release builds enable R8 shrinking by default (pass `--no-minify` to disable) and resolve signing credentials from `CROW_RELEASE_*` environment variables (including `CROW_RELEASE_STORE_BASE64`), then `keystore.properties`, then `android.signing` in `crow.jsonc` — never falling back to a debug keystore:
 
 ```bash
-crow build --release --minify --locked
+crow keys new                                          # 0600 RSA 2048 upload key + keystore.properties
+crow keys export-cert -o upload_cert.pem               # Export PEM cert for Play App Signing
+crow build --release --bundle --apks --locked          # Signed .aab + universal .apks
+crow publish --track internal --version-code auto --dry-run
 ```
+
+See [Cloud & headless development](/docs/tools/cloud-and-headless) for Play service account setup (`CROW_PLAY_SERVICE_ACCOUNT` / `CROW_PLAY_SERVICE_ACCOUNT_FILE`), `--draft`, `--rollout`, `--notes`, and `--confirm-production`.
 
 ## Font subsetting and backup exclusions
 

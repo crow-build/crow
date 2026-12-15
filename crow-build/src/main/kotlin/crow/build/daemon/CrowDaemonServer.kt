@@ -10,15 +10,33 @@ import crow.build.android.AndroidSdkTools
 import crow.build.android.BuildCancellation
 import crow.build.android.BuildCancelledException
 import crow.build.android.BuildProgressEvent
+import crow.build.android.BundletoolToolchain
 import crow.build.android.K2BuildCompiler
+import crow.build.android.KeystoreManager
 import crow.build.android.ManifestDiagnostics
+import crow.build.android.PlayBuildArtifact
+import crow.build.android.PlayPublishOptions
+import crow.build.android.PlayPublisher
+import crow.build.android.PlayReleaseNote
+import crow.build.android.PlayServiceAccount
+import crow.build.android.R8Toolchain
+import crow.build.android.ReleasePreflight
+import crow.build.android.ReleaseSigningResolver
 import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
 import crow.build.android.clientEnvLookup
 import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
+import crow.build.headless.HeadlessDeviceProfile
+import crow.build.headless.HeadlessSessionManager
+import crow.build.headless.HeadlessSessionOptions
+import crow.build.headless.HeadlessSessionStatus
+import crow.build.headless.HeadlessSessionSummary
 import crow.build.headless.PreviewRunner
+import crow.build.headless.WorkerJson
+import crow.build.headless.RobolectricToolchain
+import crow.build.templates.ProjectScaffolder
 import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
@@ -98,7 +116,13 @@ public data class CrowDaemonConfig(
             } ?: CrowVersion.CURRENT
 
         public fun defaultIdleTimeoutMs(): Long {
-            val mins = System.getenv("CROW_DAEMON_IDLE_MINUTES")?.toLongOrNull() ?: 30L
+            val defaultMins =
+                if (MemoryProfile.current().isSmall) {
+                    MemoryProfile.SMALL_DEFAULT_IDLE_MINUTES
+                } else {
+                    MemoryProfile.STANDARD_DEFAULT_IDLE_MINUTES
+                }
+            val mins = System.getenv("CROW_DAEMON_IDLE_MINUTES")?.toLongOrNull() ?: defaultMins
             return mins.coerceAtLeast(1L) * 60_000L
         }
     }
@@ -118,10 +142,47 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     private val cleanedUp = AtomicBoolean(false)
     private val shutdownRemovedInfo = AtomicBoolean(false)
     private val activeRequests = AtomicInteger(0)
+    private val inFlightProtocolCalls = AtomicInteger(0)
     private val clientIdCounter = AtomicInteger(0)
-    private val lastActivityMs = AtomicLong(System.currentTimeMillis())
+    /** Monotonic clock source (injectable for deterministic idle-exit tests). */
+    internal var clockNanos: () -> Long = System::nanoTime
+    /** Active memory profile (injectable for deterministic small-machine tests). */
+    internal var memoryProfile: ResolvedMemoryProfile = MemoryProfile.current()
+    /**
+     * Hook invoked before forking a heavy JVM (test/preview/R8/bundletool) or exiting on idle so
+     * running headless sessions are checkpointed and stopped first.
+     */
+    internal var onCheckpointHeadlessSessions: () -> Unit = {}
+    /** Hook reporting whether any headless session is actively executing a command right now. */
+    internal var hasActiveHeadlessWork: () -> Boolean = { false }
+    private val lastActivityNanos = AtomicLong(System.nanoTime())
     private val startedAtMs = System.currentTimeMillis()
     private val startedAtIso = Instant.ofEpochMilli(startedAtMs).toString()
+    private val heavyJobLock = ReentrantLock()
+
+    private fun touchActivity() {
+        lastActivityNanos.set(clockNanos())
+    }
+
+    internal fun <T> withHeavyJob(forksJvm: Boolean, block: () -> T): T {
+        if (!memoryProfile.isSmall) {
+            return block()
+        }
+        heavyJobLock.lock()
+        try {
+            if (forksJvm) {
+                try {
+                    onCheckpointHeadlessSessions()
+                } catch (_: Throwable) {
+                    // Best-effort checkpoint before forking a heavy JVM.
+                }
+            }
+            return block()
+        } finally {
+            heavyJobLock.unlock()
+            System.gc()
+        }
+    }
 
     private class DevSessionEntry(
         val port: Int,
@@ -140,6 +201,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val startedAt: String,
         val startedAtMs: Long,
         val closeable: AutoCloseable,
+        @Volatile var notifyIdle: (() -> Unit)? = null,
     ) : AutoCloseable by closeable
 
     private sealed class PendingProtocolSession(val entry: ProtocolSessionEntry) {
@@ -168,8 +230,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val previewRunner = PreviewRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
+    internal val headlessSessionManager =
+        HeadlessSessionManager(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService =
         Tier2HotReloadService().apply { graphCache = resolvedGraphCache }
+
+    init {
+        onCheckpointHeadlessSessions = { headlessSessionManager.checkpointAll() }
+    }
 
     /**
      * Upper bound on concurrent client handler threads (`DS-36`). Excess connections are rejected
@@ -394,6 +462,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun startIdleWatchdog() {
         if (config.idleTimeoutMs <= 0L) return
+        touchActivity()
         val checkIntervalMs = (config.idleTimeoutMs / 4L).coerceIn(50L, 15_000L)
         val exec = Executors.newSingleThreadScheduledExecutor { r ->
             Thread(r, "crow-daemon-idle").apply { isDaemon = true }
@@ -402,20 +471,56 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         exec.scheduleAtFixedRate(
             {
                 if (!running.get()) return@scheduleAtFixedRate
-                val idleMs = System.currentTimeMillis() - lastActivityMs.get()
-                if (
-                    activeRequests.get() == 0 &&
-                        devSessions.isEmpty() &&
-                        protocolSessions.isEmpty() &&
-                        idleMs >= config.idleTimeoutMs
-                ) {
-                    stop()
+                val idleMs = (clockNanos() - lastActivityNanos.get()).coerceAtLeast(0L) / 1_000_000L
+                val canIdleExit =
+                    if (memoryProfile.isSmall) {
+                        // In `small`, attached-but-idle MCP/LSP proxies and quiet headless
+                        // sessions do not keep the daemon resident; only in-flight requests/calls
+                        // or active headless commands hold it awake.
+                        activeRequests.get() == 0 &&
+                            inFlightProtocolCalls.get() == 0 &&
+                            devSessions.isEmpty() &&
+                            !hasActiveHeadlessWork() &&
+                            idleMs >= config.idleTimeoutMs
+                    } else {
+                        activeRequests.get() == 0 &&
+                            inFlightProtocolCalls.get() == 0 &&
+                            devSessions.isEmpty() &&
+                            protocolSessions.isEmpty() &&
+                            !hasActiveHeadlessWork() &&
+                            idleMs >= config.idleTimeoutMs
+                    }
+                if (canIdleExit) {
+                    performIdleShutdown()
                 }
             },
             checkIntervalMs,
             checkIntervalMs,
             TimeUnit.MILLISECONDS,
         )
+    }
+
+    private fun performIdleShutdown() {
+        try {
+            onCheckpointHeadlessSessions()
+        } catch (_: Throwable) {
+            // Best-effort checkpoint before idle exit.
+        }
+        for (entry in protocolSessions.values) {
+            try {
+                entry.notifyIdle?.invoke()
+            } catch (_: Throwable) {
+                // Best-effort idle notification so proxies park cleanly.
+            }
+        }
+        if (protocolSessions.isNotEmpty()) {
+            try {
+                Thread.sleep(25L)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+        stop()
     }
 
     private fun handleClient(channel: SocketChannel, expectedToken: String) {
@@ -476,7 +581,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     } catch (_: Throwable) {
                         break
                     }
-                lastActivityMs.set(System.currentTimeMillis())
+                touchActivity()
                 when (frame.channelKind) {
                     DaemonFraming.CHANNEL_RPC -> {
                         activeRequests.incrementAndGet()
@@ -504,7 +609,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             throw t
                         } finally {
                             activeRequests.decrementAndGet()
-                            lastActivityMs.set(System.currentTimeMillis())
+                            touchActivity()
                         }
                         val attached = pendingSession
                         if (attached != null) {
@@ -523,7 +628,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         } finally {
             timeoutFuture?.cancel(false)
             activeClients.remove(channel)
-            lastActivityMs.set(System.currentTimeMillis())
+            touchActivity()
             runCatching { channel.close() }
         }
     }
@@ -688,6 +793,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         ConfigNode.IntNode(devSessions.size.toLong()),
                                     "crowVersion" to ConfigNode.StringNode(config.crowVersion),
                                     "endpoint" to ConfigNode.StringNode(di?.endpoint.orEmpty()),
+                                    "memoryProfile" to ConfigNode.StringNode(memoryProfile.label),
                                     "ok" to ConfigNode.BoolNode(true),
                                     "pid" to ConfigNode.IntNode(ProcessHandle.current().pid()),
                                     "protocolVersion" to
@@ -845,7 +951,16 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "build/apk" -> {
                             val projectDir = File(strParam(params, "projectDir") ?: ".")
                             val release = boolParam(params, "release") ?: false
-                            val minify = boolParam(params, "minify") ?: false
+                            val explicitMinify = boolParam(params, "minify")
+                            val noMinify = boolParam(params, "noMinify") ?: false
+                            if (explicitMinify == true && noMinify) {
+                                throw InvalidParamsException(
+                                    "Cannot combine 'minify: true' with 'noMinify: true'"
+                                )
+                            }
+                            val minify = if (noMinify) false else (explicitMinify ?: release)
+                            val bundle = boolParam(params, "bundle") ?: false
+                            val apks = boolParam(params, "apks") ?: false
                             val locked = boolParam(params, "locked") ?: false
                             val flavor = strParam(params, "flavor")?.takeIf { it.isNotBlank() }
                             val versionCodeOverride =
@@ -869,47 +984,60 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 "daemon pid=${ProcessHandle.current().pid()} build/android project=${projectDir.absolutePath} variant=${if (release) "release" else "debug"}"
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    androidPipeline.build(
-                                        projectDir = projectDir,
-                                        options =
-                                            AndroidBuildOptions(
-                                                release = release,
-                                                minify = minify,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                flavor = flavor,
-                                                versionCodeOverride = versionCodeOverride,
-                                                versionNameOverride = versionNameOverride,
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = release || bundle || apks) {
+                                    withProjectLock(projectDir) {
+                                        androidPipeline.build(
+                                            projectDir = projectDir,
+                                            options =
+                                                AndroidBuildOptions(
+                                                    release = release,
+                                                    minify = minify,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    flavor = flavor,
+                                                    versionCodeOverride = versionCodeOverride,
+                                                    versionNameOverride = versionNameOverride,
+                                                    env = clientEnv,
+                                                    bundle = bundle,
+                                                    apks = apks,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
-                                "build/android (${if (release) "release" else "debug"}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
+                                "build/android (${if (release) "release" else "debug"}${if (bundle) " bundle" else ""}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
                             )
-                            val finalApk: File? =
-                                if (res.ok && res.apkFile != null && outDest != null) {
+                            val primaryArtifact: File? = res.aabFile ?: res.apkFile
+                            val finalArtifact: File? =
+                                if (res.ok && primaryArtifact != null && outDest != null) {
                                     outDest.parentFile?.mkdirs()
-                                    if (outDest.canonicalFile != res.apkFile.canonicalFile) {
+                                    if (outDest.canonicalFile != primaryArtifact.canonicalFile) {
                                         Files.copy(
-                                            res.apkFile.toPath(),
+                                            primaryArtifact.toPath(),
                                             outDest.toPath(),
                                             StandardCopyOption.REPLACE_EXISTING,
                                         )
                                     }
                                     outDest
                                 } else {
-                                    res.apkFile
+                                    primaryArtifact
                                 }
-                            val apkSizeBytes = finalApk?.takeIf { it.isFile }?.length()
+                            val finalApk: File? = if (res.aabFile == null) finalArtifact else null
+                            val finalAab: File? = if (res.aabFile != null) finalArtifact else null
+                            val apkSizeBytes = finalArtifact?.takeIf { it.isFile }?.length()
                             val buildEntries =
                                 linkedMapOf<String, ConfigNode>(
+                                    "aabPath" to
+                                        (finalAab?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "apksPath" to
+                                        (res.apksFile?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
                                     "apkName" to
-                                        (finalApk?.name?.let(ConfigNode::StringNode)
+                                        (finalArtifact?.name?.let(ConfigNode::StringNode)
                                             ?: ConfigNode.NullNode()),
                                     "apkPath" to
                                         (finalApk?.absolutePath?.let(ConfigNode::StringNode)
@@ -931,7 +1059,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     "output" to
                                         ConfigNode.StringNode(
                                             if (res.ok) {
-                                                "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
+                                                if (finalAab != null) {
+                                                    val apksNote =
+                                                        res.apksFile?.let { "\nBuilt universal APKS: ${it.absolutePath}" }.orEmpty()
+                                                    "Built Android App Bundle: ${finalAab.absolutePath} (${res.durationMs} ms)$apksNote"
+                                                } else {
+                                                    "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
+                                                }
                                             } else {
                                                 res.errorMessage ?: "Android build failed"
                                             }
@@ -966,19 +1100,21 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     (filter?.let { " filter=$it" }.orEmpty())
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    testRunner.run(
-                                        projectDir = projectDir,
-                                        options =
-                                            TestRunner.Options(
-                                                filter = filter,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = true) {
+                                    withProjectLock(projectDir) {
+                                        testRunner.run(
+                                            projectDir = projectDir,
+                                            options =
+                                                TestRunner.Options(
+                                                    filter = filter,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    env = clientEnv,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
@@ -1079,22 +1215,24 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     (filter?.let { " filter=$it" }.orEmpty())
                             )
                             val res =
-                                withProjectLock(projectDir) {
-                                    previewRunner.run(
-                                        projectDir = projectDir,
-                                        options =
-                                            PreviewRunner.Options(
-                                                outDir = outDir,
-                                                filter = filter,
-                                                density = density,
-                                                dumpTree = dumpTree,
-                                                locked = locked,
-                                                androidSdkDir = sdkDir,
-                                                cacheDir = File(config.crowHome, "cache"),
-                                                env = clientEnv,
-                                            ),
-                                        onProgress = ::emitProgress,
-                                    )
+                                withHeavyJob(forksJvm = true) {
+                                    withProjectLock(projectDir) {
+                                        previewRunner.run(
+                                            projectDir = projectDir,
+                                            options =
+                                                PreviewRunner.Options(
+                                                    outDir = outDir,
+                                                    filter = filter,
+                                                    density = density,
+                                                    dumpTree = dumpTree,
+                                                    locked = locked,
+                                                    androidSdkDir = sdkDir,
+                                                    cacheDir = File(config.crowHome, "cache"),
+                                                    env = clientEnv,
+                                                ),
+                                            onProgress = ::emitProgress,
+                                        )
+                                    }
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
@@ -1860,6 +1998,12 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "live/reload" -> handleLiveReload(params)
                         "live/inspect" -> handleLiveInspect(params)
                         "live/act" -> handleLiveAct(params)
+                        "live/session" -> handleLiveSession(params, ::emitProgress)
+                        "live/logs" -> handleLiveLogs(params)
+                        "keys/new" -> handleKeysNew(params)
+                        "keys/exportCert" -> handleKeysExportCert(params)
+                        "publish/play" -> handlePublishPlay(params, ::emitProgress)
+                        "setup/warmHeadless" -> handleWarmHeadless(params, ::emitProgress)
                         "lsp/attach" -> handleLspAttach(params, onAttachSession)
                         "mcp/attach" -> handleMcpAttach(params, onAttachSession)
                         else -> return rpcError(idNode, -32601, "Unknown method '$method'")
@@ -1994,7 +2138,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     "missing_adb",
                     "Install Android SDK Platform-Tools via sdkmanager.",
                 )
-        val runner = AdbRunner(adbBin)
+        val runner = AdbRunner(adbBin, env)
         val devices = runner.listDetailedDevices()
         val resolvedDevice: String =
             if (!device.isNullOrBlank()) {
@@ -2310,6 +2454,16 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
             )
         }
+        if (boolParam(params, "headless") == true) {
+            return handleLiveDevHeadless(
+                projectDir = projectDir,
+                params = params,
+                emitProgress = emitProgress,
+                emitLog = emitLog,
+                emitEvent = emitEvent,
+                heartbeat = heartbeat,
+            )
+        }
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val device = requireValidDeviceSerial(params)
@@ -2405,11 +2559,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             effectiveRoots.add(fallback)
         }
 
-        // Forward to the app's dev agent, which listens on the app's abstract socket (no manifest:
-        // nothing to forward to; the reload reports it).
+        // Connect directly through adb's own protocol (host:transport:<serial> ->
+        // localabstract:crow-dev:<appId>) without `adb forward` (AGENTIC-CLOUD.md §5.3).
+        // Preserve the legacy forward seam only when tests inject devForwardToAgentOverride.
         val sdk = runCatching { AndroidSdkLocator.locate(projectDir) }.getOrNull()
         val appId = applicationId
-        if (appId != null) {
+        val useDirectAdb = appId != null && devForwardToAgentOverride == null
+        if (appId != null && !useDirectAdb) {
             forwardToDevAgent(sdk, port, appId, resolvedDevice, emitLog)
         }
         val reloadOptions =
@@ -2422,6 +2578,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 versionCodeOverride = versionCodeOverride,
                 versionNameOverride = versionNameOverride,
                 env = clientEnv,
+                adbApplicationId = if (useDirectAdb) appId else null,
+                adbSerial = if (useDirectAdb) resolvedDevice else null,
             )
         val warmStartNs = System.nanoTime()
         emitProgress(
@@ -3024,6 +3182,33 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun handleLiveReload(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        if (useHeadless) {
+            val outcome =
+                withProjectLock(projectDir) {
+                    headlessSessionManager.hotReload(
+                        projectDir = projectDir,
+                        options =
+                            HeadlessSessionOptions(
+                                cacheDir = File(config.crowHome, "cache"),
+                                crowHome = config.crowHome,
+                            ),
+                    )
+                }
+            val summaryText =
+                if (outcome.ok) "Headless reload succeeded (${outcome.reloadedVia})"
+                else (outcome.errorMessage ?: "Headless reload failed")
+            return ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "exitCode" to ConfigNode.IntNode(if (outcome.ok) 0L else 1L),
+                    "ok" to ConfigNode.BoolNode(outcome.ok),
+                    "output" to ConfigNode.StringNode(summaryText),
+                    "reloadedVia" to ConfigNode.StringNode(outcome.reloadedVia),
+                    "resourceChanged" to ConfigNode.BoolNode(outcome.resourceChanged),
+                    "target" to ConfigNode.StringNode("headless"),
+                )
+            )
+        }
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val minSdk = intParam(params, "minSdk")
@@ -3109,7 +3294,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun handleLiveInspect(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val target = (strParam(params, "target") ?: "tree").lowercase()
-        val host = requireLoopbackHostParam(params)
+        val cwd =
+            strParam(params, "cwd")?.let(::File)
+                ?: strParam(params, "projectDir")?.let(::File)
+                ?: File(".")
+        val projectDir = (strParam(params, "projectDir")?.let(::File) ?: cwd).canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val adbTarget = if (useHeadless) null else resolveDaemonAdbTargetOrNull(params, projectDir)
+        val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val filter = strParam(params, "filter")
         val outPath = strParam(params, "out")
@@ -3117,10 +3309,6 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val durationMs = (intParam(params, "durationMs") ?: 0).coerceIn(0, 10_000)
         val x = doubleParam(params, "x")?.toFloat() ?: 0f
         val y = doubleParam(params, "y")?.toFloat() ?: 0f
-        val cwd =
-            strParam(params, "cwd")?.let(::File)
-                ?: strParam(params, "projectDir")?.let(::File)
-                ?: File(".")
 
         fun jsonInspectResult(targetName: String, rawJson: String): ConfigNode.ObjectNode {
             val entries =
@@ -3137,19 +3325,99 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         }
 
         return when (target) {
-            "tree" -> jsonInspectResult("tree", DevAgentClient.inspectTree(host, port, filter))
+            "snapshot" -> {
+                val rawMode = boolParam(params, "raw") == true || strParam(params, "mode") == "raw"
+                if (rawMode) {
+                    val json =
+                        when {
+                            useHeadless -> headlessSessionManager.inspectTree(projectDir, filter)
+                            adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                            else -> DevAgentClient.inspectTree(host, port, filter)
+                        }
+                    jsonInspectResult("snapshot", json)
+                } else {
+                    val text = strParam(params, "text")
+                    val kind = strParam(params, "kind")
+                    val within = strParam(params, "within")
+                    val from = intParam(params, "from")
+                    val qEntries = linkedMapOf<String, ConfigNode>()
+                    if (text != null) qEntries["text"] = ConfigNode.StringNode(text)
+                    if (kind != null) qEntries["kind"] = ConfigNode.StringNode(kind)
+                    if (within != null) qEntries["within"] = ConfigNode.StringNode(within)
+                    if (from != null) qEntries["from"] = ConfigNode.IntNode(from.toLong())
+                    val qJson = ConfigNode.ObjectNode(qEntries).toCanonicalJson()
+                    val isQuery = text != null || kind != null || within != null
+                    val json =
+                        when {
+                            useHeadless ->
+                                if (isQuery) headlessSessionManager.semanticQuery(projectDir, qJson)
+                                else headlessSessionManager.semanticSnapshot(projectDir, qJson)
+                            adbTarget != null ->
+                                if (isQuery) DevAgentClient.semanticQuery(adbTarget, qJson)
+                                else DevAgentClient.semanticSnapshot(adbTarget, qJson)
+                            else ->
+                                if (isQuery) DevAgentClient.semanticQuery(host, port, qJson)
+                                else DevAgentClient.semanticSnapshot(host, port, qJson)
+                        }
+                    jsonInspectResult("snapshot", json)
+                }
+            }
+            "tree" -> {
+                val json =
+                    when {
+                        useHeadless -> headlessSessionManager.inspectTree(projectDir, filter)
+                        adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                        else -> DevAgentClient.inspectTree(host, port, filter)
+                    }
+                jsonInspectResult("tree", json)
+            }
             "signals",
-            "graph" -> jsonInspectResult("signals", DevAgentClient.inspectGraph(host, port, filter))
+            "graph" -> {
+                val json =
+                    when {
+                        useHeadless -> headlessSessionManager.inspectGraph(projectDir, filter)
+                        adbTarget != null -> DevAgentClient.inspectGraph(adbTarget, filter)
+                        else -> DevAgentClient.inspectGraph(host, port, filter)
+                    }
+                jsonInspectResult("signals", json)
+            }
             "hit-test",
-            "hittest" -> jsonInspectResult("hit-test", DevAgentClient.hitTest(host, port, x, y))
+            "hittest" -> {
+                val json =
+                    when {
+                        useHeadless -> headlessSessionManager.hitTest(projectDir, x, y)
+                        adbTarget != null -> DevAgentClient.hitTest(adbTarget, x, y)
+                        else -> DevAgentClient.hitTest(host, port, x, y)
+                    }
+                jsonInspectResult("hit-test", json)
+            }
             "screenshot",
             "png" -> {
-                val pngBytes = DevAgentClient.snapshotPng(host, port)
-                if (pngBytes.isEmpty()) {
-                    val msg = "Target returned empty screenshot payload"
+                val format =
+                    strParam(params, "format")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                        ?: if (outPath?.endsWith(".webp", ignoreCase = true) == true) "webp" else "png"
+                val quality = (intParam(params, "quality") ?: 85).coerceIn(1, 100)
+                val nodeTarget = strParam(params, "node")?.takeIf { it.isNotBlank() }
+                val optsEntries =
+                    linkedMapOf<String, ConfigNode>(
+                        "format" to ConfigNode.StringNode(format),
+                        "quality" to ConfigNode.IntNode(quality.toLong()),
+                    )
+                if (nodeTarget != null) optsEntries["node"] = ConfigNode.StringNode(nodeTarget)
+                val optsJson = ConfigNode.ObjectNode(optsEntries).toCanonicalJson()
+                val imgBytes =
+                    when {
+                        useHeadless -> headlessSessionManager.screenshot(projectDir, optsJson)
+                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, optsJson)
+                        else -> DevAgentClient.screenshot(host, port, optsJson)
+                    }
+                if (imgBytes.isEmpty() || imgBytes[0] == '{'.code.toByte()) {
+                    val msg =
+                        if (imgBytes.isEmpty()) "Target returned empty screenshot payload"
+                        else imgBytes.decodeToString()
                     ConfigNode.ObjectNode(
                         linkedMapOf(
-                            "error" to DaemonErrorEnvelope.errorNode("empty_screenshot", msg),
+                            "error" to DaemonErrorEnvelope.errorNode("screenshot_failed", msg),
                             "exitCode" to ConfigNode.IntNode(1L),
                             "ok" to ConfigNode.BoolNode(false),
                             "output" to ConfigNode.StringNode(msg),
@@ -3157,18 +3425,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         )
                     )
                 } else {
-                    val outFile = resolvePath(cwd, outPath ?: "crow-screenshot.png")
+                    val defaultFile = if (format == "webp") "crow-screenshot.webp" else "crow-screenshot.png"
+                    val outFile = resolvePath(cwd, outPath ?: defaultFile)
                     outFile.parentFile?.mkdirs()
-                    outFile.writeBytes(pngBytes)
+                    outFile.writeBytes(imgBytes)
                     ConfigNode.ObjectNode(
                         linkedMapOf(
-                            "bytes" to ConfigNode.IntNode(pngBytes.size.toLong()),
+                            "bytes" to ConfigNode.IntNode(imgBytes.size.toLong()),
                             "exitCode" to ConfigNode.IntNode(0L),
+                            "format" to ConfigNode.StringNode(format),
                             "ok" to ConfigNode.BoolNode(true),
                             "out" to ConfigNode.StringNode(outFile.absolutePath),
                             "output" to
                                 ConfigNode.StringNode(
-                                    "Saved screenshot (${pngBytes.size} bytes) to ${outFile.absolutePath}"
+                                    "Saved $format screenshot (${imgBytes.size} bytes) to ${outFile.absolutePath}"
                                 ),
                             "target" to ConfigNode.StringNode("screenshot"),
                         )
@@ -3176,7 +3446,12 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             }
             "trace" -> {
-                val json = DevAgentClient.captureTrace(host, port, durationMs)
+                val json =
+                    when {
+                        useHeadless -> headlessSessionManager.captureTrace(projectDir, durationMs)
+                        adbTarget != null -> DevAgentClient.captureTrace(adbTarget, durationMs)
+                        else -> DevAgentClient.captureTrace(host, port, durationMs)
+                    }
                 if (!outPath.isNullOrBlank()) {
                     val outFile = resolvePath(cwd, outPath)
                     outFile.parentFile?.mkdirs()
@@ -3198,21 +3473,54 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             }
             else ->
                 throw IllegalArgumentException(
-                    "Unknown inspect target '$target'. Expected: tree, signals, screenshot, trace, hit-test"
+                    "Unknown inspect target '$target'. Expected: snapshot, tree, signals, screenshot, trace, hit-test"
                 )
         }
     }
 
     private fun handleLiveAct(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
-        val host = requireLoopbackHostParam(params)
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val adbTarget = if (useHeadless) null else resolveDaemonAdbTargetOrNull(params, projectDir)
+        val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val jsonClient = boolParam(params, "json") == true
-        val filtered =
-            params.entries.filterKeys {
-                it != "host" && it != "port" && it != "projectDir" && it != "json"
+        val mode = strParam(params, "mode")?.trim()?.lowercase()
+        val stepsNode = params.entries["steps"]
+        val stepsRaw = strParam(params, "stepsJson")
+
+        val replyJson =
+            if (mode != "pointer" && (stepsNode is ConfigNode.ArrayNode || !stepsRaw.isNullOrBlank())) {
+                val payloadJson =
+                    if (stepsNode is ConfigNode.ArrayNode) {
+                        ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
+                    } else {
+                        val trimmed = stepsRaw.orEmpty().trim()
+                        if (trimmed.startsWith("[")) """{"steps":$trimmed}""" else trimmed
+                    }
+                when {
+                    useHeadless -> headlessSessionManager.semanticAct(projectDir, payloadJson)
+                    adbTarget != null -> DevAgentClient.semanticAct(adbTarget, payloadJson)
+                    else -> DevAgentClient.semanticAct(host, port, payloadJson)
+                }
+            } else {
+                val filtered =
+                    params.entries.filterKeys {
+                        it != "host" &&
+                            it != "port" &&
+                            it != "projectDir" &&
+                            it != "json" &&
+                            it != "deviceTarget" &&
+                            it != "mode" &&
+                            it != "env"
+                    }
+                val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
+                when {
+                    useHeadless -> headlessSessionManager.act(projectDir, payloadJson)
+                    adbTarget != null -> DevAgentClient.act(adbTarget, payloadJson)
+                    else -> DevAgentClient.act(host, port, payloadJson)
+                }
             }
-        val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
-        val replyJson = DevAgentClient.act(host, port, payloadJson)
         val parsedNode = parseDevAgentJson(replyJson)
         val parsedReply = parsedNode as? ConfigNode.ObjectNode
         val ok = (parsedReply?.entries?.get("ok") as? ConfigNode.BoolNode)?.value ?: false
@@ -3229,6 +3537,280 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             actEntries["error"] = DaemonErrorEnvelope.errorNode("act_failed", replyJson)
         }
         return ConfigNode.ObjectNode(actEntries)
+    }
+
+    private fun resolveUseHeadlessRuntime(params: ConfigNode.ObjectNode, projectDir: File): Boolean {
+        val raw =
+            (strParam(params, "deviceTarget") ?: strParam(params, "runtimeTarget"))
+                ?.trim()
+                ?.lowercase()
+        return when {
+            raw == "headless" -> true
+            raw == "device" -> false
+            !raw.isNullOrEmpty() -> false
+            "host" in params.entries || "port" in params.entries -> false
+            else -> headlessSessionManager.hasSessionFor(projectDir)
+        }
+    }
+
+    private fun resolveDaemonAdbTargetOrNull(
+        params: ConfigNode.ObjectNode,
+        projectDir: File,
+    ): DevAgentClient.AdbTarget? {
+        if ("host" in params.entries || "port" in params.entries) return null
+        val env = envParam(params)
+        val rawTarget =
+            (strParam(params, "deviceTarget") ?: strParam(params, "runtimeTarget"))
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() }
+        val hasRemoteAdbEnv =
+            env?.keys?.any { it in crow.build.android.AdbDirectSocket.ADB_ENV_KEYS } == true ||
+                System.getenv("ADB_SERVER_SOCKET")?.isNotBlank() == true
+        if (rawTarget == null && !hasRemoteAdbEnv) return null
+        if (rawTarget.equals("headless", ignoreCase = true)) return null
+        val appId =
+            runCatching { ManifestLoader.load(projectDir).manifest.resolvedApplicationId }.getOrNull()
+                ?: return null
+        val serial = if (rawTarget.equals("device", ignoreCase = true)) null else rawTarget
+        return DevAgentClient.AdbTarget(applicationId = appId, serial = serial, env = env)
+    }
+
+    private fun handleLiveDevHeadless(
+        projectDir: File,
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+        emitLog: (line: String, stderr: Boolean) -> Unit,
+        emitEvent: (payload: LinkedHashMap<String, ConfigNode>) -> Unit,
+        heartbeat: () -> Unit,
+    ): ConfigNode.ObjectNode {
+        val profile =
+            HeadlessDeviceProfile.resolve(
+                device = strParam(params, "device"),
+                size = strParam(params, "size"),
+                density = doubleParam(params, "density")?.toFloat(),
+                darkTheme = boolParam(params, "dark") == true || boolParam(params, "darkTheme") == true,
+                locale = strParam(params, "locale") ?: "en-US",
+                fontScale = doubleParam(params, "fontScale")?.toFloat() ?: 1.0f,
+            )
+        val detach = boolParam(params, "detach") == true
+        val opts =
+            HeadlessSessionOptions(
+                profile = profile,
+                androidSdkDir = strParam(params, "androidSdkDir")?.let(::File),
+                cacheDir = File(config.crowHome, "cache"),
+                crowHome = config.crowHome,
+                env = envParam(params) ?: emptyMap(),
+            )
+        val summary =
+            withProjectLock(projectDir) {
+                headlessSessionManager.startOrResume(
+                    projectDir = projectDir,
+                    options = opts,
+                    restart = boolParam(params, "restart") == true,
+                    wipeData = boolParam(params, "wipeData") == true,
+                    onProgress = emitProgress,
+                )
+            }
+        if (!summary.ok) {
+            val msg = summary.errorMessage ?: "Failed to start headless session"
+            return ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "error" to DaemonErrorEnvelope.errorNode("headless_start_failed", msg),
+                    "exitCode" to ConfigNode.IntNode(1L),
+                    "ok" to ConfigNode.BoolNode(false),
+                    "output" to ConfigNode.StringNode(msg),
+                )
+            )
+        }
+        emitLog(summary.fidelityNotice, false)
+        emitLog(
+            "Headless session ready (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x, activity ${summary.activity})",
+            false,
+        )
+        emitEvent(
+            linkedMapOf(
+                "activity" to ConfigNode.StringNode(summary.activity.orEmpty()),
+                "density" to ConfigNode.DoubleNode((summary.density ?: 1.5f).toDouble()),
+                "device" to ConfigNode.StringNode(summary.device.orEmpty()),
+                "event" to ConfigNode.StringNode("headless_ready"),
+                "fidelityNotice" to ConfigNode.StringNode(summary.fidelityNotice),
+                "heightDp" to ConfigNode.IntNode((summary.heightDp ?: 914).toLong()),
+                "status" to ConfigNode.StringNode(summary.status.wireName),
+                "widthDp" to ConfigNode.IntNode((summary.widthDp ?: 411).toLong()),
+            )
+        )
+
+        if (!detach) {
+            // Watch src/ for edits and hot-reload (Kotlin via CMD_RELOAD_CLASSES, res via checkpoint-restart).
+            var lastMtimes = snapshotProjectSourceMtimes(projectDir)
+            var lastHeartbeatNs = System.nanoTime()
+            try {
+                while (running.get()) {
+                    BuildCancellation.checkCancelled()
+                    Thread.sleep(300L)
+                    val nowNs = System.nanoTime()
+                    if (nowNs - lastHeartbeatNs >= 15_000_000_000L) {
+                        heartbeat()
+                        lastHeartbeatNs = nowNs
+                    }
+                    val curMtimes = snapshotProjectSourceMtimes(projectDir)
+                    if (curMtimes != lastMtimes) {
+                        lastMtimes = curMtimes
+                        val reload =
+                            withProjectLock(projectDir) {
+                                headlessSessionManager.hotReload(projectDir, opts, emitProgress)
+                            }
+                        if (reload.ok) {
+                            emitLog("Reloaded headless session (${reload.reloadedVia})", false)
+                        } else {
+                            emitLog("Reload failed: ${reload.errorMessage ?: "unknown error"}", true)
+                        }
+                    }
+                }
+            } catch (_: BuildCancelledException) {
+                // Leave headless session checkpointed cleanly on Ctrl-C so subsequent commands can resume.
+                runCatching { headlessSessionManager.checkpoint(projectDir) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "activity" to ConfigNode.StringNode(summary.activity.orEmpty()),
+                "density" to ConfigNode.DoubleNode((summary.density ?: 1.5f).toDouble()),
+                "device" to ConfigNode.StringNode(summary.device.orEmpty()),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "fidelityNotice" to ConfigNode.StringNode(summary.fidelityNotice),
+                "headless" to ConfigNode.BoolNode(true),
+                "heightDp" to ConfigNode.IntNode((summary.heightDp ?: 914).toLong()),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to
+                    ConfigNode.StringNode(
+                        // The fidelity notice was already logged above: say it once.
+                        "Headless session '${summary.sessionId}' running (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x)."
+                    ),
+                "sessionId" to ConfigNode.StringNode(summary.sessionId),
+                "status" to ConfigNode.StringNode(summary.status.wireName),
+                "widthDp" to ConfigNode.IntNode((summary.widthDp ?: 411).toLong()),
+            )
+        )
+    }
+
+    private fun snapshotProjectSourceMtimes(projectDir: File): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        val srcDir = File(projectDir, "src")
+        if (srcDir.isDirectory) {
+            srcDir
+                .walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
+                .forEach { f -> out[f.canonicalPath] = f.lastModified() }
+        }
+        val manifest = File(projectDir, "crow.jsonc")
+        if (manifest.isFile) out[manifest.canonicalPath] = manifest.lastModified()
+        return out
+    }
+
+    private fun handleLiveSession(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val action = (strParam(params, "action") ?: "status").lowercase()
+        val resultMap: Map<String, Any?> =
+            when (action) {
+                "start",
+                "restart" -> {
+                    val profile =
+                        HeadlessDeviceProfile.resolve(
+                            device = strParam(params, "device"),
+                            size = strParam(params, "size"),
+                            density = doubleParam(params, "density")?.toFloat(),
+                            darkTheme = boolParam(params, "darkTheme") == true,
+                            locale = strParam(params, "locale") ?: "en-US",
+                            fontScale = doubleParam(params, "fontScale")?.toFloat() ?: 1.0f,
+                        )
+                    val s =
+                        withProjectLock(projectDir) {
+                            headlessSessionManager.startOrResume(
+                                projectDir = projectDir,
+                                options =
+                                    HeadlessSessionOptions(
+                                        profile = profile,
+                                        cacheDir = File(config.crowHome, "cache"),
+                                        crowHome = config.crowHome,
+                                    ),
+                                restart = action == "restart",
+                                wipeData = boolParam(params, "wipeData") == true,
+                                onProgress = emitProgress,
+                            )
+                        }
+                    mapOf(
+                        "ok" to s.ok,
+                        "status" to s.status.wireName,
+                        "sessionId" to s.sessionId,
+                        "activity" to s.activity,
+                        "device" to s.device,
+                        "widthDp" to s.widthDp,
+                        "heightDp" to s.heightDp,
+                        "density" to s.density?.toDouble(),
+                        "fidelityNotice" to s.fidelityNotice,
+                        "error" to s.errorMessage,
+                    )
+                }
+                "status" -> {
+                    val s = headlessSessionManager.status(projectDir)
+                    mapOf(
+                        "ok" to s.ok,
+                        "status" to s.status.wireName,
+                        "sessionId" to s.sessionId,
+                        "activity" to s.activity,
+                        "device" to s.device,
+                        "widthDp" to s.widthDp,
+                        "heightDp" to s.heightDp,
+                        "density" to s.density?.toDouble(),
+                        "restoredFromCheckpoint" to s.restoredFromCheckpoint,
+                        "error" to s.errorMessage,
+                    )
+                }
+                "checkpoint" -> {
+                    val s = headlessSessionManager.checkpoint(projectDir)
+                    mapOf("ok" to (s != null), "status" to (s?.status?.wireName ?: "stopped"))
+                }
+                "stop" -> {
+                    val s = headlessSessionManager.stop(projectDir, boolParam(params, "wipeData") == true)
+                    mapOf("ok" to true, "status" to (s?.status?.wireName ?: "stopped"))
+                }
+                else -> throw IllegalArgumentException("Unknown session action '$action'")
+            }
+        val raw = WorkerJson.encode(resultMap)
+        val ok = resultMap["ok"] == true
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "data" to parseDevAgentJson(raw),
+                "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
+                "ok" to ConfigNode.BoolNode(ok),
+                "output" to ConfigNode.StringNode(raw),
+            )
+        )
+    }
+
+    private fun handleLiveLogs(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val cursor = intParam(params, "cursor")?.toLong() ?: 0L
+        val level = strParam(params, "level")
+        val limit = (intParam(params, "limit") ?: 200).coerceIn(1, 2000)
+        val res = headlessSessionManager.logs(projectDir, cursor, level, limit)
+        val raw = WorkerJson.encode(res)
+        val ok = res["ok"] == true
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "data" to parseDevAgentJson(raw),
+                "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
+                "ok" to ConfigNode.BoolNode(ok),
+                "output" to ConfigNode.StringNode(raw),
+            )
+        )
     }
 
     /** Attaches an editor LSP session to this daemon's warm compiler & dependency cache (`DS-35`). */
@@ -3328,7 +3910,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
                 .apply {
                     previewRunnerOverride = previewRunner
+                    headlessSessionManagerOverride = headlessSessionManager
                     cacheDir = File(config.crowHome, "cache")
+                    crowHome = config.crowHome
+                    clientEnv = envParam(params)
                     ownsHotReloadService = false
                     projectLockRunner = { dir, block -> withProjectLock(dir, block) }
                 }
@@ -3362,7 +3947,381 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         if (protocolSessions.remove(entry.id, entry)) {
             runCatching { entry.close() }
         }
-        lastActivityMs.set(System.currentTimeMillis())
+        touchActivity()
+    }
+
+    private fun handleKeysNew(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val appId =
+            strParam(params, "applicationId")?.takeIf { it.isNotBlank() }
+                ?: ManifestLoader.load(projectDir).manifest.resolvedApplicationId
+        val alias = strParam(params, "alias")?.takeIf { it.isNotBlank() } ?: KeystoreManager.DEFAULT_ALIAS
+        val dname = strParam(params, "dname")?.takeIf { it.isNotBlank() } ?: "CN=$appId, O=Crow App"
+        val outFile = strParam(params, "out")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+        val overwrite = boolParam(params, "overwrite") == true
+        val generated =
+            KeystoreManager.createUploadKeystore(
+                applicationId = appId,
+                crowHome = config.crowHome,
+                alias = alias,
+                dname = dname,
+                outputFile = outFile,
+                overwrite = overwrite,
+            )
+        // Point the project's gitignored keystore.properties at the new key, unless it already
+        // configures signing (never silently repoint a release lane at a different key).
+        val projectProps = File(projectDir, "keystore.properties")
+        val configuredProject =
+            if (projectProps.exists()) {
+                false
+            } else {
+                KeystoreManager.writeSigningProperties(
+                    target = projectProps,
+                    keystoreFile = generated.keystoreFile,
+                    alias = generated.alias,
+                    password = generated.password,
+                )
+                true
+            }
+        // Paths only: on an agent's machine stdout is the model transcript, so neither the
+        // password nor the keystore bytes are ever printed or returned.
+        val outputText = buildString {
+            appendLine("Generated upload keystore: ${generated.keystoreFile.absolutePath}")
+            appendLine("Key alias: ${generated.alias}")
+            appendLine("Credentials (0600, password inside): ${generated.credentialsFile.absolutePath}")
+            if (configuredProject) {
+                appendLine("Release signing configured: ${projectProps.absolutePath} (gitignored)")
+            } else {
+                appendLine(
+                    "${projectProps.absolutePath} already exists and was left unchanged; point it at the new keystore to use it."
+                )
+            }
+            appendLine()
+            appendLine(
+                "IMPORTANT: back up both files off this machine (a password manager) before the first Play upload. Cloud machines are disposable, and a lost upload key means a Play upload-key reset."
+            )
+            appendLine()
+            appendLine("To set CI / Fly secrets (reads the files; nothing secret is printed):")
+            appendLine("  ${generated.flySecretsCommand}")
+        }
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "alias" to ConfigNode.StringNode(generated.alias),
+                "applicationId" to ConfigNode.StringNode(appId),
+                "certPem" to ConfigNode.StringNode(generated.certPem),
+                "credentialsPath" to ConfigNode.StringNode(generated.credentialsFile.absolutePath),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "flySecretsCommand" to ConfigNode.StringNode(generated.flySecretsCommand),
+                "projectSigningConfigured" to ConfigNode.BoolNode(configuredProject),
+                "keystorePath" to ConfigNode.StringNode(generated.keystoreFile.absolutePath),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to ConfigNode.StringNode(outputText.trimEnd()),
+            )
+        )
+    }
+
+    private fun handleKeysExportCert(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val clientEnv = envParam(params)
+        val loaded = ManifestLoader.load(projectDir)
+        val resolvedFlavor =
+            loaded.manifest.resolveFlavor(
+                flavorName = strParam(params, "flavor"),
+                envLookup = clientEnvLookup(clientEnv),
+                includeReleaseSigning = true,
+            )
+        val outFile =
+            strParam(params, "out")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+        val pem =
+            ReleaseSigningResolver.resolve(
+                    projectDir = projectDir,
+                    manifest = resolvedFlavor.manifest,
+                    options = AndroidBuildOptions(release = true, env = clientEnv),
+                    signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
+                    flavorName = resolvedFlavor.flavorName,
+                    materializeBase64 = true,
+                )
+                .use { resolved ->
+                    KeystoreManager.exportUploadCertificate(
+                        keystoreFile = resolved.credentials.keystoreFile,
+                        alias = resolved.credentials.keyAlias,
+                        storePassword = resolved.credentials.storePassword,
+                        outFile = outFile,
+                    )
+                }
+        val msg =
+            if (outFile != null) "Exported upload certificate PEM to ${outFile.absolutePath}"
+            else pem.trimEnd()
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "certPem" to ConfigNode.StringNode(pem),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "ok" to ConfigNode.BoolNode(true),
+                "out" to (outFile?.absolutePath?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                "output" to ConfigNode.StringNode(msg),
+            )
+        )
+    }
+
+    private fun handlePublishPlay(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val clientEnv = envParam(params)
+        val track = strParam(params, "track")?.takeIf { it.isNotBlank() } ?: "internal"
+        val draft = boolParam(params, "draft") == true
+        val rollout = doubleParam(params, "rollout")
+        val dryRun = boolParam(params, "dryRun") == true
+        val confirmProduction = boolParam(params, "confirmProduction") == true
+        val changesNotSentForReview = boolParam(params, "changesNotSentForReview") == true
+        val noMinify = boolParam(params, "noMinify") == true
+        val flavor = strParam(params, "flavor")?.takeIf { it.isNotBlank() }
+        val versionCodeRaw = strParam(params, "versionCode")?.trim()
+        val autoVersionCode = versionCodeRaw.equals("auto", ignoreCase = true)
+        val explicitVersionCode =
+            if (autoVersionCode) null else optionalPositiveIntParam(params, "versionCode")
+        val versionNameOverride = strParam(params, "versionName")?.takeIf { it.isNotBlank() }
+        val allowExampleAppId = boolParam(params, "allowExampleAppId") == true
+        val existingAab = strParam(params, "aab")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+
+        val notes = buildList {
+            val rawNotes = params.entries["notes"] as? ConfigNode.ArrayNode
+            rawNotes?.elements?.forEach { elem ->
+                val obj = elem as? ConfigNode.ObjectNode ?: return@forEach
+                val lang = (obj.entries["language"] as? ConfigNode.StringNode)?.value.orEmpty()
+                val text = (obj.entries["text"] as? ConfigNode.StringNode)?.value.orEmpty()
+                if (lang.isNotBlank()) add(PlayReleaseNote(lang, text))
+            }
+        }
+
+        val loaded = ManifestLoader.load(projectDir)
+        val appId = loaded.manifest.resolvedApplicationId
+        val cacheDir = File(config.crowHome, "cache")
+        val publisher = PlayPublisher()
+        val publishOptions =
+            PlayPublishOptions(
+                applicationId = appId,
+                track = track,
+                draft = draft,
+                rollout = rollout,
+                notes = notes,
+                changesNotSentForReview = changesNotSentForReview,
+                confirmProduction = confirmProduction,
+                dryRun = dryRun,
+                autoVersionCode = autoVersionCode,
+                noMinify = noMinify,
+                apiBaseUrl =
+                    strParam(params, "apiBaseUrl")?.takeIf { it.isNotBlank() }
+                        ?: PlayPublishOptions.DEFAULT_API_BASE_URL,
+                uploadBaseUrl =
+                    strParam(params, "uploadBaseUrl")?.takeIf { it.isNotBlank() }
+                        ?: PlayPublishOptions.DEFAULT_UPLOAD_BASE_URL,
+                tokenUriOverride = strParam(params, "tokenUri")?.takeIf { it.isNotBlank() },
+            )
+        // Validate local options BEFORE building or hitting Google Play.
+        publisher.validateOptions(publishOptions)
+        val serviceAccount = PlayServiceAccount.resolveFromEnv(clientEnv)
+
+        val result =
+            publisher.publish(serviceAccount, publishOptions) { resolvedVc ->
+                val artifact =
+                    if (existingAab != null && resolvedVc == null) {
+                        PlayBuildArtifact(aabFile = existingAab, mappingFile = null)
+                    } else {
+                        val buildRes =
+                            withHeavyJob(forksJvm = true) {
+                                withProjectLock(projectDir) {
+                                    androidPipeline.build(
+                                        projectDir = projectDir,
+                                        options =
+                                            AndroidBuildOptions(
+                                                release = true,
+                                                minify = !noMinify,
+                                                cacheDir = cacheDir,
+                                                flavor = flavor,
+                                                versionCodeOverride = resolvedVc ?: explicitVersionCode,
+                                                versionNameOverride = versionNameOverride,
+                                                env = clientEnv,
+                                                bundle = true,
+                                            ),
+                                        onProgress = emitProgress,
+                                    )
+                                }
+                            }
+                        if (!buildRes.ok || buildRes.aabFile == null) {
+                            throw IllegalStateException(
+                                buildRes.errorMessage ?: "Release bundle build failed before publish"
+                            )
+                        }
+                        PlayBuildArtifact(
+                            aabFile = buildRes.aabFile,
+                            mappingFile = buildRes.mappingFile,
+                            versionCode = resolvedVc ?: explicitVersionCode,
+                        )
+                    }
+                val preflight =
+                    ReleasePreflight.checkBundle(
+                        aabFile = artifact.aabFile,
+                        cacheDir = cacheDir,
+                        allowExampleAppId = allowExampleAppId,
+                    )
+                if (!preflight.ok) {
+                    throw IllegalStateException(
+                        "Offline release preflight failed:\n${preflight.summary()}"
+                    )
+                }
+                artifact
+            }
+
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "applicationId" to ConfigNode.StringNode(result.applicationId),
+                "committed" to ConfigNode.BoolNode(result.committed),
+                "dryRun" to ConfigNode.BoolNode(result.dryRun),
+                "editId" to ConfigNode.StringNode(result.editId),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "mappingUploaded" to ConfigNode.BoolNode(result.mappingUploaded),
+                "ok" to ConfigNode.BoolNode(result.ok),
+                "output" to ConfigNode.StringNode(result.message),
+                "status" to ConfigNode.StringNode(result.status),
+                "track" to ConfigNode.StringNode(result.track),
+                "versionCode" to ConfigNode.IntNode(result.versionCode.toLong()),
+            )
+        )
+    }
+
+    private fun handleWarmHeadless(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val cacheDir = File(config.crowHome, "cache")
+        val warmed = ArrayList<String>()
+        val warnings = ArrayList<String>()
+        val warmScaffolds = boolParam(params, "warmScaffolds") ?: true
+        val locked = boolParam(params, "locked") ?: false
+        val startNs = System.nanoTime()
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching Android 15 headless runtime (SDK ${RobolectricToolchain.DEFAULT_SDK})",
+                percent = 15,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        RobolectricToolchain.ensureOfflineSdkDir(
+            cacheDir = cacheDir,
+            locked = locked,
+            onProgress = { msg ->
+                emitProgress(
+                    BuildProgressEvent(
+                        phase = "setup",
+                        message = msg,
+                        percent = 30,
+                        status = BuildProgressEvent.STATUS_RUNNING,
+                    )
+                )
+            },
+        )
+        warmed += "robolectric-sdk-${RobolectricToolchain.DEFAULT_SDK}"
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching R8 ${R8Toolchain.VERSION}",
+                percent = 45,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        if (!locked || R8Toolchain.isCached(cacheDir)) {
+            R8Toolchain.jar(
+                cacheDir = cacheDir,
+                fallback = File(cacheDir, "r8-missing.jar"),
+                onFallback = { msg -> warnings += msg },
+            )
+            warmed += "r8-${R8Toolchain.VERSION}"
+        }
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Pre-fetching bundletool ${BundletoolToolchain.VERSION}",
+                percent = 60,
+                status = BuildProgressEvent.STATUS_RUNNING,
+            )
+        )
+        BundletoolToolchain.ensureJar(cacheDir = cacheDir, locked = locked)
+        warmed += "bundletool-${BundletoolToolchain.VERSION}"
+
+        if (warmScaffolds) {
+            val resolver = MavenResolver(cacheDir = cacheDir)
+            val tmpRoot = Files.createTempDirectory("crow-warm-scaffolds-").toFile()
+            try {
+                val systems =
+                    listOf(
+                        ProjectScaffolder.DesignSystem.None,
+                        ProjectScaffolder.DesignSystem.Material3,
+                        ProjectScaffolder.DesignSystem.Lens,
+                    )
+                systems.forEachIndexed { idx, ds ->
+                    BuildCancellation.checkCancelled()
+                    val dsName = ds.name.lowercase()
+                    emitProgress(
+                        BuildProgressEvent(
+                            phase = "setup",
+                            message = "Warming dependency cache for '$dsName' template",
+                            percent = 65 + (idx * 10),
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                        )
+                    )
+                    val res =
+                        ProjectScaffolder.scaffold(
+                            ProjectScaffolder.Request(
+                                name = "warm-$dsName",
+                                designSystem = ds,
+                                cwd = tmpRoot,
+                            ),
+                            crowVersion = config.crowVersion,
+                        )
+                    val loaded = ManifestLoader.load(res.projectDir)
+                    runCatching {
+                            resolver.resolve(
+                                projectDir = res.projectDir,
+                                manifest = loaded.manifest,
+                                query = ResolutionQuery.AndroidTest,
+                                locked = locked,
+                            )
+                            warmed += "scaffold-$dsName"
+                        }
+                        .onFailure { err ->
+                            warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
+                        }
+                }
+            } finally {
+                try {
+                    tmpRoot.deleteRecursively()
+                } catch (_: Throwable) {}
+            }
+        }
+
+        emitProgress(
+            BuildProgressEvent(
+                phase = "setup",
+                message = "Headless runtimes ready",
+                percent = 100,
+                status = BuildProgressEvent.STATUS_DONE,
+            )
+        )
+        val durationMs = (System.nanoTime() - startNs) / 1_000_000L
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "durationMs" to ConfigNode.IntNode(durationMs),
+                "ok" to ConfigNode.BoolNode(true),
+                "warmed" to ConfigNode.ArrayNode(warmed.map(ConfigNode::StringNode)),
+                "warnings" to ConfigNode.ArrayNode(warnings.map(ConfigNode::StringNode)),
+            )
+        )
     }
 
     private fun serveProtocolSession(
@@ -3370,6 +4329,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         send: (DaemonFrame) -> Unit,
         session: PendingProtocolSession,
     ) {
+        val channelKind =
+            when (session) {
+                is PendingProtocolSession.Lsp -> DaemonFraming.CHANNEL_LSP
+                is PendingProtocolSession.Mcp -> DaemonFraming.CHANNEL_MCP
+            }
+        session.entry.notifyIdle = {
+            send(
+                DaemonFrame(
+                    channelKind = channelKind,
+                    streamId = DaemonFraming.STREAM_SESSION_IDLE,
+                    payload = ByteArray(0),
+                )
+            )
+        }
         try {
             when (session) {
                 is PendingProtocolSession.Lsp -> {
@@ -3389,11 +4362,11 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 ) {
                                     return@serveMessages null
                                 }
-                                lastActivityMs.set(System.currentTimeMillis())
+                                touchActivity()
                                 frame.payload.decodeToString()
                             },
                             writeMessage = { json ->
-                                lastActivityMs.set(System.currentTimeMillis())
+                                touchActivity()
                                 send(
                                     DaemonFrame(
                                         channelKind = DaemonFraming.CHANNEL_LSP,
@@ -3401,6 +4374,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                         payload = json.encodeToByteArray(),
                                     )
                                 )
+                            },
+                            onBusyChanged = { busy ->
+                                if (busy) {
+                                    inFlightProtocolCalls.incrementAndGet()
+                                } else {
+                                    inFlightProtocolCalls.decrementAndGet()
+                                }
+                                touchActivity()
                             },
                         )
                     if (running.get()) {
@@ -3429,11 +4410,17 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         ) {
                             break
                         }
-                        lastActivityMs.set(System.currentTimeMillis())
+                        touchActivity()
                         val raw = frame.payload.decodeToString().trim()
                         if (raw.isEmpty()) continue
-                        val reply = session.server.handleMessage(raw)
-                        lastActivityMs.set(System.currentTimeMillis())
+                        inFlightProtocolCalls.incrementAndGet()
+                        val reply =
+                            try {
+                                session.server.handleMessage(raw)
+                            } finally {
+                                inFlightProtocolCalls.decrementAndGet()
+                                touchActivity()
+                            }
                         if (reply != null) {
                             send(
                                 DaemonFrame(
@@ -3458,6 +4445,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             }
         } finally {
+            session.entry.notifyIdle = null
             cleanupProtocolSession(session.entry)
         }
     }
@@ -3497,6 +4485,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         for ((_, devSession) in devSessions) {
             runCatching { devSession.close() }
         }
+        runCatching { headlessSessionManager.close() }
         devSessions.clear()
         for ((_, protoSession) in protocolSessions) {
             runCatching { protoSession.close() }

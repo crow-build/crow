@@ -42,3 +42,8 @@ GitHub Flavored Markdown Spec & Extension Examples (crow-markdown/src/test/resou
   Copyright GitHub, Inc. and CommonMark contributors
   Source: https://github.com/github/cmark-gfm (tag 0.29.0.gfm.14, test/spec.txt and test/extensions.txt)
   Licensed under the Creative Commons Attribution-ShareAlike 4.0 International License (CC-BY-SA 4.0)
+
+Android Gradle Plugin default R8/ProGuard optimize rules (crow-build/src/main/resources/crow/build/android/proguard-android-optimize.txt)
+  Copyright The Android Open Source Project
+  Source: com.android.tools.build:gradle:9.0.1 (proguard-header.txt, proguard-common.txt, proguard-optimizations.txt)
+  Licensed under the Apache License, Version 2.0

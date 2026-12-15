@@ -130,6 +130,9 @@ class ProjectScaffolderTest {
                     "src/main/kotlin/com/example/hello/App.kt",
                     "src/main/kotlin/com/example/hello/home/Counter.kt",
                     "src/main/kotlin/com/example/hello/home/HomeScreen.kt",
+                    "src/main/res/drawable/ic_launcher_background.xml",
+                    "src/main/res/drawable/ic_launcher_foreground.xml",
+                    "src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
                     "src/test/kotlin/com/example/hello/home/CounterTest.kt",
                     "src/test/kotlin/com/example/hello/home/HomeScreenTest.kt",
                 ),
@@ -568,7 +571,7 @@ class ProjectScaffolderTest {
             assertTrue("org.gradle.configuration-cache=true" in props, props)
 
             val robo = File(res.projectDir, "src/test/resources/robolectric.properties").readText()
-            assertEquals("sdk=34\ngraphicsMode=NATIVE\n", robo)
+            assertEquals("sdk=35\ngraphicsMode=NATIVE\n", robo)
 
             val gitignore = File(res.projectDir, ".gitignore").readText()
             assertTrue(".gradle/" in gitignore, gitignore)

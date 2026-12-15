@@ -53,18 +53,20 @@ In Claude Code, you can also install Crow's plugin directly from GitHub:
 
 | Tool | Purpose |
 | --- | --- |
-| `crow_build` | Build a debug or release (`minify`) APK without Gradle (`locked` supported). |
+| `crow_build` | Build a debug or release APK / Android App Bundle (`bundle`, `apks`, `minify`/`noMinify`, `locked`). |
 | `crow_test` | Compile and run plain-JVM and Robolectric headless UI `@Test` suites with optional substring `filter`. |
 | `crow_preview` | Render `@Preview` / `@PreviewGraph` functions headlessly to PNGs and `previews.json` (`outDir`, `filter`, `density`, `dump`). |
 | `crow_diagnostics` | Fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck without packaging an APK. |
-| `crow_hot_reload` | Single-file incremental K2 + ASM diff + D8 delta-DEX hot reload pushed to `CrowDevAgent`. |
-| `crow_snapshot` | Dump the live `LNode` layout and semantics tree from a running app (`filter` supported). |
-| `crow_act` | Drive a running app: `tap` (by `nodeId`, `text`, or `x`/`y`), `type`, `scroll`, or `back`. |
+| `crow_session` | Manage a headless Android 15 session (`start`, `status`, `checkpoint`, `restart`, `stop`, `config`, `permissions`, `clock`). |
+| `crow_logs` | Read incremental logcat entries (`cursor`, `level`, `limit`) and uncaught crash reports from a headless session. |
+| `crow_hot_reload` | Hot-reload Kotlin edits (or resource edits via checkpoint-restart on headless), returning the settled snapshot and optional WebP/PNG screenshot. |
+| `crow_snapshot` | Capture a semantic AgentBridge snapshot/query (`text`, `kind`, `within`, `from`) or raw `LNode` tree (`mode='raw'`). |
+| `crow_act` | Execute semantic AgentBridge steps (including `waitFor`) or pointer actions, optionally returning a post-action WebP/PNG screenshot (`screenshot: true`). |
 | `crow_inspect_signals` | Inspect active reactive signals and dependencies (`filter` supported). |
-| `crow_trace` | Capture a `.crow-trace` frame and reactive timing JSON snapshot (`durationMs` 0–10000). |
-| `crow_screenshot` | Capture a live PNG screenshot (returned as an MCP image block and saved in `.crow/build/`). |
+| `crow_trace` | Capture a `.crow-trace` reactive snapshot (`durationMs` 0–10000; durations are omitted on headless sessions). |
+| `crow_screenshot` | Capture a secret-masked WebP or PNG screenshot (optionally cropped to a semantic `node`). |
 
-Device tools (`crow_hot_reload`, `crow_snapshot`, `crow_act`, `crow_inspect_signals`, `crow_trace`, `crow_screenshot`) talk to `CrowDevAgent` over loopback (`127.0.0.1:19876` by default while `crow dev` is running).
+Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial) and auto-route to an active/checkpointed headless session when present, or speak directly to a phone via adb's protocol without `adb forward`. See [Cloud & headless development](/docs/tools/cloud-and-headless) for full details.
 
 ### Client setup
 

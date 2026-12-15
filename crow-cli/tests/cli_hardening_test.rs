@@ -209,6 +209,12 @@ fn doctor_sorts_prerelease_below_stable_and_requires_matching_build_tools_dir() 
     fs::write(jdk_home.join("release"), "JAVA_VERSION=\"21.0.2\"\n").unwrap();
     fs::write(sdk_dir.join("platform-tools/adb"), b"").unwrap();
     fs::write(sdk_dir.join("platforms/android-36/android.jar"), b"").unwrap();
+    fs::create_dir_all(sdk_dir.join("licenses")).unwrap();
+    fs::write(
+        sdk_dir.join("licenses/android-sdk-license"),
+        "24333f8a63b6825ea9c5514f83c2829b004d1fee\n",
+    )
+    .unwrap();
     fs::write(crow_home.join("lib/crow-build-0.1.2.jar"), b"").unwrap();
     fs::write(
         project_dir.join("local.properties"),

@@ -571,6 +571,18 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
     }
 
     /**
+     * Collects ancestor-clipped host-coordinate pixel rectangles (`[left, top, right, bottom]`) of
+     * every visible node inside an `agentSecret()`, `agentHidden()`, or password subtree,
+     * including layout containers with no semantics of their own, so screenshot capture can paint
+     * over sensitive regions before cropping and encoding (`AGENTIC-CLOUD.md §5.0`).
+     */
+    @CrowSemanticsSpi
+    public fun secretAndHiddenRects(): List<IntArray> {
+        val root = host.root ?: return emptyList()
+        return SemanticsTree.collectSecretAndHiddenRects(host, root)
+    }
+
+    /**
      * Subscribes [listener] to post-frame semantic notifications. Disposing the returned handle
      * removes the listener and restores zero per-frame cost once no watchers remain.
      */

@@ -128,10 +128,34 @@ pub struct SetupOptions {
     pub api: Option<String>,
     /// `Some(true)` = `--emulator`, `Some(false)` = `--no-emulator`, `None` = suggest in TTY.
     pub emulator: Option<bool>,
+    /// Cloud/VM headless mode: never offer emulator, keep platform-tools, warm Robolectric/R8/bundletool + scaffold caches.
+    pub headless: bool,
     pub modify_path: bool,
     pub yes: bool,
     pub json: bool,
 }
+
+/// Checks whether the host OS/architecture supports Android SDK build-tools and headless runtimes.
+///
+/// Linux x86_64 and macOS (arm64/x86_64) are supported. On Linux arm64 (`aarch64`), Robolectric's
+/// `nativeruntime-dist-compat:1.0.20` ships `native/linux/aarch64/librobolectric-nativeruntime.so`,
+/// but Google's Android SDK `build-tools` (`aapt2`) and `platform-tools` (`adb`) only publish
+/// Linux x86_64 binaries — fail fast before downloading anything.
+pub fn check_host_architecture(os: &str, arch: &str) -> Result<(), CliError> {
+    if os == "linux" && matches!(arch, "aarch64" | "arm64") {
+        return Err(CliError::new(
+            "unsupported_arch",
+            "Linux arm64 (aarch64) is missing official Google Android SDK build-tools ('aapt2') and platform-tools ('adb') binaries",
+        )
+        .with_help(
+            "Use a Linux x86_64 machine (for example Fly.io x86_64 or an amd64 VM). Robolectric's native runtime ships linux/aarch64, but Google's Android SDK build-tools/aapt2 does not.",
+        ));
+    }
+    Ok(())
+}
+
+/// Notice printed whenever `--yes` accepts Android SDK licenses non-interactively.
+pub const ANDROID_SDK_LICENSE_NOTICE: &str = "Accepted Android SDK License (android-sdk-license): https://developer.android.com/studio/terms";
 
 /// Pure, inspectable setup plan computed from the current host environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1084,6 +1108,9 @@ pub fn install_sdk_packages(
     let st = Style::new(profile);
 
     if let Some(android) = android_cli {
+        if !quiet_json {
+            let _ = writeln!(err, "  {} {}", st.dim("›"), ANDROID_SDK_LICENSE_NOTICE);
+        }
         for pkg in packages {
             let id = pkg.android_cli_id();
             if !quiet_json {
@@ -1097,7 +1124,7 @@ pub fn install_sdk_packages(
             let mut cmd = Command::new(android);
             apply_java_env(&mut cmd, java_home, env);
             cmd.arg(format!("--sdk={}", sdk_dir.display()))
-                .args(["sdk", "install", &id]);
+                .args(["sdk", "install", "--accept-licenses", &id]);
             let (status, detail) = run_child_command(&mut cmd, quiet_json).map_err(|e| {
                 CliError::new(
                     "android_cli_error",
@@ -1105,20 +1132,36 @@ pub fn install_sdk_packages(
                 )
             })?;
             if !status.success() {
-                let suffix = if detail.is_empty() {
-                    String::new()
-                } else {
-                    format!(": {detail}")
-                };
-                return Err(CliError::new(
-                    "sdk_install_failed",
-                    format!("'android sdk install {id}' failed ({status}){suffix}"),
-                )
-                .with_help(format!(
-                    "Try running '{} --sdk={} sdk install {id}' directly to inspect the output.",
-                    android.display(),
-                    sdk_dir.display()
-                )));
+                // Retry without `--accept-licenses` if an older android CLI release rejects it.
+                let mut fallback = Command::new(android);
+                apply_java_env(&mut fallback, java_home, env);
+                fallback
+                    .arg(format!("--sdk={}", sdk_dir.display()))
+                    .args(["sdk", "install", &id]);
+                let (fb_status, fb_detail) =
+                    run_child_command(&mut fallback, quiet_json).map_err(|e| {
+                        CliError::new(
+                            "android_cli_error",
+                            format!("Failed to run '{} sdk install {id}': {e}", android.display()),
+                        )
+                    })?;
+                if !fb_status.success() {
+                    let chosen = if !fb_detail.is_empty() { fb_detail } else { detail };
+                    let suffix = if chosen.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {chosen}")
+                    };
+                    return Err(CliError::new(
+                        "sdk_install_failed",
+                        format!("'android sdk install {id}' failed ({fb_status}){suffix}"),
+                    )
+                    .with_help(format!(
+                        "Try running '{} --sdk={} sdk install {id}' directly to inspect the output.",
+                        android.display(),
+                        sdk_dir.display()
+                    )));
+                }
             }
             if !quiet_json {
                 let _ = writeln!(err, "  {} Installed {}", st.ok_glyph(), id);
@@ -1130,6 +1173,7 @@ pub fn install_sdk_packages(
     if let Some(sdkman) = sdkmanager {
         let ids: Vec<String> = packages.iter().map(SdkPackage::sdkmanager_id).collect();
         if !quiet_json {
+            let _ = writeln!(err, "  {} {}", st.dim("›"), ANDROID_SDK_LICENSE_NOTICE);
             let _ = writeln!(
                 err,
                 "  {} Installing Android SDK packages via sdkmanager: {}...",
@@ -1446,6 +1490,9 @@ pub fn run_setup<Out: Write, Err: Write>(
     out: &mut Out,
     err: &mut Err,
 ) -> i32 {
+    if let Err(arch_err) = check_host_architecture(env::consts::OS, env::consts::ARCH) {
+        return emit_setup_error(&arch_err, opts.json, caps.stderr_profile(), out, err);
+    }
     let mut env = DoctorEnv::from_system(opts.project_dir.clone(), opts.crow_home.clone());
     env.sdk_dir_override = opts.sdk_dir.clone();
     env.compile_sdk_override = opts
@@ -1467,11 +1514,12 @@ pub fn run_setup<Out: Write, Err: Write>(
     }
 
     let interactive = caps.is_interactive() && !opts.yes && !opts.json;
-    let should_suggest_emulator = opts.emulator.is_none()
+    let should_suggest_emulator = !opts.headless
+        && opts.emulator.is_none()
         && plan.existing_avds.is_empty()
         && plan.connected_devices == 0;
 
-    if !plan.has_actions() && !(interactive && should_suggest_emulator) {
+    if !plan.has_actions() && !opts.headless && !(interactive && should_suggest_emulator) {
         let report = doctor::diagnose(&env);
         if opts.json {
             let payload = plan.to_json(false, &[], Some(&report));
@@ -1705,6 +1753,32 @@ pub fn run_setup<Out: Write, Err: Write>(
         }
     }
 
+    if opts.headless {
+        if !opts.json {
+            let _ = writeln!(
+                err,
+                "  {} Pre-fetching headless runtimes (Robolectric SDK 35, R8, bundletool) and warming scaffold caches...",
+                st_err.dim("›")
+            );
+        }
+        match warm_headless_runtimes(&opts.crow_home, caps, err) {
+            Ok(warmed) => {
+                actions.push(format!("Warmed headless runtimes: {}", warmed.join(", ")));
+                if !opts.json {
+                    let _ = writeln!(
+                        err,
+                        "  {} Warmed headless runtimes ({})",
+                        st_err.ok_glyph(),
+                        warmed.join(", ")
+                    );
+                }
+            }
+            Err(cli_err) => {
+                return emit_setup_error(&cli_err, opts.json, caps.stderr_profile(), out, err);
+            }
+        }
+    }
+
     if do_path {
         if let Some(ref prof) = plan.profile_path {
             // Recompute profile lines in case `android` CLI was installed during this run.
@@ -1807,6 +1881,46 @@ pub fn has_fixable_issues(report: &DoctorReport) -> bool {
     })
 }
 
+fn warm_headless_runtimes<Err: Write>(
+    crow_home: &Path,
+    caps: &TermCaps,
+    err: &mut Err,
+) -> Result<Vec<String>, CliError> {
+    let (_info, mut stream) = crate::daemon::ensure_daemon_running_with_caps(crow_home, caps, err)
+        .map_err(|e| e.to_cli_error())?;
+    let params = JsonObjectBuilder::new()
+        .bool_field("warmScaffolds", true)
+        .build();
+    let outcome = crate::protocol::call_rpc(
+        &mut stream,
+        1,
+        1,
+        "setup/warmHeadless",
+        params,
+        |_, _| {},
+    )
+    .map_err(|e| CliError::new("setup_warm_failed", format!("Failed warming headless runtimes: {e}")))?;
+    match outcome {
+        crate::protocol::RpcOutcome::Success { result, .. } => {
+            let warmed = result
+                .get("warmed")
+                .and_then(JsonValue::as_array)
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(JsonValue::as_str)
+                        .map(ToOwned::to_owned)
+                        .collect()
+                })
+                .unwrap_or_default();
+            Ok(warmed)
+        }
+        crate::protocol::RpcOutcome::RpcError { message, .. } => Err(CliError::new(
+            "setup_warm_failed",
+            format!("setup/warmHeadless failed: {message}"),
+        )),
+    }
+}
+
 fn emit_setup_error<Out: Write, Err: Write>(
     cli_err: &CliError,
     json: bool,
@@ -1851,6 +1965,48 @@ mod tests {
             ShellKind::Bash.profile_path(&home, None, None, false),
             home.join(".bashrc")
         );
+    }
+
+    #[test]
+    fn host_architecture_fails_fast_on_linux_arm64_and_allows_linux_x86_64() {
+        assert!(check_host_architecture("linux", "x86_64").is_ok());
+        assert!(check_host_architecture("macos", "aarch64").is_ok());
+        let err = check_host_architecture("linux", "aarch64").unwrap_err();
+        assert_eq!(err.kind, "unsupported_arch");
+        assert!(err.message.contains("aapt2"));
+        assert!(err.message.contains("adb"));
+    }
+
+    #[test]
+    fn headless_setup_never_suggests_emulator() {
+        let base = env::temp_dir().join(format!("crow-headless-plan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        fs::create_dir_all(&base).unwrap();
+        let env = DoctorEnv {
+            project_dir: base.clone(),
+            crow_home: base.join(".crow"),
+            env_vars: BTreeMap::new(),
+            allow_java_exec_fallback: false,
+            scan_macos_jvm_dir: false,
+            probe_devices: false,
+            sdk_dir_override: Some(base.join("sdk")),
+            compile_sdk_override: Some("35".into()),
+        };
+        let opts = SetupOptions {
+            project_dir: base.clone(),
+            crow_home: base.join(".crow"),
+            sdk_dir: Some(base.join("sdk")),
+            api: Some("35".into()),
+            emulator: Some(false),
+            headless: true,
+            modify_path: false,
+            yes: true,
+            json: false,
+        };
+        let plan = plan_setup(&opts, &env, false);
+        assert!(!plan.install_emulator);
+        assert!(plan.missing_sdk_packages.contains(&SdkPackage::PlatformTools));
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]
@@ -1977,6 +2133,7 @@ Pixel_10_Pro
             sdk_dir: None,
             api: None,
             emulator: None,
+            headless: false,
             modify_path: true,
             yes: false,
             json: false,
@@ -2131,6 +2288,7 @@ Pixel_10_Pro
             sdk_dir: Some(sdk_b.clone()),
             api: None,
             emulator: None,
+            headless: false,
             modify_path: false,
             yes: false,
             json: false,
@@ -2205,6 +2363,7 @@ Pixel_10_Pro
             sdk_dir: None,
             api: None,
             emulator: None,
+            headless: false,
             modify_path: true,
             yes: false,
             json: false,

@@ -363,6 +363,62 @@ internal object AgentToolsCodec {
                 "Leading trigger that waits until a non-secret component state key satisfies a condition before subsequent steps run."
             )
 
+    private val waitForStepSchema: Schema<AgentStep> =
+        Schemas.objectOf<AgentStep> {
+                field("action", { "waitFor" }, Schemas.literal("waitFor"))
+                field(
+                    "target",
+                    AgentStep::target,
+                    Schemas.string().default(""),
+                    required = false,
+                )
+                field(
+                    "text",
+                    { (it.action as AgentAction.WaitFor).text },
+                    Schemas.string()
+                        .nullable()
+                        .describe("Optional text to wait for (Unicode-folded against SemanticWindow.root())."),
+                    required = false,
+                )
+                field(
+                    "kind",
+                    { (it.action as AgentAction.WaitFor).kind?.serialName },
+                    Schemas.string()
+                        .oneOf(*KIND_NAMES)
+                        .nullable()
+                        .describe("Optional component kind to wait for."),
+                    required = false,
+                )
+                field(
+                    "absent",
+                    { (it.action as AgentAction.WaitFor).absent },
+                    Schemas.boolean()
+                        .default(false)
+                        .describe("When true, waits until no non-inert matching node is present."),
+                    required = false,
+                )
+                refine(
+                    field = "text",
+                    code = "missing_wait_for_predicate",
+                    message = "waitFor requires at least one of 'text' or 'kind'",
+                ) { step ->
+                    val w = step.action as AgentAction.WaitFor
+                    w.kind != null || !w.text.isNullOrBlank()
+                }
+                construct { map ->
+                    val text = (map["text"] as? String)?.takeIf { it.isNotBlank() }
+                    val kind = (map["kind"] as? String)?.let { AgentKind.fromSerialName(it) }
+                    val absent = (map["absent"] as? Boolean) ?: false
+                    AgentStep(
+                        target = (map["target"] as? String).orEmpty(),
+                        action = AgentAction.WaitFor(text = text, kind = kind, absent = absent),
+                    )
+                }
+            }
+            .describe(
+                "Leading trigger that waits until text or a component kind appears (or disappears when absent=true), skipping secret and hidden subtrees."
+            )
+
     private val stepSchema: Schema<AgentStep> =
         Schemas.discriminatedUnion(
             discriminatorName = "action",
@@ -410,6 +466,7 @@ internal object AgentToolsCodec {
                     "back" to backStepSchema,
                     "expect" to expectStepSchema,
                     "waitUntil" to waitUntilStepSchema,
+                    "waitFor" to waitForStepSchema,
                 ),
         )
 
@@ -512,13 +569,15 @@ internal object AgentToolsCodec {
         var seenNonWait = false
         val positionIssues = ArrayList<ValidationIssue>()
         for (i in steps.indices) {
-            if (steps[i].action is AgentAction.WaitUntil) {
+            val action = steps[i].action
+            if (action is AgentAction.WaitUntil || action is AgentAction.WaitFor) {
                 if (seenNonWait) {
+                    val label = if (action is AgentAction.WaitFor) "waitFor" else "waitUntil"
                     positionIssues +=
                         ValidationIssue(
                             path = listOf("steps", "[$i]", "action"),
                             code = "invalid_wait_position",
-                            message = "waitUntil steps may only come first in an act",
+                            message = "$label steps may only come first in an act",
                         )
                 }
             } else {
@@ -722,5 +781,6 @@ internal object AgentToolsCodec {
             is AgentAction.Back -> "back"
             is AgentAction.Expect -> "expect"
             is AgentAction.WaitUntil -> "waitUntil"
+            is AgentAction.WaitFor -> "waitFor"
         }
 }

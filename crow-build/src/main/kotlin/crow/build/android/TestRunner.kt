@@ -613,9 +613,9 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                 beginStep(
                     "headless-runtime",
                     if (sdkAlreadyCached) {
-                        "Checking Android 14 headless runtime"
+                        "Checking Android 15 headless runtime"
                     } else {
-                        "Downloading Android 14 headless runtime (307 MB)…"
+                        "Downloading Android 15 headless runtime…"
                     },
                     86,
                     subStep = sdkAlreadyCached,
@@ -636,7 +636,7 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
                             )
                         },
                     )
-                finishStep("Android 14 headless runtime ready", percent = 88)
+                finishStep("Android 15 headless runtime ready", percent = 88)
 
                 beginStep("headless-resources", "Preparing Android test resources", 90, subStep = true)
                 val bundle =

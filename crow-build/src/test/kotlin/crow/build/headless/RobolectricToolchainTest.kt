@@ -44,7 +44,7 @@ class RobolectricToolchainTest {
                 assertEquals(payload.size.toLong(), jar.length())
                 assertEquals(1, hits.get(), "Expected exactly 1 HTTP download")
                 assertTrue(
-                    progress.any { "Downloading Android 14 headless runtime" in it },
+                    progress.any { "Downloading Android 15 headless runtime" in it },
                     "Expected visible download progress line, got: $progress",
                 )
 

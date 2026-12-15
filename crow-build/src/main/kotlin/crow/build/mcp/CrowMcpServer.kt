@@ -5,7 +5,12 @@ import crow.build.android.AndroidBuildPipeline
 import crow.build.android.K2BuildCompiler
 import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
+import crow.build.headless.HeadlessDeviceProfile
+import crow.build.headless.HeadlessSessionManager
+import crow.build.headless.HeadlessSessionOptions
+import crow.build.headless.HeadlessSessionSummary
 import crow.build.headless.PreviewRunner
+import crow.build.headless.WorkerJson
 import crow.build.live.DevAgentClient
 import crow.build.live.LoopbackHostValidator
 import crow.build.live.Tier2HotReloadOptions
@@ -68,12 +73,25 @@ public class CrowMcpServer(
     private val hotReloadService: Tier2HotReloadService = Tier2HotReloadService(),
 ) : AutoCloseable {
     private val defaultPreviewRunner: PreviewRunner = PreviewRunner(sharedCompiler)
+    private val defaultHeadlessSessionManager: HeadlessSessionManager by lazy {
+        HeadlessSessionManager(sharedCompiler)
+    }
+    private var createdDefaultHeadlessManager: Boolean = false
 
     /** Optional shared [PreviewRunner] injected when hosted inside `crow-daemon` (`DS-35`). */
     internal var previewRunnerOverride: PreviewRunner? = null
 
+    /** Optional shared [HeadlessSessionManager] injected when hosted inside `crow-daemon`. */
+    internal var headlessSessionManagerOverride: HeadlessSessionManager? = null
+
     /** Cache directory passed to build/test/preview/hot-reload options (`DS-35`). */
     internal var cacheDir: File = MavenResolver.defaultCacheDir()
+
+    /** Crow home directory used for daemon-private headless Unix sockets. */
+    internal var crowHome: File = HeadlessSessionOptions.defaultCrowHome()
+
+    /** Client environment forwarded from `mcp/attach` (for `ADB_SERVER_SOCKET`, etc.). */
+    internal var clientEnv: Map<String, String>? = null
 
     /**
      * Set to `false` when [hotReloadService] is borrowed from `crow-daemon` so closing one MCP
@@ -91,10 +109,21 @@ public class CrowMcpServer(
     private val activePreviewRunner: PreviewRunner
         get() = previewRunnerOverride ?: defaultPreviewRunner
 
+    private val activeHeadlessSessionManager: HeadlessSessionManager
+        get() =
+            headlessSessionManagerOverride
+                ?: run {
+                    createdDefaultHeadlessManager = true
+                    defaultHeadlessSessionManager
+                }
+
     /** Closes any cached Tier-2 hot-reload sessions and keep-alive sockets owned by this server. */
     override fun close() {
         if (ownsHotReloadService) {
             runCatching { hotReloadService.close() }
+        }
+        if (headlessSessionManagerOverride == null && createdDefaultHeadlessManager) {
+            runCatching { defaultHeadlessSessionManager.close() }
         }
     }
 
@@ -295,7 +324,22 @@ public class CrowMcpServer(
                             "minify" to
                                 prop(
                                     "boolean",
-                                    "Enable in-process R8 shrinking and optimization on release builds (default: false).",
+                                    "Enable in-process R8 shrinking and optimization on release builds (default: true for release, false for debug).",
+                                ),
+                            "noMinify" to
+                                prop(
+                                    "boolean",
+                                    "Disable R8 shrinking on a release build (default: false).",
+                                ),
+                            "bundle" to
+                                prop(
+                                    "boolean",
+                                    "Package a signed Android App Bundle (.aab) via pinned bundletool (default: false).",
+                                ),
+                            "apks" to
+                                prop(
+                                    "boolean",
+                                    "Also generate a universal sideloadable .apks archive from the .aab (default: false).",
                                 ),
                             "locked" to
                                 prop(
@@ -364,7 +408,7 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_hot_reload",
                     description =
-                        "Run a Tier-2 single-file incremental K2 + selective ASM diff + in-process D8 delta-DEX hot reload and push to CrowDevAgent.",
+                        "Hot-reload Kotlin edits (and resource/manifest edits via checkpoint-restart on headless sessions), returning the settled semantic snapshot and optional WebP/PNG screenshot.",
                     properties =
                         linkedMapOf(
                             "projectDir" to prop("string", "Path to the Crow project directory."),
@@ -382,6 +426,14 @@ public class CrowMcpServer(
                                     "items" to obj("type" to ConfigNode.StringNode("string")),
                                     "type" to ConfigNode.StringNode("array"),
                                 ),
+                            "target" to prop("string", TARGET_DESCRIPTION),
+                            "screenshot" to
+                                prop(
+                                    "boolean",
+                                    "When true, also capture and return a secret-masked screenshot image block after reload.",
+                                ),
+                            "format" to prop("string", "Screenshot image format: 'webp' (default) or 'png'."),
+                            "quality" to prop("integer", "WebP quality 1..100 (default: 85)."),
                             "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "minSdk" to
@@ -391,9 +443,11 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_snapshot",
                     description =
-                        "Capture the live semantic AgentBridge snapshot/query (mode='semantic', default) or raw LNode layout tree (mode='raw') from a running Android app via CrowDevAgent.",
+                        "Capture the live semantic AgentBridge snapshot/query (mode='semantic', default) or raw LNode layout tree (mode='raw') from a headless session or Android device.",
                     properties =
                         linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
                             "mode" to
                                 prop(
                                     "string",
@@ -431,9 +485,11 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_act",
                     description =
-                        "Drive a running Android Crow app semantically via AgentBridge steps (mode='semantic', default) or low-level pointer actions ('tap', 'type', 'scroll', 'back' with mode='pointer').",
+                        "Drive a running Crow app semantically via AgentBridge steps (mode='semantic', default) or low-level pointer actions (mode='pointer'), optionally returning a post-action screenshot.",
                     properties =
                         linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
                             "mode" to
                                 prop(
                                     "string",
@@ -448,6 +504,13 @@ public class CrowMcpServer(
                                     "items" to obj("type" to ConfigNode.StringNode("object")),
                                     "type" to ConfigNode.StringNode("array"),
                                 ),
+                            "screenshot" to
+                                prop(
+                                    "boolean",
+                                    "When true, also return a secret-masked post-action screenshot image block in the same tool call.",
+                                ),
+                            "format" to prop("string", "Screenshot format when screenshot=true: 'webp' (default) or 'png'."),
+                            "quality" to prop("integer", "WebP quality 1..100 when screenshot=true (default: 85)."),
                             "action" to
                                 prop(
                                     "string",
@@ -484,9 +547,11 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_inspect_signals",
                     description =
-                        "Inspect the live reactive signal dependency graph of a running Android Crow app.",
+                        "Inspect the live reactive signal dependency graph of a running Crow app (headless session or Android device).",
                     properties =
                         linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
                             "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "filter" to
@@ -496,9 +561,11 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_trace",
                     description =
-                        "Capture a .crow-trace reactive and frame timing JSON snapshot from a running Android Crow app.",
+                        "Capture a .crow-trace reactive and frame snapshot from a running Crow app (durations are omitted on headless sessions).",
                     properties =
                         linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
                             "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "durationMs" to
@@ -511,16 +578,84 @@ public class CrowMcpServer(
                 toolDef(
                     name = "crow_screenshot",
                     description =
-                        "Capture a live PNG screenshot from a running Android Crow app (returns an MCP image block and saves inside the project directory).",
+                        "Capture a secret-masked WebP or PNG screenshot (optionally cropped to a semantic node) from a headless session or Android device.",
                     properties =
                         linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
+                            "node" to
+                                prop(
+                                    "string",
+                                    "Optional semantic node ref or label to crop the screenshot to (resolved via AgentBridge; secrets masked before cropping).",
+                                ),
+                            "format" to
+                                prop(
+                                    "string",
+                                    "Image format: 'webp' (default on headless) or 'png'.",
+                                ),
+                            "quality" to prop("integer", "WebP quality 1..100 (default: 85)."),
                             "host" to prop("string", LOOPBACK_HOST_DESCRIPTION),
                             "port" to prop("integer", "CrowDevAgent TCP port (default: 19876)."),
                             "out" to
                                 prop(
                                     "string",
-                                    "Optional file path inside the project directory to save the PNG screenshot (default: .crow/build/crow-screenshot.png).",
+                                    "Optional file path inside the project directory to save the screenshot.",
                                 ),
+                        ),
+                ),
+                toolDef(
+                    name = "crow_session",
+                    description =
+                        "Manage a headless Android 15 session (start, status, checkpoint, restart, stop, config, permissions, clock).",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "action" to
+                                prop(
+                                    "string",
+                                    "Session action: 'start', 'status', 'checkpoint', 'restart', 'stop', 'config', 'permissions', or 'clock'.",
+                                ),
+                            "device" to
+                                prop(
+                                    "string",
+                                    "Device profile for start/restart: 'phone' (default, 411x914), 'tablet', 'foldable', or 'small'.",
+                                ),
+                            "size" to prop("string", "Optional custom viewport size in dp, e.g. '390x844'."),
+                            "density" to prop("number", "Display density multiplier (default: 1.5)."),
+                            "darkTheme" to prop("boolean", "Enable dark theme."),
+                            "locale" to prop("string", "BCP-47 locale tag, e.g. 'en-US' or 'ar-EG'."),
+                            "fontScale" to prop("number", "Font scale factor (e.g. 1.0, 1.3)."),
+                            "wipeData" to prop("boolean", "When true on restart/stop, clears persisted app-data/."),
+                            "grant" to
+                                obj(
+                                    "description" to ConfigNode.StringNode("Android permissions to grant."),
+                                    "items" to obj("type" to ConfigNode.StringNode("string")),
+                                    "type" to ConfigNode.StringNode("array"),
+                                ),
+                            "deny" to
+                                obj(
+                                    "description" to ConfigNode.StringNode("Android permissions to deny."),
+                                    "items" to obj("type" to ConfigNode.StringNode("string")),
+                                    "type" to ConfigNode.StringNode("array"),
+                                ),
+                            "clockAction" to
+                                prop("string", "When action='clock': 'freeze', 'unfreeze', or 'advance'."),
+                            "advanceMs" to
+                                prop("integer", "Milliseconds to advance when clockAction='advance'."),
+                        ),
+                    required = listOf("action"),
+                ),
+                toolDef(
+                    name = "crow_logs",
+                    description =
+                        "Read incremental logcat/stdout entries and uncaught crash reports from a headless session.",
+                    properties =
+                        linkedMapOf(
+                            "projectDir" to prop("string", "Path to the Crow project directory."),
+                            "target" to prop("string", TARGET_DESCRIPTION),
+                            "cursor" to prop("integer", "Last seen log sequence cursor (default: 0)."),
+                            "level" to prop("string", "Optional log level filter: V, D, I, W, E, A."),
+                            "limit" to prop("integer", "Maximum log entries to return (default: 200)."),
                         ),
                 ),
             )
@@ -558,19 +693,47 @@ public class CrowMcpServer(
 
         return when (name) {
             "crow_build" -> {
+                val release = bool(args, "release") ?: false
+                val explicitMinify = bool(args, "minify")
+                val noMinify = bool(args, "noMinify") ?: false
+                if (explicitMinify == true && noMinify) {
+                    return toolResultText(
+                        obj(
+                                "ok" to ConfigNode.BoolNode(false),
+                                "error" to
+                                    ConfigNode.StringNode(
+                                        "Cannot combine 'minify: true' with 'noMinify: true'"
+                                    ),
+                            )
+                            .toCanonicalJson(),
+                        isError = true,
+                    )
+                }
+                val minify = if (noMinify) false else (explicitMinify ?: release)
+                val bundle = bool(args, "bundle") ?: false
+                val apks = bool(args, "apks") ?: false
                 val res =
                     buildPipeline.build(
                         projectDir = projectDir,
                         options =
                             AndroidBuildOptions(
-                                release = bool(args, "release") ?: false,
-                                minify = bool(args, "minify") ?: false,
+                                release = release,
+                                minify = minify,
                                 locked = bool(args, "locked") ?: false,
                                 cacheDir = cacheDir,
+                                env = clientEnv,
+                                bundle = bundle,
+                                apks = apks,
                             ),
                     )
                 val payload =
                     obj(
+                            "aabPath" to
+                                (res.aabFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "apksPath" to
+                                (res.apksFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
                             "apkPath" to
                                 (res.apkFile?.absolutePath?.let(ConfigNode::StringNode)
                                     ?: ConfigNode.NullNode()),
@@ -721,69 +884,160 @@ public class CrowMcpServer(
                 toolResultText(payload.toCanonicalJson(), isError = !res.ok)
             }
             "crow_hot_reload" -> {
-                val host = requireLoopbackHost(args, defaultHost)
-                val changedFiles = buildList {
-                    str(args, "file")
-                        ?.takeIf { it.isNotBlank() }
-                        ?.let { raw ->
-                            add(confinedSourceFile(projectDir, raw))
+                val useHeadless = resolveUseHeadless(args, projectDir)
+                val includeShot = bool(args, "screenshot") == true
+                val shotFormat = resolveScreenshotFormat(str(args, "format"), defaultWebp = true)
+                val shotQuality = (int(args, "quality") ?: 85).coerceIn(1, 100)
+                if (useHeadless) {
+                    val outcome =
+                        activeHeadlessSessionManager.hotReload(
+                            projectDir = projectDir,
+                            options =
+                                HeadlessSessionOptions(
+                                    cacheDir = cacheDir,
+                                    crowHome = crowHome,
+                                ),
+                        )
+                    val settledSnapshot =
+                        if (outcome.ok) {
+                            runCatching {
+                                activeHeadlessSessionManager.semanticSnapshot(projectDir, "{}")
+                            }
+                                .getOrNull()
+                        } else {
+                            null
                         }
-                    typed<ConfigNode.ArrayNode>(args, "files", "an array of paths")
-                        ?.elements
-                        ?.forEach { elem ->
-                            val raw =
-                                (elem as? ConfigNode.StringNode)?.value
-                                    ?: throw InvalidParamsException(
-                                        "Invalid 'files' argument (expected an array of paths)"
-                                    )
-                            if (raw.isNotBlank()) add(confinedSourceFile(projectDir, raw))
+                    val entries =
+                        linkedMapOf<String, ConfigNode>(
+                            "diagnostics" to encodeDiagnostics(outcome.diagnostics),
+                            "needsRestart" to ConfigNode.BoolNode(outcome.needsRestart),
+                            "ok" to ConfigNode.BoolNode(outcome.ok),
+                            "reloadedVia" to ConfigNode.StringNode(outcome.reloadedVia),
+                            "resourceChanged" to ConfigNode.BoolNode(outcome.resourceChanged),
+                            "target" to ConfigNode.StringNode("headless"),
+                        )
+                    if (outcome.errorMessage != null) {
+                        entries["error"] = ConfigNode.StringNode(outcome.errorMessage)
+                    }
+                    if (outcome.rawAgentReport != null) {
+                        entries["agentReport"] = parseJsonOrString(outcome.rawAgentReport)
+                    }
+                    if (settledSnapshot != null) {
+                        entries["snapshot"] = parseJsonOrString(settledSnapshot)
+                    }
+                    val textJson = ConfigNode.ObjectNode(entries).toCanonicalJson()
+                    if (outcome.ok && includeShot) {
+                        val shotBytes =
+                            runCatching {
+                                activeHeadlessSessionManager.screenshot(
+                                    projectDir,
+                                    """{"format":"$shotFormat","quality":$shotQuality}""",
+                                )
+                            }
+                                .getOrNull()
+                        toolResultWithOptionalImage(textJson, shotBytes, shotFormat, isError = false)
+                    } else {
+                        toolResultText(textJson, isError = !outcome.ok)
+                    }
+                } else {
+                    val host = requireLoopbackHost(args, defaultHost)
+                    val changedFiles = buildList {
+                        str(args, "file")
+                            ?.takeIf { it.isNotBlank() }
+                            ?.let { raw -> add(confinedSourceFile(projectDir, raw)) }
+                        typed<ConfigNode.ArrayNode>(args, "files", "an array of paths")
+                            ?.elements
+                            ?.forEach { elem ->
+                                val raw =
+                                    (elem as? ConfigNode.StringNode)?.value
+                                        ?: throw InvalidParamsException(
+                                            "Invalid 'files' argument (expected an array of paths)"
+                                        )
+                                if (raw.isNotBlank()) add(confinedSourceFile(projectDir, raw))
+                            }
+                    }
+                    val adbTarget = resolveAdbTargetOrNull(args, projectDir)
+                    val res =
+                        hotReloadService.reload(
+                            projectDir = projectDir,
+                            options =
+                                Tier2HotReloadOptions(
+                                    changedFiles = changedFiles,
+                                    host = host,
+                                    port = port,
+                                    minSdk = int(args, "minSdk"),
+                                    cacheDir = cacheDir,
+                                    env = clientEnv,
+                                    adbApplicationId = adbTarget?.applicationId,
+                                    adbSerial = adbTarget?.serial,
+                                ),
+                        )
+                    val settledSnapshot =
+                        if (res.ok) {
+                            runCatching {
+                                if (adbTarget != null) DevAgentClient.semanticSnapshot(adbTarget, "{}")
+                                else DevAgentClient.semanticSnapshot(host, port, "{}")
+                            }
+                                .getOrNull()
+                        } else {
+                            null
                         }
+                    val payloadEntries =
+                        linkedMapOf<String, ConfigNode>(
+                            "applyMs" to ConfigNode.IntNode(res.applyMs),
+                            "changedClassCount" to ConfigNode.IntNode(res.changedClassCount.toLong()),
+                            "compileMs" to ConfigNode.IntNode(res.compileMs),
+                            "dexBytes" to ConfigNode.IntNode(res.dexBytes.toLong()),
+                            "dexMs" to ConfigNode.IntNode(res.dexMs),
+                            "diagnostics" to encodeDiagnostics(res.diagnostics),
+                            "diffMs" to ConfigNode.IntNode(res.diffMs),
+                            "incremental" to ConfigNode.BoolNode(res.incremental),
+                            "message" to ConfigNode.StringNode(res.message),
+                            "ok" to ConfigNode.BoolNode(res.ok),
+                            "pushMs" to ConfigNode.IntNode(res.pushMs),
+                            "reloadedKeys" to
+                                ConfigNode.ArrayNode(res.reloadedKeys.map(ConfigNode::StringNode)),
+                            "reusedConnection" to ConfigNode.BoolNode(res.reusedConnection),
+                            "skippedNoOp" to ConfigNode.BoolNode(res.skippedNoOp),
+                            "totalMs" to ConfigNode.IntNode(res.totalMs),
+                        )
+                    if (settledSnapshot != null) {
+                        payloadEntries["snapshot"] = parseJsonOrString(settledSnapshot)
+                    }
+                    val textJson = ConfigNode.ObjectNode(payloadEntries).toCanonicalJson()
+                    if (res.ok && includeShot) {
+                        val shotBytes =
+                            runCatching {
+                                val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
+                                if (adbTarget != null) DevAgentClient.screenshot(adbTarget, opts)
+                                else DevAgentClient.screenshot(host, port, opts)
+                            }
+                                .getOrNull()
+                        toolResultWithOptionalImage(textJson, shotBytes, shotFormat, isError = false)
+                    } else {
+                        toolResultText(textJson, isError = !res.ok)
+                    }
                 }
-                val res =
-                    hotReloadService.reload(
-                        projectDir = projectDir,
-                        options =
-                            Tier2HotReloadOptions(
-                                changedFiles = changedFiles,
-                                host = host,
-                                port = port,
-                                minSdk = int(args, "minSdk"),
-                                cacheDir = cacheDir,
-                            ),
-                    )
-                val payload =
-                    obj(
-                        "applyMs" to ConfigNode.IntNode(res.applyMs),
-                        "changedClassCount" to ConfigNode.IntNode(res.changedClassCount.toLong()),
-                        "compileMs" to ConfigNode.IntNode(res.compileMs),
-                        "dexBytes" to ConfigNode.IntNode(res.dexBytes.toLong()),
-                        "dexMs" to ConfigNode.IntNode(res.dexMs),
-                        "diagnostics" to encodeDiagnostics(res.diagnostics),
-                        "diffMs" to ConfigNode.IntNode(res.diffMs),
-                        "incremental" to ConfigNode.BoolNode(res.incremental),
-                        "message" to ConfigNode.StringNode(res.message),
-                        "ok" to ConfigNode.BoolNode(res.ok),
-                        "pushMs" to ConfigNode.IntNode(res.pushMs),
-                        "reloadedKeys" to
-                            ConfigNode.ArrayNode(res.reloadedKeys.map(ConfigNode::StringNode)),
-                        "reusedConnection" to ConfigNode.BoolNode(res.reusedConnection),
-                        "skippedNoOp" to ConfigNode.BoolNode(res.skippedNoOp),
-                        "totalMs" to ConfigNode.IntNode(res.totalMs),
-                    )
-                toolResultText(payload.toCanonicalJson(), isError = !res.ok)
             }
             "crow_snapshot" -> {
+                val useHeadless = resolveUseHeadless(args, projectDir)
                 val mode = (str(args, "mode")?.trim()?.takeIf { it.isNotEmpty() }) ?: "semantic"
                 if (mode != "semantic" && mode != "raw") {
                     throw InvalidParamsException(
                         "Invalid 'mode' argument for crow_snapshot (expected 'semantic' or 'raw')"
                     )
                 }
-                val host = requireLoopbackHost(args, defaultHost)
+                val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 if (mode == "raw") {
                     val filter = str(args, "filter")
                     runDevAgentTool(host, port) {
-                        val json = DevAgentClient.inspectTree(host, port, filter)
+                        val json =
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.inspectTree(projectDir, filter)
+                                adbTarget != null -> DevAgentClient.inspectTree(adbTarget, filter)
+                                else -> DevAgentClient.inspectTree(host, port, filter)
+                            }
                         toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                     }
                 } else {
@@ -803,13 +1057,26 @@ public class CrowMcpServer(
                     val isQuery = text != null || within != null || kind != null
                     runDevAgentTool(host, port) {
                         val json =
-                            if (isQuery) DevAgentClient.semanticQuery(host, port, payloadJson)
-                            else DevAgentClient.semanticSnapshot(host, port, payloadJson)
+                            when {
+                                useHeadless ->
+                                    if (isQuery) activeHeadlessSessionManager.semanticQuery(projectDir, payloadJson)
+                                    else activeHeadlessSessionManager.semanticSnapshot(projectDir, payloadJson)
+                                adbTarget != null ->
+                                    if (isQuery) DevAgentClient.semanticQuery(adbTarget, payloadJson)
+                                    else DevAgentClient.semanticSnapshot(adbTarget, payloadJson)
+                                else ->
+                                    if (isQuery) DevAgentClient.semanticQuery(host, port, payloadJson)
+                                    else DevAgentClient.semanticSnapshot(host, port, payloadJson)
+                            }
                         toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                     }
                 }
             }
             "crow_act" -> {
+                val useHeadless = resolveUseHeadless(args, projectDir)
+                val includeShot = bool(args, "screenshot") == true
+                val shotFormat = resolveScreenshotFormat(str(args, "format"), defaultWebp = true)
+                val shotQuality = (int(args, "quality") ?: 85).coerceIn(1, 100)
                 val modeArg = str(args, "mode")?.trim()?.takeIf { it.isNotEmpty() }
                 if (modeArg != null && modeArg != "semantic" && modeArg != "pointer") {
                     throw InvalidParamsException(
@@ -819,6 +1086,8 @@ public class CrowMcpServer(
                 val usePointer =
                     modeArg == "pointer" ||
                         (modeArg == null && "action" in args.entries && "steps" !in args.entries)
+                val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 if (usePointer) {
                     val action = str(args, "action")?.trim()
                     if (action.isNullOrEmpty()) {
@@ -826,22 +1095,44 @@ public class CrowMcpServer(
                             "Missing required 'action' argument for crow_act in pointer mode"
                         )
                     }
-                    // The app reads these leniently (a wrong type falls back to a default), so a
-                    // mistyped argument is caught here rather than acted on.
                     for (key in listOf("nodeId", "text", "value")) str(args, key)
                     bool(args, "append")
                     for (key in listOf("x", "y", "dx", "dy")) number(args, key)
-                    val host = requireLoopbackHost(args, defaultHost)
                     runDevAgentTool(host, port) {
-                        // Strip transport routing keys before sending action payload to CrowDevAgent.
                         val filteredEntries =
                             args.entries.filterKeys {
-                                it != "host" && it != "port" && it != "projectDir" && it != "mode"
+                                it != "host" &&
+                                    it != "port" &&
+                                    it != "projectDir" &&
+                                    it != "mode" &&
+                                    it != "target" &&
+                                    it != "screenshot" &&
+                                    it != "format" &&
+                                    it != "quality"
                             }
                         val actionJson = ConfigNode.ObjectNode(filteredEntries).toCanonicalJson()
-                        val json = DevAgentClient.act(host, port, actionJson)
+                        val json =
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.act(projectDir, actionJson)
+                                adbTarget != null -> DevAgentClient.act(adbTarget, actionJson)
+                                else -> DevAgentClient.act(host, port, actionJson)
+                            }
                         val ok = parseTopLevelOkOrDefault(json, default = false)
-                        toolResultText(json, isError = !ok)
+                        if (ok && includeShot) {
+                            val shotBytes =
+                                runCatching {
+                                    val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
+                                    when {
+                                        useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, opts)
+                                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, opts)
+                                        else -> DevAgentClient.screenshot(host, port, opts)
+                                    }
+                                }
+                                    .getOrNull()
+                            toolResultWithOptionalImage(json, shotBytes, shotFormat, isError = false)
+                        } else {
+                            toolResultText(json, isError = !ok)
+                        }
                     }
                 } else {
                     val stepsNode =
@@ -849,40 +1140,80 @@ public class CrowMcpServer(
                             ?: throw InvalidParamsException(
                                 "Missing required 'steps' argument for crow_act (pass 'steps' array, or set mode='pointer' with 'action')"
                             )
-                    val host = requireLoopbackHost(args, defaultHost)
                     val payloadJson =
                         ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
                     runDevAgentTool(host, port) {
-                        val json = DevAgentClient.semanticAct(host, port, payloadJson)
+                        val json =
+                            when {
+                                useHeadless -> activeHeadlessSessionManager.semanticAct(projectDir, payloadJson)
+                                adbTarget != null -> DevAgentClient.semanticAct(adbTarget, payloadJson)
+                                else -> DevAgentClient.semanticAct(host, port, payloadJson)
+                            }
                         val ok = parseTopLevelOkOrDefault(json, default = false)
-                        toolResultText(json, isError = !ok)
+                        if (ok && includeShot) {
+                            val shotBytes =
+                                runCatching {
+                                    val opts = """{"format":"$shotFormat","quality":$shotQuality}"""
+                                    when {
+                                        useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, opts)
+                                        adbTarget != null -> DevAgentClient.screenshot(adbTarget, opts)
+                                        else -> DevAgentClient.screenshot(host, port, opts)
+                                    }
+                                }
+                                    .getOrNull()
+                            toolResultWithOptionalImage(json, shotBytes, shotFormat, isError = false)
+                        } else {
+                            toolResultText(json, isError = !ok)
+                        }
                     }
                 }
             }
             "crow_inspect_signals" -> {
-                val host = requireLoopbackHost(args, defaultHost)
+                val useHeadless = resolveUseHeadless(args, projectDir)
+                val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 runDevAgentTool(host, port) {
                     val filter = str(args, "filter")
-                    val json = DevAgentClient.inspectGraph(host, port, filter)
+                    val json =
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.inspectGraph(projectDir, filter)
+                            adbTarget != null -> DevAgentClient.inspectGraph(adbTarget, filter)
+                            else -> DevAgentClient.inspectGraph(host, port, filter)
+                        }
                     toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_trace" -> {
-                val host = requireLoopbackHost(args, defaultHost)
+                val useHeadless = resolveUseHeadless(args, projectDir)
+                val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 runDevAgentTool(host, port) {
                     val durationMs = (int(args, "durationMs") ?: 0).coerceIn(0, 10_000)
-                    val json = DevAgentClient.captureTrace(host, port, durationMs)
+                    val json =
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.captureTrace(projectDir, durationMs)
+                            adbTarget != null -> DevAgentClient.captureTrace(adbTarget, durationMs)
+                            else -> DevAgentClient.captureTrace(host, port, durationMs)
+                        }
                     toolResultText(json, isError = !parseTopLevelOkOrDefault(json, default = true))
                 }
             }
             "crow_screenshot" -> {
-                val host = requireLoopbackHost(args, defaultHost)
+                val useHeadless = resolveUseHeadless(args, projectDir)
+                val host = if (useHeadless) "headless" else requireLoopbackHost(args, defaultHost)
+                val adbTarget = if (useHeadless) null else resolveAdbTargetOrNull(args, projectDir)
                 val outPath = str(args, "out")
+                val nodeTarget = str(args, "node")?.takeIf { it.isNotBlank() }
+                val defaultWebp =
+                    useHeadless && (outPath == null || !outPath.endsWith(".png", ignoreCase = true))
+                val format = resolveScreenshotFormat(str(args, "format"), defaultWebp = defaultWebp)
+                val quality = (int(args, "quality") ?: 85).coerceIn(1, 100)
+                val defaultOutName =
+                    if (format == "webp") ".crow/build/crow-screenshot.webp"
+                    else ".crow/build/crow-screenshot.png"
                 val targetFile =
                     try {
-                        // Always confine to the MCP server's own project directory (never
-                        // caller-supplied projectDir).
-                        resolveConfinedScreenshotFile(projectRoot.toFile(), outPath)
+                        resolveConfinedScreenshotFile(projectRoot.toFile(), outPath ?: defaultOutName)
                     } catch (e: IllegalArgumentException) {
                         val errPayload =
                             obj(
@@ -894,31 +1225,50 @@ public class CrowMcpServer(
                             )
                         return toolResultText(errPayload.toCanonicalJson(), isError = true)
                     }
+                val optsEntries =
+                    linkedMapOf<String, ConfigNode>(
+                        "format" to ConfigNode.StringNode(format),
+                        "quality" to ConfigNode.IntNode(quality.toLong()),
+                    )
+                if (nodeTarget != null) {
+                    optsEntries["node"] = ConfigNode.StringNode(nodeTarget)
+                }
+                val optsJson = ConfigNode.ObjectNode(optsEntries).toCanonicalJson()
                 runDevAgentTool(host, port) {
-                    val pngBytes = DevAgentClient.snapshotPng(host, port)
-                    if (pngBytes.isEmpty()) {
+                    val imgBytes =
+                        when {
+                            useHeadless -> activeHeadlessSessionManager.screenshot(projectDir, optsJson)
+                            adbTarget != null -> DevAgentClient.screenshot(adbTarget, optsJson)
+                            else -> DevAgentClient.screenshot(host, port, optsJson)
+                        }
+                    if (imgBytes.isEmpty()) {
                         return@runDevAgentTool toolResultText(
-                            """{"ok":false,"error":"Target returned empty PNG payload"}""",
+                            """{"ok":false,"error":"Target returned empty screenshot payload"}""",
                             isError = true,
                         )
                     }
+                    // If CrowDevAgent returned a JSON error payload (e.g. unresolved node crop), surface it.
+                    if (imgBytes[0] == '{'.code.toByte()) {
+                        return@runDevAgentTool toolResultText(imgBytes.decodeToString(), isError = true)
+                    }
                     targetFile.parentFile?.mkdirs()
-                    targetFile.writeBytes(pngBytes)
+                    targetFile.writeBytes(imgBytes)
                     val savedPath = targetFile.absolutePath
+                    val mime = if (format == "webp") "image/webp" else "image/png"
                     val blocks =
                         listOf(
                             obj(
                                 "data" to
                                     ConfigNode.StringNode(
-                                        Base64.getEncoder().encodeToString(pngBytes)
+                                        Base64.getEncoder().encodeToString(imgBytes)
                                     ),
-                                "mimeType" to ConfigNode.StringNode("image/png"),
+                                "mimeType" to ConfigNode.StringNode(mime),
                                 "type" to ConfigNode.StringNode("image"),
                             ),
                             obj(
                                 "text" to
                                     ConfigNode.StringNode(
-                                        "Saved screenshot (${pngBytes.size} bytes) to $savedPath"
+                                        "Saved $format screenshot (${imgBytes.size} bytes) to $savedPath"
                                     ),
                                 "type" to ConfigNode.StringNode("text"),
                             ),
@@ -929,8 +1279,237 @@ public class CrowMcpServer(
                     )
                 }
             }
+            "crow_session" -> handleCrowSessionTool(projectDir, args)
+            "crow_logs" -> {
+                val cursor = int(args, "cursor")?.toLong() ?: 0L
+                val level = str(args, "level")
+                val limit = (int(args, "limit") ?: 200).coerceIn(1, 2000)
+                val res = activeHeadlessSessionManager.logs(projectDir, cursor, level, limit)
+                val ok = (res["ok"] as? Boolean) ?: false
+                toolResultText(WorkerJson.encode(res), isError = !ok)
+            }
             else -> throw InvalidParamsException("Unknown MCP tool '$name'")
         }
+    }
+
+    private fun resolveUseHeadless(args: ConfigNode.ObjectNode, projectDir: File): Boolean {
+        val raw = str(args, "target")?.trim()?.lowercase()
+        return when {
+            raw == "headless" -> true
+            raw == "device" -> false
+            !raw.isNullOrEmpty() -> false
+            "host" in args.entries || "port" in args.entries -> false
+            else -> activeHeadlessSessionManager.hasSessionFor(projectDir)
+        }
+    }
+
+    private fun resolveAdbTargetOrNull(
+        args: ConfigNode.ObjectNode,
+        projectDir: File,
+    ): DevAgentClient.AdbTarget? {
+        if ("host" in args.entries || "port" in args.entries) return null
+        val rawTarget = str(args, "target")?.trim()?.takeIf { it.isNotEmpty() }
+        val hasRemoteAdbEnv =
+            clientEnv?.keys?.any { it in crow.build.android.AdbDirectSocket.ADB_ENV_KEYS } == true ||
+                System.getenv("ADB_SERVER_SOCKET")?.isNotBlank() == true
+        if (rawTarget == null && !hasRemoteAdbEnv) return null
+        if (rawTarget.equals("headless", ignoreCase = true)) return null
+        val appId =
+            runCatching { ManifestLoader.load(projectDir).manifest.resolvedApplicationId }.getOrNull()
+                ?: return null
+        val serial = if (rawTarget.equals("device", ignoreCase = true)) null else rawTarget
+        return DevAgentClient.AdbTarget(applicationId = appId, serial = serial, env = clientEnv)
+    }
+
+    private fun resolveScreenshotFormat(raw: String?, defaultWebp: Boolean): String {
+        val v = raw?.trim()?.lowercase()
+        return when {
+            v.isNullOrEmpty() -> if (defaultWebp) "webp" else "png"
+            v == "webp" || v == "png" -> v
+            else ->
+                throw InvalidParamsException(
+                    "Invalid 'format' argument '$raw' (expected 'webp' or 'png')"
+                )
+        }
+    }
+
+    private fun parseJsonOrString(raw: String): ConfigNode =
+        runCatching { JsoncParser.parse(raw, "<headless>") }.getOrElse {
+            ConfigNode.StringNode(raw)
+        }
+
+    private fun toolResultWithOptionalImage(
+        textJson: String,
+        imgBytes: ByteArray?,
+        format: String,
+        isError: Boolean,
+    ): ConfigNode.ObjectNode {
+        if (imgBytes == null || imgBytes.isEmpty() || imgBytes[0] == '{'.code.toByte()) {
+            return toolResultText(textJson, isError = isError)
+        }
+        val mime = if (format == "webp") "image/webp" else "image/png"
+        val blocks =
+            listOf(
+                obj("text" to ConfigNode.StringNode(textJson), "type" to ConfigNode.StringNode("text")),
+                obj(
+                    "data" to ConfigNode.StringNode(Base64.getEncoder().encodeToString(imgBytes)),
+                    "mimeType" to ConfigNode.StringNode(mime),
+                    "type" to ConfigNode.StringNode("image"),
+                ),
+            )
+        return obj(
+            "content" to ConfigNode.ArrayNode(blocks),
+            "isError" to ConfigNode.BoolNode(isError),
+        )
+    }
+
+    private fun handleCrowSessionTool(
+        projectDir: File,
+        args: ConfigNode.ObjectNode,
+    ): ConfigNode.ObjectNode {
+        val action =
+            str(args, "action")?.trim()?.lowercase()
+                ?: throw InvalidParamsException("Missing required 'action' argument for crow_session")
+        return try {
+            when (action) {
+                "start",
+                "restart" -> {
+                    val profile =
+                        HeadlessDeviceProfile.resolve(
+                            device = str(args, "device"),
+                            size = str(args, "size"),
+                            density = number(args, "density")?.toFloat(),
+                            darkTheme = bool(args, "darkTheme") == true,
+                            locale = str(args, "locale") ?: "en-US",
+                            fontScale = number(args, "fontScale")?.toFloat() ?: 1.0f,
+                        )
+                    val grant =
+                        typed<ConfigNode.ArrayNode>(args, "grant", "an array of permission strings")
+                            ?.elements
+                            ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
+                            ?: emptyList()
+                    val summary =
+                        activeHeadlessSessionManager.startOrResume(
+                            projectDir = projectDir,
+                            options =
+                                HeadlessSessionOptions(
+                                    profile = profile,
+                                    permissions = grant,
+                                    cacheDir = cacheDir,
+                                    crowHome = crowHome,
+                                ),
+                            restart = action == "restart",
+                            wipeData = bool(args, "wipeData") == true,
+                        )
+                    toolResultText(encodeSessionSummary(summary).toCanonicalJson(), isError = !summary.ok)
+                }
+                "status" -> {
+                    val summary = activeHeadlessSessionManager.status(projectDir)
+                    toolResultText(encodeSessionSummary(summary).toCanonicalJson(), isError = false)
+                }
+                "checkpoint" -> {
+                    val summary = activeHeadlessSessionManager.checkpoint(projectDir)
+                    if (summary == null) {
+                        toolResultText(
+                            """{"ok":false,"error":"No headless session to checkpoint"}""",
+                            isError = true,
+                        )
+                    } else {
+                        toolResultText(encodeSessionSummary(summary).toCanonicalJson(), isError = !summary.ok)
+                    }
+                }
+                "stop" -> {
+                    val summary =
+                        activeHeadlessSessionManager.stop(
+                            projectDir = projectDir,
+                            wipeData = bool(args, "wipeData") == true,
+                        )
+                    val json =
+                        summary?.let { encodeSessionSummary(it).toCanonicalJson() }
+                            ?: """{"ok":true,"status":"stopped"}"""
+                    toolResultText(json, isError = false)
+                }
+                "config" -> {
+                    val patch = LinkedHashMap<String, Any?>()
+                    bool(args, "darkTheme")?.let { patch["darkTheme"] = it }
+                    str(args, "locale")?.let { patch["locale"] = it }
+                    number(args, "fontScale")?.let { patch["fontScale"] = it.toDouble() }
+                    number(args, "density")?.let { patch["density"] = it.toDouble() }
+                    str(args, "size")?.let { rawSize ->
+                        val p = HeadlessDeviceProfile.resolve(size = rawSize)
+                        patch["widthDp"] = p.widthDp
+                        patch["heightDp"] = p.heightDp
+                    }
+                    val reply = activeHeadlessSessionManager.updateConfig(projectDir, patch)
+                    toolResultText(WorkerJson.encode(reply), isError = reply["ok"] != true)
+                }
+                "permissions" -> {
+                    val grant =
+                        typed<ConfigNode.ArrayNode>(args, "grant", "an array of permission strings")
+                            ?.elements
+                            ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
+                            ?: emptyList()
+                    val deny =
+                        typed<ConfigNode.ArrayNode>(args, "deny", "an array of permission strings")
+                            ?.elements
+                            ?.mapNotNull { (it as? ConfigNode.StringNode)?.value }
+                            ?: emptyList()
+                    val reply = activeHeadlessSessionManager.updatePermissions(projectDir, grant, deny)
+                    toolResultText(WorkerJson.encode(reply), isError = reply["ok"] != true)
+                }
+                "clock" -> {
+                    val clockAction =
+                        str(args, "clockAction")?.trim()?.lowercase()
+                            ?: throw InvalidParamsException(
+                                "Missing required 'clockAction' ('freeze', 'unfreeze', or 'advance') for crow_session(action='clock')"
+                            )
+                    val ms = int(args, "advanceMs")?.toLong() ?: 0L
+                    val reply = activeHeadlessSessionManager.controlClock(projectDir, clockAction, ms)
+                    toolResultText(WorkerJson.encode(reply), isError = reply["ok"] != true)
+                }
+                else ->
+                    throw InvalidParamsException(
+                        "Invalid 'action' for crow_session: '$action' (expected start, status, checkpoint, restart, stop, config, permissions, or clock)"
+                    )
+            }
+        } catch (e: InvalidParamsException) {
+            throw e
+        } catch (e: Exception) {
+            val err =
+                obj(
+                    "error" to ConfigNode.StringNode(e.message ?: e::class.simpleName ?: "Session error"),
+                    "ok" to ConfigNode.BoolNode(false),
+                )
+            toolResultText(err.toCanonicalJson(), isError = true)
+        }
+    }
+
+    private fun encodeSessionSummary(s: HeadlessSessionSummary): ConfigNode.ObjectNode {
+        val m =
+            linkedMapOf<String, ConfigNode>(
+                "clockFrozen" to ConfigNode.BoolNode(s.clockFrozen),
+                "darkTheme" to ConfigNode.BoolNode(s.darkTheme),
+                "diagnostics" to encodeDiagnostics(s.diagnostics),
+                "fidelityNotice" to ConfigNode.StringNode(s.fidelityNotice),
+                "fontScale" to ConfigNode.DoubleNode(s.fontScale.toDouble()),
+                "locale" to ConfigNode.StringNode(s.locale),
+                "ok" to ConfigNode.BoolNode(s.ok),
+                "projectDir" to ConfigNode.StringNode(s.projectDir),
+                "restoredFromCheckpoint" to ConfigNode.BoolNode(s.restoredFromCheckpoint),
+                "sessionId" to ConfigNode.StringNode(s.sessionId),
+                "status" to ConfigNode.StringNode(s.status.wireName),
+            )
+        s.pid?.let { m["pid"] = ConfigNode.IntNode(it) }
+        s.activity?.let { m["activity"] = ConfigNode.StringNode(it) }
+        s.applicationId?.let { m["applicationId"] = ConfigNode.StringNode(it) }
+        s.device?.let { m["device"] = ConfigNode.StringNode(it) }
+        s.widthDp?.let { m["widthDp"] = ConfigNode.IntNode(it.toLong()) }
+        s.heightDp?.let { m["heightDp"] = ConfigNode.IntNode(it.toLong()) }
+        s.density?.let { m["density"] = ConfigNode.DoubleNode(it.toDouble()) }
+        s.restoreWarning?.let { m["restoreWarning"] = ConfigNode.StringNode(it) }
+        s.errorMessage?.let { m["error"] = ConfigNode.StringNode(it) }
+        s.crash?.let { m["crash"] = parseJsonOrString(WorkerJson.encode(it)) }
+        return ConfigNode.ObjectNode(m)
     }
 
     private fun runDevAgentTool(
@@ -1294,6 +1873,8 @@ public class CrowMcpServer(
 
         private const val LOOPBACK_HOST_DESCRIPTION: String =
             "CrowDevAgent loopback host: 127.0.0.1, ::1, or localhost (default: 127.0.0.1)."
+        private const val TARGET_DESCRIPTION: String =
+            "Target runtime: 'headless', 'device', or an adb serial. Omit to auto-select the active/checkpointed headless session for projectDir when present, else the connected device."
         private const val MAX_LINE_CHARS: Int = 16 * 1024 * 1024
         private const val MAX_BATCH: Int = 64
 
@@ -1302,6 +1883,13 @@ public class CrowMcpServer(
          * inside.
          */
         private val PROJECT_TOOLS: Set<String> =
-            setOf("crow_build", "crow_test", "crow_preview", "crow_diagnostics", "crow_hot_reload")
+            setOf(
+                "crow_build",
+                "crow_test",
+                "crow_preview",
+                "crow_diagnostics",
+                "crow_hot_reload",
+                "crow_session",
+            )
     }
 }

@@ -420,9 +420,9 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
             beginStep(
                 "headless-runtime",
                 if (sdkAlreadyCached) {
-                    "Checking Android 14 headless runtime"
+                    "Checking Android 15 headless runtime"
                 } else {
-                    "Downloading Android 14 headless runtime (307 MB)…"
+                    "Downloading Android 15 headless runtime…"
                 },
                 76,
                 subStep = sdkAlreadyCached,
@@ -443,7 +443,7 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                         )
                     },
                 )
-            finishStep("Android 14 headless runtime ready", percent = 82)
+            finishStep("Android 15 headless runtime ready", percent = 82)
 
             resolvedOutDir.mkdirs()
             val workerTargets =

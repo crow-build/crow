@@ -122,6 +122,7 @@ pub enum Command {
         sdk_dir: Option<PathBuf>,
         api: Option<String>,
         emulator: Option<bool>,
+        headless: bool,
         modify_path: bool,
         json: bool,
     },
@@ -142,12 +143,40 @@ pub enum Command {
     Build {
         release: bool,
         minify: bool,
+        bundle: bool,
+        apks: bool,
         locked: bool,
         flavor: Option<String>,
         version_code: Option<i64>,
         version_name: Option<String>,
         project_dir: String,
         out: Option<String>,
+        json: bool,
+    },
+    Keys {
+        action: String,
+        alias: Option<String>,
+        dname: Option<String>,
+        flavor: Option<String>,
+        out: Option<String>,
+        overwrite: bool,
+        project_dir: String,
+        json: bool,
+    },
+    Publish {
+        track: String,
+        draft: bool,
+        rollout: Option<f64>,
+        notes: Option<String>,
+        changes_not_sent_for_review: bool,
+        confirm_production: bool,
+        dry_run: bool,
+        no_minify: bool,
+        flavor: Option<String>,
+        version_code: Option<String>,
+        version_name: Option<String>,
+        aab: Option<String>,
+        project_dir: String,
         json: bool,
     },
     Run {
@@ -175,6 +204,11 @@ pub enum Command {
         project_dir: String,
         port: u16,
         device: Option<String>,
+        headless: bool,
+        size: Option<String>,
+        density: Option<f64>,
+        dark: bool,
+        detach: bool,
         flavor: Option<String>,
         version_code: Option<i64>,
         version_name: Option<String>,
@@ -182,15 +216,38 @@ pub enum Command {
     },
     Inspect {
         target: String,
-        host: String,
-        port: u16,
+        runtime_target: Option<String>,
+        host: Option<String>,
+        port: Option<u16>,
         json: bool,
         filter: Option<String>,
+        text: Option<String>,
+        kind: Option<String>,
+        within: Option<String>,
+        from: Option<i64>,
+        raw: bool,
+        node: Option<String>,
+        format: Option<String>,
+        quality: Option<i64>,
         out: Option<String>,
         duration_ms: u64,
         x: Option<f64>,
         y: Option<f64>,
         project_dir: String,
+    },
+    Act {
+        action: Option<String>,
+        args: Vec<String>,
+        steps_json: Option<String>,
+        direction: Option<String>,
+        text: Option<String>,
+        kind: Option<String>,
+        absent: bool,
+        runtime_target: Option<String>,
+        host: Option<String>,
+        port: Option<u16>,
+        project_dir: String,
+        json: bool,
     },
     Test {
         filter: Option<String>,
@@ -444,6 +501,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "release" => "--release",
         "test" => "--test",
         "minify" => "--minify",
+        "no-minify" => "--no-minify",
         "locked" => "--locked",
         "out" => "--out",
         "filter" => "--filter",
@@ -461,6 +519,7 @@ fn long_flag_token(long: &'static str) -> &'static str {
         "api" => "--api",
         "emulator" => "--emulator",
         "no-emulator" => "--no-emulator",
+        "headless" => "--headless",
         "no-path" => "--no-path",
         "standalone" => "--standalone",
         _ => long,
@@ -721,6 +780,10 @@ fn tokenize_command(
                     i += 1;
                     continue;
                 }
+                if spec.name == "act" {
+                    // `crow act --steps '[...]'` takes flags directly without a subcommand.
+                    break;
+                }
                 let cands_owned = collect_flag_candidates(spec, None);
                 let cands: Vec<&str> = cands_owned.iter().map(String::as_str).collect();
                 return Err(unknown_flag_error(
@@ -752,7 +815,7 @@ fn tokenize_command(
             return Err(err);
         }
 
-        if subcommand.is_none() {
+        if subcommand.is_none() && spec.name != "act" {
             let sub_names: Vec<&str> = spec.subcommands.iter().map(|s| s.name).collect();
             let label = if spec.name == "inspect" {
                 "inspect target"
@@ -978,12 +1041,19 @@ fn build_typed_command(
                     )));
                 }
             }
+            let headless = m.bool_flags.remove("headless").unwrap_or(false);
+            if headless && emulator == Some(true) {
+                return Err(CliError::usage(
+                    "Cannot combine --headless and --emulator on 'crow setup'",
+                ));
+            }
             let no_path = m.bool_flags.remove("no-path").unwrap_or(false);
             Ok(Command::Setup {
                 project_dir: PathBuf::from(project_or_dot()),
                 sdk_dir,
                 api,
-                emulator,
+                emulator: if headless { Some(false) } else { emulator },
+                headless,
                 modify_path: !no_path,
                 json,
             })
@@ -1068,15 +1138,81 @@ fn build_typed_command(
                 Some(raw) => Some(parse_version_code(&raw)?),
                 None => None,
             };
+            let release = m.bool_flags.remove("release").unwrap_or(false);
+            let explicit_minify = m.bool_flags.remove("minify").unwrap_or(false);
+            let no_minify = m.bool_flags.remove("no-minify").unwrap_or(false);
+            if explicit_minify && no_minify {
+                return Err(CliError::usage(
+                    "Cannot combine --minify and --no-minify on 'crow build'",
+                ));
+            }
+            let minify = if no_minify {
+                false
+            } else if explicit_minify {
+                true
+            } else {
+                release
+            };
             Ok(Command::Build {
-                release: m.bool_flags.remove("release").unwrap_or(false),
-                minify: m.bool_flags.remove("minify").unwrap_or(false),
+                release,
+                minify,
+                bundle: m.bool_flags.remove("bundle").unwrap_or(false),
+                apks: m.bool_flags.remove("apks").unwrap_or(false),
                 locked: m.bool_flags.remove("locked").unwrap_or(false),
                 flavor: m.value_flags.remove("flavor"),
                 version_code,
                 version_name: m.value_flags.remove("version-name"),
                 project_dir: project_or_dot(),
                 out: m.value_flags.remove("out"),
+                json,
+            })
+        }
+        "keys" => {
+            let sub = m.subcommand.expect("keys subcommand validated");
+            Ok(Command::Keys {
+                action: sub.name.to_string(),
+                alias: m.value_flags.remove("alias"),
+                dname: m.value_flags.remove("dname"),
+                flavor: m.value_flags.remove("flavor"),
+                out: m.value_flags.remove("out"),
+                overwrite: m.bool_flags.remove("overwrite").unwrap_or(false),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
+        "publish" => {
+            let rollout = match m.value_flags.remove("rollout") {
+                Some(raw) => Some(parse_finite_f64(&raw, "--rollout")?),
+                None => None,
+            };
+            let version_code = match m.value_flags.remove("version-code") {
+                Some(raw) if raw.eq_ignore_ascii_case("auto") => Some("auto".to_string()),
+                Some(raw) => {
+                    let parsed = parse_version_code(&raw)?;
+                    Some(parsed.to_string())
+                }
+                None => None,
+            };
+            Ok(Command::Publish {
+                track: m
+                    .value_flags
+                    .remove("track")
+                    .unwrap_or_else(|| "internal".to_string()),
+                draft: m.bool_flags.remove("draft").unwrap_or(false),
+                rollout,
+                notes: m.value_flags.remove("notes"),
+                changes_not_sent_for_review: m
+                    .bool_flags
+                    .remove("changes-not-sent-for-review")
+                    .unwrap_or(false),
+                confirm_production: m.bool_flags.remove("confirm-production").unwrap_or(false),
+                dry_run: m.bool_flags.remove("dry-run").unwrap_or(false),
+                no_minify: m.bool_flags.remove("no-minify").unwrap_or(false),
+                flavor: m.value_flags.remove("flavor"),
+                version_code,
+                version_name: m.value_flags.remove("version-name"),
+                aab: m.value_flags.remove("aab"),
+                project_dir: project_or_dot(),
                 json,
             })
         }
@@ -1124,10 +1260,27 @@ fn build_typed_command(
                 Some(raw) => Some(parse_version_code(&raw)?),
                 None => None,
             };
+            let density = match m.value_flags.remove("density") {
+                Some(raw) => {
+                    let v = parse_finite_f64(&raw, "--density")?;
+                    if v <= 0.0 {
+                        return Err(CliError::usage(format!(
+                            "Invalid --density '{raw}' (must be positive)"
+                        )));
+                    }
+                    Some(v)
+                }
+                None => None,
+            };
             Ok(Command::Dev {
                 project_dir: project_or_dot(),
                 port,
                 device: m.value_flags.remove("device"),
+                headless: m.bool_flags.remove("headless").unwrap_or(false),
+                size: m.value_flags.remove("size"),
+                density,
+                dark: m.bool_flags.remove("dark").unwrap_or(false),
+                detach: m.bool_flags.remove("detach").unwrap_or(false),
                 flavor: m.value_flags.remove("flavor"),
                 version_code,
                 version_name: m.value_flags.remove("version-name"),
@@ -1137,8 +1290,8 @@ fn build_typed_command(
         "inspect" => {
             let sub = m.subcommand.expect("inspect target validated");
             let port = match m.value_flags.remove("port") {
-                Some(raw) => parse_port(&raw)?,
-                None => 19876,
+                Some(raw) => Some(parse_port(&raw)?),
+                None => None,
             };
             let duration_ms = match m.value_flags.remove("duration") {
                 Some(raw) => parse_duration_ms(&raw)?,
@@ -1152,21 +1305,74 @@ fn build_typed_command(
                 Some(raw) => Some(parse_finite_f64(&raw, "--y")?),
                 None => None,
             };
+            let from = match m.value_flags.remove("from") {
+                Some(raw) => Some(raw.parse::<i64>().map_err(|_| {
+                    CliError::usage(format!("Invalid --from '{raw}' (expected non-negative integer)"))
+                })?),
+                None => None,
+            };
+            let quality = match m.value_flags.remove("quality") {
+                Some(raw) => Some(raw.parse::<i64>().map_err(|_| {
+                    CliError::usage(format!("Invalid --quality '{raw}' (expected 1..100)"))
+                })?),
+                None => None,
+            };
             let host = match m.value_flags.remove("host") {
-                Some(raw) => validate_loopback_host(&raw)?,
-                None => "127.0.0.1".into(),
+                Some(raw) => Some(validate_loopback_host(&raw)?),
+                None => None,
             };
             Ok(Command::Inspect {
                 target: sub.name.to_string(),
+                runtime_target: m.value_flags.remove("target"),
                 host,
                 port,
                 json,
                 filter: m.value_flags.remove("filter"),
+                text: m.value_flags.remove("text"),
+                kind: m.value_flags.remove("kind"),
+                within: m.value_flags.remove("within"),
+                from,
+                raw: m.bool_flags.remove("raw").unwrap_or(false),
+                node: m.value_flags.remove("node"),
+                format: m.value_flags.remove("format"),
+                quality,
                 out: m.value_flags.remove("out"),
                 duration_ms,
                 x,
                 y,
                 project_dir: project_or_dot(),
+            })
+        }
+        "act" => {
+            let action = m.subcommand.map(|s| s.name.to_string());
+            let steps_json = m.value_flags.remove("steps");
+            if action.is_none() && steps_json.is_none() {
+                return Err(CliError::usage(
+                    "Missing act subcommand or --steps <json>",
+                )
+                .with_help("Expected one of: tap, type, scroll, back, wait, or --steps '<json>'"));
+            }
+            let port = match m.value_flags.remove("port") {
+                Some(raw) => Some(parse_port(&raw)?),
+                None => None,
+            };
+            let host = match m.value_flags.remove("host") {
+                Some(raw) => Some(validate_loopback_host(&raw)?),
+                None => None,
+            };
+            Ok(Command::Act {
+                action,
+                args: m.positionals,
+                steps_json,
+                direction: m.value_flags.remove("direction"),
+                text: m.value_flags.remove("text"),
+                kind: m.value_flags.remove("kind"),
+                absent: m.bool_flags.remove("absent").unwrap_or(false),
+                runtime_target: m.value_flags.remove("target"),
+                host,
+                port,
+                project_dir: project_or_dot(),
+                json,
             })
         }
         "test" => {
@@ -1563,7 +1769,9 @@ mod tests {
             cmd(&["build", "--release", "--locked"]),
             Command::Build {
                 release: true,
-                minify: false,
+                minify: true,
+                bundle: false,
+                apks: false,
                 locked: true,
                 flavor: None,
                 version_code: None,
@@ -1573,6 +1781,39 @@ mod tests {
                 json: false,
             }
         );
+        assert_eq!(
+            cmd(&["build", "--release", "--no-minify"]),
+            Command::Build {
+                release: true,
+                minify: false,
+                bundle: false,
+                apks: false,
+                locked: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                project_dir: ".".into(),
+                out: None,
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&["build", "--release", "--bundle", "--apks"]),
+            Command::Build {
+                release: true,
+                minify: true,
+                bundle: true,
+                apks: true,
+                locked: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                project_dir: ".".into(),
+                out: None,
+                json: false,
+            }
+        );
+        assert!(parse_args(&["build", "--release", "--minify", "--no-minify"]).is_err());
         assert_eq!(
             cmd(&[
                 "build",
@@ -1586,12 +1827,54 @@ mod tests {
             Command::Build {
                 release: false,
                 minify: false,
+                bundle: false,
+                apks: false,
                 locked: false,
                 flavor: Some("pro".into()),
                 version_code: Some(42),
                 version_name: Some("2.0.0-rc1".into()),
                 project_dir: ".".into(),
                 out: None,
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&["keys", "new", "--alias", "upload"]),
+            Command::Keys {
+                action: "new".into(),
+                alias: Some("upload".into()),
+                dname: None,
+                flavor: None,
+                out: None,
+                overwrite: false,
+                project_dir: ".".into(),
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&[
+                "publish",
+                "--track",
+                "internal",
+                "--version-code",
+                "auto",
+                "--draft",
+                "--dry-run",
+            ]),
+            Command::Publish {
+                track: "internal".into(),
+                draft: true,
+                rollout: None,
+                notes: None,
+                changes_not_sent_for_review: false,
+                confirm_production: false,
+                dry_run: true,
+                no_minify: false,
+                flavor: None,
+                version_code: Some("auto".into()),
+                version_name: None,
+                aab: None,
+                project_dir: ".".into(),
                 json: false,
             }
         );
@@ -1668,6 +1951,29 @@ mod tests {
                 project_dir: ".".into(),
                 port: 19999,
                 device: None,
+                headless: false,
+                size: None,
+                density: None,
+                dark: false,
+                detach: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                json: false,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["dev", "--headless", "--device", "tablet", "--density", "1.5"]),
+            Command::Dev {
+                project_dir: ".".into(),
+                port: 19876,
+                device: Some("tablet".into()),
+                headless: true,
+                size: None,
+                density: Some(1.5),
+                dark: false,
+                detach: false,
                 flavor: None,
                 version_code: None,
                 version_name: None,
@@ -1688,15 +1994,60 @@ mod tests {
             ]),
             Command::Inspect {
                 target: "hit-test".into(),
-                host: "127.0.0.1".into(),
-                port: 19876,
+                runtime_target: None,
+                host: None,
+                port: Some(19876),
                 json: true,
                 filter: None,
+                text: None,
+                kind: None,
+                within: None,
+                from: None,
+                raw: false,
+                node: None,
+                format: None,
+                quality: None,
                 out: None,
                 duration_ms: 0,
                 x: Some(120.5),
                 y: Some(340.0),
                 project_dir: ".".into(),
+            }
+        );
+
+        assert_eq!(
+            cmd(&["act", "tap", "Increment", "--target", "headless", "--json"]),
+            Command::Act {
+                action: Some("tap".into()),
+                args: vec!["Increment".into()],
+                steps_json: None,
+                direction: None,
+                text: None,
+                kind: None,
+                absent: false,
+                runtime_target: Some("headless".into()),
+                host: None,
+                port: None,
+                project_dir: ".".into(),
+                json: true,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["act", "--steps", r#"[{"action":"back"}]"#]),
+            Command::Act {
+                action: None,
+                args: vec![],
+                steps_json: Some(r#"[{"action":"back"}]"#.into()),
+                direction: None,
+                text: None,
+                kind: None,
+                absent: false,
+                runtime_target: None,
+                host: None,
+                port: None,
+                project_dir: ".".into(),
+                json: false,
             }
         );
 

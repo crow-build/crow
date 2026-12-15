@@ -3643,6 +3643,35 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     /**
+     * Writes the 2D transform drawing applies to this node and its subtree on top of its placement
+     * into [out] as `[translationX, translationY, scaleX, scaleY, rotationDegrees, pivotX, pivotY]`
+     * (pivot in px from the node's origin), exactly as `LNodeDraw` applies it. Returns `true` when
+     * the layer also rotates in 3D (X/Y rotation), which no 2D bound describes. Agent screenshot
+     * masks use it so a secret drawn elsewhere by an animation or `graphicsLayer` is still covered.
+     */
+    internal fun layerDrawTransform(out: FloatArray): Boolean {
+        val e = ext?.takeIf { it.hasLayerProps }
+        if (e == null) {
+            out[0] = 0f
+            out[1] = 0f
+            out[2] = 1f
+            out[3] = 1f
+            out[4] = 0f
+            out[5] = 0f
+            out[6] = 0f
+            return false
+        }
+        out[0] = e.layerTx + e.boundsTx
+        out[1] = e.layerTy + e.boundsTy
+        out[2] = e.layerScaleX
+        out[3] = e.layerScaleY
+        out[4] = e.layerRotation
+        out[5] = measuredWidth * e.layerPivotX
+        out[6] = measuredHeight * e.layerPivotY
+        return e.layerRotationX != 0f || e.layerRotationY != 0f
+    }
+
+    /**
      * Current layer properties, `[alpha, translationX, translationY, scaleX, scaleY, rotation]`
      * (identity if never set).
      */

@@ -130,6 +130,7 @@ public final class crow/store/FileAppendOnlyLog$Companion {
 }
 
 public final class crow/store/FileStoreBackend : crow/store/StoreBackend {
+	public static final field Companion Lcrow/store/FileStoreBackend$Companion;
 	public fun <init> (Ljava/io/File;ZI)V
 	public synthetic fun <init> (Ljava/io/File;ZIILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun close ()V
@@ -137,6 +138,10 @@ public final class crow/store/FileStoreBackend : crow/store/StoreBackend {
 	public fun flush ()V
 	public fun readAll ()Ljava/util/Map;
 	public fun writeBatch (Ljava/util/Map;Ljava/util/Set;)V
+}
+
+public final class crow/store/FileStoreBackend$Companion {
+	public final fun flushAll ()V
 }
 
 public final class crow/store/FileStoreBackendKt {

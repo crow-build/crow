@@ -1,0 +1,215 @@
+---
+title: "Cloud & headless development"
+description: "Develop, test, visually verify, hot-reload, and ship Crow Android apps from Linux x86_64 cloud machines or CI without an emulator or Gradle."
+---
+
+Build, drive, screenshot, hot-reload, and publish Crow Android apps from a headless Linux x86_64 VM, Fly.io machine, container, or CI runner — no Android Studio, no emulator, and no Gradle required.
+
+## Host setup (`crow setup --headless --yes`)
+
+Crow's headless toolchain requires **Linux x86_64** (or macOS / Windows locally). Google's Android `build-tools` (`aapt2`) and `platform-tools` (`adb`) publish Linux binaries only for `x86_64`; `crow setup --headless` fails fast on Linux `arm64`.
+
+```bash
+curl -fsSL https://crow.build/install.sh | sh
+crow setup --headless --yes
+crow doctor
+```
+
+`crow setup --headless --yes`:
+
+- Installs the Android SDK without an emulator or AVD system image (keeping `platform-tools` / `adb` for optional remote phones).
+- Prints the accepted Android SDK licenses.
+- Pre-fetches all pinned runtimes into `~/.crow/cache/`: R8, `bundletool` 1.18.3, and Robolectric Android 15 (API 35) native Skia runtime.
+- Warms scaffold dependency caches so the first `crow new` + `crow build` starts fast.
+
+When `/usr/local/bin` is writable (or via `sudo`), `install.sh` symlinks `/usr/local/bin/crow` so non-interactive SSH shells and coding agents find `crow` on the default `PATH`.
+
+## Small-machine memory profile
+
+On Linux hosts with **≤ 2.5 GiB** of available RAM (detected from cgroup v2 `memory.max`, cgroup v1 `memory.limit_in_bytes`, and `/proc/meminfo` `MemTotal`, taking the smallest finite limit), `crow-daemon` automatically switches to the `small` memory profile (`small-1g` ≤ 1.5 GiB, `small-2g` ≤ 2.5 GiB):
+
+- Tightens daemon and forked worker JVM heap/metaspace/C1 compiler flags (`-XX:TieredStopAtLevel=1` on workers).
+- Serializes heavy jobs (`crow test`, `crow preview`, R8, `bundletool`) one at a time and checkpoints any running headless session before forking a heavy JVM.
+- Checkpoints headless sessions and exits cleanly after 15 minutes of monotonic idle time, while MCP (`crow mcp`) and LSP (`crow lsp`) stdio proxies stay **parked** and transparently restart `crow-daemon` on the next tool call.
+
+Override detection manually when needed:
+
+```bash
+export CROW_MEMORY_PROFILE=small-2g   # standard | small | small-1g | small-2g
+```
+
+## Headless Android 15 device (`crow dev --headless`)
+
+Start a long-lived Android 15 headless session backed by Robolectric + Skia native graphics:
+
+```bash
+crow dev --headless --device phone --density 1.5
+```
+
+Device profiles: `phone` (`411x914 dp`, default), `tablet` (`1024x768 dp`), `foldable` (`673x841 dp`), `small` (`360x640 dp`), or `--size <WxH>`. Default density is `1.5` (240 dpi) for crisp, low-bandwidth agent screenshots.
+
+### Fidelity contract
+
+- **Verified headlessly:** app startup, navigation, layout, semantics (`AgentBridge`), reactive state, `SharedPreferences` & `crow-store` persistence across checkpoints, Kotlin hot reload (`CMD_RELOAD_CLASSES`), resource edits via checkpoint-restart, dark theme / locale / fontScale config changes, and secret-masked PNG/WebP screenshots.
+- **Requires a real phone or emulator:** real GPU / AGSL shader visuals, HWUI elevation shadows, `SurfaceView` video playback, camera, BLE, push notifications, and OS system sheets.
+
+### Driving from CLI or MCP
+
+```bash
+crow inspect snapshot --target headless
+crow act tap "Increment" --target headless
+crow act wait --text "1" --target headless
+crow inspect screenshot --out shot.webp --node "Increment" --target headless
+```
+
+Over MCP (`crow mcp`, configured automatically by `crow new` in `.mcp.json`, `.claude/settings.json`, and `.codex/config.toml`):
+
+- `crow_session`: `start`, `status`, `checkpoint`, `restart`, `stop`, `config` (`darkTheme`, `locale`, `fontScale`, `size`), `permissions` (`grant`, `deny`), `clock` (`freeze`, `unfreeze`, `advance`).
+- `crow_act`: runs semantic `AgentBridge` steps (including `waitFor`) and, with `screenshot: true`, returns the settled snapshot plus an inline secret-masked WebP image in one tool call.
+- `crow_hot_reload`: reloads Kotlin edits via `CMD_RELOAD_CLASSES` keeping UI state (or checkpoints and restarts automatically on resource/manifest edits), returning the settled snapshot and optional screenshot.
+- `crow_logs`: reads incremental logcat entries with a `cursor` plus any uncaught crash stack trace.
+
+## Connecting a remote phone (no `adb forward`)
+
+When you want to test on a physical phone from a cloud VM, forward only your laptop's adb server port (`5037`) — Crow speaks adb's protocol directly (`host:transport:<serial>` then `localabstract:crow-dev:<applicationId>`) with zero `adb forward` ports:
+
+### Option A: SSH reverse tunnel
+
+```bash
+# On your laptop (phone plugged in via USB or wireless adb):
+ssh -R 5037:127.0.0.1:5037 user@your-cloud-vm
+
+# On the cloud VM:
+export ADB_SERVER_SOCKET=tcp:127.0.0.1:5037
+crow doctor
+crow dev
+```
+
+### Option B: Tailscale / private LAN
+
+```bash
+# On your laptop:
+adb -a nodaemon server
+
+# On the cloud VM:
+export ADB_SERVER_SOCKET=tcp:<laptop-tailscale-ip>:5037
+crow doctor
+crow dev
+```
+
+`crow doctor` automatically reports the adb route (local vs remote), server protocol version skew against local `adb`, and round-trip latency in milliseconds.
+
+## Cloud deployment recipes
+
+### Recipe 1: Fly.io suspend machine (2 GiB RAM, no swap)
+
+Fly.io `suspend` keeps memory state warm across pauses (requires **no swap**):
+
+```toml title="fly.toml"
+app = "my-crow-devbox"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/crow-headless/Dockerfile"
+
+[[mounts]]
+  source = "crow_work"
+  destination = "/workspace"
+  initial_size = "5gb"
+
+[[services]]
+  internal_port = 2222
+  protocol = "tcp"
+  auto_stop_machines = "suspend"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 2222
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "2gb"
+```
+
+> Note: Fly's `auto_stop_machines = "suspend"` wakes on incoming TCP traffic to the exposed service port (for example, an SSH daemon on port `2222`). For long interactive SSH or coding-agent sessions where you don't want Fly's proxy idle timer to interrupt work, set `auto_stop_machines = "off"` and suspend manually when done with `fly machine suspend <id>`.
+
+### Recipe 2: Fly.io 1 GiB swap variant (cold wakes)
+
+Swap is incompatible with Fly `suspend`, so use `auto_stop_machines = "stop"` with a 1 GiB swap file on the mounted volume for budget machines (cold wakes):
+
+```toml title="fly.1g-swap.toml"
+app = "my-crow-devbox-1g"
+primary_region = "iad"
+
+[build]
+  dockerfile = "docker/crow-headless/Dockerfile"
+
+[[mounts]]
+  source = "crow_work"
+  destination = "/workspace"
+  initial_size = "5gb"
+
+[[services]]
+  internal_port = 2222
+  protocol = "tcp"
+  auto_stop_machines = "stop"
+  auto_start_machines = true
+  min_machines_running = 0
+
+  [[services.ports]]
+    port = 2222
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "1gb"
+```
+
+Enable the swap file inside your container entrypoint (root, once per boot):
+
+```bash
+if [ ! -f /workspace/.swapfile ]; then
+  fallocate -l 1G /workspace/.swapfile && chmod 600 /workspace/.swapfile && mkswap /workspace/.swapfile
+fi
+swapon /workspace/.swapfile
+```
+
+### Recipe 3: Plain Linux x86_64 VM (Ubuntu / Debian)
+
+```bash
+sudo apt-get update && sudo apt-get install -y curl unzip openjdk-21-jre-headless
+curl -fsSL https://crow.build/install.sh | sh
+crow setup --headless --yes
+crow doctor
+crow new my-app && cd my-app
+crow test
+crow dev --headless --detach
+crow inspect snapshot
+```
+
+## Shipping to Google Play without Gradle
+
+Generate a dedicated Play upload keystore (stored `0600` under `~/.crow/keys/<applicationId>.jks`, with its password in `<applicationId>.properties` beside it), export its upload certificate if needed, build a signed release `.aab`, and publish through Play Developer API v3.
+
+`crow keys new` never prints the key or its password: on an agent's machine, output goes into the model's transcript. It writes the project's gitignored `keystore.properties` (when there isn't one) so `crow build --release` signs right away, and prints a `fly secrets set` command that reads the values from those files when you run it. Cloud machines are disposable: back up both files off the machine before the first Play upload.
+
+```bash
+# 1. Create an upload keystore (configures keystore.properties; back up both printed files)
+crow keys new
+crow keys export-cert -o upload_cert.pem
+
+# 2. Build a signed, R8-shrunk Android App Bundle (.aab) + optional universal .apks
+crow build --release --bundle --apks
+
+# 3. Validate against Google Play (edits.validate, never commits)
+export CROW_PLAY_SERVICE_ACCOUNT_FILE=/run/secrets/play-service-account.json
+crow publish --track internal --version-code auto --dry-run
+
+# 4. Publish to internal (pass --draft on draft Play Console apps)
+crow publish --track internal --version-code auto --draft
+
+# 5. Staged production rollout (requires --confirm-production)
+crow publish --track production --rollout 0.1 --notes "en-US=Bug fixes and performance improvements" --confirm-production
+```
+
+Pass release signing credentials via `CROW_RELEASE_STORE_BASE64` (or `CROW_RELEASE_STORE_FILE`), `CROW_RELEASE_STORE_PASSWORD`, `CROW_RELEASE_KEY_ALIAS`, and `CROW_RELEASE_KEY_PASSWORD` (or a gitignored `keystore.properties`). Crow never falls back to a debug keystore on `--release`.

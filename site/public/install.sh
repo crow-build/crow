@@ -268,6 +268,34 @@ cp "${EXTRACT_DIR}/bin/crow" "$BIN_NEW"
 chmod 755 "$BIN_NEW"
 mv "$BIN_NEW" "${BIN_DIR}/crow"
 
+# On Linux servers, link crow into /usr/local/bin when writable (typically root in a container or
+# VM) so non-login shells (SSH commands, MCP clients, CI) find it on PATH. Never on macOS, where a
+# writable /usr/local/bin is Homebrew's, and never over a file that isn't already a crow link.
+if [ "$CHANNEL" = "stable" ] && [ "${CROW_NO_MODIFY_PATH:-0}" != "1" ] && [ "$(uname -s)" = "Linux" ]; then
+    SYSTEM_BIN_DIR="${CROW_SYSTEM_BIN_DIR:-/usr/local/bin}"
+    SYSTEM_CROW="${SYSTEM_BIN_DIR}/crow"
+    if [ "$SYSTEM_BIN_DIR" != "$BIN_DIR" ] && [ -d "$SYSTEM_BIN_DIR" ] && [ -w "$SYSTEM_BIN_DIR" ]; then
+        if [ ! -e "$SYSTEM_CROW" ] && [ ! -L "$SYSTEM_CROW" ]; then
+            CAN_LINK=1
+        else
+            # Replace only a link into a Crow home (<home>/bin/crow next to <home>/lib/crow-build-*.jar).
+            CAN_LINK=0
+            LINK_TARGET=$(readlink "$SYSTEM_CROW" 2>/dev/null || true)
+            case "$LINK_TARGET" in
+                */bin/crow)
+                    for jar in "${LINK_TARGET%/bin/crow}"/lib/crow-build-*.jar; do
+                        if [ -f "$jar" ]; then CAN_LINK=1; fi
+                        break
+                    done
+                    ;;
+            esac
+        fi
+        if [ "$CAN_LINK" = "1" ] && ln -sf "${BIN_DIR}/crow" "$SYSTEM_CROW" 2>/dev/null; then
+            printf 'Linked %s -> %s\n' "$SYSTEM_CROW" "${BIN_DIR}/crow"
+        fi
+    fi
+fi
+
 escape_posix_sq() {
     printf '%s' "$1" | sed "s/'/'\\\\''/g"
 }

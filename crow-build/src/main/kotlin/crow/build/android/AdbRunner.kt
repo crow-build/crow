@@ -51,7 +51,12 @@ internal fun installFailureHint(output: String, applicationId: String): String? 
 /**
  * Installs and launches APKs on connected Android devices / emulators via `adb` (`BUILD.md §6`).
  */
-public class AdbRunner(private val adbBin: File) {
+public class AdbRunner(
+    private val adbBin: File,
+    private val env: Map<String, String>? = null,
+) {
+    /** Backward-compatible single-argument constructor. */
+    public constructor(adbBin: File) : this(adbBin, null)
     /** Lists currently connected online device serials reported by `adb devices`. */
     public fun listDevices(): List<String> {
         val res = exec(listOf("devices"))
@@ -108,6 +113,15 @@ public class AdbRunner(private val adbBin: File) {
 
     private fun exec(args: List<String>): AdbCommandResult {
         val pb = ProcessBuilder(listOf(adbBin.absolutePath) + args).redirectErrorStream(true)
+        if (!env.isNullOrEmpty()) {
+            val pbEnv = pb.environment()
+            for (key in AdbDirectSocket.ADB_ENV_KEYS) {
+                val value = env[key]
+                if (!value.isNullOrBlank()) {
+                    pbEnv[key] = value
+                }
+            }
+        }
         return BuildCancellation.runTrackedProcess(pb) { proc ->
             runCatching { proc.outputStream.close() }
             val out = proc.inputStream.bufferedReader().use { it.readText() }

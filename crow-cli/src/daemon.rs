@@ -15,6 +15,7 @@ use crate::discovery::{
 };
 use crate::error::CliError;
 use crate::json::JsonObjectBuilder;
+use crate::memory_profile;
 use crate::progress::{self, StepSpinner};
 use crate::protocol::{self, ProtocolError, RpcOutcome, StepStatus};
 use crate::term::TermCaps;
@@ -24,9 +25,10 @@ use crate::transport::{self, DaemonStream};
 pub const DAEMON_MAIN_CLASS: &str = "crow.daemon.CrowDaemonMain";
 
 /// Maximum time to wait for a newly spawned `crow-daemon` to write `daemon.json` and pass `ping`.
-/// Early process exits are detected immediately via `Child::try_wait`, so 20 s only applies to slow
-/// cold JVM starts.
-const SPAWN_WAIT_TIMEOUT: Duration = Duration::from_secs(20);
+/// Grows automatically under the `small` memory profile where throttled CPUs start JVMs slowly.
+fn spawn_wait_timeout() -> Duration {
+    memory_profile::detect_host_memory().profile.spawn_wait_timeout()
+}
 
 /// Maximum trailing window read from `daemon.log` to bound memory use on large logs.
 const MAX_LOG_TAIL_BYTES: u64 = 256 * 1024;
@@ -319,7 +321,7 @@ pub fn restart_daemon_with_caps<Err: Write>(
     let lock_path = discovery::daemon_spawn_lock_path(crow_home);
     let _lock = DaemonLock::acquire_with_wait(
         &lock_path,
-        SPAWN_WAIT_TIMEOUT + Duration::from_secs(2),
+        spawn_wait_timeout() + Duration::from_secs(2),
         || {
             if let Some(sp) = &spinner {
                 sp.set_step("Waiting for another crow command…");
@@ -564,7 +566,7 @@ where
     let lock_path = discovery::daemon_spawn_lock_path(crow_home);
     let _lock = DaemonLock::acquire_with_wait(
         &lock_path,
-        SPAWN_WAIT_TIMEOUT + Duration::from_secs(2),
+        spawn_wait_timeout() + Duration::from_secs(2),
         on_wait_lock,
     )
     .map_err(|e| {
@@ -660,7 +662,8 @@ fn spawn_and_wait_locked(
     let mut child = spawn_daemon_detached(crow_home)?;
 
     // 5. Poll `daemon.json` until `HELLO` + `daemon/ping` succeeds or the spawned child exits.
-    let deadline = Instant::now() + SPAWN_WAIT_TIMEOUT;
+    let wait_timeout = spawn_wait_timeout();
+    let deadline = Instant::now() + wait_timeout;
     let mut last_err = String::from("waiting for daemon.json to appear");
     while Instant::now() < deadline {
         if crate::term::is_interrupted() {
@@ -714,7 +717,7 @@ fn spawn_and_wait_locked(
     let tail = read_log_tail(&log_path, 12);
     let mut msg = format!(
         "crow-daemon did not become ready within {}s ({last_err}). Check {}",
-        SPAWN_WAIT_TIMEOUT.as_secs(),
+        wait_timeout.as_secs(),
         log_path.display()
     );
     if !tail.is_empty() {
@@ -903,14 +906,22 @@ fn spawn_daemon_detached(crow_home: &Path) -> Result<Child, DaemonError> {
         DaemonError::SpawnFailed(format!("failed to clone log handle: {e}"))
     })?;
 
+    let mem_info = memory_profile::detect_host_memory();
     let mut cmd = Command::new(&java);
+    for flag in mem_info.profile.daemon_jvm_flags() {
+        cmd.arg(flag);
+    }
     cmd.arg("-cp")
         .arg(&classpath)
         .arg(DAEMON_MAIN_CLASS)
         .env("CROW_HOME", crow_home)
+        .env("CROW_MEMORY_PROFILE", mem_info.profile.env_value())
         .stdin(Stdio::null())
         .stdout(Stdio::from(stdout_file))
         .stderr(Stdio::from(stderr_file));
+    if let Some(limit) = mem_info.limit_bytes {
+        cmd.env("CROW_MEMORY_BYTES", limit.to_string());
+    }
 
     // Detach into its own session on Unix so Ctrl-C in a CLI command does not terminate the shared daemon.
     #[cfg(unix)]

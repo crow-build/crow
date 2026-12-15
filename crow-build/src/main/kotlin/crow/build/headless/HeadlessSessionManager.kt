@@ -1,0 +1,1282 @@
+package crow.build.headless
+
+import crow.build.android.AndroidSdkLocator
+import crow.build.android.BuildProgressEvent
+import crow.build.android.K2BuildCompiler
+import crow.build.android.SourceLayout
+import crow.build.android.clientEnvLookup
+import crow.build.android.hostTestLibraries
+import crow.build.daemon.MemoryProfile
+import crow.build.resolve.CrowLock
+import crow.build.resolve.MavenResolver
+import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraph
+import crow.build.resolve.ResolvedGraphCache
+import crow.codegen.app.AppSource
+import crow.codegen.app.CrowConfigGenerator
+import crow.codegen.app.findCrowAppPlanOrNull
+import crow.codegen.app.generateCrowActivityKotlin
+import crow.codegen.app.generateCrowApplicationKotlin
+import crow.codegen.manifest.CrowManifest
+import crow.codegen.manifest.DependencySpec
+import crow.codegen.manifest.ManifestLoader
+import crow.codegen.routes.RouteSource
+import crow.codegen.routes.generateRoutes
+import crow.live.CompileDiagnostic
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
+
+/** Options for launching or configuring a `crow dev --headless` session (`AGENTIC-CLOUD.md §5.1`). */
+public data class HeadlessSessionOptions(
+    public val sessionId: String = "default",
+    public val profile: HeadlessDeviceProfile = HeadlessDeviceProfile.resolve(),
+    public val activityClass: String? = null,
+    public val permissions: List<String> = emptyList(),
+    public val locked: Boolean = false,
+    public val androidSdkDir: File? = null,
+    public val cacheDir: File = MavenResolver.defaultCacheDir(),
+    public val crowHome: File = defaultCrowHome(),
+    public val crowCompilerPluginJar: File? = K2BuildCompiler.findCrowCompilerPluginJar(),
+    public val extraClasspath: List<File> = emptyList(),
+    public val env: Map<String, String> = emptyMap(),
+) {
+    public companion object {
+        /** Resolves `$CROW_HOME` or `~/.crow`. */
+        public fun defaultCrowHome(): File {
+            val envHome = System.getenv("CROW_HOME")?.trim()?.takeIf { it.isNotEmpty() }
+            if (envHome != null) return File(envHome)
+            return File(System.getProperty("user.home", "."), ".crow")
+        }
+    }
+}
+
+/** Public summary of a managed headless device session. */
+public data class HeadlessSessionSummary(
+    public val ok: Boolean,
+    public val sessionId: String,
+    public val projectDir: String,
+    public val status: HeadlessSessionStatus,
+    public val pid: Long? = null,
+    public val socketPath: String? = null,
+    public val activity: String? = null,
+    public val applicationId: String? = null,
+    public val device: String? = null,
+    public val widthDp: Int? = null,
+    public val heightDp: Int? = null,
+    public val density: Float? = null,
+    public val darkTheme: Boolean = false,
+    public val locale: String = "en-US",
+    public val fontScale: Float = 1.0f,
+    public val clockFrozen: Boolean = false,
+    public val restoredFromCheckpoint: Boolean = false,
+    public val restoreWarning: String? = null,
+    public val fidelityNotice: String = FIDELITY_NOTICE,
+    public val crash: Map<String, Any?>? = null,
+    public val diagnostics: List<CompileDiagnostic> = emptyList(),
+    public val errorMessage: String? = null,
+) {
+    public companion object {
+        /** Fidelity contract displayed when starting `crow dev --headless` (`AGENTIC-CLOUD.md §5.1`). */
+        public const val FIDELITY_NOTICE: String =
+            "Headless Android 15 session (Skia native graphics): verifies layout, semantics, state, hot reload, persistence, and screenshots; real GPU shaders, camera, BLE, push, and OS system sheets still require a phone or emulator."
+    }
+}
+
+/** Result of a headless hot reload (`crow_hot_reload` / `crow reload` targeting headless). */
+public data class HeadlessHotReloadOutcome(
+    public val ok: Boolean,
+    public val reloadedVia: String,
+    public val resourceChanged: Boolean = false,
+    public val needsRestart: Boolean = false,
+    public val rawAgentReport: String? = null,
+    public val diagnostics: List<CompileDiagnostic> = emptyList(),
+    public val errorMessage: String? = null,
+)
+
+/**
+ * Manages long-lived `crow dev --headless` Robolectric SDK 35 worker processes inside `crow-daemon`
+ * (`AGENTIC-CLOUD.md §5.1–§5.2`).
+ *
+ * Responsibilities:
+ * - Compiles the project with `hotReload = true` and builds cached Android resources via
+ *   [TestResourcesBuilder].
+ * - Launches each session in an isolated forked JVM communicating over a daemon-private Unix domain
+ *   socket authenticated by a per-session random token.
+ * - Supports checkpointing (on daemon idle or before heavy jobs in the `small` profile) and
+ *   transparent auto-resume on the next runtime command.
+ * - Routes Kotlin-only edits to `CMD_RELOAD_CLASSES` (`HidingParentClassLoader` generations) and
+ *   resource/manifest edits through checkpoint -> rebuild -> restore keeping persisted app state.
+ */
+public class HeadlessSessionManager(
+    private val k2Compiler: K2BuildCompiler = K2BuildCompiler(),
+) : AutoCloseable {
+    internal var graphCache: ResolvedGraphCache = ResolvedGraphCache()
+
+    private class ManagedSession(
+        val sessionId: String,
+        val projectDir: File,
+        val sessionDir: File,
+        var options: HeadlessSessionOptions,
+        var profile: HeadlessDeviceProfile,
+        var process: Process?,
+        var socketPath: Path?,
+        var authToken: String?,
+        var status: HeadlessSessionStatus,
+        var activity: String?,
+        var applicationId: String?,
+        var mainClassesDir: File,
+        var resourceFingerprint: String,
+        var classHashes: Map<String, String>,
+        var workerClasspath: List<File>,
+        var offlineSdkDir: File,
+        var mergedManifest: File,
+        var clockFrozen: Boolean = false,
+        var restoredFromCheckpoint: Boolean = false,
+        var restoreWarning: String? = null,
+        var crash: Map<String, Any?>? = null,
+        val outputTail: StringBuilder = StringBuilder(),
+        var outputReaderThread: Thread? = null,
+    )
+
+    private val sessions = ConcurrentHashMap<String, ManagedSession>()
+    private val projectLocks = ConcurrentHashMap<String, Any>()
+
+    private fun lockFor(projectDir: File): Any =
+        projectLocks.computeIfAbsent(projectDir.canonicalPath) { Any() }
+
+    /** Returns `true` if any headless session worker is currently running. */
+    public fun hasRunningSession(): Boolean =
+        sessions.values.any { it.status == HeadlessSessionStatus.RUNNING && it.process?.isAlive == true }
+
+    /** Returns `true` if [projectDir] currently has a running or checkpointed headless session. */
+    public fun hasSessionFor(projectDir: File): Boolean {
+        val key = projectDir.canonicalPath
+        val existing = sessions[key]
+        if (existing != null && existing.status != HeadlessSessionStatus.STOPPED) return true
+        val diskMeta = File(projectDir.canonicalFile, ".crow/build/headless/sessions/default/session.json")
+        if (!diskMeta.isFile) return false
+        val parsed = runCatching { WorkerJson.parseObject(diskMeta.readText()) }.getOrNull() ?: return false
+        return parsed["status"] == HeadlessSessionStatus.CHECKPOINTED.wireName
+    }
+
+    /** Lists all tracked sessions across projects. */
+    public fun listSessions(): List<HeadlessSessionSummary> =
+        sessions.values.map { summarize(refreshState(it)) }
+
+    /**
+     * Starts a headless session for [projectDir] (or returns/resumes the existing one).
+     *
+     * When [restart] is `true`, any existing running session is stopped first (keeping or wiping
+     * `app-data/` according to [wipeData]).
+     */
+    public fun startOrResume(
+        projectDir: File,
+        options: HeadlessSessionOptions = HeadlessSessionOptions(),
+        restart: Boolean = false,
+        wipeData: Boolean = false,
+        onProgress: (BuildProgressEvent) -> Unit = {},
+    ): HeadlessSessionSummary {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val key = canonicalDir.path
+            val existing = sessions[key]?.let(::refreshState)
+            if (
+                existing != null &&
+                    !restart &&
+                    existing.status == HeadlessSessionStatus.RUNNING &&
+                    existing.process?.isAlive == true &&
+                    existing.profile == options.profile
+            ) {
+                return summarize(existing)
+            }
+            if (existing != null && existing.process?.isAlive == true) {
+                stopWorkerProcess(existing, graceful = !wipeData)
+            }
+
+            val sessionDir =
+                File(canonicalDir, ".crow/build/headless/sessions/${options.sessionId}")
+            if (wipeData && sessionDir.exists()) {
+                sessionDir.deleteRecursively()
+            }
+            sessionDir.mkdirs()
+
+            val compiled =
+                compileProjectForHeadless(canonicalDir, options, onProgress)
+                    ?: return HeadlessSessionSummary(
+                        ok = false,
+                        sessionId = options.sessionId,
+                        projectDir = canonicalDir.path,
+                        status = HeadlessSessionStatus.STOPPED,
+                        errorMessage = "No Kotlin source files found in ${canonicalDir.path}",
+                    )
+            if (!compiled.ok) {
+                return HeadlessSessionSummary(
+                    ok = false,
+                    sessionId = options.sessionId,
+                    projectDir = canonicalDir.path,
+                    status = HeadlessSessionStatus.STOPPED,
+                    diagnostics = compiled.diagnostics,
+                    errorMessage = compiled.errorMessage,
+                )
+            }
+
+            return launchWorkerLocked(
+                canonicalDir = canonicalDir,
+                sessionDir = sessionDir,
+                options = options,
+                compiled = compiled,
+            )
+        }
+    }
+
+    /** Checkpoints the running headless session for [projectDir], if any. */
+    public fun checkpoint(projectDir: File): HeadlessSessionSummary? {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val s = sessions[canonicalDir.path]?.let(::refreshState) ?: return null
+            if (s.status != HeadlessSessionStatus.RUNNING || s.process?.isAlive != true) {
+                return summarize(s)
+            }
+            checkpointLocked(s)
+            return summarize(s)
+        }
+    }
+
+    /** Checkpoints every currently running headless session across all projects. */
+    public fun checkpointAll() {
+        for ((_, session) in sessions) {
+            synchronized(lockFor(session.projectDir)) {
+                val refreshed = refreshState(session)
+                if (refreshed.status == HeadlessSessionStatus.RUNNING && refreshed.process?.isAlive == true) {
+                    runCatching { checkpointLocked(refreshed) }
+                }
+            }
+        }
+    }
+
+    /** Stops the headless session for [projectDir] (optionally wiping persisted app data). */
+    public fun stop(projectDir: File, wipeData: Boolean = false): HeadlessSessionSummary? {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val s = sessions.remove(canonicalDir.path)
+            if (s != null) {
+                stopWorkerProcess(s, graceful = true)
+                s.status = HeadlessSessionStatus.STOPPED
+                if (wipeData && s.sessionDir.exists()) s.sessionDir.deleteRecursively()
+                return summarize(s)
+            }
+            if (wipeData) {
+                val dir = File(canonicalDir, ".crow/build/headless/sessions/default")
+                if (dir.exists()) dir.deleteRecursively()
+            }
+            return null
+        }
+    }
+
+    /** Returns current status for [projectDir] without waking a checkpointed session. */
+    public fun status(projectDir: File): HeadlessSessionSummary {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val s = sessions[canonicalDir.path]?.let(::refreshState)
+            if (s != null) {
+                val sockPath = s.socketPath
+                val token = s.authToken
+                if (s.status == HeadlessSessionStatus.RUNNING && sockPath != null && token != null) {
+                    val live =
+                        runCatching {
+                            HeadlessSessionSocket.sendControl(
+                                sockPath,
+                                token,
+                                mapOf("cmd" to "status"),
+                            )
+                        }
+                            .getOrNull()
+                    if (live != null && live["ok"] == true) {
+                        s.clockFrozen = (live["clockFrozen"] as? Boolean) ?: s.clockFrozen
+                        // WorkerJson always decodes JSON objects with String keys.
+                        @Suppress("UNCHECKED_CAST")
+                        val crashMap = live["crash"] as? Map<String, Any?>
+                        if (crashMap != null) {
+                            s.crash = crashMap
+                            s.status = HeadlessSessionStatus.CRASHED
+                        }
+                    }
+                }
+                return summarize(s)
+            }
+            val diskMeta = File(canonicalDir, ".crow/build/headless/sessions/default/session.json")
+            if (diskMeta.isFile) {
+                val m = runCatching { WorkerJson.parseObject(diskMeta.readText()) }.getOrNull()
+                if (m != null) {
+                    val st =
+                        HeadlessSessionStatus.entries.firstOrNull { it.wireName == m["status"] }
+                            ?: HeadlessSessionStatus.CHECKPOINTED
+                    return HeadlessSessionSummary(
+                        ok = st != HeadlessSessionStatus.CRASHED,
+                        sessionId = (m["sessionId"] as? String) ?: "default",
+                        projectDir = canonicalDir.path,
+                        status = st,
+                        activity = m["activity"] as? String,
+                        applicationId = m["applicationId"] as? String,
+                        device = m["device"] as? String,
+                        widthDp = (m["widthDp"] as? Number)?.toInt(),
+                        heightDp = (m["heightDp"] as? Number)?.toInt(),
+                        density = (m["density"] as? Number)?.toFloat(),
+                        darkTheme = (m["darkTheme"] as? Boolean) ?: false,
+                        locale = (m["locale"] as? String) ?: "en-US",
+                        fontScale = (m["fontScale"] as? Number)?.toFloat() ?: 1.0f,
+                    )
+                }
+            }
+            return HeadlessSessionSummary(
+                ok = false,
+                sessionId = "default",
+                projectDir = canonicalDir.path,
+                status = HeadlessSessionStatus.STOPPED,
+                errorMessage = "No headless session exists for ${canonicalDir.path}. Start one with 'crow dev --headless' or crow_session(action=\"start\").",
+            )
+        }
+    }
+
+    /**
+     * Recompiles [projectDir] and hot-reloads the running headless session:
+     * - Kotlin-only changes use `CMD_RELOAD_CLASSES` over `HidingParentClassLoader` keeping UI state.
+     * - Resource / `AndroidManifest.xml` changes (or `needsRestart: true`) checkpoint, rebuild, and
+     *   restart the worker restoring `app-data/` + `state.parcel`.
+     */
+    public fun hotReload(
+        projectDir: File,
+        options: HeadlessSessionOptions? = null,
+        onProgress: (BuildProgressEvent) -> Unit = {},
+    ): HeadlessHotReloadOutcome {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val active = ensureRunningLocked(canonicalDir, options)
+                ?: return HeadlessHotReloadOutcome(
+                    ok = false,
+                    reloadedVia = "none",
+                    errorMessage = "No headless session running for ${canonicalDir.path}",
+                )
+            val effectiveOptions = options ?: active.options
+            val compiled =
+                compileProjectForHeadless(canonicalDir, effectiveOptions, onProgress)
+                    ?: return HeadlessHotReloadOutcome(
+                        ok = false,
+                        reloadedVia = "none",
+                        errorMessage = "No Kotlin source files found in ${canonicalDir.path}",
+                    )
+            if (!compiled.ok) {
+                return HeadlessHotReloadOutcome(
+                    ok = false,
+                    reloadedVia = "compile-error",
+                    diagnostics = compiled.diagnostics,
+                    errorMessage = compiled.errorMessage,
+                )
+            }
+
+            val resourceChanged = compiled.resourceFingerprint != active.resourceFingerprint
+            if (resourceChanged) {
+                checkpointLocked(active)
+                val restarted =
+                    launchWorkerLocked(
+                        canonicalDir = canonicalDir,
+                        sessionDir = active.sessionDir,
+                        options = effectiveOptions.copy(profile = active.profile),
+                        compiled = compiled,
+                    )
+                return HeadlessHotReloadOutcome(
+                    ok = restarted.ok,
+                    reloadedVia = "checkpoint-restart",
+                    resourceChanged = true,
+                    needsRestart = false,
+                    errorMessage = restarted.errorMessage,
+                )
+            }
+
+            val changedClassFiles = diffChangedClasses(compiled.mainClassesDir, compiled.classHashes, active.classHashes)
+            active.classHashes = compiled.classHashes
+            if (changedClassFiles.isEmpty()) {
+                return HeadlessHotReloadOutcome(
+                    ok = true,
+                    reloadedVia = "unchanged",
+                    rawAgentReport = """{"ok":true,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":0,"error":null,"needsRestart":false}""",
+                )
+            }
+
+            val jarBytes = packClassesJar(compiled.mainClassesDir, changedClassFiles)
+            val sock = active.socketPath ?: error("Missing headless socket path")
+            val tok = active.authToken ?: error("Missing headless auth token")
+            val reportJson = HeadlessSessionSocket.reloadClasses(sock, tok, jarBytes)
+            val parsed = runCatching { WorkerJson.parseObject(reportJson) }.getOrNull()
+            val ok = (parsed?.get("ok") as? Boolean) ?: false
+            val needsRestart = (parsed?.get("needsRestart") as? Boolean) ?: false
+
+            if (needsRestart) {
+                checkpointLocked(active)
+                val restarted =
+                    launchWorkerLocked(
+                        canonicalDir = canonicalDir,
+                        sessionDir = active.sessionDir,
+                        options = effectiveOptions.copy(profile = active.profile),
+                        compiled = compiled,
+                    )
+                return HeadlessHotReloadOutcome(
+                    ok = restarted.ok,
+                    reloadedVia = "checkpoint-restart",
+                    resourceChanged = false,
+                    needsRestart = true,
+                    rawAgentReport = reportJson,
+                    errorMessage = restarted.errorMessage,
+                )
+            }
+
+            return HeadlessHotReloadOutcome(
+                ok = ok,
+                reloadedVia = "classes",
+                resourceChanged = false,
+                needsRestart = false,
+                rawAgentReport = reportJson,
+                errorMessage = if (ok) null else (parsed?.get("error") as? String),
+            )
+        }
+    }
+
+    /** Runs `CMD_SEMANTIC_SNAPSHOT` against the project's headless session (auto-resuming if checkpointed). */
+    public fun semanticSnapshot(projectDir: File, argsJson: String = "{}"): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.semanticSnapshot(sock, tok, argsJson)
+        }
+
+    /** Runs `CMD_SEMANTIC_QUERY` against the project's headless session. */
+    public fun semanticQuery(projectDir: File, argsJson: String = "{}"): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.semanticQuery(sock, tok, argsJson)
+        }
+
+    /** Runs `CMD_SEMANTIC_ACT` against the project's headless session (refusing time waits when clock frozen). */
+    public fun semanticAct(projectDir: File, argsJson: String): String =
+        withRunningSession(projectDir) { sock, tok, session ->
+            if (session.clockFrozen && containsTimeDependentStep(argsJson)) {
+                return@withRunningSession """{"ok":false,"error":{"message":"Headless session clock is frozen; unfreeze or advance the clock before running wait/waitFor steps."}}"""
+            }
+            HeadlessSessionSocket.semanticAct(sock, tok, argsJson)
+        }
+
+    /** Captures a PNG or WebP screenshot (optionally node-cropped) from the headless session. */
+    public fun screenshot(projectDir: File, optionsJson: String = ""): ByteArray =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.screenshot(sock, tok, optionsJson)
+        }
+
+    /** Runs `CMD_INSPECT_TREE` against the headless session. */
+    public fun inspectTree(projectDir: File, filter: String? = null): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.inspectTree(sock, tok, filter)
+        }
+
+    /** Runs `CMD_INSPECT_GRAPH` against the headless session. */
+    public fun inspectGraph(projectDir: File, filter: String? = null): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.inspectGraph(sock, tok, filter)
+        }
+
+    /** Runs `CMD_HIT_TEST` against the headless session. */
+    public fun hitTest(projectDir: File, x: Float, y: Float): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.hitTest(sock, tok, x, y)
+        }
+
+    /** Runs `CMD_TRACE_CAPTURE` against the headless session (timings stripped by agent). */
+    public fun captureTrace(projectDir: File, durationMs: Int): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.captureTrace(sock, tok, durationMs)
+        }
+
+    /** Runs legacy `CMD_ACT` against the headless session. */
+    public fun act(projectDir: File, actionJson: String): String =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.act(sock, tok, actionJson)
+        }
+
+    /** Fetches incremental logs since [cursor] from the headless session. */
+    public fun logs(
+        projectDir: File,
+        cursor: Long = 0L,
+        level: String? = null,
+        limit: Int = 200,
+    ): Map<String, Any?> {
+        val canonicalDir = projectDir.canonicalFile
+        synchronized(lockFor(canonicalDir)) {
+            val s = sessions[canonicalDir.path]?.let(::refreshState)
+            val sockPath = s?.socketPath
+            val token = s?.authToken
+            if (s != null && s.status == HeadlessSessionStatus.RUNNING && sockPath != null && token != null) {
+                return HeadlessSessionSocket.sendControl(
+                    sockPath,
+                    token,
+                    linkedMapOf(
+                        "cmd" to "logs",
+                        "cursor" to cursor,
+                        "level" to level,
+                        "limit" to limit,
+                    ),
+                )
+            }
+            if (s != null && s.crash != null) {
+                return linkedMapOf(
+                    "ok" to true,
+                    "cursor" to cursor,
+                    "entries" to emptyList<Any>(),
+                    "crash" to s.crash,
+                )
+            }
+            val crashFile = File(canonicalDir, ".crow/build/headless/sessions/default/crash.json")
+            val diskCrash =
+                if (crashFile.isFile) runCatching { WorkerJson.parseObject(crashFile.readText()) }.getOrNull()
+                else null
+            return linkedMapOf(
+                "ok" to (s != null || diskCrash != null),
+                "cursor" to cursor,
+                "entries" to emptyList<Any>(),
+                "crash" to diskCrash,
+                "error" to if (s == null && diskCrash == null) "No headless session for ${canonicalDir.path}" else null,
+            )
+        }
+    }
+
+    /** Updates runtime device config (`darkTheme`, `locale`, `fontScale`, `widthDp`, `heightDp`, `density`). */
+    public fun updateConfig(projectDir: File, patch: Map<String, Any?>): Map<String, Any?> =
+        withRunningSession(projectDir) { sock, tok, session ->
+            val cmd = LinkedHashMap<String, Any?>(patch)
+            cmd["cmd"] = "config"
+            val reply = HeadlessSessionSocket.sendControl(sock, tok, cmd)
+            if (reply["ok"] == true) {
+                session.profile =
+                    session.profile.copy(
+                        widthDp = (reply["widthDp"] as? Number)?.toInt() ?: session.profile.widthDp,
+                        heightDp = (reply["heightDp"] as? Number)?.toInt() ?: session.profile.heightDp,
+                        density = (reply["density"] as? Number)?.toFloat() ?: session.profile.density,
+                        darkTheme = (reply["darkTheme"] as? Boolean) ?: session.profile.darkTheme,
+                        locale = (reply["locale"] as? String) ?: session.profile.locale,
+                        fontScale = (reply["fontScale"] as? Number)?.toFloat() ?: session.profile.fontScale,
+                    )
+            }
+            reply
+        }
+
+    /** Grants or denies runtime permissions inside the headless session. */
+    public fun updatePermissions(
+        projectDir: File,
+        grant: List<String> = emptyList(),
+        deny: List<String> = emptyList(),
+    ): Map<String, Any?> =
+        withRunningSession(projectDir) { sock, tok, _ ->
+            HeadlessSessionSocket.sendControl(
+                sock,
+                tok,
+                linkedMapOf("cmd" to "permissions", "grant" to grant, "deny" to deny),
+            )
+        }
+
+    /** Freezes, unfreezes, or advances the headless session's virtual clock. */
+    public fun controlClock(projectDir: File, action: String, ms: Long = 0L): Map<String, Any?> =
+        withRunningSession(projectDir) { sock, tok, session ->
+            val reply =
+                HeadlessSessionSocket.sendControl(
+                    sock,
+                    tok,
+                    linkedMapOf("cmd" to "clock", "action" to action, "ms" to ms),
+                )
+            if (reply["ok"] == true) {
+                session.clockFrozen = (reply["clockFrozen"] as? Boolean) ?: session.clockFrozen
+            }
+            reply
+        }
+
+    override fun close() {
+        for ((_, session) in sessions) {
+            runCatching { stopWorkerProcess(session, graceful = true) }
+        }
+        sessions.clear()
+    }
+
+    private fun <T> withRunningSession(
+        projectDir: File,
+        block: (Path, String, ManagedSession) -> T,
+    ): T {
+        val canonicalDir = projectDir.canonicalFile
+        val session =
+            synchronized(lockFor(canonicalDir)) {
+                ensureRunningLocked(canonicalDir, null)
+                    ?: throw IOException(
+                        "No headless session active for ${canonicalDir.path}. Start one with 'crow dev --headless' or crow_session(action=\"start\")."
+                    )
+            }
+        val sock = session.socketPath ?: throw IOException("Headless session socket unavailable")
+        val tok = session.authToken ?: throw IOException("Headless session auth token unavailable")
+        return block(sock, tok, session)
+    }
+
+    private fun ensureRunningLocked(
+        canonicalDir: File,
+        optionsOverride: HeadlessSessionOptions?,
+    ): ManagedSession? {
+        val existing = sessions[canonicalDir.path]?.let(::refreshState)
+        if (existing != null) {
+            if (existing.status == HeadlessSessionStatus.RUNNING && existing.process?.isAlive == true) {
+                return existing
+            }
+            if (existing.status == HeadlessSessionStatus.CHECKPOINTED) {
+                val opts = optionsOverride ?: existing.options.copy(profile = existing.profile)
+                val compiled = compileProjectForHeadless(canonicalDir, opts) {} ?: return null
+                if (!compiled.ok) {
+                    throw IOException(compiled.errorMessage ?: "Failed to compile while resuming headless session")
+                }
+                val resumed = launchWorkerLocked(canonicalDir, existing.sessionDir, opts, compiled)
+                if (!resumed.ok) {
+                    throw IOException(resumed.errorMessage ?: "Failed to resume checkpointed headless session")
+                }
+                return sessions[canonicalDir.path]
+            }
+            if (existing.status == HeadlessSessionStatus.CRASHED) {
+                val msg = (existing.crash?.get("message") as? String).orEmpty()
+                throw IOException(
+                    "Headless session crashed ($msg). Inspect crow_logs or restart with crow_session(action=\"restart\")."
+                )
+            }
+        }
+        // Check if a checkpointed session exists on disk from an earlier daemon run.
+        val diskMeta = File(canonicalDir, ".crow/build/headless/sessions/default/session.json")
+        if (diskMeta.isFile) {
+            val m = runCatching { WorkerJson.parseObject(diskMeta.readText()) }.getOrNull()
+            if (m != null && m["status"] == HeadlessSessionStatus.CHECKPOINTED.wireName) {
+                val restoredProfile =
+                    HeadlessDeviceProfile(
+                        name = (m["device"] as? String) ?: "phone",
+                        widthDp = (m["widthDp"] as? Number)?.toInt() ?: 411,
+                        heightDp = (m["heightDp"] as? Number)?.toInt() ?: 914,
+                        density = (m["density"] as? Number)?.toFloat()
+                            ?: HeadlessDeviceProfile.DEFAULT_DENSITY,
+                        darkTheme = (m["darkTheme"] as? Boolean) ?: false,
+                        locale = (m["locale"] as? String) ?: "en-US",
+                        fontScale = (m["fontScale"] as? Number)?.toFloat() ?: 1.0f,
+                    )
+                val opts = (optionsOverride ?: HeadlessSessionOptions()).copy(profile = restoredProfile)
+                val compiled = compileProjectForHeadless(canonicalDir, opts) {} ?: return null
+                if (!compiled.ok) {
+                    throw IOException(compiled.errorMessage ?: "Failed to compile while resuming headless session")
+                }
+                val sessionDir = diskMeta.parentFile
+                val resumed = launchWorkerLocked(canonicalDir, sessionDir, opts, compiled)
+                if (!resumed.ok) {
+                    throw IOException(resumed.errorMessage ?: "Failed to resume checkpointed headless session")
+                }
+                return sessions[canonicalDir.path]
+            }
+        }
+        return null
+    }
+
+    private fun checkpointLocked(session: ManagedSession) {
+        val sock = session.socketPath
+        val tok = session.authToken
+        if (sock != null && tok != null && session.process?.isAlive == true) {
+            runCatching {
+                HeadlessSessionSocket.sendControl(sock, tok, mapOf("cmd" to "checkpoint"))
+            }
+            runCatching { session.process?.waitFor(10, TimeUnit.SECONDS) }
+        }
+        if (session.process?.isAlive == true) {
+            runCatching { session.process?.destroyForcibly() }
+            runCatching { session.process?.waitFor(2, TimeUnit.SECONDS) }
+        }
+        if (sock != null) runCatching { Files.deleteIfExists(sock) }
+        session.process = null
+        session.socketPath = null
+        session.authToken = null
+        session.status = HeadlessSessionStatus.CHECKPOINTED
+    }
+
+    private fun stopWorkerProcess(session: ManagedSession, graceful: Boolean) {
+        val sock = session.socketPath
+        val tok = session.authToken
+        if (graceful && sock != null && tok != null && session.process?.isAlive == true) {
+            runCatching {
+                HeadlessSessionSocket.sendControl(sock, tok, mapOf("cmd" to "stop"))
+            }
+            runCatching { session.process?.waitFor(5, TimeUnit.SECONDS) }
+        }
+        if (session.process?.isAlive == true) {
+            runCatching { session.process?.destroy() }
+            if (!runCatching { session.process?.waitFor(3, TimeUnit.SECONDS) == true }.getOrDefault(false)) {
+                runCatching { session.process?.destroyForcibly() }
+            }
+        }
+        if (sock != null) runCatching { Files.deleteIfExists(sock) }
+        session.process = null
+        session.socketPath = null
+        session.authToken = null
+    }
+
+    private fun refreshState(session: ManagedSession): ManagedSession {
+        if (session.status == HeadlessSessionStatus.RUNNING && session.process?.isAlive != true) {
+            val crashFile = File(session.sessionDir, "crash.json")
+            if (crashFile.isFile) {
+                session.crash = runCatching { WorkerJson.parseObject(crashFile.readText()) }.getOrNull()
+                session.status = HeadlessSessionStatus.CRASHED
+            } else {
+                val tail = synchronized(session.outputTail) { session.outputTail.toString().takeLast(2000) }
+                val exit = runCatching { session.process?.exitValue() }.getOrNull()
+                session.crash =
+                    linkedMapOf(
+                        "message" to "Headless worker exited unexpectedly (exit=$exit)",
+                        "output" to tail,
+                    )
+                session.status = HeadlessSessionStatus.CRASHED
+            }
+            session.socketPath?.let { runCatching { Files.deleteIfExists(it) } }
+        }
+        return session
+    }
+
+    private fun summarize(s: ManagedSession): HeadlessSessionSummary =
+        HeadlessSessionSummary(
+            ok = s.status == HeadlessSessionStatus.RUNNING || s.status == HeadlessSessionStatus.CHECKPOINTED,
+            sessionId = s.sessionId,
+            projectDir = s.projectDir.path,
+            status = s.status,
+            pid = runCatching { s.process?.pid() }.getOrNull(),
+            socketPath = s.socketPath?.toString(),
+            activity = s.activity,
+            applicationId = s.applicationId,
+            device = s.profile.name,
+            widthDp = s.profile.widthDp,
+            heightDp = s.profile.heightDp,
+            density = s.profile.density,
+            darkTheme = s.profile.darkTheme,
+            locale = s.profile.locale,
+            fontScale = s.profile.fontScale,
+            clockFrozen = s.clockFrozen,
+            restoredFromCheckpoint = s.restoredFromCheckpoint,
+            restoreWarning = s.restoreWarning,
+            crash = s.crash,
+            errorMessage =
+                if (s.status == HeadlessSessionStatus.CRASHED) {
+                    (s.crash?.get("message") as? String) ?: "Headless session crashed"
+                } else {
+                    null
+                },
+        )
+
+    private data class CompiledHeadlessApp(
+        val ok: Boolean,
+        val mainClassesDir: File,
+        val resourceFingerprint: String,
+        val classHashes: Map<String, String>,
+        val workerClasspath: List<File>,
+        val offlineSdkDir: File,
+        val mergedManifest: File,
+        val applicationId: String,
+        val diagnostics: List<CompileDiagnostic> = emptyList(),
+        val errorMessage: String? = null,
+    )
+
+    private fun compileProjectForHeadless(
+        canonicalDir: File,
+        options: HeadlessSessionOptions,
+        onProgress: (BuildProgressEvent) -> Unit,
+    ): CompiledHeadlessApp? {
+        val loaded = ManifestLoader.load(canonicalDir)
+        val manifest = loaded.manifest
+        RobolectricToolchain.validateProjectRobolectricProperties(canonicalDir)
+
+        val layout = SourceLayout(canonicalDir, manifest)
+        val mainSources = layout.mainSources()
+        if (mainSources.isEmpty()) return null
+
+        val extraDeps = LinkedHashMap<String, DependencySpec>(manifest.testDependencies)
+        val hasLiveAndroid =
+            (manifest.dependencies.keys + extraDeps.keys).any { raw ->
+                ManifestLoader.normalizeDependencyCoordinate(raw) == "build.crow:crow-live-android"
+            }
+        if (!hasLiveAndroid) {
+            extraDeps["build.crow:crow-live-android"] = DependencySpec.Bom()
+        }
+        val hasUiTest =
+            (manifest.dependencies.keys + extraDeps.keys).any { raw ->
+                ManifestLoader.normalizeDependencyCoordinate(raw) == "build.crow:crow-ui-test"
+            }
+        if (!hasUiTest) {
+            extraDeps["build.crow:crow-ui-test"] = DependencySpec.Bom()
+        }
+
+        val lockFile = File(canonicalDir, CrowLock.FILENAME)
+        val query =
+            ResolutionQuery(
+                variantKey = "android-headless-session",
+                preferredUsages = ResolutionQuery.AndroidTest.preferredUsages,
+                preferredPlatforms = ResolutionQuery.AndroidTest.preferredPlatforms,
+                preferredJvmEnvironments = ResolutionQuery.AndroidTest.preferredJvmEnvironments,
+            )
+        val resolved: ResolvedGraph =
+            graphCache.get(
+                projectDir = canonicalDir,
+                manifest = manifest,
+                query = query,
+                extraDependencies = extraDeps,
+                cacheDir = options.cacheDir,
+                lockFile = lockFile,
+                locked = options.locked,
+            )
+                ?: run {
+                    val existingLock = CrowLock.readOrNull(lockFile)
+                    val resolver = MavenResolver(cacheDir = options.cacheDir)
+                    val fresh =
+                        resolver.resolve(
+                            projectDir = canonicalDir,
+                            manifest = manifest,
+                            query = query,
+                            extraDependencies = extraDeps,
+                            existingLock = existingLock,
+                            locked = options.locked,
+                            onResolveProgress = { prog ->
+                                onProgress(prog.toBuildProgressEvent("resolve", 20))
+                            },
+                        )
+                    graphCache.put(
+                        projectDir = canonicalDir,
+                        manifest = manifest,
+                        query = query,
+                        extraDependencies = extraDeps,
+                        cacheDir = options.cacheDir,
+                        lockFile = lockFile,
+                        locked = options.locked,
+                        graph = fresh,
+                    )
+                    fresh
+                }
+
+        val sdkTools =
+            AndroidSdkLocator.locate(
+                projectDir = canonicalDir,
+                explicitSdkDir = options.androidSdkDir,
+            )
+        val androidJar =
+            sdkTools.androidJar(manifest.android.compileSdk, manifest.android.compileSdkMinor)
+
+        val testResources =
+            TestResourcesBuilder.build(
+                projectDir = canonicalDir,
+                manifest = manifest,
+                resolved = resolved,
+                mainSources = mainSources,
+                androidSdkDir = options.androidSdkDir,
+                cacheDir = options.cacheDir,
+            )
+        val resFingerprintFile = File(canonicalDir, ".crow/build/headless/res/fingerprint.sha256")
+        val resourceFingerprint =
+            if (resFingerprintFile.isFile) resFingerprintFile.readText().trim()
+            else CrowLock.sha256Hex(testResources.resourceApk)
+
+        val buildRoot = File(canonicalDir, ".crow/build/headless/session-build").apply { mkdirs() }
+        val genDir =
+            File(buildRoot, "gen").apply {
+                if (exists()) deleteRecursively()
+                mkdirs()
+            }
+        val generatedMain = generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
+        val allMainSources = mainSources + generatedMain
+
+        val runtimeLibs =
+            K2BuildCompiler.ensureKotlinStdlibOnClasspath(
+                buildList {
+                    add(testResources.rClassesJar)
+                    addAll(resolved.classpathJars)
+                    addAll(options.extraClasspath)
+                    addAll(hostTestLibraries())
+                }
+                    .distinctBy { it.canonicalPath }
+            )
+        val compileClasspath =
+            buildList {
+                addAll(runtimeLibs)
+                add(androidJar)
+            }
+                .distinctBy { it.canonicalPath }
+
+        val mainClassesDir = File(buildRoot, "main-classes")
+        if (mainClassesDir.exists()) mainClassesDir.deleteRecursively()
+        mainClassesDir.mkdirs()
+
+        val compileRes =
+            k2Compiler.compile(
+                moduleName = "${manifest.kotlinModuleName}_headless",
+                sources = allMainSources,
+                classpath = compileClasspath,
+                outputDir = mainClassesDir,
+                jvmTarget = manifest.crow.jvmTarget,
+                crowCompilerPluginJar = options.crowCompilerPluginJar,
+                hotReload = true,
+            )
+        if (!compileRes.ok) {
+            return CompiledHeadlessApp(
+                ok = false,
+                mainClassesDir = mainClassesDir,
+                resourceFingerprint = resourceFingerprint,
+                classHashes = emptyMap(),
+                workerClasspath = emptyList(),
+                offlineSdkDir = options.cacheDir,
+                mergedManifest = testResources.mergedManifest,
+                applicationId = manifest.resolvedApplicationId,
+                diagnostics = compileRes.diagnostics,
+                errorMessage =
+                    compileRes.diagnostics.joinToString("\n") { d ->
+                        val loc = if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
+                        "$loc${d.message}"
+                    }.ifBlank { "Kotlin compilation failed" },
+            )
+        }
+
+        val offlineSdkDir =
+            RobolectricToolchain.ensureOfflineSdkDir(
+                cacheDir = options.cacheDir,
+                locked = options.locked,
+            )
+
+        val resourceDirs =
+            listOf(
+                File(canonicalDir, "src/test/resources"),
+                File(canonicalDir, "src/main/resources"),
+            )
+                .filter { it.isDirectory }
+        val workerCodeSource = workerCodeSourceLocation()
+        val workerClasspath =
+            buildList {
+                add(mainClassesDir)
+                addAll(resourceDirs)
+                add(testResources.testConfigClasspathDir)
+                add(testResources.fallbackRobolectricConfigDir)
+                add(testResources.rClassesJar)
+                addAll(runtimeLibs)
+                add(androidJar)
+                if (workerCodeSource != null && workerCodeSource.exists()) {
+                    add(workerCodeSource)
+                }
+            }
+                .filter { it.exists() }
+                .distinctBy { it.canonicalPath }
+
+        return CompiledHeadlessApp(
+            ok = true,
+            mainClassesDir = mainClassesDir,
+            resourceFingerprint = resourceFingerprint,
+            classHashes = hashClassFiles(mainClassesDir),
+            workerClasspath = workerClasspath,
+            offlineSdkDir = offlineSdkDir,
+            mergedManifest = testResources.mergedManifest,
+            applicationId = manifest.resolvedApplicationId,
+        )
+    }
+
+    private fun launchWorkerLocked(
+        canonicalDir: File,
+        sessionDir: File,
+        options: HeadlessSessionOptions,
+        compiled: CompiledHeadlessApp,
+    ): HeadlessSessionSummary {
+        val uniqueSockKey =
+            "${options.sessionId}-${Integer.toHexString(canonicalDir.path.hashCode())}-${ProcessHandle.current().pid()}"
+        val socketPath = HeadlessSessionSocket.resolveSocketPath(options.crowHome, uniqueSockKey)
+        HeadlessSessionSocket.ensurePrivateSocketDir(socketPath.parent)
+        Files.deleteIfExists(socketPath)
+        val authToken = HeadlessSessionSocket.generateToken()
+
+        val ipcDir = File(sessionDir, "ipc").apply { mkdirs() }
+        val reqFile = File(ipcDir, "session-req.json")
+        val readyFile = File(ipcDir, "session-ready.json").apply { if (exists()) delete() }
+        val argFile = File(ipcDir, "session-worker.args")
+        val crashFile = File(sessionDir, "crash.json")
+        if (crashFile.exists()) crashFile.delete()
+
+        val payload =
+            linkedMapOf<String, Any?>(
+                "mode" to "session",
+                "sessionId" to options.sessionId,
+                "sessionDir" to sessionDir.absolutePath,
+                "socketPath" to socketPath.toString(),
+                "authToken" to authToken,
+                "mergedManifest" to compiled.mergedManifest.absolutePath,
+                "activityClass" to options.activityClass,
+                "permissions" to options.permissions,
+                "device" to options.profile.name,
+                "widthDp" to options.profile.widthDp,
+                "heightDp" to options.profile.heightDp,
+                "density" to options.profile.density.toDouble(),
+                "statusBarDp" to options.profile.statusBarDp,
+                "navBarDp" to options.profile.navBarDp,
+                "darkTheme" to options.profile.darkTheme,
+                "locale" to options.profile.locale,
+                "fontScale" to options.profile.fontScale.toDouble(),
+            )
+        reqFile.writeText(WorkerJson.encode(payload))
+
+        val cpString = compiled.workerClasspath.joinToString(File.pathSeparator) { it.absolutePath }
+        argFile.writeText("-cp\n${HeadlessWorker.quoteArgfileToken(cpString)}\n")
+
+        val javaBin = resolveJavaExecutable()
+        val memFlags = MemoryProfile.workerJvmFlags(MemoryProfile.current(), shortLived = false)
+        val cmd =
+            buildList {
+                add(javaBin.absolutePath)
+                addAll(memFlags)
+                add("-Djava.awt.headless=true")
+                add("-Dcrow.headless.session=${options.sessionId}")
+                add("--add-opens=java.base/java.io=ALL-UNNAMED")
+                add("-Drobolectric.offline=true")
+                add("-Drobolectric.dependency.dir=${compiled.offlineSdkDir.absolutePath}")
+                add("@${argFile.absolutePath}")
+                add("crow.build.headless.WorkerMain")
+                add(reqFile.absolutePath)
+                add(readyFile.absolutePath)
+            }
+
+        val proc = ProcessBuilder(cmd).directory(canonicalDir).redirectErrorStream(true).start()
+        runCatching { proc.outputStream.close() }
+
+        val outputTail = StringBuilder()
+        val readerThread =
+            Thread(
+                    {
+                        try {
+                            proc.inputStream.bufferedReader().use { r ->
+                                val buf = CharArray(2048)
+                                while (true) {
+                                    val n = r.read(buf)
+                                    if (n < 0) break
+                                    synchronized(outputTail) {
+                                        outputTail.append(buf, 0, n)
+                                        if (outputTail.length > 16_384) {
+                                            outputTail.delete(0, outputTail.length - 8_192)
+                                        }
+                                    }
+                                }
+                            }
+                        } catch (_: Throwable) {}
+                    },
+                    "crow-headless-log-${options.sessionId}",
+                )
+                .apply {
+                    isDaemon = true
+                    start()
+                }
+
+        val timeoutMs = if (MemoryProfile.current().isSmall) 60_000L else 30_000L
+        val deadlineNanos = System.nanoTime() + timeoutMs * 1_000_000L
+        var readyPayload: Map<String, Any?>? = null
+        while (System.nanoTime() < deadlineNanos) {
+            if (readyFile.isFile && readyFile.length() > 0L) {
+                readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
+                if (readyPayload != null) break
+            }
+            if (!proc.isAlive) {
+                // Give readyFile one brief check after exit.
+                if (readyFile.isFile && readyFile.length() > 0L) {
+                    readyPayload = runCatching { WorkerJson.parseObject(readyFile.readText()) }.getOrNull()
+                }
+                break
+            }
+            Thread.sleep(50L)
+        }
+
+        if (readyPayload == null || readyPayload["ok"] != true) {
+            val tail = synchronized(outputTail) { outputTail.toString().trim().takeLast(2000) }
+            val err =
+                (readyPayload?.get("errorMessage") as? String)
+                    ?: if (!proc.isAlive) {
+                        "Headless session worker exited with code ${proc.exitValue()}:\n$tail"
+                    } else {
+                        "Timed out after ${timeoutMs}ms waiting for headless session to start:\n$tail"
+                    }
+            runCatching { proc.destroyForcibly() }
+            runCatching { Files.deleteIfExists(socketPath) }
+            return HeadlessSessionSummary(
+                ok = false,
+                sessionId = options.sessionId,
+                projectDir = canonicalDir.path,
+                status = HeadlessSessionStatus.CRASHED,
+                errorMessage = err,
+            )
+        }
+
+        val managed =
+            ManagedSession(
+                sessionId = options.sessionId,
+                projectDir = canonicalDir,
+                sessionDir = sessionDir,
+                options = options,
+                profile = options.profile,
+                process = proc,
+                socketPath = socketPath,
+                authToken = authToken,
+                status = HeadlessSessionStatus.RUNNING,
+                activity = readyPayload["activity"] as? String,
+                applicationId = (readyPayload["applicationId"] as? String) ?: compiled.applicationId,
+                mainClassesDir = compiled.mainClassesDir,
+                resourceFingerprint = compiled.resourceFingerprint,
+                classHashes = compiled.classHashes,
+                workerClasspath = compiled.workerClasspath,
+                offlineSdkDir = compiled.offlineSdkDir,
+                mergedManifest = compiled.mergedManifest,
+                restoredFromCheckpoint = (readyPayload["restoredFromCheckpoint"] as? Boolean) ?: false,
+                restoreWarning = readyPayload["restoreWarning"] as? String,
+                outputTail = outputTail,
+                outputReaderThread = readerThread,
+            )
+        sessions[canonicalDir.path] = managed
+        return summarize(managed)
+    }
+
+    private fun generateMainSources(
+        canonicalDir: File,
+        manifest: CrowManifest,
+        mainSources: List<File>,
+        genDir: File,
+        env: Map<String, String>,
+    ): List<File> {
+        val generated = ArrayList<File>()
+        run {
+            val resolvedFlavor =
+                manifest.resolveFlavor(
+                    envLookup = clientEnvLookup(env),
+                    includeReleaseSigning = false,
+                )
+            val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
+            val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
+            cfgOut.parentFile.mkdirs()
+            cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+            generated += cfgOut
+        }
+        if (manifest.routes.enabled || manifest.crow.routes) {
+            val routesDir =
+                crow.build.android.routesDirCandidates(canonicalDir, manifest).firstOrNull {
+                    it.isDirectory
+                }
+            if (routesDir != null) {
+                val routeSources =
+                    routesDir
+                        .walkTopDown()
+                        .filter { it.isFile && it.extension == "kt" }
+                        .sortedBy { it.canonicalPath }
+                        .map { f ->
+                            RouteSource(
+                                f.relativeTo(routesDir).path.replace(File.separatorChar, '/'),
+                                f.readText(),
+                            )
+                        }
+                        .toList()
+                if (routeSources.isNotEmpty()) {
+                    val routesPkg = manifest.routes.packageName ?: "${manifest.packageName}.routes"
+                    val outFile = File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
+                    outFile.parentFile.mkdirs()
+                    outFile.writeText(generateRoutes(routeSources, routesPkg))
+                    generated += outFile
+                }
+            }
+        }
+        val initialAppSources =
+            mainSources.map { f ->
+                AppSource(
+                    f.relativeTo(canonicalDir).path.replace(File.separatorChar, '/'),
+                    f.readText(),
+                )
+            }
+        val crowPlan = findCrowAppPlanOrNull(initialAppSources)
+        if (crowPlan != null) {
+            val targetPkg = manifest.packageName.ifBlank { crowPlan.defaultPackageName }
+            crowPlan.process?.let { proc ->
+                val out = File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
+                out.parentFile.mkdirs()
+                out.writeText(generateCrowApplicationKotlin(proc, targetPkg))
+                generated += out
+            }
+            crowPlan.app?.let { entry ->
+                val out =
+                    File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
+                out.parentFile.mkdirs()
+                out.writeText(generateCrowActivityKotlin(entry, targetPkg, crowPlan.process))
+                generated += out
+            }
+        }
+        return generated
+    }
+
+    private fun hashClassFiles(classesDir: File): Map<String, String> {
+        val out = LinkedHashMap<String, String>()
+        if (!classesDir.isDirectory) return out
+        classesDir
+            .walkTopDown()
+            .filter { it.isFile && it.extension == "class" }
+            .sortedBy { it.canonicalPath }
+            .forEach { f ->
+                val rel = f.relativeTo(classesDir).path.replace(File.separatorChar, '/')
+                out[rel] = CrowLock.sha256Hex(f)
+            }
+        return out
+    }
+
+    private fun diffChangedClasses(
+        classesDir: File,
+        current: Map<String, String>,
+        previous: Map<String, String>,
+    ): List<File> =
+        current.entries
+            .filter { (rel, hash) -> previous[rel] != hash }
+            .map { (rel, _) -> File(classesDir, rel) }
+            .filter { it.isFile }
+
+    private fun packClassesJar(classesDir: File, files: List<File>): ByteArray =
+        ByteArrayOutputStream().use { baos ->
+            ZipOutputStream(baos).use { zos ->
+                for (f in files) {
+                    val rel = f.relativeTo(classesDir).path.replace(File.separatorChar, '/')
+                    zos.putNextEntry(ZipEntry(rel))
+                    zos.write(f.readBytes())
+                    zos.closeEntry()
+                }
+            }
+            baos.toByteArray()
+        }
+
+    /**
+     * Whether an act's steps wait on time (`waitFor`, `waitUntil`), which can never finish while the
+     * session clock is frozen. Reads the steps' `action` fields: a button labelled "Wait" is a tap.
+     */
+    internal fun containsTimeDependentStep(argsJson: String): Boolean {
+        val steps =
+            runCatching { WorkerJson.parseObject(argsJson)["steps"] as? List<*> }.getOrNull()
+                ?: return false
+        return steps.any { step ->
+            val action = ((step as? Map<*, *>)?.get("action") as? String)?.lowercase()
+            action == "waitfor" || action == "waituntil"
+        }
+    }
+
+    private fun workerCodeSourceLocation(): File? {
+        val loc = HeadlessSessionManager::class.java.protectionDomain?.codeSource?.location ?: return null
+        return runCatching { File(loc.toURI()) }.getOrNull()
+    }
+
+    private fun resolveJavaExecutable(): File {
+        val javaHome = System.getProperty("java.home")
+        val isWin = System.getProperty("os.name").orEmpty().lowercase().contains("win")
+        val exe = File(javaHome, if (isWin) "bin/java.exe" else "bin/java")
+        return if (exe.isFile) exe else File(if (isWin) "java.exe" else "java")
+    }
+}

@@ -47,7 +47,7 @@ public data class TestResourcesBundle(
     /** Classpath directory containing `com/android/tools/test_config.properties`. */
     public val testConfigClasspathDir: File,
     /**
-     * Fallback classpath directory containing `robolectric.properties` (`sdk=34`,
+     * Fallback classpath directory containing `robolectric.properties` (`sdk=35`,
      * `graphicsMode=NATIVE`). Placed after `src/test/resources` on the worker classpath so a
      * project's own `robolectric.properties` always wins.
      */
@@ -66,10 +66,10 @@ public data class TestResourcesBundle(
  * - `res/test-resources.ap_` — `aapt2 link` binary resource APK including merged `assets/`
  * - `res/r-classes.jar` — ASM-synthesized `R.class` for app and library packages
  * - `config/com/android/tools/test_config.properties` — Robolectric `DefaultManifestFactory` config
- * - `fallback-config/robolectric.properties` — default `sdk=34` + `graphicsMode=NATIVE`
+ * - `fallback-config/robolectric.properties` — default `sdk=35` + `graphicsMode=NATIVE`
  */
 public object TestResourcesBuilder {
-    private const val CACHE_FORMAT_VERSION: String = "v1"
+    private const val CACHE_FORMAT_VERSION: String = "v2"
 
     /**
      * Builds (or reuses from content-hash cache) the headless Android test resource bundle for

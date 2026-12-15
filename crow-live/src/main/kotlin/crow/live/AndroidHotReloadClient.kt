@@ -26,6 +26,23 @@ public class AndroidHotReloadClient(
     private val host: String = "127.0.0.1",
     private val keepAlive: Boolean = true,
 ) : AutoCloseable {
+    private var customSocketFactory: (() -> Socket)? = null
+
+    /**
+     * Secondary constructor accepting a custom [socketFactory] (for example, direct ADB protocol
+     * sockets via `host:transport:<serial>` + `localabstract:crow-dev:<appId>` without `adb
+     * forward`).
+     */
+    public constructor(
+        compiler: WarmK2Compiler,
+        androidSdkDir: File = defaultAndroidSdk(),
+        port: Int = 19876,
+        host: String = "127.0.0.1",
+        keepAlive: Boolean = true,
+        socketFactory: (() -> Socket)? = null,
+    ) : this(compiler, androidSdkDir, port, host, keepAlive) {
+        this.customSocketFactory = socketFactory
+    }
     /** Backward-compatible constructor accepting `(compiler, androidSdkDir, port)`. */
     public constructor(
         compiler: WarmK2Compiler,
@@ -234,6 +251,13 @@ public class AndroidHotReloadClient(
     }
 
     private fun openSocket(): Socket {
+        customSocketFactory?.let { factory ->
+            return factory().apply {
+                soTimeout = READ_TIMEOUT_MS
+                tcpNoDelay = true
+                keepAlive = true
+            }
+        }
         val targetHost = this.host
         val targetPort = this.port
         return Socket().apply {

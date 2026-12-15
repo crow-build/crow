@@ -280,6 +280,25 @@ internal object ProjectScaffolder {
         if (request.routes) {
             write("src/main/kotlin/$pkgPath/routes/index.kt", renderIndexRoute(packageName))
         }
+        // Adaptive launcher icon so Play Store accepts bundles from `crow new` on.
+        write(
+            "src/main/res/mipmap-anydpi-v26/ic_launcher.xml",
+            renderAdaptiveLauncherIcon(),
+        )
+        write(
+            "src/main/res/drawable/ic_launcher_background.xml",
+            renderLauncherIconBackground(request.designSystem),
+        )
+        write(
+            "src/main/res/drawable/ic_launcher_foreground.xml",
+            renderLauncherIconForeground(request.designSystem),
+        )
+        // Agent-ready project files: portable `crow` command, zero machine-specific paths.
+        write("AGENTS.md", renderAgentsMd(request.name, packageName))
+        write("CLAUDE.md", "@AGENTS.md\n")
+        write(".mcp.json", renderMcpJson())
+        write(".claude/settings.json", renderClaudeSettingsJson())
+        write(".codex/config.toml", renderCodexConfigToml())
         if (request.gradle) {
             write("build.gradle.kts", renderBuildGradleKts(crowVersion, agpVersion))
             write("settings.gradle.kts", renderSettingsGradleKts(request.name, crowVersion))
@@ -881,9 +900,115 @@ internal object ProjectScaffolder {
     }
 
     private fun renderRobolectricProperties(): String = buildString {
-        appendLine("sdk=34")
+        appendLine("sdk=35")
         appendLine("graphicsMode=NATIVE")
     }
+
+    private fun renderAdaptiveLauncherIcon(): String =
+        """
+        <?xml version="1.0" encoding="utf-8"?>
+        <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+            <background android:drawable="@drawable/ic_launcher_background" />
+            <foreground android:drawable="@drawable/ic_launcher_foreground" />
+        </adaptive-icon>
+        """
+            .trimIndent() + "\n"
+
+    private fun renderLauncherIconBackground(designSystem: DesignSystem): String {
+        val fill =
+            when (designSystem) {
+                DesignSystem.None -> "#1C1B1F"
+                DesignSystem.Material3 -> "#6750A4"
+                DesignSystem.Lens -> "#09090B"
+            }
+        return """
+            <?xml version="1.0" encoding="utf-8"?>
+            <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                android:width="108dp"
+                android:height="108dp"
+                android:viewportWidth="108"
+                android:viewportHeight="108">
+                <path
+                    android:fillColor="$fill"
+                    android:pathData="M0,0h108v108h-108z" />
+            </vector>
+            """
+            .trimIndent() + "\n"
+    }
+
+    private fun renderLauncherIconForeground(designSystem: DesignSystem): String {
+        val stroke =
+            when (designSystem) {
+                DesignSystem.None -> "#FAF9F7"
+                DesignSystem.Material3 -> "#FFFFFF"
+                DesignSystem.Lens -> "#FAFAFA"
+            }
+        return """
+            <?xml version="1.0" encoding="utf-8"?>
+            <vector xmlns:android="http://schemas.android.com/apk/res/android"
+                android:width="108dp"
+                android:height="108dp"
+                android:viewportWidth="108"
+                android:viewportHeight="108">
+                <path
+                    android:fillColor="$stroke"
+                    android:pathData="M54,30 C67.25,30 78,40.75 78,54 C78,67.25 67.25,78 54,78 C40.75,78 30,67.25 30,54 C30,40.75 40.75,30 54,30 Z M54,42 C47.37,42 42,47.37 42,54 C42,60.63 47.37,66 54,66 C60.63,66 66,60.63 66,54 C66,47.37 60.63,42 54,42 Z" />
+            </vector>
+            """
+            .trimIndent() + "\n"
+    }
+
+    private fun renderAgentsMd(name: String, packageName: String): String =
+        """
+        # $name — Agent Guide
+
+        This is a Crow Android app (`$packageName`). Use the `crow` MCP server (preconfigured in `.mcp.json` and `.codex/config.toml`) or the `crow` CLI to develop, inspect, test, and ship it.
+
+        ## Development loop
+
+        1. **Start the headless device:** run `crow dev --headless` (or call `crow_session` with `action: "start"`).
+        2. **See the screen:** call `crow_snapshot` (or `crow inspect snapshot`) to read the semantic tree, and `crow_screenshot` (or `crow inspect screenshot --out shot.png`) to inspect pixels.
+        3. **Drive the app:** call `crow_act` (or `crow act tap|type|scroll|back|wait`) — each call returns the settled diff and optional `screenshot: true`.
+        4. **Edit and reload:** edit Kotlin or resource files, then call `crow_hot_reload` (with `screenshot: true` to reload and verify in one call).
+        5. **Verify:** run `crow test` for plain-JVM logic tests and headless UI tests (`HomeScreenTest.kt`).
+        6. **Ship:** before your first release, set a real `package` / `applicationId` (Google Play rejects `com.example.*`, so pass `--package com.yourorg.app` or update `crow.jsonc`), generate an upload key with `crow keys new`, build with `crow build --release --bundle`, and publish with `crow publish`.
+
+        ## Rules
+
+        - Never commit `keystore.properties`, `*.jks`, `*.keystore`, or `*service-account*.json`.
+        - Prefer semantic targets (labels, refs, `kind:...`) over raw coordinates.
+        """
+            .trimIndent() + "\n"
+
+    private fun renderMcpJson(): String =
+        """
+        {
+          "mcpServers": {
+            "crow": {
+              "command": "crow",
+              "args": ["mcp"]
+            }
+          }
+        }
+        """
+            .trimIndent() + "\n"
+
+    private fun renderClaudeSettingsJson(): String =
+        """
+        {
+          "enableAllProjectMcpServers": true,
+          "enabledMcpjsonServers": ["crow"]
+        }
+        """
+            .trimIndent() + "\n"
+
+    private fun renderCodexConfigToml(): String =
+        """
+        [mcp_servers.crow]
+        command = "crow"
+        args = ["mcp"]
+        """
+            .trimIndent() + "\n"
 
     private fun renderGitIgnore(gradle: Boolean): String = buildString {
         appendLine(".crow/")
@@ -891,11 +1016,12 @@ internal object ProjectScaffolder {
         appendLine("build/")
         appendLine("local.properties")
         appendLine("*.iml")
+        appendLine("keystore.properties")
+        appendLine("*.keystore")
+        appendLine("*.jks")
+        appendLine("*service-account*.json")
         if (gradle) {
             appendLine(".gradle/")
-            appendLine("keystore.properties")
-            appendLine("*.keystore")
-            appendLine("*.jks")
         }
     }
 }

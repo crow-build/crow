@@ -160,7 +160,7 @@ class TestResourcesBuilderTest {
             val fallbackRobo = File(first.fallbackRobolectricConfigDir, "robolectric.properties")
             assertTrue(fallbackRobo.isFile)
             val roboProps = Properties().apply { fallbackRobo.inputStream().use(::load) }
-            assertEquals("34", roboProps.getProperty("sdk"))
+            assertEquals("35", roboProps.getProperty("sdk"))
             assertEquals("NATIVE", roboProps.getProperty("graphicsMode"))
 
             // Second build with unchanged inputs is a content-hash cache hit.

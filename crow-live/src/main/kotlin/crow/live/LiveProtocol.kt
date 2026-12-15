@@ -19,6 +19,7 @@ public object LiveProtocol {
     public const val CMD_SEMANTIC_SNAPSHOT: Int = 15
     public const val CMD_SEMANTIC_QUERY: Int = 16
     public const val CMD_SEMANTIC_ACT: Int = 17
+    public const val CMD_RELOAD_CLASSES: Int = 18
 
     // Android CrowDevAgent -> Client
     public const val EVT_STATUS: Int = 102
@@ -32,4 +33,5 @@ public object LiveProtocol {
     public const val EVT_SEMANTIC_SNAPSHOT: Int = 110
     public const val EVT_SEMANTIC_QUERY: Int = 111
     public const val EVT_SEMANTIC_ACT_RESULT: Int = 112
+    public const val EVT_RELOAD_CLASSES_RESULT: Int = 113
 }

@@ -21,18 +21,19 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * Resolves, verifies, and caches Robolectric's offline Android 14 (SDK 34) instrumented framework
- * jar (`android-all-instrumented`) for zero-Gradle headless tests and `crow preview --out`
- * (`DX-TESTING-0.1.1.md §2.4`).
+ * Resolves, verifies, and caches Robolectric's offline Android 15 (SDK 35) instrumented framework
+ * jar (`android-all-instrumented`) for zero-Gradle headless tests, `crow preview --out`, and the
+ * `crow dev --headless` device (`DX-TESTING-0.1.1.md §2.4`, `AGENTIC-CLOUD.md §3`).
  *
- * SDK 34 is pinned by default because it runs on both Java 17 and Java 21 while covering every
- * `crow-ui` rendering API. The jar (~144 MB; ~307 MB total with `nativeruntime-dist-compat` and
- * Robolectric dependencies) is cached once globally under `<cacheDir>/robolectric/sdk-34/`, verified
- * against [SHA256], and reused from `~/.m2` when a matching copy is already present.
+ * SDK 35 is pinned by default because it runs on both Java 17 and Java 21 while supporting full
+ * AGSL shaders, `RenderEffect` blur, and Lens `Modifier.glass` in host HWUI/Skia. The jar
+ * (~197 MB; ~360 MB total with `nativeruntime-dist-compat` and Robolectric dependencies) is cached
+ * once globally under `<cacheDir>/robolectric/sdk-35/`, verified against [SHA256], and reused from
+ * `~/.m2` when a matching copy is already present.
  */
 public object RobolectricToolchain {
     /** Default Android API level pinned for Robolectric headless execution. */
-    public const val DEFAULT_SDK: Int = 34
+    public const val DEFAULT_SDK: Int = 35
 
     /** Maven group ID of the Robolectric offline framework jar. */
     public const val ARTIFACT_GROUP: String = "org.robolectric"
@@ -40,14 +41,14 @@ public object RobolectricToolchain {
     /** Maven artifact ID of the Robolectric offline framework jar. */
     public const val ARTIFACT_NAME: String = "android-all-instrumented"
 
-    /** Pinned SDK 34 `android-all-instrumented` artifact version for Robolectric 4.18.1. */
-    public const val ARTIFACT_VERSION: String = "14-robolectric-10818077-i7"
+    /** Pinned SDK 35 `android-all-instrumented` artifact version for Robolectric 4.18.1. */
+    public const val ARTIFACT_VERSION: String = "15-robolectric-14663667-2-i7"
 
     /** File name expected by Robolectric's `LocalDependencyResolver` (`-Drobolectric.dependency.dir`). */
     public const val JAR_NAME: String = "$ARTIFACT_NAME-$ARTIFACT_VERSION.jar"
 
     internal const val SHA256: String =
-        "3fdac2d463f431c6b8d83b9d0ca739e795de75fffedee648c6761bd4bd864701"
+        "725bfeef52877008fda3ee2ab764577f50d4195ac8954ee54b937f1266bf48bb"
 
     internal const val URL: String =
         "https://repo1.maven.org/maven2/org/robolectric/$ARTIFACT_NAME/$ARTIFACT_VERSION/$JAR_NAME"
@@ -55,7 +56,7 @@ public object RobolectricToolchain {
     private const val MAVEN_CENTRAL_PREFIX: String = "https://repo1.maven.org/maven2/"
     private const val GOOGLE_MAVEN_CENTRAL_MIRROR_PREFIX: String =
         "https://maven-central.storage-download.googleapis.com/maven2/"
-    private const val ESTIMATED_TOTAL_RUNTIME_MB: Int = 307
+    private const val ESTIMATED_TOTAL_RUNTIME_MB: Int = 360
     private const val PROGRESS_INTERVAL_MS: Long = 400L
 
     private data class VerifiedStamp(val length: Long, val lastModified: Long, val sha256: String)
@@ -134,7 +135,7 @@ public object RobolectricToolchain {
                 "${ARTIFACT_GROUP.replace('.', '/')}/$ARTIFACT_NAME/$ARTIFACT_VERSION/$JAR_NAME",
             )
         if (isVerifiedCopy(m2Jar, sha256)) {
-            onProgress("Reusing cached Android 14 headless runtime from ~/.m2")
+            onProgress("Reusing cached Android 15 headless runtime from ~/.m2")
             copyAtomically(m2Jar, targetJar, sha256)
             return targetDir
         }
@@ -142,7 +143,7 @@ public object RobolectricToolchain {
         // 4. Network download is needed; honor --locked.
         if (locked) {
             throw DependencyResolutionException(
-                "Missing cached Android 14 headless runtime ($ARTIFACT_GROUP:$ARTIFACT_NAME:$ARTIFACT_VERSION / $JAR_NAME) " +
+                "Missing cached Android 15 headless runtime ($ARTIFACT_GROUP:$ARTIFACT_NAME:$ARTIFACT_VERSION / $JAR_NAME) " +
                     "at ${targetJar.absolutePath} while running with --locked. " +
                     "Re-run once without --locked while online to download and cache it, or place the verified jar there."
             )
@@ -159,7 +160,7 @@ public object RobolectricToolchain {
 
     /**
      * Checks whether a project's own `src/test/resources/robolectric.properties` requests Android
-     * SDK 35+ while running on a JDK older than Java 21 (which Robolectric's SDK 35/36 jars
+     * SDK 36+ while running on a JDK older than Java 21 (which Robolectric's SDK 36 jars
      * require), and fails fast with an actionable message naming Java 21.
      */
     public fun validateProjectRobolectricProperties(
@@ -182,7 +183,7 @@ public object RobolectricToolchain {
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
                 .mapNotNull { it.toIntOrNull() }
-        val highSdk = requestedSdks.firstOrNull { it >= 35 }
+        val highSdk = requestedSdks.firstOrNull { it >= 36 }
         if (highSdk != null && javaFeatureVersion < 21) {
             throw IllegalStateException(
                 "src/test/resources/robolectric.properties configures sdk=$highSdk, which requires Java 21 " +
@@ -204,7 +205,7 @@ public object RobolectricToolchain {
                 targetJar.parentFile,
                 "$JAR_NAME.tmp-${ProcessHandle.current().pid()}-${tmpCounter.incrementAndGet()}",
             )
-        onProgress("Downloading Android 14 headless runtime ($ESTIMATED_TOTAL_RUNTIME_MB MB)…")
+        onProgress("Downloading Android 15 headless runtime ($ESTIMATED_TOTAL_RUNTIME_MB MB)…")
         try {
             var activeUrl = url
             var resp = sendDownloadRequest(activeUrl, targetJar)
@@ -221,7 +222,7 @@ public object RobolectricToolchain {
                     resp.body().close()
                 } catch (_: Throwable) {}
                 throw DependencyResolutionException(
-                    "HTTP ${resp.statusCode()} downloading Android 14 headless runtime ($JAR_NAME) from $activeUrl"
+                    "HTTP ${resp.statusCode()} downloading Android 15 headless runtime ($JAR_NAME) from $activeUrl"
                 )
             }
             val totalBytes = resp.headers().firstValueAsLong("content-length").orElse(-1L)
@@ -245,11 +246,11 @@ public object RobolectricToolchain {
                             if (totalBytes > 0L) {
                                 val totalMb = maxOf(1L, totalBytes / (1024L * 1024L))
                                 onProgress(
-                                    "Downloading Android 14 headless runtime ($dlMb / $totalMb MB)…"
+                                    "Downloading Android 15 headless runtime ($dlMb / $totalMb MB)…"
                                 )
                             } else {
                                 onProgress(
-                                    "Downloading Android 14 headless runtime ($dlMb MB)…"
+                                    "Downloading Android 15 headless runtime ($dlMb MB)…"
                                 )
                             }
                         }
@@ -292,7 +293,7 @@ public object RobolectricToolchain {
             throw BuildCancelledException()
         } catch (e: Exception) {
             throw DependencyResolutionException(
-                "Failed to download Android 14 headless runtime ($JAR_NAME) from $url: ${e.message}. " +
+                "Failed to download Android 15 headless runtime ($JAR_NAME) from $url: ${e.message}. " +
                     "Check network connectivity or pre-populate ${targetJar.absolutePath}.",
                 e,
             )

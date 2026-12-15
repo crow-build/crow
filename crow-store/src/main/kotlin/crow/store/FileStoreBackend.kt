@@ -2,6 +2,7 @@ package crow.store
 
 import java.io.File
 import java.io.FileOutputStream
+import java.lang.ref.WeakReference
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -51,6 +52,10 @@ public class FileStoreBackend(
         } else {
             null
         }
+
+    init {
+        registerOpen(this)
+    }
 
     override fun readAll(): Map<String, String> =
         synchronized(lock) {
@@ -114,6 +119,7 @@ public class FileStoreBackend(
     }
 
     override fun close() {
+        unregisterOpen(this)
         flush()
         synchronized(queueLock) {
             closed = true
@@ -287,6 +293,42 @@ public class FileStoreBackend(
         val crc = CRC32()
         crc.update(text.toByteArray(StandardCharsets.UTF_8))
         return crc.value
+    }
+
+    public companion object {
+        private val registryLock = Any()
+        private val openBackends = ArrayList<WeakReference<FileStoreBackend>>()
+
+        private fun registerOpen(backend: FileStoreBackend) {
+            synchronized(registryLock) {
+                openBackends.removeAll { it.get() == null }
+                openBackends.add(WeakReference(backend))
+            }
+        }
+
+        private fun unregisterOpen(backend: FileStoreBackend) {
+            synchronized(registryLock) {
+                openBackends.removeAll { ref ->
+                    val target = ref.get()
+                    target == null || target === backend
+                }
+            }
+        }
+
+        /**
+         * Flushes every currently open [FileStoreBackend] synchronously so queued asynchronous
+         * writes are durably committed to disk before process exit or a headless checkpoint.
+         */
+        public fun flushAll() {
+            val snapshot =
+                synchronized(registryLock) {
+                    openBackends.removeAll { it.get() == null }
+                    openBackends.mapNotNull { it.get() }
+                }
+            for (backend in snapshot) {
+                backend.flush()
+            }
+        }
     }
 }
 

@@ -42,6 +42,10 @@ pub const STREAM_SESSION_DATA: u32 = 0;
 /// Stream ID carrying a 4-byte big-endian exit code when a protocol session ends cleanly.
 pub const STREAM_SESSION_EXIT: u32 = 1;
 
+/// Stream ID sent by `crow-daemon` before an idle shutdown so attached proxies park instead of
+/// reconnecting immediately (`AGENTIC-CLOUD.md §5.4`).
+pub const STREAM_SESSION_IDLE: u32 = 2;
+
 /// A single framed message on a `crow-daemon` v1 connection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {

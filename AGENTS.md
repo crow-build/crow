@@ -61,7 +61,7 @@ cd ../Crow-<task>
    ```
    `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve. `check-public-tree.sh` (emails, PNGs, large files) and `:checkSiteSnippets` (every Kotlin block on the site compiles under crow-compiler) are CI's first checks in their jobs: when one fails, CI skips every step after it.
    If your change intentionally adds or updates public library API, run `gradle updateApi` and commit the updated `<module>/api/*.api` dump.
-   If it touches `crow-build`, `build-logic`, `crow-codegen` or a `crow.jsonc`, also run `gradle checkBuildParity` (`docs/proposal/BUILD-PATHS.md` §4: `crow-build` must build `apps/showcase` the same as Gradle; needs the Android SDK, and the network the first time).
+   If it touches `crow-build`, `build-logic`, `crow-codegen` or a `crow.jsonc`, also run `scripts/check-build-parity.sh` (`gradle checkBuildParity` plus the release App Bundle comparison, signed with a throwaway key; `docs/proposal/BUILD-PATHS.md` §4: `crow-build` must build `apps/showcase` the same as Gradle; needs the Android SDK, and the network the first time).
 2. After modifying `crow-compiler`, rebuild dependent modules and APKs with `--rerun-tasks`.
 3. UI changes are verified both headlessly (`crow-ui-test`) and on an Android emulator or device (`adb -s <serial>`). Keep review screenshots out of git (link them from the handoff instead).
 4. A new test proves itself: break the code it guards and watch it fail before you trust it.
