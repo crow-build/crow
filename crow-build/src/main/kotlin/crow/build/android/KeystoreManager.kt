@@ -6,15 +6,29 @@ import java.nio.file.attribute.PosixFilePermission
 import java.security.SecureRandom
 import java.util.Base64
 
-/** Result of generating a new upload keystore via `crow keys new` (`AGENTIC-CLOUD.md §5.6`). */
+/**
+ * Result of generating a new upload keystore via `crow keys new` (`AGENTIC-CLOUD.md §5.6`).
+ *
+ * [password] is for in-process callers only. Nothing a command prints carries it or the keystore:
+ * on an agent's machine, stdout is the model transcript.
+ */
 public data class GeneratedUploadKeystore(
     public val keystoreFile: File,
     public val alias: String,
     public val password: String,
-    public val storeBase64: String,
+    /** `0600` properties file next to the keystore holding its signing credentials. */
+    public val credentialsFile: File,
     public val certPem: String,
+    /**
+     * A `fly secrets set` command that reads the keystore and passwords from [keystoreFile] and
+     * [credentialsFile] when run, so the secrets never appear in output or shell history.
+     */
     public val flySecretsCommand: String,
-)
+) {
+    override fun toString(): String =
+        "GeneratedUploadKeystore(keystoreFile=$keystoreFile, alias=$alias, password=<redacted>, " +
+            "credentialsFile=$credentialsFile)"
+}
 
 /**
  * Generates and inspects Android Play upload keystores (`crow keys new` and `crow keys export-cert`,
@@ -51,7 +65,10 @@ public object KeystoreManager {
             )
         }
         dest.parentFile?.mkdirs()
+        val credentials = File(dest.parentFile, dest.name.substringBeforeLast('.') + ".properties")
         if (dest.exists()) dest.delete()
+        // Only reachable with overwrite: the old credentials describe the replaced key.
+        if (credentials.exists()) credentials.delete()
 
         val actualPass = password?.takeIf { it.length >= 6 } ?: generateStrongPassword()
         val keytool = AabPackager.resolveJdkTool("keytool")
@@ -93,28 +110,56 @@ public object KeystoreManager {
         }
         setPosixPermsBestEffort(dest, dir = false)
 
-        val storeBase64 = Base64.getEncoder().encodeToString(dest.readBytes())
         val certPem =
             exportUploadCertificate(
                 keystoreFile = dest,
                 alias = alias,
                 storePassword = actualPass,
             )
+        writeSigningProperties(credentials, dest, alias, actualPass)
+        val ks = shellQuote(dest.absolutePath)
+        val props = shellQuote(credentials.absolutePath)
         val flyCmd =
             "fly secrets set " +
-                "CROW_RELEASE_STORE_BASE64='$storeBase64' " +
-                "CROW_RELEASE_STORE_PASSWORD='$actualPass' " +
-                "CROW_RELEASE_KEY_ALIAS='$alias' " +
-                "CROW_RELEASE_KEY_PASSWORD='$actualPass'"
+                "CROW_RELEASE_STORE_BASE64=\"\$(base64 < $ks | tr -d '\\n')\" " +
+                "CROW_RELEASE_STORE_PASSWORD=\"\$(sed -n 's/^storePassword=//p' $props)\" " +
+                "CROW_RELEASE_KEY_ALIAS=${shellQuote(alias)} " +
+                "CROW_RELEASE_KEY_PASSWORD=\"\$(sed -n 's/^keyPassword=//p' $props)\""
         return GeneratedUploadKeystore(
             keystoreFile = dest,
             alias = alias,
             password = actualPass,
-            storeBase64 = storeBase64,
+            credentialsFile = credentials,
             certPem = certPem,
             flySecretsCommand = flyCmd,
         )
     }
+
+    /**
+     * Writes `storeFile`, `storePassword`, `keyAlias` and `keyPassword` for [keystoreFile] to
+     * [target] with `0600` permissions: the format `keystore.properties` uses, which both the
+     * zero-Gradle release lane and `build-logic` read. Refuses to replace an existing [target].
+     */
+    public fun writeSigningProperties(
+        target: File,
+        keystoreFile: File,
+        alias: String,
+        password: String,
+    ) {
+        check(!target.exists()) { "Refusing to overwrite ${target.absolutePath}" }
+        target.parentFile?.mkdirs()
+        // Create it empty with 0600 before any secret is written into it.
+        Files.createFile(target.toPath())
+        setPosixPermsBestEffort(target, dir = false)
+        val props = java.util.Properties()
+        props["storeFile"] = keystoreFile.absolutePath
+        props["storePassword"] = password
+        props["keyAlias"] = alias
+        props["keyPassword"] = password
+        target.outputStream().use { props.store(it, "Release signing for ${keystoreFile.name}. Never commit this file.") }
+    }
+
+    private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
     /** Exports the RFC 7468 PEM upload certificate from [keystoreFile] via `keytool -exportcert -rfc`. */
     public fun exportUploadCertificate(

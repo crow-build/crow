@@ -380,22 +380,22 @@ public final class crow/build/android/DiagnosticsResult {
 }
 
 public final class crow/build/android/GeneratedUploadKeystore {
-	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)V
 	public final fun component1 ()Ljava/io/File;
 	public final fun component2 ()Ljava/lang/String;
 	public final fun component3 ()Ljava/lang/String;
-	public final fun component4 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/io/File;
 	public final fun component5 ()Ljava/lang/String;
 	public final fun component6 ()Ljava/lang/String;
-	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/GeneratedUploadKeystore;
-	public static synthetic fun copy$default (Lcrow/build/android/GeneratedUploadKeystore;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/GeneratedUploadKeystore;
+	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/GeneratedUploadKeystore;
+	public static synthetic fun copy$default (Lcrow/build/android/GeneratedUploadKeystore;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/GeneratedUploadKeystore;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAlias ()Ljava/lang/String;
 	public final fun getCertPem ()Ljava/lang/String;
+	public final fun getCredentialsFile ()Ljava/io/File;
 	public final fun getFlySecretsCommand ()Ljava/lang/String;
 	public final fun getKeystoreFile ()Ljava/io/File;
 	public final fun getPassword ()Ljava/lang/String;
-	public final fun getStoreBase64 ()Ljava/lang/String;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
 }
@@ -478,6 +478,7 @@ public final class crow/build/android/KeystoreManager {
 	public static synthetic fun createUploadKeystore$default (Lcrow/build/android/KeystoreManager;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;ZILjava/lang/Object;)Lcrow/build/android/GeneratedUploadKeystore;
 	public final fun exportUploadCertificate (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/lang/String;
 	public static synthetic fun exportUploadCertificate$default (Lcrow/build/android/KeystoreManager;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun writeSigningProperties (Ljava/io/File;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)V
 }
 
 public final class crow/build/android/LibraryManifestInput {

@@ -56,7 +56,29 @@ class ShipLaneTest {
             assertTrue(generated.keystoreFile.isFile)
             assertEquals("upload", generated.alias)
             assertTrue(generated.certPem.contains("-----BEGIN CERTIFICATE-----"))
+            // Secrets never appear in anything printed: the command reads them from files.
             assertTrue(generated.flySecretsCommand.contains("CROW_RELEASE_STORE_BASE64="))
+            assertFalse(generated.password in generated.flySecretsCommand)
+            assertFalse(generated.password in generated.toString())
+            assertTrue(generated.flySecretsCommand.contains(generated.credentialsFile.absolutePath))
+            val creds =
+                java.util.Properties().apply { generated.credentialsFile.inputStream().use(::load) }
+            assertEquals(generated.password, creds.getProperty("storePassword"))
+            assertEquals(generated.password, creds.getProperty("keyPassword"))
+            assertEquals("upload", creds.getProperty("keyAlias"))
+            assertEquals(generated.keystoreFile.absolutePath, creds.getProperty("storeFile"))
+            assertEquals(
+                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                Files.getPosixFilePermissions(generated.credentialsFile.toPath()),
+            )
+            // The release lane reads the written file as a project's keystore.properties.
+            generated.credentialsFile.copyTo(File(tmp, "keystore.properties"))
+            ReleaseSigningResolver.resolveRelease(
+                    projectDir = tmp,
+                    manifestSigning = null,
+                    envLookup = { null },
+                )
+                .use { assertEquals(generated.keystoreFile, it.credentials.keystoreFile) }
 
             // Verify 0600 on keystore file and 0700 on keys dir on POSIX.
             val filePerms = Files.getPosixFilePermissions(generated.keystoreFile.toPath())
@@ -142,7 +164,9 @@ class ShipLaneTest {
                                 crowCompilerPluginJar = compilerPluginJar,
                                 env =
                                     mapOf(
-                                        "CROW_RELEASE_STORE_BASE64" to keys.storeBase64,
+                                        "CROW_RELEASE_STORE_BASE64" to
+                                            java.util.Base64.getEncoder()
+                                                .encodeToString(keys.keystoreFile.readBytes()),
                                         "CROW_RELEASE_STORE_PASSWORD" to keys.password,
                                         "CROW_RELEASE_KEY_ALIAS" to keys.alias,
                                         "CROW_RELEASE_KEY_PASSWORD" to keys.password,

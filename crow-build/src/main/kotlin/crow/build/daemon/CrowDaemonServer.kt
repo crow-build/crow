@@ -3967,12 +3967,40 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 outputFile = outFile,
                 overwrite = overwrite,
             )
+        // Point the project's gitignored keystore.properties at the new key, unless it already
+        // configures signing (never silently repoint a release lane at a different key).
+        val projectProps = File(projectDir, "keystore.properties")
+        val configuredProject =
+            if (projectProps.exists()) {
+                false
+            } else {
+                KeystoreManager.writeSigningProperties(
+                    target = projectProps,
+                    keystoreFile = generated.keystoreFile,
+                    alias = generated.alias,
+                    password = generated.password,
+                )
+                true
+            }
+        // Paths only: on an agent's machine stdout is the model transcript, so neither the
+        // password nor the keystore bytes are ever printed or returned.
         val outputText = buildString {
             appendLine("Generated upload keystore: ${generated.keystoreFile.absolutePath}")
             appendLine("Key alias: ${generated.alias}")
-            appendLine("IMPORTANT: Back up this keystore and password in a password manager before registering with Google Play.")
+            appendLine("Credentials (0600, password inside): ${generated.credentialsFile.absolutePath}")
+            if (configuredProject) {
+                appendLine("Release signing configured: ${projectProps.absolutePath} (gitignored)")
+            } else {
+                appendLine(
+                    "${projectProps.absolutePath} already exists and was left unchanged; point it at the new keystore to use it."
+                )
+            }
             appendLine()
-            appendLine("To configure CI / Fly secrets:")
+            appendLine(
+                "IMPORTANT: back up both files off this machine (a password manager) before the first Play upload. Cloud machines are disposable, and a lost upload key means a Play upload-key reset."
+            )
+            appendLine()
+            appendLine("To set CI / Fly secrets (reads the files; nothing secret is printed):")
             appendLine("  ${generated.flySecretsCommand}")
         }
         return ConfigNode.ObjectNode(
@@ -3980,8 +4008,10 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 "alias" to ConfigNode.StringNode(generated.alias),
                 "applicationId" to ConfigNode.StringNode(appId),
                 "certPem" to ConfigNode.StringNode(generated.certPem),
+                "credentialsPath" to ConfigNode.StringNode(generated.credentialsFile.absolutePath),
                 "exitCode" to ConfigNode.IntNode(0L),
                 "flySecretsCommand" to ConfigNode.StringNode(generated.flySecretsCommand),
+                "projectSigningConfigured" to ConfigNode.BoolNode(configuredProject),
                 "keystorePath" to ConfigNode.StringNode(generated.keystoreFile.absolutePath),
                 "ok" to ConfigNode.BoolNode(true),
                 "output" to ConfigNode.StringNode(outputText.trimEnd()),
