@@ -28,6 +28,7 @@ jobs:
   checks:
     name: Tests, hygiene, ABI, release APKs, publish dry run
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     if: github.event_name != 'schedule'
     steps:
       - name: Checkout
@@ -89,45 +90,72 @@ jobs:
 
       - name: Run unit tests, hygiene checks, ABI validation, and local publish dry run
         run: |
-          gradle cleanLocalStaging
-          gradle \
-            :crow-signals:test \
-            :crow-runtime:test \
-            :crow-runtime-test:test \
-            :crow-router:test \
-            :crow-image:test \
-            :crow-query:test \
-            :crow-store:testReleaseUnitTest \
-            :crow-state:test \
-            :crow-color:test \
-            :crow-schema:test \
-            :crow-inject:test \
-            :crow-motion:test \
-            :crow-compiler:test \
-            :crow-agent:test \
-            :crow-live:test \
-            :crow-build:test \
-            :crow-ui:testReleaseUnitTest \
-            :crow-agent-bridge:testReleaseUnitTest \
-            :crow-agent-ui:testReleaseUnitTest \
-            :crow-ui-test:testReleaseUnitTest \
-            :crow-live-android:testReleaseUnitTest \
-            :crow-guide:testReleaseUnitTest \
-            :crow-markdown:testReleaseUnitTest \
-            :crow-genui:testReleaseUnitTest \
-            :crow-media:testReleaseUnitTest \
-            :crow-material3:testReleaseUnitTest \
-            :crow-lens:testReleaseUnitTest \
-            :crow-lens-agent:testReleaseUnitTest \
-            :crow-symbols:testReleaseUnitTest \
-            :crow-system:testReleaseUnitTest \
-            :benchmarks:e1:testGapDebugUnitTest \
-            checkCorePurity \
-            checkCoreIndependence \
-            checkDesignSystemHygiene \
-            checkApi \
-            validateLocalStaging \
-            -Pcrow.fuzz.seeds=100000
+          mkdir -p build/ci-hang-dumps
+          ./scripts/ci-hang-watchdog.sh \
+            --delay-minutes 14 \
+            --interval-minutes 5 \
+            --parent-pid "$$" \
+            --out build/ci-hang-dumps/thread-dump.txt &
+          WATCHDOG_PID=$!
+          stop_watchdog() {
+            kill "$WATCHDOG_PID" 2>/dev/null || true
+            wait "$WATCHDOG_PID" 2>/dev/null || true
+          }
+          trap stop_watchdog EXIT
+
+          rc=0
+          gradle cleanLocalStaging || rc=$?
+          if [ "$rc" -eq 0 ]; then
+            gradle \
+              :crow-signals:test \
+              :crow-runtime:test \
+              :crow-runtime-test:test \
+              :crow-router:test \
+              :crow-image:test \
+              :crow-query:test \
+              :crow-store:testReleaseUnitTest \
+              :crow-state:test \
+              :crow-color:test \
+              :crow-schema:test \
+              :crow-inject:test \
+              :crow-motion:test \
+              :crow-compiler:test \
+              :crow-agent:test \
+              :crow-live:test \
+              :crow-build:test \
+              :crow-ui:testReleaseUnitTest \
+              :crow-agent-bridge:testReleaseUnitTest \
+              :crow-agent-ui:testReleaseUnitTest \
+              :crow-ui-test:testReleaseUnitTest \
+              :crow-live-android:testReleaseUnitTest \
+              :crow-guide:testReleaseUnitTest \
+              :crow-markdown:testReleaseUnitTest \
+              :crow-genui:testReleaseUnitTest \
+              :crow-media:testReleaseUnitTest \
+              :crow-material3:testReleaseUnitTest \
+              :crow-lens:testReleaseUnitTest \
+              :crow-lens-agent:testReleaseUnitTest \
+              :crow-symbols:testReleaseUnitTest \
+              :crow-system:testReleaseUnitTest \
+              :benchmarks:e1:testGapDebugUnitTest \
+              checkCorePurity \
+              checkCoreIndependence \
+              checkDesignSystemHygiene \
+              checkApi \
+              validateLocalStaging \
+              -Pcrow.fuzz.seeds=100000 || rc=$?
+          fi
+          stop_watchdog
+          trap - EXIT
+          exit "$rc"
+
+      - name: Upload thread dumps on hang or failure
+        if: failure() || cancelled()
+        uses: actions/upload-artifact@v6
+        with:
+          name: ci-hang-thread-dumps
+          path: build/ci-hang-dumps/
+          if-no-files-found: ignore
 
       - name: Assemble release benchmark APKs
         run: |
@@ -138,6 +166,7 @@ jobs:
   history:
     name: Public history (one root commit)
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - name: Checkout with full history
         uses: actions/checkout@v5
@@ -150,6 +179,7 @@ jobs:
   stranger-test:
     name: Stranger test (install -> crow new -> build -> test -> Gradle plugin)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: github.event_name != 'schedule'
     steps:
       - name: Checkout
@@ -199,6 +229,7 @@ jobs:
   headless-render:
     name: Headless render
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     if: github.event_name != 'schedule'
     steps:
       - name: Checkout
@@ -240,6 +271,7 @@ jobs:
   site:
     name: Site build, snippet check, API reference, and link check
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     if: github.event_name != 'schedule'
     steps:
       - name: Checkout
@@ -308,6 +340,7 @@ jobs:
   emulator:
     name: Emulator smoke run (scheduled)
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     if: (github.event_name == 'schedule' && github.repository == 'crow-build/crow') || (github.event_name == 'workflow_dispatch' && inputs.run_emulator)
     steps:
       - name: Checkout

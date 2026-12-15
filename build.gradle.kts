@@ -8,8 +8,10 @@ import crow.gradle.UploadToCentralPortalTask
 import crow.gradle.ValidateLocalStagingTask
 import crow.gradle.VerifySiteSnippetFixturesTask
 import crow.gradle.VerifySiteSnippetsTask
+import java.time.Duration
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.api.tasks.testing.Test
 import org.jetbrains.kotlin.gradle.tasks.KotlinCompile
 
 plugins {
@@ -81,6 +83,12 @@ val checkCorePurity =
 subprojects {
     if (name in pureCoreModules) {
         tasks.matching { it.name == "check" }.configureEach { dependsOn(checkCorePurity) }
+    }
+    // Fail hung test JVMs promptly instead of running for hours in CI. All Crow modules run on
+    // JUnit 4 (junit:4.13.2), which has no global per-test timeout property; CI also runs
+    // scripts/ci-hang-watchdog.sh to dump every JVM's stack trace before this timeout triggers.
+    tasks.withType<Test>().configureEach {
+        timeout.set(Duration.ofMinutes(15))
     }
 }
 

@@ -31,6 +31,7 @@ jobs:
   verify:
     name: Verify channel, promotion, tests, hygiene, ABI, and installer
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     outputs:
       channel: ${{ steps.resolve.outputs.channel }}
       version: ${{ steps.resolve.outputs.version }}
@@ -217,6 +218,7 @@ jobs:
     needs: verify
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -259,6 +261,7 @@ jobs:
     needs: [verify, build-daemon]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
@@ -344,6 +347,7 @@ jobs:
     needs: [verify, build-cli]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     environment: release-staging
     steps:
       - name: Checkout
@@ -418,6 +422,7 @@ jobs:
     needs: [verify, build-cli, build-bundle]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment: release-staging
     permissions:
       contents: write
@@ -557,6 +562,7 @@ jobs:
     needs: [verify, upload-and-draft]
     if: needs.verify.outputs.channel != 'resume'
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
     environment: release-staging
     strategy:
       fail-fast: false
@@ -647,6 +653,7 @@ jobs:
       needs.verify.outputs.channel == 'dry-run' &&
       needs.upload-and-draft.result != 'skipped'
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: release-staging
     permissions:
       contents: write
@@ -685,6 +692,7 @@ jobs:
     needs: [verify, upload-and-draft, stranger-test]
     if: needs.verify.outputs.channel == 'rc'
     runs-on: ubuntu-latest
+    timeout-minutes: 25
     environment: release-rc
     permissions:
       contents: write
@@ -814,6 +822,7 @@ jobs:
     needs: [verify, upload-and-draft, stranger-test]
     if: needs.verify.outputs.channel == 'stable'
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     environment: release-publish
     permissions:
       contents: write
@@ -933,6 +942,7 @@ jobs:
     needs: verify
     if: needs.verify.outputs.channel == 'resume'
     runs-on: ubuntu-latest
+    timeout-minutes: 75
     environment: release-publish
     permissions:
       contents: write
@@ -1022,6 +1032,7 @@ jobs:
         (needs.verify.outputs.channel == 'resume' && needs.resume-release.result == 'success')
       )
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - name: Checkout
         uses: actions/checkout@v5
