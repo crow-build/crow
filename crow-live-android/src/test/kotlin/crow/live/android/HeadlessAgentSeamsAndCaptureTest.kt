@@ -19,6 +19,7 @@ import crow.ui.Text
 import crow.ui.TextField
 import crow.ui.dp
 import crow.ui.fillMaxWidth
+import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.node.CrowView
 import crow.ui.semantics
@@ -154,6 +155,73 @@ class HeadlessAgentSeamsAndCaptureTest {
             assertEquals(160, decoded.height)
 
             cropped.recycle()
+            bmp.recycle()
+        } finally {
+            owner.dispose()
+        }
+    }
+
+    /**
+     * A secret drawn somewhere else by its layer (an animation, a `graphicsLayer`) must be masked
+     * where it is drawn: masks follow the layer's translation, scale and rotation, not layout.
+     */
+    @Test
+    fun windowCaptureMasksSecretsWhereTheirLayerDrawsThem() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        val host = CrowView(activity)
+        val owner =
+            host.setContent {
+                Column(Modifier.size(200.dp, 200.dp)) {
+                    // Laid out at y=0..20, x=0..40; drawn 100 px right and 120 px down, scaled 2x
+                    // about its center: x=80..160, y=110..150.
+                    Box(
+                        Modifier.size(40.dp, 20.dp).graphicsLayer {
+                            translationX = 100f
+                            translationY = 120f
+                            scale = 2f
+                        }
+                    ) {
+                        Box(Modifier.size(40.dp, 20.dp).semantics { agentSecret() }) {
+                            Text("sk-moved")
+                        }
+                    }
+                    // Laid out at x=0..60, y=20..40; rotated 90 degrees about its center (30, 30):
+                    // drawn at x=20..40, y=0..60.
+                    Box(Modifier.size(60.dp, 20.dp).graphicsLayer { rotation = 90f }) {
+                        Box(Modifier.size(60.dp, 20.dp).semantics { agentSecret() }) {
+                            Text("sk-turned")
+                        }
+                    }
+                }
+            }
+        try {
+            flush()
+            activity.setContentView(host)
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle()
+            host.measure(
+                MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(200, MeasureSpec.EXACTLY),
+            )
+            host.layout(0, 0, 200, 200)
+            val loc = IntArray(2)
+            host.getLocationInWindow(loc)
+            val ox = loc[0]
+            val oy = loc[1]
+
+            val rects = WindowCapture.collectSecretAndHiddenWindowRects(activity.window.decorView)
+            val bmp = Bitmap.createBitmap(ox + 200, oy + 200, Bitmap.Config.ARGB_8888)
+            bmp.eraseColor(0xFFFFFFFF.toInt())
+            WindowCapture.maskRectsOnBitmap(bmp, rects)
+            val white = 0xFFFFFFFF.toInt()
+            for ((x, y) in listOf(81 to 111, 120 to 130, 158 to 148, 30 to 2, 30 to 58)) {
+                assertFalse(
+                    bmp.getPixel(ox + x, oy + y) == white,
+                    "drawn secret at ($x, $y) must be masked; rects=$rects",
+                )
+            }
+            // Where layout placed it, nothing is drawn: no mask there.
+            assertEquals(white, bmp.getPixel(ox + 10, oy + 10))
+            assertEquals(white, bmp.getPixel(ox + 55, oy + 30))
             bmp.recycle()
         } finally {
             owner.dispose()

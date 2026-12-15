@@ -665,6 +665,12 @@ internal object SemanticsTree {
      * Collects ancestor-clipped host-coordinate rectangles (`[left, top, right, bottom]`) for every
      * visible node inside an `agentSecret()`, `agentHidden()`, or password subtree, including
      * layout containers with no semantics of their own (`AGENTIC-CLOUD.md §5.0`).
+     *
+     * Rectangles follow where nodes are *drawn*, not where layout placed them: each layer's
+     * translation, scale and rotation (a `graphicsLayer`, an enter animation, a pager slide) is
+     * accumulated down the tree and a masked box is covered by its transformed bounding box. A
+     * layer rotating in 3D has no 2D bound, so a masked node under one covers its whole clip.
+     * Masks may over-cover, never under-cover.
      */
     fun collectSecretAndHiddenRects(host: CrowView, root: LNode): List<IntArray> {
         val out = ArrayList<IntArray>()
@@ -672,13 +678,16 @@ internal object SemanticsTree {
         val viewportH = if (host.height > 0) host.height else root.measuredHeight
         val rootClip = Rect(0, 0, viewportW, viewportH)
         val scratchBox = IntArray(4)
+        val scratchLayer = FloatArray(7)
 
         fun visit(
             node: LNode,
             originX: Int,
             originY: Int,
+            parentMatrix: FloatArray,
             clip: Rect,
             inheritedMask: Boolean,
+            under3d: Boolean,
         ) {
             if (node.isHidden || node.isDormant || node.isUnplaced || node is OverlayCatcherNode) {
                 return
@@ -689,25 +698,32 @@ internal object SemanticsTree {
                     node.isAgentHidden ||
                     (node is TextFieldNode && node.isPassword)
 
-            node.ownBox(scratchBox)
-            val boxLeft = originX + scratchBox[0]
-            val boxTop = originY + scratchBox[1]
-            val boxRight = originX + scratchBox[2]
-            val boxBottom = originY + scratchBox[3]
+            val rotates3d = node.layerDrawTransform(scratchLayer)
+            val matrix = withLayer(parentMatrix, scratchLayer, originX, originY)
+            val in3d = under3d || rotates3d
 
-            val clipped = Rect(boxLeft, boxTop, boxRight, boxBottom)
+            node.ownBox(scratchBox)
+            val clipped =
+                mappedBounds(
+                    matrix,
+                    originX + scratchBox[0],
+                    originY + scratchBox[1],
+                    originX + scratchBox[2],
+                    originY + scratchBox[3],
+                )
             val visible = clipped.intersect(clip) && !clipped.isEmpty
 
             val clipsChildren = isScrollableContainer(node) || node.isClipped
-            if (masked && visible) {
-                out += intArrayOf(clipped.left, clipped.top, clipped.right, clipped.bottom)
-                // Entire subtree lies within this clipped rect unless children extend beyond it;
-                // continue walking unclipped children only when clipsChildren is false.
-                if (clipsChildren) return
+            if (masked && (visible || in3d)) {
+                // Under a 3D rotation the drawn pixels can land anywhere inside the clip.
+                val r = if (in3d) clip else clipped
+                if (!r.isEmpty) out += intArrayOf(r.left, r.top, r.right, r.bottom)
+                if (clipsChildren || in3d) return
             }
 
+            // Under a 3D rotation the 2D bounds are not where the clip lands: keep the outer clip.
             val childClip =
-                if (clipsChildren) {
+                if (clipsChildren && !in3d) {
                     if (!visible) return
                     clipped
                 } else {
@@ -716,46 +732,92 @@ internal object SemanticsTree {
 
             val sx = node.childScrollOffsetX
             val sy = if (node.offsetsChildrenY) node.scrollY else 0
+            fun visitChild(child: LNode) =
+                visit(
+                    child,
+                    originX - sx + child.x + child.offsetX,
+                    originY - sy + child.y + child.offsetY,
+                    matrix,
+                    childClip,
+                    masked,
+                    in3d,
+                )
             when (node) {
-                is LazyListNode -> {
-                    for (p in node.layout.placed) {
-                        val child = node.nodes[p.key] ?: continue
-                        visit(
-                            child,
-                            originX - sx + child.x + child.offsetX,
-                            originY - sy + child.y + child.offsetY,
-                            childClip,
-                            masked,
-                        )
-                    }
-                }
-                is LazyGridNode -> {
-                    for (p in node.layout.placed) {
-                        val child = node.nodes[p.key] ?: continue
-                        visit(
-                            child,
-                            originX - sx + child.x + child.offsetX,
-                            originY - sy + child.y + child.offsetY,
-                            childClip,
-                            masked,
-                        )
-                    }
-                }
-                else -> {
-                    forEachVisualChild(node) { child ->
-                        visit(
-                            child,
-                            originX - sx + child.x + child.offsetX,
-                            originY - sy + child.y + child.offsetY,
-                            childClip,
-                            masked,
-                        )
-                    }
-                }
+                is LazyListNode ->
+                    for (p in node.layout.placed) node.nodes[p.key]?.let(::visitChild)
+                is LazyGridNode ->
+                    for (p in node.layout.placed) node.nodes[p.key]?.let(::visitChild)
+                else -> forEachVisualChild(node) { visitChild(it) }
             }
         }
 
-        visit(root, root.x, root.y, rootClip, inheritedMask = false)
+        visit(root, root.x, root.y, IDENTITY_AFFINE, rootClip, inheritedMask = false, under3d = false)
         return out
+    }
+
+    /** `[a, b, c, d, e, f]`: maps (x, y) to (a·x + c·y + e, b·x + d·y + f). */
+    private val IDENTITY_AFFINE = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
+
+    /**
+     * [parent] followed by a node's layer transform [layer] (see [LNode.layerDrawTransform]) for a
+     * node whose origin is at ([originX], [originY]): `p' = t + P + S·R·(p − P)` with pivot `P`,
+     * the order `LNodeDraw` applies translate, scale and rotate in. Returns [parent] itself when
+     * the layer is the identity.
+     */
+    private fun withLayer(parent: FloatArray, layer: FloatArray, originX: Int, originY: Int): FloatArray {
+        val tx = layer[0]
+        val ty = layer[1]
+        val scaleX = layer[2]
+        val scaleY = layer[3]
+        val degrees = layer[4]
+        if (tx == 0f && ty == 0f && scaleX == 1f && scaleY == 1f && degrees == 0f) return parent
+        val rad = Math.toRadians(degrees.toDouble())
+        val cos = kotlin.math.cos(rad).toFloat()
+        val sin = kotlin.math.sin(rad).toFloat()
+        // Linear part M = S·R.
+        val m00 = scaleX * cos
+        val m01 = -scaleX * sin
+        val m10 = scaleY * sin
+        val m11 = scaleY * cos
+        val px = originX + layer[5]
+        val py = originY + layer[6]
+        // Translation t + P − M·P.
+        val lx = tx + px - (m00 * px + m01 * py)
+        val ly = ty + py - (m10 * px + m11 * py)
+        val (a, b, c, d, e) = parent
+        val f = parent[5]
+        return floatArrayOf(
+            a * m00 + c * m10,
+            b * m00 + d * m10,
+            a * m01 + c * m11,
+            b * m01 + d * m11,
+            a * lx + c * ly + e,
+            b * lx + d * ly + f,
+        )
+    }
+
+    /** Integer bounding box of the rectangle (l, t, r, b) mapped through affine [m]. */
+    private fun mappedBounds(m: FloatArray, l: Int, t: Int, r: Int, b: Int): Rect {
+        if (m === IDENTITY_AFFINE) return Rect(l, t, r, b)
+        var minX = Float.POSITIVE_INFINITY
+        var minY = Float.POSITIVE_INFINITY
+        var maxX = Float.NEGATIVE_INFINITY
+        var maxY = Float.NEGATIVE_INFINITY
+        for (corner in 0 until 4) {
+            val x = if (corner and 1 == 0) l.toFloat() else r.toFloat()
+            val y = if (corner and 2 == 0) t.toFloat() else b.toFloat()
+            val mx = m[0] * x + m[2] * y + m[4]
+            val my = m[1] * x + m[3] * y + m[5]
+            if (mx < minX) minX = mx
+            if (mx > maxX) maxX = mx
+            if (my < minY) minY = my
+            if (my > maxY) maxY = my
+        }
+        return Rect(
+            kotlin.math.floor(minX).toInt(),
+            kotlin.math.floor(minY).toInt(),
+            kotlin.math.ceil(maxX).toInt(),
+            kotlin.math.ceil(maxY).toInt(),
+        )
     }
 }
