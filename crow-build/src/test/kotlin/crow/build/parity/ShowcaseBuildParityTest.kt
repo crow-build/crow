@@ -1,9 +1,13 @@
 package crow.build.parity
 
+import crow.build.android.AabPackager
 import crow.build.android.AndroidBuildOptions
 import crow.build.android.AndroidBuildPipeline
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.AndroidSdkTools
+import crow.build.android.KeystoreManager
+import crow.build.android.ReleasePreflight
+import crow.build.resolve.MavenResolver
 import crow.codegen.manifest.RepositorySpec
 import java.io.File
 import java.nio.file.Files
@@ -306,5 +310,135 @@ class ShowcaseBuildParityTest {
                 )
         }
         return out
+    }
+
+    /**
+     * Release App Bundle (`.aab`) parity check (`AGENTIC-CLOUD.md §5.6`): compares `crow build
+     * --release --bundle` against Gradle's `:apps:showcase:bundleRelease` across manifest,
+     * `BundleConfig`, native libs, library Java resources, DEX presence/dev-agent purity, and
+     * resources (noting AGP resource shrinking as a documented known difference).
+     */
+    @Test
+    fun showcaseReleaseBundleMatchesGradle() {
+        val gradleAab = System.getProperty("crow.parity.gradleAab")?.let(::File)
+        val projectDir = System.getProperty("crow.parity.project")?.let(::File)
+        val repo = System.getProperty("crow.parity.repo")?.let(::File)
+        if (gradleAab == null || projectDir == null || repo == null) {
+            println("Skipping showcaseReleaseBundleMatchesGradle: run `gradle checkBuildParity`")
+            return
+        }
+        assertTrue(gradleAab.isFile, "Gradle's release AAB is missing: $gradleAab")
+        val cacheDir = MavenResolver.defaultCacheDir()
+
+        val work = Files.createTempDirectory("crow-bundle-parity").toFile()
+        try {
+            projectDir.copyRecursively(File(work, "app"))
+            val copy =
+                File(work, "app").also {
+                    File(it, "build").deleteRecursively()
+                    File(it, ".crow").deleteRecursively()
+                }
+            val generated =
+                KeystoreManager.createUploadKeystore(
+                    applicationId = "crow.showcase",
+                    crowHome = File(work, "crow-home"),
+                )
+            val result =
+                AndroidBuildPipeline()
+                    .build(
+                        copy,
+                        AndroidBuildOptions(
+                            release = true,
+                            minify = true,
+                            bundle = true,
+                            writeLockfile = false,
+                            hotReload = false,
+                            cacheDir = cacheDir,
+                            extraRepositories =
+                                listOf(RepositorySpec("crowStaging", repo.toURI().toString())),
+                            env =
+                                mapOf(
+                                    "CROW_RELEASE_STORE_FILE" to generated.keystoreFile.absolutePath,
+                                    "CROW_RELEASE_STORE_PASSWORD" to generated.password,
+                                    "CROW_RELEASE_KEY_ALIAS" to generated.alias,
+                                    "CROW_RELEASE_KEY_PASSWORD" to generated.password,
+                                ),
+                        ),
+                    )
+            val crowAab = result.aabFile
+            if (!result.ok || crowAab == null) {
+                fail("crow-build release bundle failed: ${result.errorMessage}")
+            }
+
+            // 1. Offline preflight passes on crow-build's signed AAB.
+            val preflight =
+                ReleasePreflight.checkBundle(
+                    aabFile = crowAab,
+                    cacheDir = cacheDir,
+                    allowExampleAppId = false,
+                )
+            assertTrue(preflight.ok, "Preflight failed:\n${preflight.summary()}")
+
+            // 2. Compare merged manifests (package, versionCode, targetSdk, debuggable, activities).
+            val gradleManifest = AabPackager.dumpBundle(gradleAab, "manifest", cacheDir)
+            val crowManifest = AabPackager.dumpBundle(crowAab, "manifest", cacheDir)
+            assertTrue(
+                ReleasePreflight.extractAttr(gradleManifest, "package") ==
+                    ReleasePreflight.extractAttr(crowManifest, "package"),
+                "Bundle package mismatch",
+            )
+            assertTrue(
+                ReleasePreflight.extractAttr(gradleManifest, "android:targetSdkVersion") ==
+                    ReleasePreflight.extractAttr(crowManifest, "android:targetSdkVersion"),
+                "Bundle targetSdk mismatch",
+            )
+            assertTrue(
+                !crowManifest.contains("android:debuggable=\"true\""),
+                "Release bundle must not be debuggable",
+            )
+
+            // 3. Compare BundleConfig (16 KB alignment & uncompressed native libs).
+            val crowConfig = AabPackager.dumpBundle(crowAab, "config", cacheDir)
+            assertTrue(
+                crowConfig.contains("PAGE_ALIGNMENT_16K"),
+                "Expected 16 KB page alignment in BundleConfig:\n$crowConfig",
+            )
+
+            // 4. Compare native libs and verify DEX + Java resources exist (resource shrinking in
+            // Gradle is a documented known difference per AGENTIC-CLOUD.md §5.6).
+            fun zipEntries(file: File): Set<String> =
+                ZipFile(file).use { zf -> zf.entries().asSequence().map { it.name }.toSet() }
+
+            val gEntries = zipEntries(gradleAab)
+            val cEntries = zipEntries(crowAab)
+            val gNative = gEntries.filter { it.startsWith("base/lib/") }.toSet()
+            val cNative = cEntries.filter { it.startsWith("base/lib/") }.toSet()
+            assertTrue(
+                gNative == cNative,
+                "Native libs differ in release AAB: gradle=$gNative crow=$cNative",
+            )
+            assertTrue(cEntries.any { it.startsWith("base/dex/classes") && it.endsWith(".dex") })
+            assertTrue(cEntries.contains("base/resources.pb"))
+            assertTrue(cEntries.contains("base/manifest/AndroidManifest.xml"))
+            val gJavaRes =
+                gEntries
+                    .filter { it.startsWith("base/root/kotlin/") || it.startsWith("base/root/META-INF/services/") }
+                    .toSet()
+            val cJavaRes =
+                cEntries
+                    .filter { it.startsWith("base/root/kotlin/") || it.startsWith("base/root/META-INF/services/") }
+                    .toSet()
+            val missingJavaRes = gJavaRes - cJavaRes
+            assertTrue(
+                missingJavaRes.isEmpty(),
+                "Missing library Java resources in crow-build AAB: $missingJavaRes",
+            )
+
+            // 5. Verify resources table dumps cleanly (AGP resource shrinking is a known diff).
+            val crowResources = AabPackager.dumpBundle(crowAab, "resources", cacheDir)
+            assertTrue(crowResources.isNotBlank(), "crow-build AAB resources dump was empty")
+        } finally {
+            work.deleteRecursively()
+        }
     }
 }

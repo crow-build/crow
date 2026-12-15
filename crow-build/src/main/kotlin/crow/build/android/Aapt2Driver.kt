@@ -100,6 +100,38 @@ public class Aapt2Driver(
         extraPackages: List<String> = emptyList(),
         proguardRulesOut: File? = null,
         assetsDirs: List<File> = emptyList(),
+    ): Aapt2LinkResult =
+        link(
+            androidJar = androidJar,
+            mergedManifest = mergedManifest,
+            compiledResourceArchives = compiledResourceArchives,
+            outputApk = outputApk,
+            rTxtOut = rTxtOut,
+            minSdk = minSdk,
+            targetSdk = targetSdk,
+            versionCode = versionCode,
+            versionName = versionName,
+            extraPackages = extraPackages,
+            proguardRulesOut = proguardRulesOut,
+            assetsDirs = assetsDirs,
+            protoFormat = false,
+        )
+
+    /** Links compiled resources into binary APK or protobuf-format (`--proto-format`) AAB input. */
+    public fun link(
+        androidJar: File,
+        mergedManifest: File,
+        compiledResourceArchives: List<File>,
+        outputApk: File,
+        rTxtOut: File,
+        minSdk: Int,
+        targetSdk: Int,
+        versionCode: Int,
+        versionName: String,
+        extraPackages: List<String> = emptyList(),
+        proguardRulesOut: File? = null,
+        assetsDirs: List<File> = emptyList(),
+        protoFormat: Boolean,
     ): Aapt2LinkResult {
         outputApk.parentFile?.mkdirs()
         rTxtOut.parentFile?.mkdirs()
@@ -111,6 +143,9 @@ public class Aapt2Driver(
         val cmd =
             ArrayList<String>().apply {
                 add("link")
+                if (protoFormat) {
+                    add("--proto-format")
+                }
                 add("-I")
                 add(androidJar.absolutePath)
                 add("--manifest")

@@ -128,6 +128,10 @@ public data class AndroidBuildOptions(
      * `null` falls back to this process's environment (in-process callers, tests).
      */
     public val env: Map<String, String>? = null,
+    /** When `true`, packages a signed Android App Bundle (`.aab`) via pinned `bundletool`. */
+    public val bundle: Boolean = false,
+    /** When `true`, also produces a universal sideloadable `.apks` archive from the `.aab`. */
+    public val apks: Boolean = false,
 ) {
     /** Environment lookup honoring [env] when the client sent one. */
     public fun envLookup(): (String) -> String? = clientEnvLookup(env)
@@ -184,6 +188,8 @@ public data class AndroidBuildResult(
     public val diagnostics: List<CompileDiagnostic> = emptyList(),
     public val errorMessage: String? = null,
     public val mappingFile: File? = null,
+    public val aabFile: File? = null,
+    public val apksFile: File? = null,
 )
 
 /**
@@ -782,13 +788,28 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     aar.manifestFile?.let { extractManifestPackage(it.readText()) }
                 }
             val useR8 = options.release && options.minify
+            val buildBundle = options.bundle || options.apks
             val aapt2ProguardOut = if (useR8) File(buildRoot, "aapt2-rules.pro") else null
+            val bundleAssetDirs =
+                if (buildBundle) {
+                    buildList {
+                        // Lowest priority first for aapt2 -A (later directories overlay earlier ones).
+                        for (aar in aarsLowestFirst) aar.assetsDir?.let { add(it) }
+                        resolveAndroidAssetsDir(canonicalDir)?.let { add(it) }
+                        activeFlavor
+                            .takeIf { it.isNotEmpty() }
+                            ?.let { File(canonicalDir, "src/$it/assets").takeIf { d -> d.isDirectory } }
+                            ?.let { add(it) }
+                    }
+                } else {
+                    emptyList()
+                }
             val linkResult =
                 aapt2.link(
                     androidJar = androidJar,
                     mergedManifest = mergedManifestFile,
                     compiledResourceArchives = compiledRes,
-                    outputApk = File(buildRoot, "base.apk"),
+                    outputApk = File(buildRoot, if (buildBundle) "base-proto.apk" else "base.apk"),
                     rTxtOut = File(buildRoot, "R.txt"),
                     minSdk = manifest.android.minSdk,
                     targetSdk = manifest.android.targetSdk,
@@ -796,6 +817,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     versionName = manifest.resolvedVersionName,
                     extraPackages = extraPkgs,
                     proguardRulesOut = aapt2ProguardOut,
+                    assetsDirs = bundleAssetDirs,
+                    protoFormat = buildBundle,
                 )
             finishStep("Linked resources", percent = 58, count = compiledRes.size)
 
@@ -954,6 +977,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     beginStep("r8", "Shrinking and dexing with R8", 84)
                     val r8 = InProcessR8(r8Jar)
                     val proguardFiles = buildList {
+                        add(AabPackager.extractBundledProguardRules(buildRoot))
                         linkResult.proguardRules?.let { add(it) }
                         for (aar in resolved.unpackedAars) addAll(aar.proguardFiles)
                         for (rel in manifest.android.proguardFiles) {
@@ -1030,10 +1054,6 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     d8Outcome.dexFiles
                 }
 
-            // 9. Package aligned APK (4B resources, 16KB .so libs) + Sign with apksigner
-            beginStep("package", "Packaging and signing APK", 94)
-            val unsignedApk = File(buildRoot, "${manifest.name}-$variantName-unsigned.apk")
-            val signedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
             val assetDirs = buildList {
                 activeFlavor
                     .takeIf { it.isNotEmpty() }
@@ -1050,6 +1070,68 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 resolveAndroidJniDir(canonicalDir)?.let { add(it) }
                 for (aar in aarsHighestFirst) aar.jniDir?.let { add(it) }
             }
+
+            if (buildBundle) {
+                beginStep("package", "Packaging and signing Android App Bundle (.aab)", 94)
+                val baseModuleZip = File(buildRoot, "base.zip")
+                AabPackager.buildBaseModuleZip(
+                    protoApk = linkResult.baseApk,
+                    dexFiles = dexFiles,
+                    nativeLibDirs = jniDirs,
+                    libraryJars = runtimeLibJars,
+                    outputZip = baseModuleZip,
+                )
+                val bundleConfigJson =
+                    AabPackager.writeBundleConfig(File(buildRoot, "BundleConfig.json"))
+                val signedAab = File(buildRoot, "${manifest.name}-$variantName.aab")
+                var universalApks: File? = null
+                ReleaseSigningResolver.resolve(
+                        projectDir = canonicalDir,
+                        manifest = manifest,
+                        options = options,
+                        signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
+                        flavorName = activeFlavor,
+                        materializeBase64 = true,
+                    )
+                    .use { resolvedSigning ->
+                        AabPackager.buildSignedAab(
+                            baseModuleZip = baseModuleZip,
+                            bundleConfigJson = bundleConfigJson,
+                            outputAab = signedAab,
+                            signing = resolvedSigning.credentials,
+                            cacheDir = options.cacheDir,
+                            locked = options.locked,
+                        )
+                        if (options.apks) {
+                            universalApks =
+                                AabPackager.buildUniversalApks(
+                                    aabFile = signedAab,
+                                    outputApks = File(buildRoot, "${manifest.name}-$variantName.apks"),
+                                    signing = resolvedSigning.credentials,
+                                    cacheDir = options.cacheDir,
+                                    locked = options.locked,
+                                )
+                        }
+                    }
+                finishStep("Packaged and signed Android App Bundle", percent = 100)
+                val totalMs = (System.nanoTime() - startNs) / 1_000_000L
+                return AndroidBuildResult(
+                    ok = true,
+                    apkFile = null,
+                    applicationId = appId,
+                    launchActivity = launchActivity,
+                    durationMs = totalMs,
+                    diagnostics = manifestWarnings + compileOutcome.diagnostics,
+                    mappingFile = mappingFile,
+                    aabFile = signedAab,
+                    apksFile = universalApks,
+                )
+            }
+
+            // 9. Package aligned APK (4B resources, 16KB .so libs) + Sign with apksigner
+            beginStep("package", "Packaging and signing APK", 94)
+            val unsignedApk = File(buildRoot, "${manifest.name}-$variantName-unsigned.apk")
+            val signedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
             ApkPackager.packageApk(
                 baseApk = linkResult.baseApk,
                 dexFiles = dexFiles,

@@ -102,11 +102,17 @@ val parityTest =
         testClassesDirs = sourceSets.test.get().output.classesDirs
         classpath = sourceSets.test.get().runtimeClasspath
         filter { includeTestsMatching("crow.build.parity.*") }
-        dependsOn(":apps:showcase:assembleDebug", ":publishToLocalStaging")
+        dependsOn(":apps:showcase:assembleDebug", ":apps:showcase:bundleRelease", ":publishToLocalStaging")
         systemProperty(
             "crow.parity.gradleApk",
             rootProject
                 .file("apps/showcase/build/outputs/apk/debug/showcase-debug.apk")
+                .absolutePath,
+        )
+        systemProperty(
+            "crow.parity.gradleAab",
+            rootProject
+                .file("apps/showcase/build/outputs/bundle/release/showcase-release.aab")
                 .absolutePath,
         )
         systemProperty("crow.parity.project", rootProject.file("apps/showcase").absolutePath)

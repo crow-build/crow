@@ -552,6 +552,8 @@ where
         Command::Build {
             release,
             minify,
+            bundle,
+            apks,
             locked,
             flavor,
             version_code,
@@ -569,6 +571,8 @@ where
                 .str_field("cwd", cwd.to_string_lossy())
                 .bool_field("release", release)
                 .bool_field("minify", minify)
+                .bool_field("bundle", bundle)
+                .bool_field("apks", apks)
                 .bool_field("locked", locked)
                 .opt_str_field("flavor", flavor.as_deref())
                 .opt_str_field("versionName", version_name.as_deref())
@@ -579,6 +583,82 @@ where
                 b = b.int_field("versionCode", vc);
             }
             route_to_daemon("build/android", b.build(), json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Keys {
+            action,
+            alias,
+            dname,
+            flavor,
+            out: out_path,
+            overwrite,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let method = if action == "export-cert" {
+                "keys/exportCert"
+            } else {
+                "keys/new"
+            };
+            let params = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .opt_str_field("alias", alias.as_deref())
+                .opt_str_field("dname", dname.as_deref())
+                .opt_str_field("flavor", flavor.as_deref())
+                .opt_str_field("out", out_path.as_deref())
+                .bool_field("overwrite", overwrite)
+                .bool_field("json", json)
+                .field("env", build_client_env_node())
+                .build();
+            route_to_daemon(method, params, json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Publish {
+            track,
+            draft,
+            rollout,
+            notes,
+            changes_not_sent_for_review,
+            confirm_production,
+            dry_run,
+            no_minify,
+            flavor,
+            version_code,
+            version_name,
+            aab,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
+                return code;
+            }
+            let mut b = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .str_field("track", track)
+                .bool_field("draft", draft)
+                .bool_field("changesNotSentForReview", changes_not_sent_for_review)
+                .bool_field("confirmProduction", confirm_production)
+                .bool_field("dryRun", dry_run)
+                .bool_field("noMinify", no_minify)
+                .opt_str_field("flavor", flavor.as_deref())
+                .opt_str_field("versionCode", version_code.as_deref())
+                .opt_str_field("versionName", version_name.as_deref())
+                .opt_str_field("aab", aab.as_deref())
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
+            if let Some(r) = rollout {
+                b = b.field("rollout", JsonValue::Float(r));
+            }
+            if let Some(raw_note) = notes {
+                if let Some((lang, text)) = raw_note.split_once('=') {
+                    let note_obj = JsonObjectBuilder::new()
+                        .str_field("language", lang.trim())
+                        .str_field("text", text)
+                        .build();
+                    b = b.field("notes", JsonValue::Array(vec![note_obj]));
+                }
+            }
+            route_to_daemon("publish/play", b.build(), json, false, crow_home, cwd, caps, out, err)
         }
         Command::Run {
             release,

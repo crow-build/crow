@@ -143,12 +143,40 @@ pub enum Command {
     Build {
         release: bool,
         minify: bool,
+        bundle: bool,
+        apks: bool,
         locked: bool,
         flavor: Option<String>,
         version_code: Option<i64>,
         version_name: Option<String>,
         project_dir: String,
         out: Option<String>,
+        json: bool,
+    },
+    Keys {
+        action: String,
+        alias: Option<String>,
+        dname: Option<String>,
+        flavor: Option<String>,
+        out: Option<String>,
+        overwrite: bool,
+        project_dir: String,
+        json: bool,
+    },
+    Publish {
+        track: String,
+        draft: bool,
+        rollout: Option<f64>,
+        notes: Option<String>,
+        changes_not_sent_for_review: bool,
+        confirm_production: bool,
+        dry_run: bool,
+        no_minify: bool,
+        flavor: Option<String>,
+        version_code: Option<String>,
+        version_name: Option<String>,
+        aab: Option<String>,
+        project_dir: String,
         json: bool,
     },
     Run {
@@ -1128,12 +1156,63 @@ fn build_typed_command(
             Ok(Command::Build {
                 release,
                 minify,
+                bundle: m.bool_flags.remove("bundle").unwrap_or(false),
+                apks: m.bool_flags.remove("apks").unwrap_or(false),
                 locked: m.bool_flags.remove("locked").unwrap_or(false),
                 flavor: m.value_flags.remove("flavor"),
                 version_code,
                 version_name: m.value_flags.remove("version-name"),
                 project_dir: project_or_dot(),
                 out: m.value_flags.remove("out"),
+                json,
+            })
+        }
+        "keys" => {
+            let sub = m.subcommand.expect("keys subcommand validated");
+            Ok(Command::Keys {
+                action: sub.name.to_string(),
+                alias: m.value_flags.remove("alias"),
+                dname: m.value_flags.remove("dname"),
+                flavor: m.value_flags.remove("flavor"),
+                out: m.value_flags.remove("out"),
+                overwrite: m.bool_flags.remove("overwrite").unwrap_or(false),
+                project_dir: project_or_dot(),
+                json,
+            })
+        }
+        "publish" => {
+            let rollout = match m.value_flags.remove("rollout") {
+                Some(raw) => Some(parse_finite_f64(&raw, "--rollout")?),
+                None => None,
+            };
+            let version_code = match m.value_flags.remove("version-code") {
+                Some(raw) if raw.eq_ignore_ascii_case("auto") => Some("auto".to_string()),
+                Some(raw) => {
+                    let parsed = parse_version_code(&raw)?;
+                    Some(parsed.to_string())
+                }
+                None => None,
+            };
+            Ok(Command::Publish {
+                track: m
+                    .value_flags
+                    .remove("track")
+                    .unwrap_or_else(|| "internal".to_string()),
+                draft: m.bool_flags.remove("draft").unwrap_or(false),
+                rollout,
+                notes: m.value_flags.remove("notes"),
+                changes_not_sent_for_review: m
+                    .bool_flags
+                    .remove("changes-not-sent-for-review")
+                    .unwrap_or(false),
+                confirm_production: m.bool_flags.remove("confirm-production").unwrap_or(false),
+                dry_run: m.bool_flags.remove("dry-run").unwrap_or(false),
+                no_minify: m.bool_flags.remove("no-minify").unwrap_or(false),
+                flavor: m.value_flags.remove("flavor"),
+                version_code,
+                version_name: m.value_flags.remove("version-name"),
+                aab: m.value_flags.remove("aab"),
+                project_dir: project_or_dot(),
                 json,
             })
         }
@@ -1691,6 +1770,8 @@ mod tests {
             Command::Build {
                 release: true,
                 minify: true,
+                bundle: false,
+                apks: false,
                 locked: true,
                 flavor: None,
                 version_code: None,
@@ -1705,6 +1786,24 @@ mod tests {
             Command::Build {
                 release: true,
                 minify: false,
+                bundle: false,
+                apks: false,
+                locked: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                project_dir: ".".into(),
+                out: None,
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&["build", "--release", "--bundle", "--apks"]),
+            Command::Build {
+                release: true,
+                minify: true,
+                bundle: true,
+                apks: true,
                 locked: false,
                 flavor: None,
                 version_code: None,
@@ -1728,12 +1827,54 @@ mod tests {
             Command::Build {
                 release: false,
                 minify: false,
+                bundle: false,
+                apks: false,
                 locked: false,
                 flavor: Some("pro".into()),
                 version_code: Some(42),
                 version_name: Some("2.0.0-rc1".into()),
                 project_dir: ".".into(),
                 out: None,
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&["keys", "new", "--alias", "upload"]),
+            Command::Keys {
+                action: "new".into(),
+                alias: Some("upload".into()),
+                dname: None,
+                flavor: None,
+                out: None,
+                overwrite: false,
+                project_dir: ".".into(),
+                json: false,
+            }
+        );
+        assert_eq!(
+            cmd(&[
+                "publish",
+                "--track",
+                "internal",
+                "--version-code",
+                "auto",
+                "--draft",
+                "--dry-run",
+            ]),
+            Command::Publish {
+                track: "internal".into(),
+                draft: true,
+                rollout: None,
+                notes: None,
+                changes_not_sent_for_review: false,
+                confirm_production: false,
+                dry_run: true,
+                no_minify: false,
+                flavor: None,
+                version_code: Some("auto".into()),
+                version_name: None,
+                aab: None,
+                project_dir: ".".into(),
                 json: false,
             }
         );

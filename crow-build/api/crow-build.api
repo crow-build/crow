@@ -1,9 +1,24 @@
+public final class crow/build/android/AabPackager {
+	public static final field INSTANCE Lcrow/build/android/AabPackager;
+	public final fun buildBaseModuleZip (Ljava/io/File;Ljava/util/List;Ljava/util/List;Ljava/util/List;Ljava/io/File;)Ljava/io/File;
+	public final fun buildSignedAab (Ljava/io/File;Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;Ljava/io/File;ZLkotlin/jvm/functions/Function1;)Ljava/io/File;
+	public static synthetic fun buildSignedAab$default (Lcrow/build/android/AabPackager;Ljava/io/File;Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;Ljava/io/File;ZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Ljava/io/File;
+	public final fun buildUniversalApks (Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;Ljava/io/File;Z)Ljava/io/File;
+	public static synthetic fun buildUniversalApks$default (Lcrow/build/android/AabPackager;Ljava/io/File;Ljava/io/File;Lcrow/build/android/KeystoreCredentials;Ljava/io/File;ZILjava/lang/Object;)Ljava/io/File;
+	public final fun dumpBundle (Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;)Ljava/lang/String;
+	public static synthetic fun dumpBundle$default (Lcrow/build/android/AabPackager;Ljava/io/File;Ljava/lang/String;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun extractBundledProguardRules (Ljava/io/File;)Ljava/io/File;
+	public final fun writeBundleConfig (Ljava/io/File;)Ljava/io/File;
+}
+
 public final class crow/build/android/Aapt2Driver {
 	public fun <init> (Ljava/io/File;Ljava/io/File;)V
 	public final fun compileCachedAarRes (Lcrow/build/resolve/UnpackedAar;)Ljava/io/File;
 	public final fun compileResDir (Ljava/io/File;Ljava/io/File;)Ljava/io/File;
 	public final fun link (Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;)Lcrow/build/android/Aapt2LinkResult;
+	public final fun link (Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;Z)Lcrow/build/android/Aapt2LinkResult;
 	public static synthetic fun link$default (Lcrow/build/android/Aapt2Driver;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
+	public static synthetic fun link$default (Lcrow/build/android/Aapt2Driver;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/io/File;IIILjava/lang/String;Ljava/util/List;Ljava/io/File;Ljava/util/List;ZILjava/lang/Object;)Lcrow/build/android/Aapt2LinkResult;
 }
 
 public final class crow/build/android/Aapt2LinkResult {
@@ -122,8 +137,8 @@ public final class crow/build/android/AdbServerProbe {
 
 public final class crow/build/android/AndroidBuildOptions {
 	public fun <init> ()V
-	public fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)V
-	public synthetic fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ZZ)V
+	public synthetic fun <init> (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
 	public final fun component10 ()Ljava/util/List;
 	public final fun component11 ()Z
@@ -131,6 +146,8 @@ public final class crow/build/android/AndroidBuildOptions {
 	public final fun component13 ()Ljava/lang/Integer;
 	public final fun component14 ()Ljava/lang/String;
 	public final fun component15 ()Ljava/util/Map;
+	public final fun component16 ()Z
+	public final fun component17 ()Z
 	public final fun component2 ()Z
 	public final fun component3 ()Z
 	public final fun component4 ()Ljava/io/File;
@@ -139,11 +156,13 @@ public final class crow/build/android/AndroidBuildOptions {
 	public final fun component7 ()Ljava/util/List;
 	public final fun component8 ()Ljava/io/File;
 	public final fun component9 ()Z
-	public final fun copy (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;)Lcrow/build/android/AndroidBuildOptions;
-	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildOptions;ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildOptions;
+	public final fun copy (ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ZZ)Lcrow/build/android/AndroidBuildOptions;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildOptions;ZZZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/io/File;ZLjava/util/List;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/String;Ljava/util/Map;ZZILjava/lang/Object;)Lcrow/build/android/AndroidBuildOptions;
 	public final fun envLookup ()Lkotlin/jvm/functions/Function1;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAndroidSdkDir ()Ljava/io/File;
+	public final fun getApks ()Z
+	public final fun getBundle ()Z
 	public final fun getCacheDir ()Ljava/io/File;
 	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
 	public final fun getEnv ()Ljava/util/Map;
@@ -178,9 +197,10 @@ public final class crow/build/android/AndroidBuildPipelineKt {
 }
 
 public final class crow/build/android/AndroidBuildResult {
-	public fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;)V
-	public synthetic fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;)V
+	public synthetic fun <init> (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Z
+	public final fun component10 ()Ljava/io/File;
 	public final fun component2 ()Ljava/io/File;
 	public final fun component3 ()Ljava/lang/String;
 	public final fun component4 ()Ljava/lang/String;
@@ -188,10 +208,13 @@ public final class crow/build/android/AndroidBuildResult {
 	public final fun component6 ()Ljava/util/List;
 	public final fun component7 ()Ljava/lang/String;
 	public final fun component8 ()Ljava/io/File;
-	public final fun copy (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;)Lcrow/build/android/AndroidBuildResult;
-	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildResult;ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
+	public final fun component9 ()Ljava/io/File;
+	public final fun copy (ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;)Lcrow/build/android/AndroidBuildResult;
+	public static synthetic fun copy$default (Lcrow/build/android/AndroidBuildResult;ZLjava/io/File;Ljava/lang/String;Ljava/lang/String;JLjava/util/List;Ljava/lang/String;Ljava/io/File;Ljava/io/File;Ljava/io/File;ILjava/lang/Object;)Lcrow/build/android/AndroidBuildResult;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAabFile ()Ljava/io/File;
 	public final fun getApkFile ()Ljava/io/File;
+	public final fun getApksFile ()Ljava/io/File;
 	public final fun getApplicationId ()Ljava/lang/String;
 	public final fun getDiagnostics ()Ljava/util/List;
 	public final fun getDurationMs ()J
@@ -356,6 +379,27 @@ public final class crow/build/android/DiagnosticsResult {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/build/android/GeneratedUploadKeystore {
+	public fun <init> (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun copy (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/GeneratedUploadKeystore;
+	public static synthetic fun copy$default (Lcrow/build/android/GeneratedUploadKeystore;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/GeneratedUploadKeystore;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAlias ()Ljava/lang/String;
+	public final fun getCertPem ()Ljava/lang/String;
+	public final fun getFlySecretsCommand ()Ljava/lang/String;
+	public final fun getKeystoreFile ()Ljava/io/File;
+	public final fun getPassword ()Ljava/lang/String;
+	public final fun getStoreBase64 ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/build/android/InProcessD8 {
 	public static final field Companion Lcrow/build/android/InProcessD8$Companion;
 	public fun <init> (Ljava/io/File;Ljava/io/File;)V
@@ -427,6 +471,15 @@ public final class crow/build/android/KeystoreCredentials {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/build/android/KeystoreManager {
+	public static final field DEFAULT_ALIAS Ljava/lang/String;
+	public static final field INSTANCE Lcrow/build/android/KeystoreManager;
+	public final fun createUploadKeystore (Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;Z)Lcrow/build/android/GeneratedUploadKeystore;
+	public static synthetic fun createUploadKeystore$default (Lcrow/build/android/KeystoreManager;Ljava/lang/String;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;ZILjava/lang/Object;)Lcrow/build/android/GeneratedUploadKeystore;
+	public final fun exportUploadCertificate (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;)Ljava/lang/String;
+	public static synthetic fun exportUploadCertificate$default (Lcrow/build/android/KeystoreManager;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;Ljava/io/File;ILjava/lang/Object;)Ljava/lang/String;
+}
+
 public final class crow/build/android/LibraryManifestInput {
 	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
 	public final fun component1 ()Ljava/lang/String;
@@ -448,6 +501,186 @@ public final class crow/build/android/ManifestMerger {
 	public static final field INSTANCE Lcrow/build/android/ManifestMerger;
 	public final fun merge (Ljava/lang/String;IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;Z)Ljava/lang/String;
 	public static synthetic fun merge$default (Lcrow/build/android/ManifestMerger;Ljava/lang/String;IIILjava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/util/List;ZILjava/lang/Object;)Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayBuildArtifact {
+	public fun <init> (Ljava/io/File;Ljava/io/File;Ljava/lang/Integer;)V
+	public synthetic fun <init> (Ljava/io/File;Ljava/io/File;Ljava/lang/Integer;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/io/File;
+	public final fun component2 ()Ljava/io/File;
+	public final fun component3 ()Ljava/lang/Integer;
+	public final fun copy (Ljava/io/File;Ljava/io/File;Ljava/lang/Integer;)Lcrow/build/android/PlayBuildArtifact;
+	public static synthetic fun copy$default (Lcrow/build/android/PlayBuildArtifact;Ljava/io/File;Ljava/io/File;Ljava/lang/Integer;ILjava/lang/Object;)Lcrow/build/android/PlayBuildArtifact;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAabFile ()Ljava/io/File;
+	public final fun getMappingFile ()Ljava/io/File;
+	public final fun getVersionCode ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayPublishOptions {
+	public static final field Companion Lcrow/build/android/PlayPublishOptions$Companion;
+	public static final field DEFAULT_API_BASE_URL Ljava/lang/String;
+	public static final field DEFAULT_UPLOAD_BASE_URL Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Double;Ljava/util/List;ZZZZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Double;Ljava/util/List;ZZZZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Z
+	public final fun component11 ()Ljava/lang/String;
+	public final fun component12 ()Ljava/lang/String;
+	public final fun component13 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Ljava/lang/Double;
+	public final fun component5 ()Ljava/util/List;
+	public final fun component6 ()Z
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun component9 ()Z
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Double;Ljava/util/List;ZZZZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/PlayPublishOptions;
+	public static synthetic fun copy$default (Lcrow/build/android/PlayPublishOptions;Ljava/lang/String;Ljava/lang/String;ZLjava/lang/Double;Ljava/util/List;ZZZZZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PlayPublishOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApiBaseUrl ()Ljava/lang/String;
+	public final fun getApplicationId ()Ljava/lang/String;
+	public final fun getAutoVersionCode ()Z
+	public final fun getChangesNotSentForReview ()Z
+	public final fun getConfirmProduction ()Z
+	public final fun getDraft ()Z
+	public final fun getDryRun ()Z
+	public final fun getNoMinify ()Z
+	public final fun getNotes ()Ljava/util/List;
+	public final fun getRollout ()Ljava/lang/Double;
+	public final fun getTokenUriOverride ()Ljava/lang/String;
+	public final fun getTrack ()Ljava/lang/String;
+	public final fun getUploadBaseUrl ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayPublishOptions$Companion {
+}
+
+public final class crow/build/android/PlayPublishResult {
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;ZZZLjava/lang/String;)V
+	public final fun component1 ()Z
+	public final fun component10 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun component5 ()I
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Z
+	public final fun component8 ()Z
+	public final fun component9 ()Z
+	public final fun copy (ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;ZZZLjava/lang/String;)Lcrow/build/android/PlayPublishResult;
+	public static synthetic fun copy$default (Lcrow/build/android/PlayPublishResult;ZLjava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/String;ZZZLjava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PlayPublishResult;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplicationId ()Ljava/lang/String;
+	public final fun getCommitted ()Z
+	public final fun getDryRun ()Z
+	public final fun getEditId ()Ljava/lang/String;
+	public final fun getMappingUploaded ()Z
+	public final fun getMessage ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public final fun getStatus ()Ljava/lang/String;
+	public final fun getTrack ()Ljava/lang/String;
+	public final fun getVersionCode ()I
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayPublisher {
+	public static final field Companion Lcrow/build/android/PlayPublisher$Companion;
+	public static final field MAX_RELEASE_NOTE_CHARS I
+	public fun <init> ()V
+	public fun <init> (Ljava/net/http/HttpClient;Lkotlin/jvm/functions/Function0;)V
+	public synthetic fun <init> (Ljava/net/http/HttpClient;Lkotlin/jvm/functions/Function0;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun publish (Lcrow/build/android/PlayServiceAccount;Lcrow/build/android/PlayPublishOptions;Lkotlin/jvm/functions/Function1;)Lcrow/build/android/PlayPublishResult;
+	public final fun validateOptions (Lcrow/build/android/PlayPublishOptions;)Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayPublisher$Companion {
+}
+
+public final class crow/build/android/PlayPublisher$VersionCodeAlreadyUsedException : java/lang/RuntimeException {
+	public fun <init> (Ljava/lang/String;)V
+}
+
+public final class crow/build/android/PlayReleaseNote {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/PlayReleaseNote;
+	public static synthetic fun copy$default (Lcrow/build/android/PlayReleaseNote;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PlayReleaseNote;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getLanguage ()Ljava/lang/String;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayServiceAccount {
+	public static final field ANDROID_PUBLISHER_SCOPE Ljava/lang/String;
+	public static final field Companion Lcrow/build/android/PlayServiceAccount$Companion;
+	public static final field DEFAULT_TOKEN_URI Ljava/lang/String;
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)Lcrow/build/android/PlayServiceAccount;
+	public static synthetic fun copy$default (Lcrow/build/android/PlayServiceAccount;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PlayServiceAccount;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getClientEmail ()Ljava/lang/String;
+	public final fun getPrivateKeyPem ()Ljava/lang/String;
+	public final fun getTokenUri ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PlayServiceAccount$Companion {
+	public final fun parseJson (Ljava/lang/String;)Lcrow/build/android/PlayServiceAccount;
+	public final fun resolveFromEnv (Ljava/util/Map;)Lcrow/build/android/PlayServiceAccount;
+	public static synthetic fun resolveFromEnv$default (Lcrow/build/android/PlayServiceAccount$Companion;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/android/PlayServiceAccount;
+}
+
+public final class crow/build/android/PreflightCheck {
+	public fun <init> (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)V
+	public synthetic fun <init> (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Z
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;)Lcrow/build/android/PreflightCheck;
+	public static synthetic fun copy$default (Lcrow/build/android/PreflightCheck;Ljava/lang/String;ZLjava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PreflightCheck;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDetail ()Ljava/lang/String;
+	public final fun getHint ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/PreflightReport {
+	public fun <init> (ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/Integer;
+	public final fun component4 ()Ljava/lang/Integer;
+	public final fun component5 ()Ljava/util/List;
+	public final fun copy (ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;)Lcrow/build/android/PreflightReport;
+	public static synthetic fun copy$default (Lcrow/build/android/PreflightReport;ZLjava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/util/List;ILjava/lang/Object;)Lcrow/build/android/PreflightReport;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getApplicationId ()Ljava/lang/String;
+	public final fun getChecks ()Ljava/util/List;
+	public final fun getOk ()Z
+	public final fun getTargetSdk ()Ljava/lang/Integer;
+	public final fun getVersionCode ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public final fun summary ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/build/android/R8Outcome {
@@ -513,6 +746,14 @@ public final class crow/build/android/RSymbolEntry$IntScalar : crow/build/androi
 	public final fun getValue ()I
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/android/ReleasePreflight {
+	public static final field INSTANCE Lcrow/build/android/ReleasePreflight;
+	public static final field MIN_PLAY_TARGET_SDK I
+	public static final field PAGE_ALIGNMENT_16K J
+	public final fun checkBundle (Ljava/io/File;Ljava/io/File;ZLjava/lang/String;)Lcrow/build/android/PreflightReport;
+	public static synthetic fun checkBundle$default (Lcrow/build/android/ReleasePreflight;Ljava/io/File;Ljava/io/File;ZLjava/lang/String;ILjava/lang/Object;)Lcrow/build/android/PreflightReport;
 }
 
 public final class crow/build/android/TestCaseResult {

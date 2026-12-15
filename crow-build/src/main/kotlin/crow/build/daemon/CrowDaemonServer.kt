@@ -12,8 +12,16 @@ import crow.build.android.BuildCancelledException
 import crow.build.android.BuildProgressEvent
 import crow.build.android.BundletoolToolchain
 import crow.build.android.K2BuildCompiler
+import crow.build.android.KeystoreManager
 import crow.build.android.ManifestDiagnostics
+import crow.build.android.PlayBuildArtifact
+import crow.build.android.PlayPublishOptions
+import crow.build.android.PlayPublisher
+import crow.build.android.PlayReleaseNote
+import crow.build.android.PlayServiceAccount
 import crow.build.android.R8Toolchain
+import crow.build.android.ReleasePreflight
+import crow.build.android.ReleaseSigningResolver
 import crow.build.android.SourceLayout
 import crow.build.android.TestRunner
 import crow.build.android.clientEnvLookup
@@ -951,6 +959,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 )
                             }
                             val minify = if (noMinify) false else (explicitMinify ?: release)
+                            val bundle = boolParam(params, "bundle") ?: false
+                            val apks = boolParam(params, "apks") ?: false
                             val locked = boolParam(params, "locked") ?: false
                             val flavor = strParam(params, "flavor")?.takeIf { it.isNotBlank() }
                             val versionCodeOverride =
@@ -974,7 +984,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 "daemon pid=${ProcessHandle.current().pid()} build/android project=${projectDir.absolutePath} variant=${if (release) "release" else "debug"}"
                             )
                             val res =
-                                withHeavyJob(forksJvm = release) {
+                                withHeavyJob(forksJvm = release || bundle || apks) {
                                     withProjectLock(projectDir) {
                                         androidPipeline.build(
                                             projectDir = projectDir,
@@ -989,6 +999,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                                     versionCodeOverride = versionCodeOverride,
                                                     versionNameOverride = versionNameOverride,
                                                     env = clientEnv,
+                                                    bundle = bundle,
+                                                    apks = apks,
                                                 ),
                                             onProgress = ::emitProgress,
                                         )
@@ -996,27 +1008,36 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                 }
                             writeProjectDaemonLog(
                                 resolveProjectLogName(projectDir),
-                                "build/android (${if (release) "release" else "debug"}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
+                                "build/android (${if (release) "release" else "debug"}${if (bundle) " bundle" else ""}): ${if (res.ok) "ok" else "failed"} (${res.durationMs} ms)",
                             )
-                            val finalApk: File? =
-                                if (res.ok && res.apkFile != null && outDest != null) {
+                            val primaryArtifact: File? = res.aabFile ?: res.apkFile
+                            val finalArtifact: File? =
+                                if (res.ok && primaryArtifact != null && outDest != null) {
                                     outDest.parentFile?.mkdirs()
-                                    if (outDest.canonicalFile != res.apkFile.canonicalFile) {
+                                    if (outDest.canonicalFile != primaryArtifact.canonicalFile) {
                                         Files.copy(
-                                            res.apkFile.toPath(),
+                                            primaryArtifact.toPath(),
                                             outDest.toPath(),
                                             StandardCopyOption.REPLACE_EXISTING,
                                         )
                                     }
                                     outDest
                                 } else {
-                                    res.apkFile
+                                    primaryArtifact
                                 }
-                            val apkSizeBytes = finalApk?.takeIf { it.isFile }?.length()
+                            val finalApk: File? = if (res.aabFile == null) finalArtifact else null
+                            val finalAab: File? = if (res.aabFile != null) finalArtifact else null
+                            val apkSizeBytes = finalArtifact?.takeIf { it.isFile }?.length()
                             val buildEntries =
                                 linkedMapOf<String, ConfigNode>(
+                                    "aabPath" to
+                                        (finalAab?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
+                                    "apksPath" to
+                                        (res.apksFile?.absolutePath?.let(ConfigNode::StringNode)
+                                            ?: ConfigNode.NullNode()),
                                     "apkName" to
-                                        (finalApk?.name?.let(ConfigNode::StringNode)
+                                        (finalArtifact?.name?.let(ConfigNode::StringNode)
                                             ?: ConfigNode.NullNode()),
                                     "apkPath" to
                                         (finalApk?.absolutePath?.let(ConfigNode::StringNode)
@@ -1038,7 +1059,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                                     "output" to
                                         ConfigNode.StringNode(
                                             if (res.ok) {
-                                                "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
+                                                if (finalAab != null) {
+                                                    val apksNote =
+                                                        res.apksFile?.let { "\nBuilt universal APKS: ${it.absolutePath}" }.orEmpty()
+                                                    "Built Android App Bundle: ${finalAab.absolutePath} (${res.durationMs} ms)$apksNote"
+                                                } else {
+                                                    "Built Android APK: ${finalApk?.absolutePath} (${res.durationMs} ms)"
+                                                }
                                             } else {
                                                 res.errorMessage ?: "Android build failed"
                                             }
@@ -1973,6 +2000,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "live/act" -> handleLiveAct(params)
                         "live/session" -> handleLiveSession(params, ::emitProgress)
                         "live/logs" -> handleLiveLogs(params)
+                        "keys/new" -> handleKeysNew(params)
+                        "keys/exportCert" -> handleKeysExportCert(params)
+                        "publish/play" -> handlePublishPlay(params, ::emitProgress)
                         "setup/warmHeadless" -> handleWarmHeadless(params, ::emitProgress)
                         "lsp/attach" -> handleLspAttach(params, onAttachSession)
                         "mcp/attach" -> handleMcpAttach(params, onAttachSession)
@@ -3917,6 +3947,217 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             runCatching { entry.close() }
         }
         touchActivity()
+    }
+
+    private fun handleKeysNew(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val appId =
+            strParam(params, "applicationId")?.takeIf { it.isNotBlank() }
+                ?: ManifestLoader.load(projectDir).manifest.resolvedApplicationId
+        val alias = strParam(params, "alias")?.takeIf { it.isNotBlank() } ?: KeystoreManager.DEFAULT_ALIAS
+        val dname = strParam(params, "dname")?.takeIf { it.isNotBlank() } ?: "CN=$appId, O=Crow App"
+        val outFile = strParam(params, "out")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+        val overwrite = boolParam(params, "overwrite") == true
+        val generated =
+            KeystoreManager.createUploadKeystore(
+                applicationId = appId,
+                crowHome = config.crowHome,
+                alias = alias,
+                dname = dname,
+                outputFile = outFile,
+                overwrite = overwrite,
+            )
+        val outputText = buildString {
+            appendLine("Generated upload keystore: ${generated.keystoreFile.absolutePath}")
+            appendLine("Key alias: ${generated.alias}")
+            appendLine("IMPORTANT: Back up this keystore and password in a password manager before registering with Google Play.")
+            appendLine()
+            appendLine("To configure CI / Fly secrets:")
+            appendLine("  ${generated.flySecretsCommand}")
+        }
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "alias" to ConfigNode.StringNode(generated.alias),
+                "applicationId" to ConfigNode.StringNode(appId),
+                "certPem" to ConfigNode.StringNode(generated.certPem),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "flySecretsCommand" to ConfigNode.StringNode(generated.flySecretsCommand),
+                "keystorePath" to ConfigNode.StringNode(generated.keystoreFile.absolutePath),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to ConfigNode.StringNode(outputText.trimEnd()),
+            )
+        )
+    }
+
+    private fun handleKeysExportCert(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val clientEnv = envParam(params)
+        val loaded = ManifestLoader.load(projectDir)
+        val resolvedFlavor =
+            loaded.manifest.resolveFlavor(
+                flavorName = strParam(params, "flavor"),
+                envLookup = clientEnvLookup(clientEnv),
+                includeReleaseSigning = true,
+            )
+        val outFile =
+            strParam(params, "out")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+        val pem =
+            ReleaseSigningResolver.resolve(
+                    projectDir = projectDir,
+                    manifest = resolvedFlavor.manifest,
+                    options = AndroidBuildOptions(release = true, env = clientEnv),
+                    signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
+                    flavorName = resolvedFlavor.flavorName,
+                    materializeBase64 = true,
+                )
+                .use { resolved ->
+                    KeystoreManager.exportUploadCertificate(
+                        keystoreFile = resolved.credentials.keystoreFile,
+                        alias = resolved.credentials.keyAlias,
+                        storePassword = resolved.credentials.storePassword,
+                        outFile = outFile,
+                    )
+                }
+        val msg =
+            if (outFile != null) "Exported upload certificate PEM to ${outFile.absolutePath}"
+            else pem.trimEnd()
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "certPem" to ConfigNode.StringNode(pem),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "ok" to ConfigNode.BoolNode(true),
+                "out" to (outFile?.absolutePath?.let(ConfigNode::StringNode) ?: ConfigNode.NullNode()),
+                "output" to ConfigNode.StringNode(msg),
+            )
+        )
+    }
+
+    private fun handlePublishPlay(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val clientEnv = envParam(params)
+        val track = strParam(params, "track")?.takeIf { it.isNotBlank() } ?: "internal"
+        val draft = boolParam(params, "draft") == true
+        val rollout = doubleParam(params, "rollout")
+        val dryRun = boolParam(params, "dryRun") == true
+        val confirmProduction = boolParam(params, "confirmProduction") == true
+        val changesNotSentForReview = boolParam(params, "changesNotSentForReview") == true
+        val noMinify = boolParam(params, "noMinify") == true
+        val flavor = strParam(params, "flavor")?.takeIf { it.isNotBlank() }
+        val versionCodeRaw = strParam(params, "versionCode")?.trim()
+        val autoVersionCode = versionCodeRaw.equals("auto", ignoreCase = true)
+        val explicitVersionCode =
+            if (autoVersionCode) null else optionalPositiveIntParam(params, "versionCode")
+        val versionNameOverride = strParam(params, "versionName")?.takeIf { it.isNotBlank() }
+        val allowExampleAppId = boolParam(params, "allowExampleAppId") == true
+        val existingAab = strParam(params, "aab")?.takeIf { it.isNotBlank() }?.let { resolvePath(projectDir, it) }
+
+        val notes = buildList {
+            val rawNotes = params.entries["notes"] as? ConfigNode.ArrayNode
+            rawNotes?.elements?.forEach { elem ->
+                val obj = elem as? ConfigNode.ObjectNode ?: return@forEach
+                val lang = (obj.entries["language"] as? ConfigNode.StringNode)?.value.orEmpty()
+                val text = (obj.entries["text"] as? ConfigNode.StringNode)?.value.orEmpty()
+                if (lang.isNotBlank()) add(PlayReleaseNote(lang, text))
+            }
+        }
+
+        val loaded = ManifestLoader.load(projectDir)
+        val appId = loaded.manifest.resolvedApplicationId
+        val cacheDir = File(config.crowHome, "cache")
+        val publisher = PlayPublisher()
+        val publishOptions =
+            PlayPublishOptions(
+                applicationId = appId,
+                track = track,
+                draft = draft,
+                rollout = rollout,
+                notes = notes,
+                changesNotSentForReview = changesNotSentForReview,
+                confirmProduction = confirmProduction,
+                dryRun = dryRun,
+                autoVersionCode = autoVersionCode,
+                noMinify = noMinify,
+                apiBaseUrl =
+                    strParam(params, "apiBaseUrl")?.takeIf { it.isNotBlank() }
+                        ?: PlayPublishOptions.DEFAULT_API_BASE_URL,
+                uploadBaseUrl =
+                    strParam(params, "uploadBaseUrl")?.takeIf { it.isNotBlank() }
+                        ?: PlayPublishOptions.DEFAULT_UPLOAD_BASE_URL,
+                tokenUriOverride = strParam(params, "tokenUri")?.takeIf { it.isNotBlank() },
+            )
+        // Validate local options BEFORE building or hitting Google Play.
+        publisher.validateOptions(publishOptions)
+        val serviceAccount = PlayServiceAccount.resolveFromEnv(clientEnv)
+
+        val result =
+            publisher.publish(serviceAccount, publishOptions) { resolvedVc ->
+                val artifact =
+                    if (existingAab != null && resolvedVc == null) {
+                        PlayBuildArtifact(aabFile = existingAab, mappingFile = null)
+                    } else {
+                        val buildRes =
+                            withHeavyJob(forksJvm = true) {
+                                withProjectLock(projectDir) {
+                                    androidPipeline.build(
+                                        projectDir = projectDir,
+                                        options =
+                                            AndroidBuildOptions(
+                                                release = true,
+                                                minify = !noMinify,
+                                                cacheDir = cacheDir,
+                                                flavor = flavor,
+                                                versionCodeOverride = resolvedVc ?: explicitVersionCode,
+                                                versionNameOverride = versionNameOverride,
+                                                env = clientEnv,
+                                                bundle = true,
+                                            ),
+                                        onProgress = emitProgress,
+                                    )
+                                }
+                            }
+                        if (!buildRes.ok || buildRes.aabFile == null) {
+                            throw IllegalStateException(
+                                buildRes.errorMessage ?: "Release bundle build failed before publish"
+                            )
+                        }
+                        PlayBuildArtifact(
+                            aabFile = buildRes.aabFile,
+                            mappingFile = buildRes.mappingFile,
+                            versionCode = resolvedVc ?: explicitVersionCode,
+                        )
+                    }
+                val preflight =
+                    ReleasePreflight.checkBundle(
+                        aabFile = artifact.aabFile,
+                        cacheDir = cacheDir,
+                        allowExampleAppId = allowExampleAppId,
+                    )
+                if (!preflight.ok) {
+                    throw IllegalStateException(
+                        "Offline release preflight failed:\n${preflight.summary()}"
+                    )
+                }
+                artifact
+            }
+
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "applicationId" to ConfigNode.StringNode(result.applicationId),
+                "committed" to ConfigNode.BoolNode(result.committed),
+                "dryRun" to ConfigNode.BoolNode(result.dryRun),
+                "editId" to ConfigNode.StringNode(result.editId),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "mappingUploaded" to ConfigNode.BoolNode(result.mappingUploaded),
+                "ok" to ConfigNode.BoolNode(result.ok),
+                "output" to ConfigNode.StringNode(result.message),
+                "status" to ConfigNode.StringNode(result.status),
+                "track" to ConfigNode.StringNode(result.track),
+                "versionCode" to ConfigNode.IntNode(result.versionCode.toLong()),
+            )
+        )
     }
 
     private fun handleWarmHeadless(

@@ -409,9 +409,11 @@ const ADD_FLAGS: &[FlagSpec] = &[
 ];
 
 const BUILD_FLAGS: &[FlagSpec] = &[
-    FlagSpec::bool_flag("release", None, "Build a release APK (R8 minification enabled by default)"),
+    FlagSpec::bool_flag("release", None, "Build a release APK/AAB (R8 minification enabled by default)"),
     FlagSpec::bool_flag("minify", None, "Enable R8 shrinking (default on with --release)"),
     FlagSpec::bool_flag("no-minify", None, "Disable R8 shrinking on a release build"),
+    FlagSpec::bool_flag("bundle", None, "Package a signed Android App Bundle (.aab) via pinned bundletool"),
+    FlagSpec::bool_flag("apks", None, "Also generate a universal sideloadable .apks archive from the .aab"),
     FlagSpec::bool_flag(
         "locked",
         None,
@@ -826,6 +828,77 @@ const ACT_FLAGS: &[FlagSpec] = &[
     FlagSpec::value_flag("port", None, "<port>", &[], Some("19876"), "Target port"),
 ];
 
+const KEYS_SUBCOMMANDS: &[SubcommandSpec] = &[
+    SubcommandSpec {
+        name: "new",
+        aliases: &[],
+        usage_args: "",
+        summary: "Generate a new RSA 2048 Google Play upload keystore",
+        args: &[],
+        flags: &[],
+    },
+    SubcommandSpec {
+        name: "export-cert",
+        aliases: &["cert"],
+        usage_args: "",
+        summary: "Export the PEM upload certificate for Google Play App Signing",
+        args: &[],
+        flags: &[],
+    },
+];
+
+const KEYS_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag("alias", None, "<name>", &[], Some("upload"), "Key alias (default: upload)"),
+    FlagSpec::value_flag("dname", None, "<dn>", &[], None, "Certificate distinguished name"),
+    FlagSpec::value_flag("flavor", None, "<name>", &[], None, "Product flavor for export-cert"),
+    FlagSpec::value_flag("out", Some('o'), "<path>", &[], None, "Output keystore or PEM file path"),
+    FlagSpec::bool_flag("overwrite", None, "Overwrite an existing keystore file"),
+];
+
+const PUBLISH_FLAGS: &[FlagSpec] = &[
+    FlagSpec::value_flag(
+        "track",
+        None,
+        "<internal|alpha|beta|production|custom>",
+        &[],
+        Some("internal"),
+        "Google Play track (aliases: closed -> alpha, open -> beta; default: internal)",
+    ),
+    FlagSpec::bool_flag("draft", None, "Create a draft release (required on draft Play Console apps)"),
+    FlagSpec::value_flag("rollout", None, "<0..1>", &[], None, "Staged rollout fraction (e.g. 0.1)"),
+    FlagSpec::value_flag(
+        "notes",
+        None,
+        "<lang=text>",
+        &[],
+        None,
+        "Release notes entry in '<bcp47>=<text>' format (<= 500 chars)",
+    ),
+    FlagSpec::bool_flag(
+        "changes-not-sent-for-review",
+        None,
+        "Commit edit without sending changes for Play review",
+    ),
+    FlagSpec::bool_flag(
+        "confirm-production",
+        None,
+        "Required confirmation flag when publishing to the 'production' track",
+    ),
+    FlagSpec::bool_flag("dry-run", None, "Validate with Play edits.validate and delete the edit without committing"),
+    FlagSpec::bool_flag("no-minify", None, "Disable R8 shrinking on the published bundle"),
+    FlagSpec::value_flag("flavor", None, "<name>", &[], None, "Product flavor to publish"),
+    FlagSpec::value_flag(
+        "version-code",
+        None,
+        "<int|auto>",
+        &[],
+        None,
+        "Explicit integer versionCode or 'auto' (highest on Play + 1)",
+    ),
+    FlagSpec::value_flag("version-name", None, "<str>", &[], None, "Override android.versionName"),
+    FlagSpec::value_flag("aab", None, "<path>", &[], None, "Upload an existing signed .aab instead of rebuilding"),
+];
+
 const MCP_FLAGS: &[FlagSpec] = &[
     FlagSpec::value_flag(
         "host",
@@ -1038,8 +1111,8 @@ pub const COMMANDS: &[CommandSpec] = &[
         name: "build",
         group: CommandGroup::BuildAndTest,
         usage_args: "",
-        summary: "Build an Android APK",
-        about: "Compiles Kotlin sources, resources, and DEX bytecode into a signed Android APK without Gradle.",
+        summary: "Build an Android APK or App Bundle (.aab)",
+        about: "Compiles Kotlin sources, resources, and DEX bytecode into a signed Android APK or Google Play App Bundle (.aab) without Gradle.",
         accepts_json: true,
         case_insensitive_subcommand: false,
         subcommands: &[],
@@ -1049,7 +1122,43 @@ pub const COMMANDS: &[CommandSpec] = &[
         examples: &[
             "crow build",
             "crow build --release -o app.apk",
-            "crow build --release --no-minify -o app-unminified.apk",
+            "crow build --release --bundle -o app.aab",
+            "crow build --release --bundle --apks",
+        ],
+    },
+    CommandSpec {
+        name: "keys",
+        group: CommandGroup::BuildAndTest,
+        usage_args: "<new|export-cert>",
+        summary: "Generate and inspect Google Play upload keystores",
+        about: "Creates RSA 2048 Play upload keystores with strict 0600 permissions and exports PEM certificates for Play App Signing.",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: KEYS_SUBCOMMANDS,
+        args: &[],
+        flags: KEYS_FLAGS,
+        notes: "",
+        examples: &[
+            "crow keys new",
+            "crow keys export-cert -o upload_cert.pem",
+        ],
+    },
+    CommandSpec {
+        name: "publish",
+        group: CommandGroup::BuildAndTest,
+        usage_args: "",
+        summary: "Build, preflight, and publish an App Bundle to Google Play",
+        about: "Builds a signed release .aab, runs offline Play-readiness preflight checks, and publishes via the Google Play Android Publisher API v3.",
+        accepts_json: true,
+        case_insensitive_subcommand: false,
+        subcommands: &[],
+        args: &[],
+        flags: PUBLISH_FLAGS,
+        notes: "",
+        examples: &[
+            "crow publish --track internal --dry-run",
+            "crow publish --track internal --version-code auto --draft",
+            "crow publish --track production --rollout 0.1 --confirm-production",
         ],
     },
     CommandSpec {

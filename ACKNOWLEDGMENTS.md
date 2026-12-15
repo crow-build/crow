@@ -50,3 +50,4 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - [Fumadocs](https://fumadocs.dev) and Fumapress: the documentation site.
 - [CommonMark](https://spec.commonmark.org) and [cmark-gfm](https://github.com/github/cmark-gfm): the Markdown specification and conformance test suites in `crow-markdown` (see `NOTICE`).
 - [skydoves/pokedex-compose](https://github.com/skydoves/pokedex-compose) and [skydoves/Pokedex](https://github.com/skydoves/Pokedex): the real-world app behind the Pokédex benchmark, which Crow rebuilds screen for screen.
+- [Android Gradle Plugin](https://developer.android.com/build) (`com.android.tools.build:gradle`, Apache 2.0) and [bundletool](https://github.com/google/bundletool) (Apache 2.0): Crow bundles AGP's default `proguard-android-optimize.txt` rules and invokes pinned `bundletool` for Android App Bundle (`.aab`) packaging.

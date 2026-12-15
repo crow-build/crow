@@ -331,6 +331,16 @@ public class CrowMcpServer(
                                     "boolean",
                                     "Disable R8 shrinking on a release build (default: false).",
                                 ),
+                            "bundle" to
+                                prop(
+                                    "boolean",
+                                    "Package a signed Android App Bundle (.aab) via pinned bundletool (default: false).",
+                                ),
+                            "apks" to
+                                prop(
+                                    "boolean",
+                                    "Also generate a universal sideloadable .apks archive from the .aab (default: false).",
+                                ),
                             "locked" to
                                 prop(
                                     "boolean",
@@ -700,6 +710,8 @@ public class CrowMcpServer(
                     )
                 }
                 val minify = if (noMinify) false else (explicitMinify ?: release)
+                val bundle = bool(args, "bundle") ?: false
+                val apks = bool(args, "apks") ?: false
                 val res =
                     buildPipeline.build(
                         projectDir = projectDir,
@@ -709,10 +721,19 @@ public class CrowMcpServer(
                                 minify = minify,
                                 locked = bool(args, "locked") ?: false,
                                 cacheDir = cacheDir,
+                                env = clientEnv,
+                                bundle = bundle,
+                                apks = apks,
                             ),
                     )
                 val payload =
                     obj(
+                            "aabPath" to
+                                (res.aabFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
+                            "apksPath" to
+                                (res.apksFile?.absolutePath?.let(ConfigNode::StringNode)
+                                    ?: ConfigNode.NullNode()),
                             "apkPath" to
                                 (res.apkFile?.absolutePath?.let(ConfigNode::StringNode)
                                     ?: ConfigNode.NullNode()),
