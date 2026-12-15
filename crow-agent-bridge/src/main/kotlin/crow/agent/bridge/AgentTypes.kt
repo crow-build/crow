@@ -307,6 +307,40 @@ public sealed interface AgentAction {
      */
     public data class WaitUntil(val key: AgentKey, val op: AgentOp, val value: AgentValue) :
         AgentAction
+
+    /**
+     * Leading wait trigger that suspends outside the bridge's FIFO act queue until text or a
+     * component of [kind] appears on screen (or disappears when [absent] is `true`)
+     * (AGENT-BRIDGE.md §8, AGENTIC-CLOUD.md §5.0).
+     *
+     * Matches against `SemanticWindow.root()` with Unicode/Arabic/Persian/CJK text folding so
+     * static text not listed in [AgentSnapshot] can be awaited; skips `agentSecret()` and
+     * `agentHidden()` subtrees completely; never fires while matching nodes are inert under a
+     * modal; and shares [WaitUntil]'s leading-only and non-resetting deadline rules.
+     */
+    public data class WaitFor(
+        val text: String? = null,
+        val kind: AgentKind? = null,
+        val absent: Boolean = false,
+    ) : AgentAction
+}
+
+/**
+ * Resolved component and host-coordinate pixel bounds returned by [AgentBridge.resolveBounds]
+ * (used for element-cropped screenshots through AgentBridge's exact resolver).
+ */
+public sealed interface AgentResolveResult {
+    /** Resolution succeeded for a visible, non-hidden component. */
+    public data class Found(
+        val component: AgentComponent,
+        val boundsLeft: Int,
+        val boundsTop: Int,
+        val boundsRight: Int,
+        val boundsBottom: Int,
+    ) : AgentResolveResult
+
+    /** Resolution failed (missing, ambiguous, off-screen, or hidden target). */
+    public data class Failed(val message: String) : AgentResolveResult
 }
 
 /**

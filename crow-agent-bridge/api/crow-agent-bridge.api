@@ -171,6 +171,23 @@ public final class crow/agent/bridge/AgentAction$SetText : crow/agent/bridge/Age
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/agent/bridge/AgentAction$WaitFor : crow/agent/bridge/AgentAction {
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Lcrow/agent/bridge/AgentKind;Z)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/agent/bridge/AgentKind;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()Lcrow/agent/bridge/AgentKind;
+	public final fun component3 ()Z
+	public final fun copy (Ljava/lang/String;Lcrow/agent/bridge/AgentKind;Z)Lcrow/agent/bridge/AgentAction$WaitFor;
+	public static synthetic fun copy$default (Lcrow/agent/bridge/AgentAction$WaitFor;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;ZILjava/lang/Object;)Lcrow/agent/bridge/AgentAction$WaitFor;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAbsent ()Z
+	public final fun getKind ()Lcrow/agent/bridge/AgentKind;
+	public final fun getText ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
 public final class crow/agent/bridge/AgentAction$WaitUntil : crow/agent/bridge/AgentAction {
 	public fun <init> (Lcrow/agent/bridge/AgentKey;Lcrow/agent/bridge/AgentOp;Lcrow/agent/bridge/AgentValue;)V
 	public final fun component1 ()Lcrow/agent/bridge/AgentKey;
@@ -195,6 +212,7 @@ public final class crow/agent/bridge/AgentBridge {
 	public final fun getTools ()Ljava/util/List;
 	public final fun query (Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;I)Lcrow/agent/bridge/AgentSnapshot;
 	public static synthetic fun query$default (Lcrow/agent/bridge/AgentBridge;Ljava/lang/String;Ljava/lang/String;Lcrow/agent/bridge/AgentKind;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
+	public final fun resolveBounds (Ljava/lang/String;)Lcrow/agent/bridge/AgentResolveResult;
 	public final fun snapshot (I)Lcrow/agent/bridge/AgentSnapshot;
 	public static synthetic fun snapshot$default (Lcrow/agent/bridge/AgentBridge;IILjava/lang/Object;)Lcrow/agent/bridge/AgentSnapshot;
 	public final fun subscribe (Lkotlin/jvm/functions/Function1;)Lcrow/signals/Disposable;
@@ -202,6 +220,8 @@ public final class crow/agent/bridge/AgentBridge {
 
 public final class crow/agent/bridge/AgentBridgeKt {
 	public static final fun createPrivateAgentBridge (Lcrow/ui/SemanticWindow;)Lcrow/agent/bridge/AgentBridge;
+	public static final fun createPrivateAgentBridge (Lcrow/ui/SemanticWindow;Lcrow/agent/bridge/AgentPolicy;IZ)Lcrow/agent/bridge/AgentBridge;
+	public static synthetic fun createPrivateAgentBridge$default (Lcrow/ui/SemanticWindow;Lcrow/agent/bridge/AgentPolicy;IZILjava/lang/Object;)Lcrow/agent/bridge/AgentBridge;
 	public static final fun getAgentBridge (Lcrow/ui/SemanticWindow;)Lcrow/agent/bridge/AgentBridge;
 	public static final fun installAgentBridge (Lcrow/agent/bridge/AgentPolicy;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)Lcrow/agent/bridge/AgentBridge;
 	public static synthetic fun installAgentBridge$default (Lcrow/agent/bridge/AgentPolicy;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)Lcrow/agent/bridge/AgentBridge;
@@ -389,6 +409,39 @@ public final class crow/agent/bridge/AgentPolicy {
 	public final fun getAllow ()Lkotlin/jvm/functions/Function2;
 	public final fun getOnStep ()Lkotlin/jvm/functions/Function1;
 	public final fun getTimeoutMillis ()J
+}
+
+public abstract interface class crow/agent/bridge/AgentResolveResult {
+}
+
+public final class crow/agent/bridge/AgentResolveResult$Failed : crow/agent/bridge/AgentResolveResult {
+	public fun <init> (Ljava/lang/String;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun copy (Ljava/lang/String;)Lcrow/agent/bridge/AgentResolveResult$Failed;
+	public static synthetic fun copy$default (Lcrow/agent/bridge/AgentResolveResult$Failed;Ljava/lang/String;ILjava/lang/Object;)Lcrow/agent/bridge/AgentResolveResult$Failed;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getMessage ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/agent/bridge/AgentResolveResult$Found : crow/agent/bridge/AgentResolveResult {
+	public fun <init> (Lcrow/agent/bridge/AgentComponent;IIII)V
+	public final fun component1 ()Lcrow/agent/bridge/AgentComponent;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()I
+	public final fun component5 ()I
+	public final fun copy (Lcrow/agent/bridge/AgentComponent;IIII)Lcrow/agent/bridge/AgentResolveResult$Found;
+	public static synthetic fun copy$default (Lcrow/agent/bridge/AgentResolveResult$Found;Lcrow/agent/bridge/AgentComponent;IIIIILjava/lang/Object;)Lcrow/agent/bridge/AgentResolveResult$Found;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getBoundsBottom ()I
+	public final fun getBoundsLeft ()I
+	public final fun getBoundsRight ()I
+	public final fun getBoundsTop ()I
+	public final fun getComponent ()Lcrow/agent/bridge/AgentComponent;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
 }
 
 public final class crow/agent/bridge/AgentSnapshot {
