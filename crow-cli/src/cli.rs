@@ -176,6 +176,11 @@ pub enum Command {
         project_dir: String,
         port: u16,
         device: Option<String>,
+        headless: bool,
+        size: Option<String>,
+        density: Option<f64>,
+        dark: bool,
+        detach: bool,
         flavor: Option<String>,
         version_code: Option<i64>,
         version_name: Option<String>,
@@ -183,15 +188,38 @@ pub enum Command {
     },
     Inspect {
         target: String,
-        host: String,
-        port: u16,
+        runtime_target: Option<String>,
+        host: Option<String>,
+        port: Option<u16>,
         json: bool,
         filter: Option<String>,
+        text: Option<String>,
+        kind: Option<String>,
+        within: Option<String>,
+        from: Option<i64>,
+        raw: bool,
+        node: Option<String>,
+        format: Option<String>,
+        quality: Option<i64>,
         out: Option<String>,
         duration_ms: u64,
         x: Option<f64>,
         y: Option<f64>,
         project_dir: String,
+    },
+    Act {
+        action: Option<String>,
+        args: Vec<String>,
+        steps_json: Option<String>,
+        direction: Option<String>,
+        text: Option<String>,
+        kind: Option<String>,
+        absent: bool,
+        runtime_target: Option<String>,
+        host: Option<String>,
+        port: Option<u16>,
+        project_dir: String,
+        json: bool,
     },
     Test {
         filter: Option<String>,
@@ -724,6 +752,10 @@ fn tokenize_command(
                     i += 1;
                     continue;
                 }
+                if spec.name == "act" {
+                    // `crow act --steps '[...]'` takes flags directly without a subcommand.
+                    break;
+                }
                 let cands_owned = collect_flag_candidates(spec, None);
                 let cands: Vec<&str> = cands_owned.iter().map(String::as_str).collect();
                 return Err(unknown_flag_error(
@@ -755,7 +787,7 @@ fn tokenize_command(
             return Err(err);
         }
 
-        if subcommand.is_none() {
+        if subcommand.is_none() && spec.name != "act" {
             let sub_names: Vec<&str> = spec.subcommands.iter().map(|s| s.name).collect();
             let label = if spec.name == "inspect" {
                 "inspect target"
@@ -1149,10 +1181,27 @@ fn build_typed_command(
                 Some(raw) => Some(parse_version_code(&raw)?),
                 None => None,
             };
+            let density = match m.value_flags.remove("density") {
+                Some(raw) => {
+                    let v = parse_finite_f64(&raw, "--density")?;
+                    if v <= 0.0 {
+                        return Err(CliError::usage(format!(
+                            "Invalid --density '{raw}' (must be positive)"
+                        )));
+                    }
+                    Some(v)
+                }
+                None => None,
+            };
             Ok(Command::Dev {
                 project_dir: project_or_dot(),
                 port,
                 device: m.value_flags.remove("device"),
+                headless: m.bool_flags.remove("headless").unwrap_or(false),
+                size: m.value_flags.remove("size"),
+                density,
+                dark: m.bool_flags.remove("dark").unwrap_or(false),
+                detach: m.bool_flags.remove("detach").unwrap_or(false),
                 flavor: m.value_flags.remove("flavor"),
                 version_code,
                 version_name: m.value_flags.remove("version-name"),
@@ -1162,8 +1211,8 @@ fn build_typed_command(
         "inspect" => {
             let sub = m.subcommand.expect("inspect target validated");
             let port = match m.value_flags.remove("port") {
-                Some(raw) => parse_port(&raw)?,
-                None => 19876,
+                Some(raw) => Some(parse_port(&raw)?),
+                None => None,
             };
             let duration_ms = match m.value_flags.remove("duration") {
                 Some(raw) => parse_duration_ms(&raw)?,
@@ -1177,21 +1226,74 @@ fn build_typed_command(
                 Some(raw) => Some(parse_finite_f64(&raw, "--y")?),
                 None => None,
             };
+            let from = match m.value_flags.remove("from") {
+                Some(raw) => Some(raw.parse::<i64>().map_err(|_| {
+                    CliError::usage(format!("Invalid --from '{raw}' (expected non-negative integer)"))
+                })?),
+                None => None,
+            };
+            let quality = match m.value_flags.remove("quality") {
+                Some(raw) => Some(raw.parse::<i64>().map_err(|_| {
+                    CliError::usage(format!("Invalid --quality '{raw}' (expected 1..100)"))
+                })?),
+                None => None,
+            };
             let host = match m.value_flags.remove("host") {
-                Some(raw) => validate_loopback_host(&raw)?,
-                None => "127.0.0.1".into(),
+                Some(raw) => Some(validate_loopback_host(&raw)?),
+                None => None,
             };
             Ok(Command::Inspect {
                 target: sub.name.to_string(),
+                runtime_target: m.value_flags.remove("target"),
                 host,
                 port,
                 json,
                 filter: m.value_flags.remove("filter"),
+                text: m.value_flags.remove("text"),
+                kind: m.value_flags.remove("kind"),
+                within: m.value_flags.remove("within"),
+                from,
+                raw: m.bool_flags.remove("raw").unwrap_or(false),
+                node: m.value_flags.remove("node"),
+                format: m.value_flags.remove("format"),
+                quality,
                 out: m.value_flags.remove("out"),
                 duration_ms,
                 x,
                 y,
                 project_dir: project_or_dot(),
+            })
+        }
+        "act" => {
+            let action = m.subcommand.map(|s| s.name.to_string());
+            let steps_json = m.value_flags.remove("steps");
+            if action.is_none() && steps_json.is_none() {
+                return Err(CliError::usage(
+                    "Missing act subcommand or --steps <json>",
+                )
+                .with_help("Expected one of: tap, type, scroll, back, wait, or --steps '<json>'"));
+            }
+            let port = match m.value_flags.remove("port") {
+                Some(raw) => Some(parse_port(&raw)?),
+                None => None,
+            };
+            let host = match m.value_flags.remove("host") {
+                Some(raw) => Some(validate_loopback_host(&raw)?),
+                None => None,
+            };
+            Ok(Command::Act {
+                action,
+                args: m.positionals,
+                steps_json,
+                direction: m.value_flags.remove("direction"),
+                text: m.value_flags.remove("text"),
+                kind: m.value_flags.remove("kind"),
+                absent: m.bool_flags.remove("absent").unwrap_or(false),
+                runtime_target: m.value_flags.remove("target"),
+                host,
+                port,
+                project_dir: project_or_dot(),
+                json,
             })
         }
         "test" => {
@@ -1708,6 +1810,29 @@ mod tests {
                 project_dir: ".".into(),
                 port: 19999,
                 device: None,
+                headless: false,
+                size: None,
+                density: None,
+                dark: false,
+                detach: false,
+                flavor: None,
+                version_code: None,
+                version_name: None,
+                json: false,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["dev", "--headless", "--device", "tablet", "--density", "1.5"]),
+            Command::Dev {
+                project_dir: ".".into(),
+                port: 19876,
+                device: Some("tablet".into()),
+                headless: true,
+                size: None,
+                density: Some(1.5),
+                dark: false,
+                detach: false,
                 flavor: None,
                 version_code: None,
                 version_name: None,
@@ -1728,15 +1853,60 @@ mod tests {
             ]),
             Command::Inspect {
                 target: "hit-test".into(),
-                host: "127.0.0.1".into(),
-                port: 19876,
+                runtime_target: None,
+                host: None,
+                port: Some(19876),
                 json: true,
                 filter: None,
+                text: None,
+                kind: None,
+                within: None,
+                from: None,
+                raw: false,
+                node: None,
+                format: None,
+                quality: None,
                 out: None,
                 duration_ms: 0,
                 x: Some(120.5),
                 y: Some(340.0),
                 project_dir: ".".into(),
+            }
+        );
+
+        assert_eq!(
+            cmd(&["act", "tap", "Increment", "--target", "headless", "--json"]),
+            Command::Act {
+                action: Some("tap".into()),
+                args: vec!["Increment".into()],
+                steps_json: None,
+                direction: None,
+                text: None,
+                kind: None,
+                absent: false,
+                runtime_target: Some("headless".into()),
+                host: None,
+                port: None,
+                project_dir: ".".into(),
+                json: true,
+            }
+        );
+
+        assert_eq!(
+            cmd(&["act", "--steps", r#"[{"action":"back"}]"#]),
+            Command::Act {
+                action: None,
+                args: vec![],
+                steps_json: Some(r#"[{"action":"back"}]"#.into()),
+                direction: None,
+                text: None,
+                kind: None,
+                absent: false,
+                runtime_target: None,
+                host: None,
+                port: None,
+                project_dir: ".".into(),
+                json: false,
             }
         );
 

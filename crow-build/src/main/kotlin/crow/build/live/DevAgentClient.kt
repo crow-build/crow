@@ -46,10 +46,14 @@ internal object DevAgentClient {
             readExpectedBytes(inp, LiveProtocol.EVT_HIT_TEST).decodeToString()
         }
 
-    fun snapshotPng(host: String, port: Int): ByteArray =
+    fun snapshotPng(host: String, port: Int): ByteArray = screenshot(host, port, "")
+
+    fun screenshot(host: String, port: Int, optionsJson: String = ""): ByteArray =
         exchange(host, port) { out, inp ->
             out.writeInt(LiveProtocol.CMD_SNAPSHOT_PNG)
-            out.writeInt(0)
+            val bytes = optionsJson.encodeToByteArray()
+            out.writeInt(bytes.size)
+            if (bytes.isNotEmpty()) out.write(bytes)
             out.flush()
             readExpectedBytes(inp, LiveProtocol.EVT_SNAPSHOT_OK)
         }

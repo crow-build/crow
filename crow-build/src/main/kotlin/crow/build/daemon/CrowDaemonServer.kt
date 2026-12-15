@@ -20,7 +20,13 @@ import crow.build.android.clientEnvLookup
 import crow.build.android.installFailureHint
 import crow.build.android.plural
 import crow.build.format.KotlinFormatter
+import crow.build.headless.HeadlessDeviceProfile
+import crow.build.headless.HeadlessSessionManager
+import crow.build.headless.HeadlessSessionOptions
+import crow.build.headless.HeadlessSessionStatus
+import crow.build.headless.HeadlessSessionSummary
 import crow.build.headless.PreviewRunner
+import crow.build.headless.WorkerJson
 import crow.build.headless.RobolectricToolchain
 import crow.build.templates.ProjectScaffolder
 import crow.build.live.DevAgentClient
@@ -216,8 +222,14 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         AndroidBuildPipeline(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val testRunner = TestRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val previewRunner = PreviewRunner(k2Compiler).apply { graphCache = resolvedGraphCache }
+    internal val headlessSessionManager =
+        HeadlessSessionManager(k2Compiler).apply { graphCache = resolvedGraphCache }
     private val hotReloadService =
         Tier2HotReloadService().apply { graphCache = resolvedGraphCache }
+
+    init {
+        onCheckpointHeadlessSessions = { headlessSessionManager.checkpointAll() }
+    }
 
     /**
      * Upper bound on concurrent client handler threads (`DS-36`). Excess connections are rejected
@@ -1959,6 +1971,8 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         "live/reload" -> handleLiveReload(params)
                         "live/inspect" -> handleLiveInspect(params)
                         "live/act" -> handleLiveAct(params)
+                        "live/session" -> handleLiveSession(params, ::emitProgress)
+                        "live/logs" -> handleLiveLogs(params)
                         "setup/warmHeadless" -> handleWarmHeadless(params, ::emitProgress)
                         "lsp/attach" -> handleLspAttach(params, onAttachSession)
                         "mcp/attach" -> handleMcpAttach(params, onAttachSession)
@@ -2408,6 +2422,16 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                     "ok" to ConfigNode.BoolNode(false),
                     "output" to ConfigNode.StringNode(msg),
                 )
+            )
+        }
+        if (boolParam(params, "headless") == true) {
+            return handleLiveDevHeadless(
+                projectDir = projectDir,
+                params = params,
+                emitProgress = emitProgress,
+                emitLog = emitLog,
+                emitEvent = emitEvent,
+                heartbeat = heartbeat,
             )
         }
         val host = requireLoopbackHostParam(params)
@@ -3124,6 +3148,33 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun handleLiveReload(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        if (useHeadless) {
+            val outcome =
+                withProjectLock(projectDir) {
+                    headlessSessionManager.hotReload(
+                        projectDir = projectDir,
+                        options =
+                            HeadlessSessionOptions(
+                                cacheDir = File(config.crowHome, "cache"),
+                                crowHome = config.crowHome,
+                            ),
+                    )
+                }
+            val summaryText =
+                if (outcome.ok) "Headless reload succeeded (${outcome.reloadedVia})"
+                else (outcome.errorMessage ?: "Headless reload failed")
+            return ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "exitCode" to ConfigNode.IntNode(if (outcome.ok) 0L else 1L),
+                    "ok" to ConfigNode.BoolNode(outcome.ok),
+                    "output" to ConfigNode.StringNode(summaryText),
+                    "reloadedVia" to ConfigNode.StringNode(outcome.reloadedVia),
+                    "resourceChanged" to ConfigNode.BoolNode(outcome.resourceChanged),
+                    "target" to ConfigNode.StringNode("headless"),
+                )
+            )
+        }
         val host = requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val minSdk = intParam(params, "minSdk")
@@ -3209,7 +3260,13 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
 
     private fun handleLiveInspect(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
         val target = (strParam(params, "target") ?: "tree").lowercase()
-        val host = requireLoopbackHostParam(params)
+        val cwd =
+            strParam(params, "cwd")?.let(::File)
+                ?: strParam(params, "projectDir")?.let(::File)
+                ?: File(".")
+        val projectDir = (strParam(params, "projectDir")?.let(::File) ?: cwd).canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val filter = strParam(params, "filter")
         val outPath = strParam(params, "out")
@@ -3217,10 +3274,6 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         val durationMs = (intParam(params, "durationMs") ?: 0).coerceIn(0, 10_000)
         val x = doubleParam(params, "x")?.toFloat() ?: 0f
         val y = doubleParam(params, "y")?.toFloat() ?: 0f
-        val cwd =
-            strParam(params, "cwd")?.let(::File)
-                ?: strParam(params, "projectDir")?.let(::File)
-                ?: File(".")
 
         fun jsonInspectResult(targetName: String, rawJson: String): ConfigNode.ObjectNode {
             val entries =
@@ -3237,19 +3290,80 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         }
 
         return when (target) {
-            "tree" -> jsonInspectResult("tree", DevAgentClient.inspectTree(host, port, filter))
+            "snapshot" -> {
+                val rawMode = boolParam(params, "raw") == true || strParam(params, "mode") == "raw"
+                if (rawMode) {
+                    val json =
+                        if (useHeadless) headlessSessionManager.inspectTree(projectDir, filter)
+                        else DevAgentClient.inspectTree(host, port, filter)
+                    jsonInspectResult("snapshot", json)
+                } else {
+                    val text = strParam(params, "text")
+                    val kind = strParam(params, "kind")
+                    val within = strParam(params, "within")
+                    val from = intParam(params, "from")
+                    val qEntries = linkedMapOf<String, ConfigNode>()
+                    if (text != null) qEntries["text"] = ConfigNode.StringNode(text)
+                    if (kind != null) qEntries["kind"] = ConfigNode.StringNode(kind)
+                    if (within != null) qEntries["within"] = ConfigNode.StringNode(within)
+                    if (from != null) qEntries["from"] = ConfigNode.IntNode(from.toLong())
+                    val qJson = ConfigNode.ObjectNode(qEntries).toCanonicalJson()
+                    val isQuery = text != null || kind != null || within != null
+                    val json =
+                        if (useHeadless) {
+                            if (isQuery) headlessSessionManager.semanticQuery(projectDir, qJson)
+                            else headlessSessionManager.semanticSnapshot(projectDir, qJson)
+                        } else {
+                            if (isQuery) DevAgentClient.semanticQuery(host, port, qJson)
+                            else DevAgentClient.semanticSnapshot(host, port, qJson)
+                        }
+                    jsonInspectResult("snapshot", json)
+                }
+            }
+            "tree" -> {
+                val json =
+                    if (useHeadless) headlessSessionManager.inspectTree(projectDir, filter)
+                    else DevAgentClient.inspectTree(host, port, filter)
+                jsonInspectResult("tree", json)
+            }
             "signals",
-            "graph" -> jsonInspectResult("signals", DevAgentClient.inspectGraph(host, port, filter))
+            "graph" -> {
+                val json =
+                    if (useHeadless) headlessSessionManager.inspectGraph(projectDir, filter)
+                    else DevAgentClient.inspectGraph(host, port, filter)
+                jsonInspectResult("signals", json)
+            }
             "hit-test",
-            "hittest" -> jsonInspectResult("hit-test", DevAgentClient.hitTest(host, port, x, y))
+            "hittest" -> {
+                val json =
+                    if (useHeadless) headlessSessionManager.hitTest(projectDir, x, y)
+                    else DevAgentClient.hitTest(host, port, x, y)
+                jsonInspectResult("hit-test", json)
+            }
             "screenshot",
             "png" -> {
-                val pngBytes = DevAgentClient.snapshotPng(host, port)
-                if (pngBytes.isEmpty()) {
-                    val msg = "Target returned empty screenshot payload"
+                val format =
+                    strParam(params, "format")?.trim()?.lowercase()?.takeIf { it.isNotEmpty() }
+                        ?: if (outPath?.endsWith(".webp", ignoreCase = true) == true) "webp" else "png"
+                val quality = (intParam(params, "quality") ?: 85).coerceIn(1, 100)
+                val nodeTarget = strParam(params, "node")?.takeIf { it.isNotBlank() }
+                val optsEntries =
+                    linkedMapOf<String, ConfigNode>(
+                        "format" to ConfigNode.StringNode(format),
+                        "quality" to ConfigNode.IntNode(quality.toLong()),
+                    )
+                if (nodeTarget != null) optsEntries["node"] = ConfigNode.StringNode(nodeTarget)
+                val optsJson = ConfigNode.ObjectNode(optsEntries).toCanonicalJson()
+                val imgBytes =
+                    if (useHeadless) headlessSessionManager.screenshot(projectDir, optsJson)
+                    else DevAgentClient.screenshot(host, port, optsJson)
+                if (imgBytes.isEmpty() || imgBytes[0] == '{'.code.toByte()) {
+                    val msg =
+                        if (imgBytes.isEmpty()) "Target returned empty screenshot payload"
+                        else imgBytes.decodeToString()
                     ConfigNode.ObjectNode(
                         linkedMapOf(
-                            "error" to DaemonErrorEnvelope.errorNode("empty_screenshot", msg),
+                            "error" to DaemonErrorEnvelope.errorNode("screenshot_failed", msg),
                             "exitCode" to ConfigNode.IntNode(1L),
                             "ok" to ConfigNode.BoolNode(false),
                             "output" to ConfigNode.StringNode(msg),
@@ -3257,18 +3371,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                         )
                     )
                 } else {
-                    val outFile = resolvePath(cwd, outPath ?: "crow-screenshot.png")
+                    val defaultFile = if (format == "webp") "crow-screenshot.webp" else "crow-screenshot.png"
+                    val outFile = resolvePath(cwd, outPath ?: defaultFile)
                     outFile.parentFile?.mkdirs()
-                    outFile.writeBytes(pngBytes)
+                    outFile.writeBytes(imgBytes)
                     ConfigNode.ObjectNode(
                         linkedMapOf(
-                            "bytes" to ConfigNode.IntNode(pngBytes.size.toLong()),
+                            "bytes" to ConfigNode.IntNode(imgBytes.size.toLong()),
                             "exitCode" to ConfigNode.IntNode(0L),
+                            "format" to ConfigNode.StringNode(format),
                             "ok" to ConfigNode.BoolNode(true),
                             "out" to ConfigNode.StringNode(outFile.absolutePath),
                             "output" to
                                 ConfigNode.StringNode(
-                                    "Saved screenshot (${pngBytes.size} bytes) to ${outFile.absolutePath}"
+                                    "Saved $format screenshot (${imgBytes.size} bytes) to ${outFile.absolutePath}"
                                 ),
                             "target" to ConfigNode.StringNode("screenshot"),
                         )
@@ -3276,7 +3392,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 }
             }
             "trace" -> {
-                val json = DevAgentClient.captureTrace(host, port, durationMs)
+                val json =
+                    if (useHeadless) headlessSessionManager.captureTrace(projectDir, durationMs)
+                    else DevAgentClient.captureTrace(host, port, durationMs)
                 if (!outPath.isNullOrBlank()) {
                     val outFile = resolvePath(cwd, outPath)
                     outFile.parentFile?.mkdirs()
@@ -3298,21 +3416,46 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             }
             else ->
                 throw IllegalArgumentException(
-                    "Unknown inspect target '$target'. Expected: tree, signals, screenshot, trace, hit-test"
+                    "Unknown inspect target '$target'. Expected: snapshot, tree, signals, screenshot, trace, hit-test"
                 )
         }
     }
 
     private fun handleLiveAct(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
-        val host = requireLoopbackHostParam(params)
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val useHeadless = resolveUseHeadlessRuntime(params, projectDir)
+        val host = if (useHeadless) "headless" else requireLoopbackHostParam(params)
         val port = requirePortParam(params, 19876)
         val jsonClient = boolParam(params, "json") == true
-        val filtered =
-            params.entries.filterKeys {
-                it != "host" && it != "port" && it != "projectDir" && it != "json"
+        val mode = strParam(params, "mode")?.trim()?.lowercase()
+        val stepsNode = params.entries["steps"]
+        val stepsRaw = strParam(params, "stepsJson")
+
+        val replyJson =
+            if (mode != "pointer" && (stepsNode is ConfigNode.ArrayNode || !stepsRaw.isNullOrBlank())) {
+                val payloadJson =
+                    if (stepsNode is ConfigNode.ArrayNode) {
+                        ConfigNode.ObjectNode(linkedMapOf("steps" to stepsNode)).toCanonicalJson()
+                    } else {
+                        val trimmed = stepsRaw!!.trim()
+                        if (trimmed.startsWith("[")) """{"steps":$trimmed}""" else trimmed
+                    }
+                if (useHeadless) headlessSessionManager.semanticAct(projectDir, payloadJson)
+                else DevAgentClient.semanticAct(host, port, payloadJson)
+            } else {
+                val filtered =
+                    params.entries.filterKeys {
+                        it != "host" &&
+                            it != "port" &&
+                            it != "projectDir" &&
+                            it != "json" &&
+                            it != "deviceTarget" &&
+                            it != "mode"
+                    }
+                val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
+                if (useHeadless) headlessSessionManager.act(projectDir, payloadJson)
+                else DevAgentClient.act(host, port, payloadJson)
             }
-        val payloadJson = ConfigNode.ObjectNode(filtered).toCanonicalJson()
-        val replyJson = DevAgentClient.act(host, port, payloadJson)
         val parsedNode = parseDevAgentJson(replyJson)
         val parsedReply = parsedNode as? ConfigNode.ObjectNode
         val ok = (parsedReply?.entries?.get("ok") as? ConfigNode.BoolNode)?.value ?: false
@@ -3329,6 +3472,257 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
             actEntries["error"] = DaemonErrorEnvelope.errorNode("act_failed", replyJson)
         }
         return ConfigNode.ObjectNode(actEntries)
+    }
+
+    private fun resolveUseHeadlessRuntime(params: ConfigNode.ObjectNode, projectDir: File): Boolean {
+        val raw =
+            (strParam(params, "deviceTarget") ?: strParam(params, "runtimeTarget"))
+                ?.trim()
+                ?.lowercase()
+        return when {
+            raw == "headless" -> true
+            raw == "device" -> false
+            !raw.isNullOrEmpty() -> false
+            "host" in params.entries || "port" in params.entries -> false
+            else -> headlessSessionManager.hasSessionFor(projectDir)
+        }
+    }
+
+    private fun handleLiveDevHeadless(
+        projectDir: File,
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+        emitLog: (line: String, stderr: Boolean) -> Unit,
+        emitEvent: (payload: LinkedHashMap<String, ConfigNode>) -> Unit,
+        heartbeat: () -> Unit,
+    ): ConfigNode.ObjectNode {
+        val profile =
+            HeadlessDeviceProfile.resolve(
+                device = strParam(params, "device"),
+                size = strParam(params, "size"),
+                density = doubleParam(params, "density")?.toFloat(),
+                darkTheme = boolParam(params, "dark") == true || boolParam(params, "darkTheme") == true,
+                locale = strParam(params, "locale") ?: "en-US",
+                fontScale = doubleParam(params, "fontScale")?.toFloat() ?: 1.0f,
+            )
+        val detach = boolParam(params, "detach") == true
+        val opts =
+            HeadlessSessionOptions(
+                profile = profile,
+                androidSdkDir = strParam(params, "androidSdkDir")?.let(::File),
+                cacheDir = File(config.crowHome, "cache"),
+                crowHome = config.crowHome,
+                env = envParam(params) ?: emptyMap(),
+            )
+        val summary =
+            withProjectLock(projectDir) {
+                headlessSessionManager.startOrResume(
+                    projectDir = projectDir,
+                    options = opts,
+                    restart = boolParam(params, "restart") == true,
+                    wipeData = boolParam(params, "wipeData") == true,
+                    onProgress = emitProgress,
+                )
+            }
+        if (!summary.ok) {
+            val msg = summary.errorMessage ?: "Failed to start headless session"
+            return ConfigNode.ObjectNode(
+                linkedMapOf(
+                    "error" to DaemonErrorEnvelope.errorNode("headless_start_failed", msg),
+                    "exitCode" to ConfigNode.IntNode(1L),
+                    "ok" to ConfigNode.BoolNode(false),
+                    "output" to ConfigNode.StringNode(msg),
+                )
+            )
+        }
+        emitLog(summary.fidelityNotice, false)
+        emitLog(
+            "Headless session ready (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x, activity ${summary.activity})",
+            false,
+        )
+        emitEvent(
+            linkedMapOf(
+                "activity" to ConfigNode.StringNode(summary.activity.orEmpty()),
+                "density" to ConfigNode.DoubleNode((summary.density ?: 1.5f).toDouble()),
+                "device" to ConfigNode.StringNode(summary.device.orEmpty()),
+                "event" to ConfigNode.StringNode("headless_ready"),
+                "fidelityNotice" to ConfigNode.StringNode(summary.fidelityNotice),
+                "heightDp" to ConfigNode.IntNode((summary.heightDp ?: 914).toLong()),
+                "status" to ConfigNode.StringNode(summary.status.wireName),
+                "widthDp" to ConfigNode.IntNode((summary.widthDp ?: 411).toLong()),
+            )
+        )
+
+        if (!detach) {
+            // Watch src/ for edits and hot-reload (Kotlin via CMD_RELOAD_CLASSES, res via checkpoint-restart).
+            var lastMtimes = snapshotProjectSourceMtimes(projectDir)
+            var lastHeartbeatNs = System.nanoTime()
+            try {
+                while (running.get()) {
+                    BuildCancellation.checkCancelled()
+                    Thread.sleep(300L)
+                    val nowNs = System.nanoTime()
+                    if (nowNs - lastHeartbeatNs >= 15_000_000_000L) {
+                        heartbeat()
+                        lastHeartbeatNs = nowNs
+                    }
+                    val curMtimes = snapshotProjectSourceMtimes(projectDir)
+                    if (curMtimes != lastMtimes) {
+                        lastMtimes = curMtimes
+                        val reload =
+                            withProjectLock(projectDir) {
+                                headlessSessionManager.hotReload(projectDir, opts, emitProgress)
+                            }
+                        if (reload.ok) {
+                            emitLog("Reloaded headless session (${reload.reloadedVia})", false)
+                        } else {
+                            emitLog("Reload failed: ${reload.errorMessage ?: "unknown error"}", true)
+                        }
+                    }
+                }
+            } catch (_: BuildCancelledException) {
+                // Leave headless session checkpointed cleanly on Ctrl-C so subsequent commands can resume.
+                runCatching { headlessSessionManager.checkpoint(projectDir) }
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
+
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "activity" to ConfigNode.StringNode(summary.activity.orEmpty()),
+                "density" to ConfigNode.DoubleNode((summary.density ?: 1.5f).toDouble()),
+                "device" to ConfigNode.StringNode(summary.device.orEmpty()),
+                "exitCode" to ConfigNode.IntNode(0L),
+                "fidelityNotice" to ConfigNode.StringNode(summary.fidelityNotice),
+                "headless" to ConfigNode.BoolNode(true),
+                "heightDp" to ConfigNode.IntNode((summary.heightDp ?: 914).toLong()),
+                "ok" to ConfigNode.BoolNode(true),
+                "output" to
+                    ConfigNode.StringNode(
+                        "${summary.fidelityNotice}\nHeadless session '${summary.sessionId}' running (${summary.device} ${summary.widthDp}x${summary.heightDp}dp @ ${summary.density}x)."
+                    ),
+                "sessionId" to ConfigNode.StringNode(summary.sessionId),
+                "status" to ConfigNode.StringNode(summary.status.wireName),
+                "widthDp" to ConfigNode.IntNode((summary.widthDp ?: 411).toLong()),
+            )
+        )
+    }
+
+    private fun snapshotProjectSourceMtimes(projectDir: File): Map<String, Long> {
+        val out = LinkedHashMap<String, Long>()
+        val srcDir = File(projectDir, "src")
+        if (srcDir.isDirectory) {
+            srcDir
+                .walkTopDown()
+                .filter { it.isFile && (it.extension == "kt" || it.extension == "xml") }
+                .forEach { f -> out[f.canonicalPath] = f.lastModified() }
+        }
+        val manifest = File(projectDir, "crow.jsonc")
+        if (manifest.isFile) out[manifest.canonicalPath] = manifest.lastModified()
+        return out
+    }
+
+    private fun handleLiveSession(
+        params: ConfigNode.ObjectNode,
+        emitProgress: (BuildProgressEvent) -> Unit,
+    ): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val action = (strParam(params, "action") ?: "status").lowercase()
+        val resultMap: Map<String, Any?> =
+            when (action) {
+                "start",
+                "restart" -> {
+                    val profile =
+                        HeadlessDeviceProfile.resolve(
+                            device = strParam(params, "device"),
+                            size = strParam(params, "size"),
+                            density = doubleParam(params, "density")?.toFloat(),
+                            darkTheme = boolParam(params, "darkTheme") == true,
+                            locale = strParam(params, "locale") ?: "en-US",
+                            fontScale = doubleParam(params, "fontScale")?.toFloat() ?: 1.0f,
+                        )
+                    val s =
+                        withProjectLock(projectDir) {
+                            headlessSessionManager.startOrResume(
+                                projectDir = projectDir,
+                                options =
+                                    HeadlessSessionOptions(
+                                        profile = profile,
+                                        cacheDir = File(config.crowHome, "cache"),
+                                        crowHome = config.crowHome,
+                                    ),
+                                restart = action == "restart",
+                                wipeData = boolParam(params, "wipeData") == true,
+                                onProgress = emitProgress,
+                            )
+                        }
+                    mapOf(
+                        "ok" to s.ok,
+                        "status" to s.status.wireName,
+                        "sessionId" to s.sessionId,
+                        "activity" to s.activity,
+                        "device" to s.device,
+                        "widthDp" to s.widthDp,
+                        "heightDp" to s.heightDp,
+                        "density" to s.density?.toDouble(),
+                        "fidelityNotice" to s.fidelityNotice,
+                        "error" to s.errorMessage,
+                    )
+                }
+                "status" -> {
+                    val s = headlessSessionManager.status(projectDir)
+                    mapOf(
+                        "ok" to s.ok,
+                        "status" to s.status.wireName,
+                        "sessionId" to s.sessionId,
+                        "activity" to s.activity,
+                        "device" to s.device,
+                        "widthDp" to s.widthDp,
+                        "heightDp" to s.heightDp,
+                        "density" to s.density?.toDouble(),
+                        "restoredFromCheckpoint" to s.restoredFromCheckpoint,
+                        "error" to s.errorMessage,
+                    )
+                }
+                "checkpoint" -> {
+                    val s = headlessSessionManager.checkpoint(projectDir)
+                    mapOf("ok" to (s != null), "status" to (s?.status?.wireName ?: "stopped"))
+                }
+                "stop" -> {
+                    val s = headlessSessionManager.stop(projectDir, boolParam(params, "wipeData") == true)
+                    mapOf("ok" to true, "status" to (s?.status?.wireName ?: "stopped"))
+                }
+                else -> throw IllegalArgumentException("Unknown session action '$action'")
+            }
+        val raw = WorkerJson.encode(resultMap)
+        val ok = resultMap["ok"] == true
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "data" to parseDevAgentJson(raw),
+                "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
+                "ok" to ConfigNode.BoolNode(ok),
+                "output" to ConfigNode.StringNode(raw),
+            )
+        )
+    }
+
+    private fun handleLiveLogs(params: ConfigNode.ObjectNode): ConfigNode.ObjectNode {
+        val projectDir = File(strParam(params, "projectDir") ?: ".").canonicalFile
+        val cursor = intParam(params, "cursor")?.toLong() ?: 0L
+        val level = strParam(params, "level")
+        val limit = (intParam(params, "limit") ?: 200).coerceIn(1, 2000)
+        val res = headlessSessionManager.logs(projectDir, cursor, level, limit)
+        val raw = WorkerJson.encode(res)
+        val ok = res["ok"] == true
+        return ConfigNode.ObjectNode(
+            linkedMapOf(
+                "data" to parseDevAgentJson(raw),
+                "exitCode" to ConfigNode.IntNode(if (ok) 0L else 1L),
+                "ok" to ConfigNode.BoolNode(ok),
+                "output" to ConfigNode.StringNode(raw),
+            )
+        )
     }
 
     /** Attaches an editor LSP session to this daemon's warm compiler & dependency cache (`DS-35`). */
@@ -3428,7 +3822,9 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                 )
                 .apply {
                     previewRunnerOverride = previewRunner
+                    headlessSessionManagerOverride = headlessSessionManager
                     cacheDir = File(config.crowHome, "cache")
+                    crowHome = config.crowHome
                     ownsHotReloadService = false
                     projectLockRunner = { dir, block -> withProjectLock(dir, block) }
                 }
@@ -3759,6 +4155,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         for ((_, devSession) in devSessions) {
             runCatching { devSession.close() }
         }
+        runCatching { headlessSessionManager.close() }
         devSessions.clear()
         for ((_, protoSession) in protocolSessions) {
             runCatching { protoSession.close() }

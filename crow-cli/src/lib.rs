@@ -644,6 +644,11 @@ where
             project_dir,
             port,
             device,
+            headless,
+            size,
+            density,
+            dark,
+            detach,
             flavor,
             version_code,
             version_name,
@@ -652,6 +657,35 @@ where
             let resolved_project = resolve_path_str(cwd, &project_dir);
             if let Some(code) = check_project_version(&resolved_project, crow_home, caps, err) {
                 return code;
+            }
+            if headless {
+                let mut b = JsonObjectBuilder::new()
+                    .str_field("projectDir", resolved_project)
+                    .bool_field("headless", true)
+                    .opt_str_field("device", device.as_deref())
+                    .opt_str_field("size", size.as_deref())
+                    .bool_field("dark", dark)
+                    .bool_field("detach", detach)
+                    .opt_str_field("flavor", flavor.as_deref())
+                    .bool_field("json", json)
+                    .field("env", build_client_env_node());
+                if let Some(d) = density {
+                    b = b.field("density", JsonValue::Float(d));
+                }
+                if let Some(vc) = version_code {
+                    b = b.int_field("versionCode", vc);
+                }
+                return route_to_daemon(
+                    "live/dev",
+                    b.build(),
+                    json,
+                    !detach,
+                    crow_home,
+                    cwd,
+                    caps,
+                    out,
+                    err,
+                );
             }
             let selected_device = match device::preflight_device(
                 Path::new(&resolved_project),
@@ -680,10 +714,19 @@ where
         }
         Command::Inspect {
             target,
+            runtime_target,
             host,
             port,
             json,
             filter,
+            text,
+            kind,
+            within,
+            from,
+            raw,
+            node,
+            format,
+            quality,
             out: out_path,
             duration_ms,
             x,
@@ -695,12 +738,28 @@ where
                 .str_field("projectDir", resolved_project)
                 .str_field("cwd", cwd.to_string_lossy())
                 .str_field("target", target)
-                .str_field("host", host)
-                .int_field("port", i64::from(port))
+                .opt_str_field("deviceTarget", runtime_target.as_deref())
+                .opt_str_field("host", host.as_deref())
                 .bool_field("json", json)
                 .opt_str_field("filter", filter.as_deref())
+                .opt_str_field("text", text.as_deref())
+                .opt_str_field("kind", kind.as_deref())
+                .opt_str_field("within", within.as_deref())
+                .bool_field("raw", raw)
+                .opt_str_field("node", node.as_deref())
+                .opt_str_field("format", format.as_deref())
                 .opt_str_field("out", out_path.as_deref())
-                .int_field("durationMs", duration_ms as i64);
+                .int_field("durationMs", duration_ms as i64)
+                .field("env", build_client_env_node());
+            if let Some(p) = port {
+                b = b.int_field("port", i64::from(p));
+            }
+            if let Some(f) = from {
+                b = b.int_field("from", f);
+            }
+            if let Some(q) = quality {
+                b = b.int_field("quality", q);
+            }
             if let Some(xv) = x {
                 b = b.field("x", JsonValue::Float(xv));
             }
@@ -708,6 +767,79 @@ where
                 b = b.field("y", JsonValue::Float(yv));
             }
             route_to_daemon("live/inspect", b.build(), json, false, crow_home, cwd, caps, out, err)
+        }
+        Command::Act {
+            action,
+            args,
+            steps_json,
+            direction,
+            text,
+            kind,
+            absent,
+            runtime_target,
+            host,
+            port,
+            project_dir,
+            json,
+        } => {
+            let resolved_project = resolve_path_str(cwd, &project_dir);
+            let mut b = JsonObjectBuilder::new()
+                .str_field("projectDir", resolved_project)
+                .opt_str_field("deviceTarget", runtime_target.as_deref())
+                .opt_str_field("host", host.as_deref())
+                .bool_field("json", json)
+                .field("env", build_client_env_node());
+            if let Some(p) = port {
+                b = b.int_field("port", i64::from(p));
+            }
+            if let Some(raw_steps) = steps_json {
+                b = b.str_field("stepsJson", raw_steps);
+            } else if let Some(act_name) = action {
+                let step = match act_name.as_str() {
+                    "tap" => {
+                        let target = args.first().cloned().unwrap_or_default();
+                        JsonObjectBuilder::new()
+                            .str_field("action", "press")
+                            .str_field("target", target)
+                            .build()
+                    }
+                    "type" => {
+                        let target = args.first().cloned().unwrap_or_default();
+                        let value = args.get(1).cloned().unwrap_or_default();
+                        JsonObjectBuilder::new()
+                            .str_field("action", "setText")
+                            .str_field("target", target)
+                            .str_field("text", value)
+                            .build()
+                    }
+                    "scroll" => {
+                        let mut sb = JsonObjectBuilder::new()
+                            .str_field("action", "scroll")
+                            .str_field("direction", direction.as_deref().unwrap_or("down"));
+                        if let Some(t) = args.first() {
+                            sb = sb.str_field("target", t);
+                        }
+                        sb.build()
+                    }
+                    "back" => JsonObjectBuilder::new().str_field("action", "back").build(),
+                    "wait" => {
+                        let mut sb = JsonObjectBuilder::new()
+                            .str_field("action", "waitFor")
+                            .opt_str_field("text", text.as_deref())
+                            .opt_str_field("kind", kind.as_deref());
+                        if absent {
+                            sb = sb.bool_field("absent", true);
+                        }
+                        sb.build()
+                    }
+                    other => {
+                        let cli_err = CliError::usage(format!("Unknown act subcommand '{other}'"));
+                        return emit_cli_error(&cli_err, json, caps.stderr_profile(), out, err);
+                    }
+                };
+                b = b.field("steps", JsonValue::Array(vec![step]));
+            }
+            route_to_daemon("live/act", b.build(), json, false, crow_home, cwd, caps, out, err)
         }
         Command::Test {
             filter,
