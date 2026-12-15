@@ -792,6 +792,250 @@ public final class crow/build/headless/DiscoveredPreview {
 	public fun toString ()Ljava/lang/String;
 }
 
+public final class crow/build/headless/HeadlessDeviceProfile {
+	public static final field Companion Lcrow/build/headless/HeadlessDeviceProfile$Companion;
+	public static final field DEFAULT_DENSITY F
+	public static final field DEFAULT_NAV_BAR_DP I
+	public static final field DEFAULT_STATUS_BAR_DP I
+	public fun <init> (Ljava/lang/String;IIFIIZLjava/lang/String;F)V
+	public synthetic fun <init> (Ljava/lang/String;IIFIIZLjava/lang/String;FILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component2 ()I
+	public final fun component3 ()I
+	public final fun component4 ()F
+	public final fun component5 ()I
+	public final fun component6 ()I
+	public final fun component7 ()Z
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()F
+	public final fun copy (Ljava/lang/String;IIFIIZLjava/lang/String;F)Lcrow/build/headless/HeadlessDeviceProfile;
+	public static synthetic fun copy$default (Lcrow/build/headless/HeadlessDeviceProfile;Ljava/lang/String;IIFIIZLjava/lang/String;FILjava/lang/Object;)Lcrow/build/headless/HeadlessDeviceProfile;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDarkTheme ()Z
+	public final fun getDensity ()F
+	public final fun getDensityDpi ()I
+	public final fun getFontScale ()F
+	public final fun getHeightDp ()I
+	public final fun getHeightPx ()I
+	public final fun getLocale ()Ljava/lang/String;
+	public final fun getName ()Ljava/lang/String;
+	public final fun getNavBarDp ()I
+	public final fun getStatusBarDp ()I
+	public final fun getWidthDp ()I
+	public final fun getWidthPx ()I
+	public fun hashCode ()I
+	public final fun toRobolectricQualifiers ()Ljava/lang/String;
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/headless/HeadlessDeviceProfile$Companion {
+	public final fun resolve (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Float;ZLjava/lang/String;F)Lcrow/build/headless/HeadlessDeviceProfile;
+	public static synthetic fun resolve$default (Lcrow/build/headless/HeadlessDeviceProfile$Companion;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Float;ZLjava/lang/String;FILjava/lang/Object;)Lcrow/build/headless/HeadlessDeviceProfile;
+}
+
+public final class crow/build/headless/HeadlessHotReloadOutcome {
+	public fun <init> (ZLjava/lang/String;ZZLjava/lang/String;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/lang/String;ZZLjava/lang/String;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component3 ()Z
+	public final fun component4 ()Z
+	public final fun component5 ()Ljava/lang/String;
+	public final fun component6 ()Ljava/util/List;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;ZZLjava/lang/String;Ljava/util/List;Ljava/lang/String;)Lcrow/build/headless/HeadlessHotReloadOutcome;
+	public static synthetic fun copy$default (Lcrow/build/headless/HeadlessHotReloadOutcome;ZLjava/lang/String;ZZLjava/lang/String;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/headless/HeadlessHotReloadOutcome;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getNeedsRestart ()Z
+	public final fun getOk ()Z
+	public final fun getRawAgentReport ()Ljava/lang/String;
+	public final fun getReloadedVia ()Ljava/lang/String;
+	public final fun getResourceChanged ()Z
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/headless/HeadlessSessionManager : java/lang/AutoCloseable {
+	public fun <init> ()V
+	public fun <init> (Lcrow/build/android/K2BuildCompiler;)V
+	public synthetic fun <init> (Lcrow/build/android/K2BuildCompiler;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun act (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public final fun captureTrace (Ljava/io/File;I)Ljava/lang/String;
+	public final fun checkpoint (Ljava/io/File;)Lcrow/build/headless/HeadlessSessionSummary;
+	public final fun checkpointAll ()V
+	public fun close ()V
+	public final fun controlClock (Ljava/io/File;Ljava/lang/String;J)Ljava/util/Map;
+	public static synthetic fun controlClock$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;JILjava/lang/Object;)Ljava/util/Map;
+	public final fun hasRunningSession ()Z
+	public final fun hasSessionFor (Ljava/io/File;)Z
+	public final fun hitTest (Ljava/io/File;FF)Ljava/lang/String;
+	public final fun hotReload (Ljava/io/File;Lcrow/build/headless/HeadlessSessionOptions;Lkotlin/jvm/functions/Function1;)Lcrow/build/headless/HeadlessHotReloadOutcome;
+	public static synthetic fun hotReload$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Lcrow/build/headless/HeadlessSessionOptions;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/headless/HeadlessHotReloadOutcome;
+	public final fun inspectGraph (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectGraph$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun inspectTree (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectTree$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun listSessions ()Ljava/util/List;
+	public final fun logs (Ljava/io/File;JLjava/lang/String;I)Ljava/util/Map;
+	public static synthetic fun logs$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;JLjava/lang/String;IILjava/lang/Object;)Ljava/util/Map;
+	public final fun screenshot (Ljava/io/File;Ljava/lang/String;)[B
+	public static synthetic fun screenshot$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)[B
+	public final fun semanticAct (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public final fun semanticQuery (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun semanticQuery$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun semanticSnapshot (Ljava/io/File;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun semanticSnapshot$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun startOrResume (Ljava/io/File;Lcrow/build/headless/HeadlessSessionOptions;ZZLkotlin/jvm/functions/Function1;)Lcrow/build/headless/HeadlessSessionSummary;
+	public static synthetic fun startOrResume$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Lcrow/build/headless/HeadlessSessionOptions;ZZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/build/headless/HeadlessSessionSummary;
+	public final fun status (Ljava/io/File;)Lcrow/build/headless/HeadlessSessionSummary;
+	public final fun stop (Ljava/io/File;Z)Lcrow/build/headless/HeadlessSessionSummary;
+	public static synthetic fun stop$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;ZILjava/lang/Object;)Lcrow/build/headless/HeadlessSessionSummary;
+	public final fun updateConfig (Ljava/io/File;Ljava/util/Map;)Ljava/util/Map;
+	public final fun updatePermissions (Ljava/io/File;Ljava/util/List;Ljava/util/List;)Ljava/util/Map;
+	public static synthetic fun updatePermissions$default (Lcrow/build/headless/HeadlessSessionManager;Ljava/io/File;Ljava/util/List;Ljava/util/List;ILjava/lang/Object;)Ljava/util/Map;
+}
+
+public final class crow/build/headless/HeadlessSessionOptions {
+	public static final field Companion Lcrow/build/headless/HeadlessSessionOptions$Companion;
+	public fun <init> ()V
+	public fun <init> (Ljava/lang/String;Lcrow/build/headless/HeadlessDeviceProfile;Ljava/lang/String;Ljava/util/List;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)V
+	public synthetic fun <init> (Ljava/lang/String;Lcrow/build/headless/HeadlessDeviceProfile;Ljava/lang/String;Ljava/util/List;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Ljava/lang/String;
+	public final fun component10 ()Ljava/util/List;
+	public final fun component11 ()Ljava/util/Map;
+	public final fun component2 ()Lcrow/build/headless/HeadlessDeviceProfile;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Ljava/util/List;
+	public final fun component5 ()Z
+	public final fun component6 ()Ljava/io/File;
+	public final fun component7 ()Ljava/io/File;
+	public final fun component8 ()Ljava/io/File;
+	public final fun component9 ()Ljava/io/File;
+	public final fun copy (Ljava/lang/String;Lcrow/build/headless/HeadlessDeviceProfile;Ljava/lang/String;Ljava/util/List;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;)Lcrow/build/headless/HeadlessSessionOptions;
+	public static synthetic fun copy$default (Lcrow/build/headless/HeadlessSessionOptions;Ljava/lang/String;Lcrow/build/headless/HeadlessDeviceProfile;Ljava/lang/String;Ljava/util/List;ZLjava/io/File;Ljava/io/File;Ljava/io/File;Ljava/io/File;Ljava/util/List;Ljava/util/Map;ILjava/lang/Object;)Lcrow/build/headless/HeadlessSessionOptions;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActivityClass ()Ljava/lang/String;
+	public final fun getAndroidSdkDir ()Ljava/io/File;
+	public final fun getCacheDir ()Ljava/io/File;
+	public final fun getCrowCompilerPluginJar ()Ljava/io/File;
+	public final fun getCrowHome ()Ljava/io/File;
+	public final fun getEnv ()Ljava/util/Map;
+	public final fun getExtraClasspath ()Ljava/util/List;
+	public final fun getLocked ()Z
+	public final fun getPermissions ()Ljava/util/List;
+	public final fun getProfile ()Lcrow/build/headless/HeadlessDeviceProfile;
+	public final fun getSessionId ()Ljava/lang/String;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/headless/HeadlessSessionOptions$Companion {
+	public final fun defaultCrowHome ()Ljava/io/File;
+}
+
+public final class crow/build/headless/HeadlessSessionSocket {
+	public static final field INSTANCE Lcrow/build/headless/HeadlessSessionSocket;
+	public final fun act (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun captureTrace (Ljava/nio/file/Path;Ljava/lang/String;I)Ljava/lang/String;
+	public final fun ensurePrivateSocketDir (Ljava/nio/file/Path;)V
+	public final fun exchangeLive (Ljava/nio/file/Path;Ljava/lang/String;Lkotlin/jvm/functions/Function2;)Ljava/lang/Object;
+	public final fun generateToken ()Ljava/lang/String;
+	public final fun hitTest (Ljava/nio/file/Path;Ljava/lang/String;FF)Ljava/lang/String;
+	public final fun inspectGraph (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectGraph$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun inspectTree (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun inspectTree$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun reloadClasses (Ljava/nio/file/Path;Ljava/lang/String;[B)Ljava/lang/String;
+	public final fun resolveSocketPath (Ljava/io/File;Ljava/lang/String;Ljava/lang/String;)Ljava/nio/file/Path;
+	public static synthetic fun resolveSocketPath$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/io/File;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/nio/file/Path;
+	public final fun screenshot (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)[B
+	public static synthetic fun screenshot$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)[B
+	public final fun semanticAct (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public final fun semanticQuery (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun semanticQuery$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun semanticSnapshot (Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+	public static synthetic fun semanticSnapshot$default (Lcrow/build/headless/HeadlessSessionSocket;Ljava/nio/file/Path;Ljava/lang/String;Ljava/lang/String;ILjava/lang/Object;)Ljava/lang/String;
+	public final fun sendControl (Ljava/nio/file/Path;Ljava/lang/String;Ljava/util/Map;)Ljava/util/Map;
+}
+
+public final class crow/build/headless/HeadlessSessionStatus : java/lang/Enum {
+	public static final field CHECKPOINTED Lcrow/build/headless/HeadlessSessionStatus;
+	public static final field CRASHED Lcrow/build/headless/HeadlessSessionStatus;
+	public static final field RUNNING Lcrow/build/headless/HeadlessSessionStatus;
+	public static final field STARTING Lcrow/build/headless/HeadlessSessionStatus;
+	public static final field STOPPED Lcrow/build/headless/HeadlessSessionStatus;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public final fun getWireName ()Ljava/lang/String;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/build/headless/HeadlessSessionStatus;
+	public static fun values ()[Lcrow/build/headless/HeadlessSessionStatus;
+}
+
+public final class crow/build/headless/HeadlessSessionSuite {
+	public fun <init> ()V
+	public final fun runHeadlessSession ()V
+}
+
+public final class crow/build/headless/HeadlessSessionSummary {
+	public static final field Companion Lcrow/build/headless/HeadlessSessionSummary$Companion;
+	public static final field FIDELITY_NOTICE Ljava/lang/String;
+	public fun <init> (ZLjava/lang/String;Ljava/lang/String;Lcrow/build/headless/HeadlessSessionStatus;Ljava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Float;ZLjava/lang/String;FZZLjava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;)V
+	public synthetic fun <init> (ZLjava/lang/String;Ljava/lang/String;Lcrow/build/headless/HeadlessSessionStatus;Ljava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Float;ZLjava/lang/String;FZZLjava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun component1 ()Z
+	public final fun component10 ()Ljava/lang/Integer;
+	public final fun component11 ()Ljava/lang/Integer;
+	public final fun component12 ()Ljava/lang/Float;
+	public final fun component13 ()Z
+	public final fun component14 ()Ljava/lang/String;
+	public final fun component15 ()F
+	public final fun component16 ()Z
+	public final fun component17 ()Z
+	public final fun component18 ()Ljava/lang/String;
+	public final fun component19 ()Ljava/lang/String;
+	public final fun component2 ()Ljava/lang/String;
+	public final fun component20 ()Ljava/util/Map;
+	public final fun component21 ()Ljava/util/List;
+	public final fun component22 ()Ljava/lang/String;
+	public final fun component3 ()Ljava/lang/String;
+	public final fun component4 ()Lcrow/build/headless/HeadlessSessionStatus;
+	public final fun component5 ()Ljava/lang/Long;
+	public final fun component6 ()Ljava/lang/String;
+	public final fun component7 ()Ljava/lang/String;
+	public final fun component8 ()Ljava/lang/String;
+	public final fun component9 ()Ljava/lang/String;
+	public final fun copy (ZLjava/lang/String;Ljava/lang/String;Lcrow/build/headless/HeadlessSessionStatus;Ljava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Float;ZLjava/lang/String;FZZLjava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;)Lcrow/build/headless/HeadlessSessionSummary;
+	public static synthetic fun copy$default (Lcrow/build/headless/HeadlessSessionSummary;ZLjava/lang/String;Ljava/lang/String;Lcrow/build/headless/HeadlessSessionStatus;Ljava/lang/Long;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/Integer;Ljava/lang/Integer;Ljava/lang/Float;ZLjava/lang/String;FZZLjava/lang/String;Ljava/lang/String;Ljava/util/Map;Ljava/util/List;Ljava/lang/String;ILjava/lang/Object;)Lcrow/build/headless/HeadlessSessionSummary;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getActivity ()Ljava/lang/String;
+	public final fun getApplicationId ()Ljava/lang/String;
+	public final fun getClockFrozen ()Z
+	public final fun getCrash ()Ljava/util/Map;
+	public final fun getDarkTheme ()Z
+	public final fun getDensity ()Ljava/lang/Float;
+	public final fun getDevice ()Ljava/lang/String;
+	public final fun getDiagnostics ()Ljava/util/List;
+	public final fun getErrorMessage ()Ljava/lang/String;
+	public final fun getFidelityNotice ()Ljava/lang/String;
+	public final fun getFontScale ()F
+	public final fun getHeightDp ()Ljava/lang/Integer;
+	public final fun getLocale ()Ljava/lang/String;
+	public final fun getOk ()Z
+	public final fun getPid ()Ljava/lang/Long;
+	public final fun getProjectDir ()Ljava/lang/String;
+	public final fun getRestoreWarning ()Ljava/lang/String;
+	public final fun getRestoredFromCheckpoint ()Z
+	public final fun getSessionId ()Ljava/lang/String;
+	public final fun getSocketPath ()Ljava/lang/String;
+	public final fun getStatus ()Lcrow/build/headless/HeadlessSessionStatus;
+	public final fun getWidthDp ()Ljava/lang/Integer;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public final class crow/build/headless/HeadlessSessionSummary$Companion {
+}
+
 public final class crow/build/headless/HeadlessWorker {
 	public static final field INSTANCE Lcrow/build/headless/HeadlessWorker;
 	public final fun runPreviews (Ljava/io/File;Ljava/util/List;Ljava/io/File;Ljava/util/List;FZ)Lcrow/build/headless/WorkerPreviewOutcome;

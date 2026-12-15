@@ -56,6 +56,10 @@ public object WorkerMain {
                         runPreviewMode(requestFile, responseFile)
                         exitCode = 0
                     }
+                    "session" -> {
+                        HeadlessSessionWorker.runSessionMode(requestFile, responseFile)
+                        exitCode = 0
+                    }
                     else -> {
                         writeResponseAtomically(
                             responseFile,
