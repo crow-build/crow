@@ -610,6 +610,46 @@ fn crow_build_prints_settled_steps_and_single_non_duplicated_apk_summary() {
     let stdout_q = String::from_utf8(out_q).unwrap();
     assert_eq!(stdout_q.matches("Built app-debug.apk").count(), 1);
 
+    // Up-to-date build: zero stage notifications, honest "Up to date" summary, and `upToDate: true` in --json.
+    let utd_result = JsonObjectBuilder::new()
+        .bool_field("ok", true)
+        .int_field("exitCode", 0)
+        .bool_field("upToDate", true)
+        .str_field("apkPath", apk_abs.to_string_lossy())
+        .str_field("apkName", "app-debug.apk")
+        .int_field("apkSizeBytes", 3_100_000)
+        .int_field("durationMs", 12)
+        .str_field("output", format!("Android APK is up to date: {}", apk_abs.display()))
+        .build();
+    let server_u = MockServer::spawn("build-utd", Vec::new(), utd_result.clone(), false);
+    let parsed_u = cli::parse_args(&["build"]).unwrap();
+    let mut out_u = Vec::new();
+    let mut err_u = Vec::new();
+    let code_u = crow_cli::execute(parsed_u, &server_u.crow_home, &proj, &mut out_u, &mut err_u);
+    server_u.join();
+    assert_eq!(code_u, 0);
+    assert!(
+        String::from_utf8(err_u).unwrap().is_empty(),
+        "up-to-date build should emit no progress stage lines on stderr"
+    );
+    let stdout_u = String::from_utf8(out_u).unwrap();
+    assert!(
+        stdout_u.contains("✓ Up to date app-debug.apk  3.1 MB  in 12ms   .crow/build/android/debug/app-debug.apk"),
+        "stdout_u={stdout_u}"
+    );
+    assert!(!stdout_u.contains("Built app-debug.apk"), "stdout_u={stdout_u}");
+
+    let server_uj = MockServer::spawn("build-utd-json", Vec::new(), utd_result, false);
+    let parsed_uj = cli::parse_args(&["build", "--json"]).unwrap();
+    let mut out_uj = Vec::new();
+    let mut err_uj = Vec::new();
+    let code_uj = crow_cli::execute(parsed_uj, &server_uj.crow_home, &proj, &mut out_uj, &mut err_uj);
+    server_uj.join();
+    assert_eq!(code_uj, 0);
+    let json_u = crow_cli::json::parse(&String::from_utf8(out_uj).unwrap()).unwrap();
+    assert_eq!(json_u.get("ok").and_then(|v| v.as_bool()), Some(true));
+    assert_eq!(json_u.get("upToDate").and_then(|v| v.as_bool()), Some(true));
+
     // --verbose: forwards verbose=true, shows sub-steps AND daemon logs.
     let server_v = MockServer::spawn("build-verbose", notes, result, false);
     let parsed_v = cli::parse_args(&["build", "--verbose"]).unwrap();

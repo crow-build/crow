@@ -62,7 +62,7 @@ crow run -s <serial>
 crow build --release --minify --locked
 ```
 
-Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `crow-daemon`: manifest validation, `@CrowApp` / `crow-router` codegen, `aapt2` resource compilation and linking, warm Kotlin K2 + `crow-compiler`, in-process D8 (or R8 with `--minify`), and APK packaging/signing. For Google Play Android App Bundles (`.aab`) and release keystore workflows, use Gradle with the same `crow.jsonc` (see [Releasing](/docs/tools/releasing)).
+Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `crow-daemon`: manifest validation, `@CrowApp` / `crow-router` codegen, `aapt2` resource compilation and linking, warm Kotlin K2 + `crow-compiler`, in-process D8 (or R8 with `--minify`), and APK packaging/signing. When every input and the output artifact match the build fingerprint stored next to the APK/AAB, `crow build` skips all stages and prints `Up to date` (`"upToDate": true` with `--json`); partial edits skip unchanged stages (for example, Kotlin-only edits skip resource linking, and value-only resource edits skip Kotlin compilation and dexing). For Google Play Android App Bundles (`.aab`) and release keystore workflows, use Gradle with the same `crow.jsonc` (see [Releasing](/docs/tools/releasing)).
 
 ## Run tests and format code
 

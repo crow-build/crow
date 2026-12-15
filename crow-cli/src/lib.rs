@@ -2087,36 +2087,58 @@ fn render_successful_rpc_result<Out: Write, Err: Write>(
                 }
             }
         }
-        if let Some(apk_path) = result.get("apkPath").and_then(JsonValue::as_str) {
-            let apk_name = result
+        let primary_path = result
+            .get("aabPath")
+            .and_then(JsonValue::as_str)
+            .or_else(|| result.get("apkPath").and_then(JsonValue::as_str));
+        if let Some(artifact_path) = primary_path {
+            let artifact_name = result
                 .get("apkName")
                 .and_then(JsonValue::as_str)
                 .filter(|s| !s.is_empty())
                 .map(ToOwned::to_owned)
                 .unwrap_or_else(|| {
-                    Path::new(apk_path)
+                    Path::new(artifact_path)
                         .file_name()
                         .and_then(|n| n.to_str())
-                        .unwrap_or(apk_path)
+                        .unwrap_or(artifact_path)
                         .to_string()
                 });
             let size_bytes = result
                 .get("apkSizeBytes")
                 .and_then(JsonValue::as_u64)
-                .or_else(|| fs::metadata(apk_path).ok().map(|m| m.len()));
+                .or_else(|| fs::metadata(artifact_path).ok().map(|m| m.len()));
             let duration_ms = result
                 .get("durationMs")
                 .and_then(JsonValue::as_u64)
                 .unwrap_or(0);
-            let display_path = human::format_path(Path::new(apk_path), cwd, home.as_deref());
-            let summary = progress::render_build_summary(
-                &apk_name,
-                size_bytes,
-                duration_ms,
-                &display_path,
-                caps.stdout_profile(),
-            );
+            let up_to_date = result
+                .get("upToDate")
+                .and_then(JsonValue::as_bool)
+                .unwrap_or(false);
+            let display_path = human::format_path(Path::new(artifact_path), cwd, home.as_deref());
+            let summary = if up_to_date {
+                progress::render_build_up_to_date_summary(
+                    &artifact_name,
+                    size_bytes,
+                    duration_ms,
+                    &display_path,
+                    caps.stdout_profile(),
+                )
+            } else {
+                progress::render_build_summary(
+                    &artifact_name,
+                    size_bytes,
+                    duration_ms,
+                    &display_path,
+                    caps.stdout_profile(),
+                )
+            };
             let _ = write_line(out, &summary);
+            if let Some(apks_path) = result.get("apksPath").and_then(JsonValue::as_str) {
+                let apks_display = human::format_path(Path::new(apks_path), cwd, home.as_deref());
+                let _ = write_line(out, &format!("  APKS: {apks_display}"));
+            }
             return;
         }
     }

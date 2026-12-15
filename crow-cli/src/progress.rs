@@ -490,8 +490,38 @@ pub fn render_build_summary(
     display_path: &str,
     profile: TermProfile,
 ) -> String {
+    render_build_summary_labeled("Built", apk_name, size_bytes, duration_ms, display_path, profile)
+}
+
+/// Renders the final settled `crow build` summary line when every input and output is up to date:
+/// `  ✓ Up to date app-debug.apk  3.1 MB  in 14ms   .crow/build/android/debug/app-debug.apk`.
+pub fn render_build_up_to_date_summary(
+    artifact_name: &str,
+    size_bytes: Option<u64>,
+    duration_ms: u64,
+    display_path: &str,
+    profile: TermProfile,
+) -> String {
+    render_build_summary_labeled(
+        "Up to date",
+        artifact_name,
+        size_bytes,
+        duration_ms,
+        display_path,
+        profile,
+    )
+}
+
+fn render_build_summary_labeled(
+    verb: &str,
+    artifact_name: &str,
+    size_bytes: Option<u64>,
+    duration_ms: u64,
+    display_path: &str,
+    profile: TermProfile,
+) -> String {
     let st = Style::new(profile);
-    let mut out = format!("  {} {} {apk_name}", st.ok_glyph(), st.bold("Built"));
+    let mut out = format!("  {} {} {artifact_name}", st.ok_glyph(), st.bold(verb));
     if let Some(sz) = size_bytes {
         out.push_str(&format!("  {}", human::format_size(sz)));
     }
@@ -1174,5 +1204,17 @@ mod tests {
         );
         assert!(rich.contains("\x1b[32m✓\x1b[0m"));
         assert_eq!(strip_ansi(&rich), plain);
+
+        let up_to_date = render_build_up_to_date_summary(
+            "app-debug.apk",
+            Some(3_100_000),
+            14,
+            ".crow/build/android/debug/app-debug.apk",
+            TermProfile::plain(120),
+        );
+        assert_eq!(
+            up_to_date,
+            "  ✓ Up to date app-debug.apk  3.1 MB  in 14ms   .crow/build/android/debug/app-debug.apk"
+        );
     }
 }

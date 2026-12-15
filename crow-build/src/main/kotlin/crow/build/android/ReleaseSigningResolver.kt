@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.Properties
 
@@ -18,6 +19,7 @@ import java.util.Properties
 internal class ResolvedKeystore(
     val credentials: KeystoreCredentials,
     private val cleanupDir: File? = null,
+    val keystoreBytesSha256: String? = null,
 ) : AutoCloseable {
     override fun close() {
         val dir = cleanupDir ?: return
@@ -204,6 +206,10 @@ internal object ReleaseSigningResolver {
         if (usingBase64) {
             val rawBase64 = requireNotNull(envStoreBase64)
             val decoded = decodeKeystoreBase64(rawBase64, envVar("STORE_BASE64"))
+            val decodedSha256 =
+                MessageDigest.getInstance("SHA-256").digest(decoded).joinToString("") { b ->
+                    "%02x".format(b.toInt() and 0xFF)
+                }
             if (!materializeBase64) {
                 return ResolvedKeystore(
                     credentials =
@@ -214,6 +220,7 @@ internal object ReleaseSigningResolver {
                             keyPassword = resolvedKeyPass,
                         ),
                     cleanupDir = null,
+                    keystoreBytesSha256 = decodedSha256,
                 )
             }
             val (tempDir, tempKeystore) = writePrivateTempKeystore(decoded)
@@ -226,6 +233,7 @@ internal object ReleaseSigningResolver {
                         keyPassword = resolvedKeyPass,
                     ),
                 cleanupDir = tempDir,
+                keystoreBytesSha256 = decodedSha256,
             )
         }
 

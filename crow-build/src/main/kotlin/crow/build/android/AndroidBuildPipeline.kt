@@ -3,7 +3,10 @@ package crow.build.android
 import crow.build.resolve.CrowLock
 import crow.build.resolve.MavenResolver
 import crow.build.resolve.ResolutionQuery
+import crow.build.resolve.ResolvedGraph
 import crow.build.resolve.ResolvedGraphCache
+import crow.build.resolve.UnpackedAar
+import crow.codegen.CrowVersion
 import crow.codegen.app.AppSource
 import crow.codegen.app.CrowAppException
 import crow.codegen.app.CrowAssistantResources
@@ -33,6 +36,7 @@ import crow.codegen.manifest.CrowManifest
 import crow.codegen.manifest.DependencySpec
 import crow.codegen.manifest.ManifestLoader
 import crow.codegen.manifest.RepositorySpec
+import crow.codegen.manifest.ResolvedFlavorManifest
 import crow.codegen.routes.RouteSource
 import crow.codegen.routes.generateRoutes
 import crow.live.CompileDiagnostic
@@ -190,6 +194,7 @@ public data class AndroidBuildResult(
     public val mappingFile: File? = null,
     public val aabFile: File? = null,
     public val apksFile: File? = null,
+    public val upToDate: Boolean = false,
 )
 
 /**
@@ -299,7 +304,13 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             require(!options.minify || options.release) {
                 "R8 minification (--minify) requires a release build (--release)"
             }
-            beginStep("manifest", "Loading manifest", 5)
+            val manifestLoadStartNs = System.nanoTime()
+            currentPhase = "manifest"
+            currentPhaseLabel = "Loading manifest"
+            currentPhasePercent = 5
+            currentPhaseSubStep = false
+            currentPhaseStartNs = manifestLoadStartNs
+            currentPhaseOpen = true
             val loaded = ManifestLoader.load(canonicalDir)
             val resolvedFlavor =
                 loaded.manifest.resolveFlavor(
@@ -313,33 +324,28 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             val activeFlavor = resolvedFlavor.flavorName
             val manifestWarnings = ManifestDiagnostics.symbolKeepWarnings(loaded)
             appId = resolvedFlavor.applicationId
-            finishStep(
-                if (activeFlavor.isNotEmpty()) {
-                    "Loaded ${loaded.file.name} (flavor: $activeFlavor)"
-                } else {
-                    "Loaded ${loaded.file.name}"
-                },
-                8,
-            )
+            val manifestLoadMs = (System.nanoTime() - manifestLoadStartNs) / 1_000_000L
+            currentPhaseOpen = false
 
             val variantName = if (options.release) "release" else "debug"
-            if (options.release) {
-                // Fail fast on missing release signing credentials (never fall back to debug key).
-                ReleaseSigningResolver.resolve(
-                        projectDir = canonicalDir,
-                        manifest = manifest,
-                        options = options,
-                        signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
-                        flavorName = activeFlavor,
-                        materializeBase64 = false,
-                    )
-                    .close()
-            }
-            val buildRoot = androidBuildRoot(canonicalDir, activeFlavor, variantName).apply { mkdirs() }
-            val runtimeQuery = flavorRuntimeQuery(loaded.manifest, activeFlavor)
+            val buildRoot = androidBuildRoot(canonicalDir, activeFlavor, variantName)
+            val useR8 = options.release && options.minify
+            val buildBundle = options.bundle || options.apks
+            val hotReloadBuild = options.hotReload && !options.release && manifest.android.hotReload
 
-            // 1. Locate Android SDK tools
-            beginStep("sdk", "Locating Android SDK tools", 10, subStep = true)
+            // Fail fast on missing release signing credentials (never fall back to debug key),
+            // and capture the one-way signing digest for both the up-to-date check and package
+            // stage.
+            val initialSigningDigest =
+                BuildFingerprint.computeSigningDigest(canonicalDir, resolvedFlavor, options)
+
+            val sdkStartNs = System.nanoTime()
+            currentPhase = "sdk"
+            currentPhaseLabel = "Locating Android SDK tools"
+            currentPhasePercent = 10
+            currentPhaseSubStep = true
+            currentPhaseStartNs = sdkStartNs
+            currentPhaseOpen = true
             val sdkTools =
                 AndroidSdkLocator.locate(
                     projectDir = canonicalDir,
@@ -347,29 +353,106 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 )
             val androidJar =
                 sdkTools.androidJar(manifest.android.compileSdk, manifest.android.compileSdkMinor)
-            finishStep("Located Android SDK (build-tools ${sdkTools.buildToolsVersion})", 12)
+            val sdkLocateMs = (System.nanoTime() - sdkStartNs) / 1_000_000L
+            currentPhaseOpen = false
 
-            // A crow dev build: hot-reload shells, and crow-live-android, whose manifest starts the
-            // dev agent (CrowDevAgentStarter) so `crow dev` has something to reload into.
-            val hotReloadBuild = options.hotReload && !options.release && manifest.android.hotReload
-
-            // 1b. Discover local sources & fail fast on invalid @CrowApp / android.system / theme
-            // config before resolving network dependencies.
             val androidKt =
                 discoverAndroidKotlinSources(canonicalDir, manifest, activeFlavor.ifEmpty { null })
+            val routesEnabled = manifest.routes.enabled || manifest.crow.routes
+            val routesDir = if (routesEnabled) resolveRoutesDir(canonicalDir, manifest) else null
             val appResDir = resolveAndroidResDir(canonicalDir)
             val flavorResDir =
                 activeFlavor
                     .takeIf { it.isNotEmpty() }
                     ?.let { File(canonicalDir, "src/$it/res").takeIf { d -> d.isDirectory } }
+            val appAssetsDir = resolveAndroidAssetsDir(canonicalDir)
+            val flavorAssetsDir =
+                activeFlavor
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { File(canonicalDir, "src/$it/assets").takeIf { d -> d.isDirectory } }
+            val appJniDir = resolveAndroidJniDir(canonicalDir)
+            val flavorJniDir =
+                activeFlavor
+                    .takeIf { it.isNotEmpty() }
+                    ?.let { File(canonicalDir, "src/$it/jniLibs").takeIf { d -> d.isDirectory } }
             val userManifestFile = resolveUserManifestFile(canonicalDir)
-            val userManifestXml = userManifestFile?.readText()
             val flavorManifestFile =
                 activeFlavor
                     .takeIf { it.isNotEmpty() }
                     ?.let {
                         File(canonicalDir, "src/$it/AndroidManifest.xml").takeIf { f -> f.isFile }
                     }
+            val lockFile = File(canonicalDir, CrowLock.FILENAME)
+
+            val fingerprintFile = BuildFingerprint.fingerprintFile(buildRoot)
+            val prevRecord = BuildFingerprint.readBuildFingerprint(fingerprintFile)
+            val prevInputByKey = prevRecord?.inputFiles?.associateBy { it.key }.orEmpty()
+            val prevRefEpochMs = prevRecord?.savedAtEpochMillis ?: 0L
+            val cachedR8Jar = R8Toolchain.cachedJarOrNull(options.cacheDir)
+
+            // Whole-build up-to-date fast path: runs BEFORE emitting any build stage events.
+            if (prevRecord != null && initialSigningDigest != null) {
+                val upToDateResult =
+                    tryWholeBuildUpToDate(
+                        canonicalDir = canonicalDir,
+                        buildRoot = buildRoot,
+                        variantName = variantName,
+                        manifestFile = loaded.file,
+                        resolvedFlavor = resolvedFlavor,
+                        options = options,
+                        hotReloadBuild = hotReloadBuild,
+                        useR8 = useR8,
+                        buildBundle = buildBundle,
+                        sdkTools = sdkTools,
+                        androidJar = androidJar,
+                        r8JarForFingerprint = cachedR8Jar ?: sdkTools.d8Jar,
+                        signingDigest = initialSigningDigest,
+                        lockFile = lockFile,
+                        androidKt = androidKt,
+                        routesDir = routesDir,
+                        userManifestFile = userManifestFile,
+                        flavorManifestFile = flavorManifestFile,
+                        appResDir = appResDir,
+                        flavorResDir = flavorResDir,
+                        appAssetsDir = appAssetsDir,
+                        flavorAssetsDir = flavorAssetsDir,
+                        appJniDir = appJniDir,
+                        flavorJniDir = flavorJniDir,
+                        prevRecord = prevRecord,
+                        prevInputByKey = prevInputByKey,
+                        startNs = startNs,
+                    )
+                if (upToDateResult != null) {
+                    return upToDateResult
+                }
+            }
+
+            // Cache miss or fresh build: run the pipeline with per-stage skipping.
+            buildRoot.mkdirs()
+            beginStep("manifest", "Loading manifest", 5)
+            finishStep(
+                if (activeFlavor.isNotEmpty()) {
+                    "Loaded ${loaded.file.name} (flavor: $activeFlavor)"
+                } else {
+                    "Loaded ${loaded.file.name}"
+                },
+                percent = 8,
+                durationMs = manifestLoadMs,
+            )
+
+            val runtimeQuery = flavorRuntimeQuery(loaded.manifest, activeFlavor)
+
+            // 1. Report located Android SDK tools
+            beginStep("sdk", "Locating Android SDK tools", 10, subStep = true)
+            finishStep(
+                "Located Android SDK (build-tools ${sdkTools.buildToolsVersion})",
+                percent = 12,
+                durationMs = sdkLocateMs,
+            )
+
+            // 1b. Fail fast on invalid @CrowApp / android.system / theme config before resolving
+            // network dependencies.
+            val userManifestXml = userManifestFile?.readText()
 
             val allInitialSources = androidKt.map { f ->
                 AppSource(
@@ -401,7 +484,6 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
 
             // 2. Resolve dependencies & lockfile
             beginStep("resolve", "Resolving dependencies", 20)
-            val lockFile = File(canonicalDir, CrowLock.FILENAME)
             val resolveManifest =
                 if (options.extraRepositories.isEmpty()) {
                     manifest
@@ -481,7 +563,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
 
             // Prefetch the pinned R8/D8 jar in the background while codegen, aapt2, and K2
             // compile run on CPU so a fresh CROW_HOME overlaps the ~20 MB download with local work.
-            if (!R8Toolchain.isCached(options.cacheDir)) {
+            if (cachedR8Jar == null) {
                 val parentJob = BuildCancellation.currentJob()
                 r8PrefetchFuture =
                     MavenResolver.fetchExecutor.submit(
@@ -498,16 +580,10 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     )
             }
 
-            // 3. Prepare codegen output directory
+            // 3. Prepare codegen output directory (preserving unchanged files to avoid churn)
             val generatedKt = ArrayList<File>()
-            val genDir =
-                File(buildRoot, "gen").apply {
-                    if (exists()) deleteRecursively()
-                    mkdirs()
-                }
+            val genDir = File(buildRoot, "gen").apply { mkdirs() }
 
-            val routesEnabled = manifest.routes.enabled || manifest.crow.routes
-            val routesDir = if (routesEnabled) resolveRoutesDir(canonicalDir, manifest) else null
             beginStep("codegen", "Generating CrowConfig, routes, and entry points", 32, subStep = true)
 
             // 3.0 CrowConfig.kt (generated identically to build.crow.app)
@@ -515,8 +591,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             val crowConfigKt = CrowConfigGenerator.generate(resolvedFlavor, isDebug = !options.release)
             val crowConfigFile =
                 File(genDir, "config/${configPkg.replace('.', '/')}/CrowConfig.kt")
-            crowConfigFile.parentFile.mkdirs()
-            crowConfigFile.writeText(crowConfigKt)
+            BuildFingerprint.writeTextIfChanged(crowConfigFile, crowConfigKt)
             generatedKt += crowConfigFile
 
             // 3a. RoutesGenerator (when routes enabled)
@@ -537,8 +612,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     val routesPkg = manifest.routes.packageName ?: "${manifest.packageName}.routes"
                     val generatedRoutesKt = generateRoutes(routeSources, routesPkg)
                     val outFile = File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
-                    outFile.parentFile.mkdirs()
-                    outFile.writeText(generatedRoutesKt)
+                    BuildFingerprint.writeTextIfChanged(outFile, generatedRoutesKt)
                     generatedKt += outFile
                 }
             }
@@ -563,16 +637,14 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     val appClassKt = generateCrowApplicationKotlin(proc, targetPkg)
                     val out =
                         File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
-                    out.parentFile.mkdirs()
-                    out.writeText(appClassKt)
+                    BuildFingerprint.writeTextIfChanged(out, appClassKt)
                     generatedKt += out
                 }
                 crowPlan.app?.let { entry ->
                     val actKt = generateCrowActivityKotlin(entry, targetPkg, crowPlan.process)
                     val out =
                         File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
-                    out.parentFile.mkdirs()
-                    out.writeText(actKt)
+                    BuildFingerprint.writeTextIfChanged(out, actKt)
                     generatedKt += out
                     if (hasShortcutsXml && targetPkg.isBlank()) {
                         throw CrowAppException(
@@ -635,6 +707,18 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
             } else if (hasShortcutsXml) {
                 throw crow.codegen.app.CrowAppException(listOf(CrowShortcutsResources.NEEDS_CROW_APP))
             }
+            // Remove stale generated files from previous builds (e.g. deleted routes or renamed
+            // package/activity).
+            val keepGenPaths = generatedKt.mapTo(HashSet()) { it.canonicalPath }
+            genDir.walkBottomUp().forEach { f ->
+                if (f != genDir) {
+                    if (f.isFile && f.canonicalPath !in keepGenPaths) {
+                        f.delete()
+                    } else if (f.isDirectory && f.list().isNullOrEmpty()) {
+                        f.delete()
+                    }
+                }
+            }
             finishStep(
                 "Generated ${generatedKt.size} ${plural(generatedKt.size, "source file", "source files")}",
                 percent = 38,
@@ -643,8 +727,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
 
             // 4. Merge manifests (fail-fast on unsupported tools:* directives)
             // Order libraries highest-priority first (dependents before dependencies) so
-            // ManifestMerger,
-            // assets, and native libs all follow the same dependency priority as resource linking.
+            // ManifestMerger, assets, and native libs all follow the same dependency priority as
+            // resource linking.
             beginStep("manifest-merge", "Merging Android manifests", 42, subStep = true)
             val aarsLowestFirst =
                 resourcePriorityOrder(resolved.artifacts).mapNotNull { it.unpackedAar }
@@ -684,8 +768,8 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     libraryManifests = libManifests,
                     debuggable = !options.release,
                 )
-            val mergedManifestFile =
-                File(buildRoot, "AndroidManifest.xml").apply { writeText(mergedManifestXml) }
+            val mergedManifestFile = File(buildRoot, "AndroidManifest.xml")
+            BuildFingerprint.writeTextIfChanged(mergedManifestFile, mergedManifestXml)
             val manifestCount = 1 + libManifests.size
             finishStep(
                 "Merged $manifestCount ${plural(manifestCount, "manifest", "manifests")}",
@@ -693,16 +777,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 count = manifestCount,
             )
 
-            // 5. aapt2 compile & link
-            beginStep("aapt2", "Linking resources", 52)
-            val aapt2 = Aapt2Driver(sdkTools.aapt2, options.cacheDir)
-            // Lowest priority first: libraries after their dependencies, the app last.
-            val compiledRes = ArrayList<File>()
-            for (aar in aarsLowestFirst) {
-                BuildCancellation.checkCancelled()
-                aapt2.compileCachedAarRes(aar)?.let { compiledRes += it }
-            }
-            // Crow.Theme (window and splash), generated exactly as the Gradle plugin does.
+            // 5. aapt2 compile & link (per-stage incremental)
             val splash = manifest.android.splash
             val resolvedSplashIcon =
                 if (splash != null) {
@@ -724,106 +799,241 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         CrowThemeResources.isAnimatedVectorIcon(flavorResDir, resolvedSplashIcon) ||
                             CrowThemeResources.isAnimatedVectorIcon(appResDir, resolvedSplashIcon),
                 )
-            val themeResDir = File(buildRoot, "res-crow-theme").apply { deleteRecursively() }
-            for ((path, content) in CrowThemeResources.files(themeConfig)) {
-                File(themeResDir, path).apply { parentFile.mkdirs() }.writeText(content)
-            }
-            aapt2.compileResDir(themeResDir, File(buildRoot, "res-crow-theme.zip"))?.let {
-                compiledRes += it
-            }
-            // Backup rules from crow.jsonc android.backup, also generated exactly as the Gradle
-            // plugin does.
-            manifest.android.backup?.let { backup ->
-                val backupResDir = File(buildRoot, "res-crow-backup").apply { deleteRecursively() }
-                for ((path, content) in CrowBackupResources.files(backup)) {
-                    File(backupResDir, path).apply { parentFile.mkdirs() }.writeText(content)
-                }
-                aapt2.compileResDir(backupResDir, File(buildRoot, "res-crow-backup.zip"))?.let {
-                    compiledRes += it
-                }
-            }
-            if (manifest.android.system.assistant) {
-                val assistantResDir =
-                    File(buildRoot, "res-crow-assistant").apply { deleteRecursively() }
-                for ((path, content) in CrowAssistantResources.files(true)) {
-                    File(assistantResDir, path).apply { parentFile.mkdirs() }.writeText(content)
-                }
-                aapt2
-                    .compileResDir(assistantResDir, File(buildRoot, "res-crow-assistant.zip"))
-                    ?.let { compiledRes += it }
-            }
-            if (hasShortcutsXml) {
-                val shortcutsResDir =
-                    File(buildRoot, "res-crow-shortcuts").apply { deleteRecursively() }
-                val launcherClass =
-                    requireNotNull(launchActivity) { CrowShortcutsResources.NEEDS_CROW_APP }
-                require(!launcherClass.startsWith(".") && '.' in launcherClass) {
-                    CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS
-                }
-                for ((path, content) in
+            val themeResFiles = CrowThemeResources.files(themeConfig)
+            val backupResFiles = manifest.android.backup?.let { CrowBackupResources.files(it) }
+            val assistantResFiles =
+                if (manifest.android.system.assistant) CrowAssistantResources.files(true) else null
+            val shortcutsResFiles =
+                if (hasShortcutsXml) {
+                    val launcherClass =
+                        requireNotNull(launchActivity) { CrowShortcutsResources.NEEDS_CROW_APP }
+                    require(!launcherClass.startsWith(".") && '.' in launcherClass) {
+                        CrowShortcutsResources.NEEDS_QUALIFIED_LAUNCHER_CLASS
+                    }
                     CrowShortcutsResources.files(
                         shortcuts = manifest.android.shortcuts,
                         applicationId = appId,
                         launcherActivityClass = launcherClass,
                         shares = sharesConfig,
-                    )) {
-                    File(shortcutsResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                    )
+                } else {
+                    null
                 }
-                aapt2
-                    .compileResDir(shortcutsResDir, File(buildRoot, "res-crow-shortcuts.zip"))
-                    ?.let { compiledRes += it }
-            }
-            if (appResDir != null) {
-                aapt2.compileResDir(appResDir, File(buildRoot, "res-app.zip"))?.let {
-                    compiledRes += it
-                }
-            }
-            if (flavorResDir != null) {
-                aapt2.compileResDir(flavorResDir, File(buildRoot, "res-flavor.zip"))?.let {
-                    compiledRes += it
-                }
-            }
             val extraPkgs =
                 resolved.unpackedAars.mapNotNull { aar ->
                     aar.manifestFile?.let { extractManifestPackage(it.readText()) }
                 }
-            val useR8 = options.release && options.minify
-            val buildBundle = options.bundle || options.apks
             val aapt2ProguardOut = if (useR8) File(buildRoot, "aapt2-rules.pro") else null
             val bundleAssetDirs =
                 if (buildBundle) {
                     buildList {
                         // Lowest priority first for aapt2 -A (later directories overlay earlier ones).
                         for (aar in aarsLowestFirst) aar.assetsDir?.let { add(it) }
-                        resolveAndroidAssetsDir(canonicalDir)?.let { add(it) }
-                        activeFlavor
-                            .takeIf { it.isNotEmpty() }
-                            ?.let { File(canonicalDir, "src/$it/assets").takeIf { d -> d.isDirectory } }
-                            ?.let { add(it) }
+                        appAssetsDir?.let { add(it) }
+                        flavorAssetsDir?.let { add(it) }
                     }
                 } else {
                     emptyList()
                 }
-            val linkResult =
-                aapt2.link(
-                    androidJar = androidJar,
-                    mergedManifest = mergedManifestFile,
-                    compiledResourceArchives = compiledRes,
-                    outputApk = File(buildRoot, if (buildBundle) "base-proto.apk" else "base.apk"),
-                    rTxtOut = File(buildRoot, "R.txt"),
-                    minSdk = manifest.android.minSdk,
-                    targetSdk = manifest.android.targetSdk,
-                    versionCode = manifest.android.versionCode,
-                    versionName = manifest.resolvedVersionName,
-                    extraPackages = extraPkgs,
-                    proguardRulesOut = aapt2ProguardOut,
-                    assetsDirs = bundleAssetDirs,
-                    protoFormat = buildBundle,
+            val baseApkFile = File(buildRoot, if (buildBundle) "base-proto.apk" else "base.apk")
+            val rTxtFile = File(buildRoot, "R.txt")
+            val appResSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = appResDir,
+                    keyPrefix = "res",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
                 )
-            finishStep("Linked resources", percent = 58, count = compiledRes.size)
+            val flavorResSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = flavorResDir,
+                    keyPrefix = "flavor-res",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
+                )
+            val appAssetSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = appAssetsDir,
+                    keyPrefix = "asset",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
+                )
+            val flavorAssetSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = flavorAssetsDir,
+                    keyPrefix = "flavor-asset",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
+                )
+            val aapt2InputHash =
+                BuildFingerprint.stageHasher().apply {
+                    put("aapt2", BuildFingerprint.toolFileIdentity(sdkTools.aapt2))
+                    put("androidJar", BuildFingerprint.toolFileIdentity(androidJar))
+                    put("mergedManifest", BuildFingerprint.sha256Hex(mergedManifestXml))
+                    put("minSdk", manifest.android.minSdk)
+                    put("targetSdk", manifest.android.targetSdk)
+                    put("versionCode", manifest.android.versionCode)
+                    put("versionName", manifest.resolvedVersionName)
+                    putList("extraPkgs", extraPkgs)
+                    put("useR8", useR8)
+                    put("buildBundle", buildBundle)
+                    putList(
+                        "aarRes",
+                        aarsLowestFirst.filter { it.resDir != null }.map { "${it.coordinate}|${it.sha256}" },
+                    )
+                    putList(
+                        "themeRes",
+                        themeResFiles.entries.sortedBy { it.key }.map { (k, v) -> "$k|${BuildFingerprint.sha256Hex(v)}" },
+                    )
+                    putList(
+                        "backupRes",
+                        backupResFiles?.entries?.sortedBy { it.key }?.map { (k, v) -> "$k|${BuildFingerprint.sha256Hex(v)}" }.orEmpty(),
+                    )
+                    putList(
+                        "assistantRes",
+                        assistantResFiles?.entries?.sortedBy { it.key }?.map { (k, v) -> "$k|${BuildFingerprint.sha256Hex(v)}" }.orEmpty(),
+                    )
+                    putList(
+                        "shortcutsRes",
+                        shortcutsResFiles?.entries?.sortedBy { it.key }?.map { (k, v) -> "$k|${BuildFingerprint.sha256Hex(v)}" }.orEmpty(),
+                    )
+                    putList("appRes", appResSnapshots.map { "${it.key}|${it.sha256}" })
+                    putList("flavorRes", flavorResSnapshots.map { "${it.key}|${it.sha256}" })
+                    if (buildBundle) {
+                        putList(
+                            "aarAssets",
+                            aarsLowestFirst.filter { it.assetsDir != null }.map { "${it.coordinate}|${it.sha256}" },
+                        )
+                        putList("appAssets", appAssetSnapshots.map { "${it.key}|${it.sha256}" })
+                        putList("flavorAssets", flavorAssetSnapshots.map { "${it.key}|${it.sha256}" })
+                    }
+                }.digestHex()
+
+            val aapt2StageFile = BuildFingerprint.stageFile(buildRoot, "aapt2")
+            val cachedAapt2Stamp = BuildFingerprint.verifyStageStamp(aapt2StageFile, aapt2InputHash)
+            val linkResult: Aapt2LinkResult =
+                if (
+                    cachedAapt2Stamp != null &&
+                        cachedAapt2Stamp.outputs.any { it.key == "baseApk" && it.path == baseApkFile.canonicalPath } &&
+                        cachedAapt2Stamp.outputs.any { it.key == "rTxt" && it.path == rTxtFile.canonicalPath } &&
+                        (!useR8 ||
+                            cachedAapt2Stamp.outputs.none { it.key == "proguardRules" } ||
+                            cachedAapt2Stamp.outputs.any {
+                                it.key == "proguardRules" && it.path == aapt2ProguardOut?.canonicalPath
+                            })
+                ) {
+                    val savedProguard =
+                        if (useR8 && cachedAapt2Stamp.outputs.any { it.key == "proguardRules" }) {
+                            aapt2ProguardOut?.takeIf { it.isFile }
+                        } else {
+                            null
+                        }
+                    Aapt2LinkResult(
+                        baseApk = baseApkFile,
+                        rTxt = rTxtFile,
+                        proguardRules = savedProguard,
+                    )
+                } else {
+                    beginStep("aapt2", "Linking resources", 52)
+                    val aapt2 = Aapt2Driver(sdkTools.aapt2, options.cacheDir)
+                    // Lowest priority first: libraries after their dependencies, the app last.
+                    val compiledRes = ArrayList<File>()
+                    for (aar in aarsLowestFirst) {
+                        BuildCancellation.checkCancelled()
+                        aapt2.compileCachedAarRes(aar)?.let { compiledRes += it }
+                    }
+                    // Crow.Theme (window and splash), generated exactly as the Gradle plugin does.
+                    val themeResDir = File(buildRoot, "res-crow-theme").apply { deleteRecursively() }
+                    for ((path, content) in themeResFiles) {
+                        File(themeResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                    }
+                    aapt2.compileResDir(themeResDir, File(buildRoot, "res-crow-theme.zip"))?.let {
+                        compiledRes += it
+                    }
+                    if (backupResFiles != null) {
+                        val backupResDir =
+                            File(buildRoot, "res-crow-backup").apply { deleteRecursively() }
+                        for ((path, content) in backupResFiles) {
+                            File(backupResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                        }
+                        aapt2.compileResDir(backupResDir, File(buildRoot, "res-crow-backup.zip"))?.let {
+                            compiledRes += it
+                        }
+                    }
+                    if (assistantResFiles != null) {
+                        val assistantResDir =
+                            File(buildRoot, "res-crow-assistant").apply { deleteRecursively() }
+                        for ((path, content) in assistantResFiles) {
+                            File(assistantResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                        }
+                        aapt2
+                            .compileResDir(assistantResDir, File(buildRoot, "res-crow-assistant.zip"))
+                            ?.let { compiledRes += it }
+                    }
+                    if (shortcutsResFiles != null) {
+                        val shortcutsResDir =
+                            File(buildRoot, "res-crow-shortcuts").apply { deleteRecursively() }
+                        for ((path, content) in shortcutsResFiles) {
+                            File(shortcutsResDir, path).apply { parentFile.mkdirs() }.writeText(content)
+                        }
+                        aapt2
+                            .compileResDir(shortcutsResDir, File(buildRoot, "res-crow-shortcuts.zip"))
+                            ?.let { compiledRes += it }
+                    }
+                    if (appResDir != null) {
+                        aapt2.compileResDir(appResDir, File(buildRoot, "res-app.zip"))?.let {
+                            compiledRes += it
+                        }
+                    }
+                    if (flavorResDir != null) {
+                        aapt2.compileResDir(flavorResDir, File(buildRoot, "res-flavor.zip"))?.let {
+                            compiledRes += it
+                        }
+                    }
+                    val freshLink =
+                        aapt2.link(
+                            androidJar = androidJar,
+                            mergedManifest = mergedManifestFile,
+                            compiledResourceArchives = compiledRes,
+                            outputApk = baseApkFile,
+                            rTxtOut = rTxtFile,
+                            minSdk = manifest.android.minSdk,
+                            targetSdk = manifest.android.targetSdk,
+                            versionCode = manifest.android.versionCode,
+                            versionName = manifest.resolvedVersionName,
+                            extraPackages = extraPkgs,
+                            proguardRulesOut = aapt2ProguardOut,
+                            assetsDirs = bundleAssetDirs,
+                            protoFormat = buildBundle,
+                        )
+                    finishStep("Linked resources", percent = 58, count = compiledRes.size)
+                    val aapt2Outputs = buildList {
+                        BuildFingerprint.snapshotFile(freshLink.baseApk, "baseApk", alwaysHash = true)
+                            ?.let { add(it) }
+                        BuildFingerprint.snapshotFile(freshLink.rTxt, "rTxt", alwaysHash = true)
+                            ?.let { add(it) }
+                        freshLink.proguardRules?.let { pf ->
+                            BuildFingerprint.snapshotFile(pf, "proguardRules", alwaysHash = true)
+                                ?.let { add(it) }
+                        }
+                    }
+                    BuildFingerprint.writeStageStamp(
+                        aapt2StageFile,
+                        StageStamp(
+                            schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                            inputHash = aapt2InputHash,
+                            savedAtEpochMillis = System.currentTimeMillis(),
+                            outputs = aapt2Outputs,
+                        ),
+                    )
+                    freshLink
+                }
 
             // 6. Emit R.class JAR via ASM (scalars + styleable arrays + non-final AAR R classes)
-            beginStep("r-class", "Synthesizing R.class bytecode", 60, subStep = true)
             val libPackagesAndRTxt =
                 resolved.unpackedAars.mapNotNull { aar ->
                     val mf = aar.manifestFile ?: return@mapNotNull null
@@ -831,29 +1041,61 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     val pkg = extractManifestPackage(mf.readText()) ?: return@mapNotNull null
                     pkg to rTxt
                 }
-            val rClassesJar =
-                RClassEmitter.emitJar(
-                    appPackage = manifest.packageName.ifBlank { appId },
-                    appRTxt = linkResult.rTxt,
-                    outputJar = File(buildRoot, "r-classes.jar"),
-                    libraryPackagesAndRTxt = libPackagesAndRTxt,
-                )
-            val rPkgCount = 1 + libPackagesAndRTxt.size
-            finishStep(
-                "Synthesized R.class ($rPkgCount ${plural(rPkgCount, "package", "packages")})",
-                percent = 64,
-                count = rPkgCount,
-            )
+            val rClassesJarFile = File(buildRoot, "r-classes.jar")
+            val rClassAppPkg = manifest.packageName.ifBlank { appId }
+            val rClassInputHash =
+                BuildFingerprint.stageHasher().apply {
+                    put("appPackage", rClassAppPkg)
+                    put("appRTxt", CrowLock.sha256Hex(linkResult.rTxt))
+                    putList(
+                        "libRTxt",
+                        libPackagesAndRTxt.map { (pkg, rTxt) -> "$pkg|${MavenResolver.cachedSha256Hex(rTxt)}" },
+                    )
+                }.digestHex()
+            val rClassStageFile = BuildFingerprint.stageFile(buildRoot, "r-class")
+            val cachedRClassStamp = BuildFingerprint.verifyStageStamp(rClassStageFile, rClassInputHash)
+            val rClassesJar: File =
+                if (
+                    cachedRClassStamp != null &&
+                        cachedRClassStamp.outputs.any {
+                            it.key == "rClassesJar" && it.path == rClassesJarFile.canonicalPath
+                        }
+                ) {
+                    rClassesJarFile
+                } else {
+                    beginStep("r-class", "Synthesizing R.class bytecode", 60, subStep = true)
+                    val emitted =
+                        RClassEmitter.emitJar(
+                            appPackage = rClassAppPkg,
+                            appRTxt = linkResult.rTxt,
+                            outputJar = rClassesJarFile,
+                            libraryPackagesAndRTxt = libPackagesAndRTxt,
+                        )
+                    val rPkgCount = 1 + libPackagesAndRTxt.size
+                    finishStep(
+                        "Synthesized R.class ($rPkgCount ${plural(rPkgCount, "package", "packages")})",
+                        percent = 64,
+                        count = rPkgCount,
+                    )
+                    val rOutputs =
+                        listOfNotNull(
+                            BuildFingerprint.snapshotFile(emitted, "rClassesJar", alwaysHash = true)
+                        )
+                    BuildFingerprint.writeStageStamp(
+                        rClassStageFile,
+                        StageStamp(
+                            schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                            inputHash = rClassInputHash,
+                            savedAtEpochMillis = System.currentTimeMillis(),
+                            outputs = rOutputs,
+                        ),
+                    )
+                    emitted
+                }
 
-            // 7. Compile Kotlin via K2 + crow-compiler
+            // 7. Compile Kotlin via K2 + crow-compiler (per-stage incremental)
             val allAndroidSources = androidKt + generatedKt
             val ktCount = allAndroidSources.size
-            beginStep(
-                "compile",
-                "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
-                72,
-                count = ktCount,
-            )
             val classesDir = File(buildRoot, "classes")
             val compileClasspath = buildList {
                 add(androidJar)
@@ -861,48 +1103,149 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 addAll(resolved.classpathJars)
                 addAll(options.extraClasspath)
             }
-            val compileOutcome =
-                k2Compiler.compile(
-                    moduleName = manifest.kotlinModuleName,
-                    sources = allAndroidSources,
-                    classpath = compileClasspath,
-                    outputDir = classesDir,
-                    jvmTarget = manifest.crow.jvmTarget,
-                    crowCompilerPluginJar = options.crowCompilerPluginJar,
-                    hotReload = hotReloadBuild,
-                )
-            if (!compileOutcome.ok) {
-                finishStep(
+            val effectiveCompileClasspath =
+                K2BuildCompiler.ensureKotlinStdlibOnClasspath(compileClasspath)
+            val rClassesJarSha256 = CrowLock.sha256Hex(rClassesJar)
+            val compileInputHash =
+                BuildFingerprint.stageHasher().apply {
+                    put("kotlinVersion", CrowVersion.KOTLIN)
+                    put(
+                        "crowCompilerPlugin",
+                        BuildFingerprint.toolFileIdentity(
+                            options.crowCompilerPluginJar,
+                            alwaysHashIfSmall = true,
+                        ),
+                    )
+                    put("hotReloadBuild", hotReloadBuild)
+                    put("moduleName", manifest.kotlinModuleName)
+                    put("jvmTarget", manifest.crow.jvmTarget)
+                    putList(
+                        "sources",
+                        allAndroidSources
+                            .filter { it.isFile && it.extension == "kt" }
+                            .distinctBy { it.canonicalPath }
+                            .sortedBy { it.canonicalPath }
+                            .map { f ->
+                                val relKey =
+                                    if (f.canonicalPath.startsWith(canonicalDir.canonicalPath + File.separator)) {
+                                        "kt:${f.relativeTo(canonicalDir).path.replace(File.separatorChar, '/')}"
+                                    } else {
+                                        "gen:${f.canonicalPath}"
+                                    }
+                                val snap =
+                                    BuildFingerprint.snapshotFile(
+                                        file = f,
+                                        key = relKey,
+                                        previous = prevInputByKey[relKey],
+                                        referenceEpochMillis = prevRefEpochMs,
+                                    )
+                                "${f.canonicalPath}|${snap?.sha256 ?: CrowLock.sha256Hex(f)}"
+                            },
+                    )
+                    putList(
+                        "classpath",
+                        effectiveCompileClasspath
+                            .filter { it.exists() }
+                            .distinctBy { it.canonicalPath }
+                            .map { entry ->
+                                when {
+                                    entry.canonicalPath == rClassesJar.canonicalPath ->
+                                        "rjar:${entry.canonicalPath}:$rClassesJarSha256"
+                                    entry.canonicalPath == androidJar.canonicalPath ->
+                                        "androidJar:${BuildFingerprint.toolFileIdentity(androidJar)}"
+                                    else -> BuildFingerprint.classpathEntryDigest(entry)
+                                }
+                            },
+                    )
+                }.digestHex()
+
+            val compileStageFile = BuildFingerprint.stageFile(buildRoot, "compile")
+            val compileFilter: (File) -> Boolean = {
+                it.extension == "class" || it.extension == "kotlin_module"
+            }
+            val cachedCompileStamp =
+                BuildFingerprint.verifyStageStamp(
+                    stageFile = compileStageFile,
+                    expectedInputHash = compileInputHash,
+                    exactDirScan = classesDir,
+                    exactDirFilter = compileFilter,
+                )?.takeIf { it.outputs.isNotEmpty() }
+
+            val compileDiagnostics: List<CompileDiagnostic>
+            val compiledClassSnapshots: List<FileSnapshot>
+            if (cachedCompileStamp != null) {
+                compileDiagnostics = cachedCompileStamp.diagnostics
+                compiledClassSnapshots =
+                    cachedCompileStamp.outputs.filter { it.path.endsWith(".class") }
+            } else {
+                beginStep(
+                    "compile",
                     "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
-                    percent = 72,
+                    72,
+                    count = ktCount,
+                )
+                val compileOutcome =
+                    k2Compiler.compile(
+                        moduleName = manifest.kotlinModuleName,
+                        sources = allAndroidSources,
+                        classpath = compileClasspath,
+                        outputDir = classesDir,
+                        jvmTarget = manifest.crow.jvmTarget,
+                        crowCompilerPluginJar = options.crowCompilerPluginJar,
+                        hotReload = hotReloadBuild,
+                    )
+                if (!compileOutcome.ok) {
+                    finishStep(
+                        "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                        percent = 72,
+                        count = ktCount,
+                        durationMs = compileOutcome.durationMs,
+                        status = BuildProgressEvent.STATUS_FAILED,
+                    )
+                    val msg =
+                        compileOutcome.diagnostics
+                            .joinToString("\n") { d ->
+                                val loc =
+                                    if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
+                                "$loc${d.message}"
+                            }
+                            .ifBlank { "Kotlin K2 compilation failed" }
+                    return AndroidBuildResult(
+                        ok = false,
+                        apkFile = null,
+                        applicationId = appId,
+                        launchActivity = launchActivity,
+                        durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                        diagnostics = manifestWarnings + compileOutcome.diagnostics,
+                        errorMessage = msg,
+                    )
+                }
+                finishStep(
+                    "Compiled $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                    percent = 78,
                     count = ktCount,
                     durationMs = compileOutcome.durationMs,
-                    status = BuildProgressEvent.STATUS_FAILED,
                 )
-                val msg =
-                    compileOutcome.diagnostics
-                        .joinToString("\n") { d ->
-                            val loc =
-                                if (d.file != null) "${d.file}:${d.line}:${d.column}: " else ""
-                            "$loc${d.message}"
-                        }
-                        .ifBlank { "Kotlin K2 compilation failed" }
-                return AndroidBuildResult(
-                    ok = false,
-                    apkFile = null,
-                    applicationId = appId,
-                    launchActivity = launchActivity,
-                    durationMs = (System.nanoTime() - startNs) / 1_000_000L,
-                    diagnostics = manifestWarnings + compileOutcome.diagnostics,
-                    errorMessage = msg,
+                compileDiagnostics = compileOutcome.diagnostics
+                val allCompiledOutputs =
+                    BuildFingerprint.snapshotDirectory(
+                        dir = classesDir,
+                        keyPrefix = "cls",
+                        filter = compileFilter,
+                        alwaysHash = true,
+                    )
+                compiledClassSnapshots = allCompiledOutputs.filter { it.path.endsWith(".class") }
+                BuildFingerprint.writeStageStamp(
+                    compileStageFile,
+                    StageStamp(
+                        schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                        inputHash = compileInputHash,
+                        savedAtEpochMillis = System.currentTimeMillis(),
+                        outputs = allCompiledOutputs,
+                        diagnostics = compileOutcome.diagnostics,
+                    ),
                 )
             }
-            finishStep(
-                "Compiled $ktCount Kotlin ${plural(ktCount, "file", "files")}",
-                percent = 78,
-                count = ktCount,
-                durationMs = compileOutcome.durationMs,
-            )
 
             // 8. Offline-first in-process R8 (release + minify) or D8 (+ cached per-library DEX)
             val dexDir = File(buildRoot, "dex")
@@ -912,50 +1255,51 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 )
             var mappingFile: File? = null
             val r8Jar =
-                r8PrefetchFuture?.let { future ->
-                    if (future.isDone) {
-                        awaitR8Prefetch(future)
-                    } else {
-                        val initial = r8DownloadProgress.get()
-                        beginStep(
-                            "dex-toolchain",
-                            initial?.message ?: "Downloading D8/R8 ${R8Toolchain.VERSION}",
-                            80,
-                            event = initial,
-                        )
-                        var lastShown = initial
-                        var resolvedJar: File? = null
-                        while (resolvedJar == null) {
-                            BuildCancellation.checkCancelled()
-                            try {
-                                resolvedJar = future.get(100L, TimeUnit.MILLISECONDS)
-                            } catch (_: TimeoutException) {
-                                val ev = r8DownloadProgress.get()
-                                if (ev != null && ev != lastShown) {
-                                    lastShown = ev
-                                    onProgress(ev)
+                cachedR8Jar
+                    ?: r8PrefetchFuture?.let { future ->
+                        if (future.isDone) {
+                            awaitR8Prefetch(future)
+                        } else {
+                            val initial = r8DownloadProgress.get()
+                            beginStep(
+                                "dex-toolchain",
+                                initial?.message ?: "Downloading D8/R8 ${R8Toolchain.VERSION}",
+                                80,
+                                event = initial,
+                            )
+                            var lastShown = initial
+                            var resolvedJar: File? = null
+                            while (resolvedJar == null) {
+                                BuildCancellation.checkCancelled()
+                                try {
+                                    resolvedJar = future.get(100L, TimeUnit.MILLISECONDS)
+                                } catch (_: TimeoutException) {
+                                    val ev = r8DownloadProgress.get()
+                                    if (ev != null && ev != lastShown) {
+                                        lastShown = ev
+                                        onProgress(ev)
+                                    }
+                                } catch (e: ExecutionException) {
+                                    throw (e.cause ?: e)
                                 }
-                            } catch (e: ExecutionException) {
-                                throw (e.cause ?: e)
+                            }
+                            finishStep("Prepared D8/R8 ${R8Toolchain.VERSION}", percent = 82)
+                            resolvedJar
+                        }.also {
+                            r8PrefetchFuture = null
+                            r8FallbackMessage.get()?.let { msg ->
+                                onProgress(
+                                    BuildProgressEvent(
+                                        phase = "dex-toolchain",
+                                        message = msg,
+                                        percent = 82,
+                                        status = BuildProgressEvent.STATUS_RUNNING,
+                                        subStep = true,
+                                    )
+                                )
                             }
                         }
-                        finishStep("Prepared D8/R8 ${R8Toolchain.VERSION}", percent = 82)
-                        resolvedJar
-                    }.also {
-                        r8PrefetchFuture = null
-                        r8FallbackMessage.get()?.let { msg ->
-                            onProgress(
-                                BuildProgressEvent(
-                                    phase = "dex-toolchain",
-                                    message = msg,
-                                    percent = 82,
-                                    status = BuildProgressEvent.STATUS_RUNNING,
-                                    subStep = true,
-                                )
-                            )
-                        }
                     }
-                }
                     ?: R8Toolchain.jar(
                         cacheDir = options.cacheDir,
                         fallback = sdkTools.d8Jar,
@@ -972,11 +1316,9 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         },
                         onProgressEvent = { ev -> onProgress(ev) },
                     )
-            val dexFiles: List<File> =
+            val r8ProguardFiles =
                 if (useR8) {
-                    beginStep("r8", "Shrinking and dexing with R8", 84)
-                    val r8 = InProcessR8(r8Jar)
-                    val proguardFiles = buildList {
+                    buildList {
                         add(AabPackager.extractBundledProguardRules(buildRoot))
                         linkResult.proguardRules?.let { add(it) }
                         for (aar in resolved.unpackedAars) addAll(aar.proguardFiles)
@@ -988,11 +1330,70 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             add(f)
                         }
                     }
+                } else {
+                    emptyList()
+                }
+            val dexInputHash =
+                BuildFingerprint.stageHasher().apply {
+                    put("useR8", useR8)
+                    put("release", options.release)
+                    put("minSdk", manifest.android.minSdk)
+                    put("r8Jar", "${InProcessD8.d8VersionOf(r8Jar)}|${BuildFingerprint.toolFileIdentity(r8Jar)}")
+                    put("androidJar", BuildFingerprint.toolFileIdentity(androidJar))
+                    putList("classes", compiledClassSnapshots.map { "${it.key}|${it.sha256}" })
+                    put("rClassesJar", rClassesJarSha256)
+                    putList(
+                        "runtimeLibJars",
+                        runtimeLibJars
+                            .filter { it.isFile && it.length() > 0L }
+                            .distinctBy { it.canonicalPath }
+                            .sortedBy { it.canonicalPath }
+                            .map { BuildFingerprint.classpathEntryDigest(it) },
+                    )
+                    if (useR8) {
+                        put("defaultKeepRules", BuildFingerprint.sha256Hex(InProcessR8.DEFAULT_CROW_KEEP_RULES))
+                        putList(
+                            "proguardFiles",
+                            r8ProguardFiles.distinctBy { it.canonicalPath }.map { pf ->
+                                "${pf.canonicalPath}|${CrowLock.sha256Hex(pf)}"
+                            },
+                        )
+                    }
+                }.digestHex()
+
+            val dexStageFile = BuildFingerprint.stageFile(buildRoot, "dex")
+            val dexFilter: (File) -> Boolean = { it.extension == "dex" }
+            val cachedDexStamp =
+                BuildFingerprint.verifyStageStamp(
+                    stageFile = dexStageFile,
+                    expectedInputHash = dexInputHash,
+                    exactDirScan = dexDir,
+                    exactDirFilter = dexFilter,
+                )?.takeIf { stamp -> stamp.outputs.any { it.key.startsWith("dex:") } }
+
+            val dexFiles: List<File> =
+                if (cachedDexStamp != null) {
+                    mappingFile =
+                        if (useR8) {
+                            cachedDexStamp.outputs
+                                .firstOrNull { it.key == "mapping" }
+                                ?.let { File(it.path) }
+                                ?.takeIf { it.isFile }
+                        } else {
+                            null
+                        }
+                    cachedDexStamp.outputs
+                        .filter { it.key.startsWith("dex:") }
+                        .map { File(it.path) }
+                        .sortedWith(compareBy({ InProcessD8.dexIndexOf(it.name) }, { it.name }))
+                } else if (useR8) {
+                    beginStep("r8", "Shrinking and dexing with R8", 84)
+                    val r8 = InProcessR8(r8Jar)
                     val r8Outcome =
                         r8.shrinkAndDex(
                             programInputs = listOf(classesDir, rClassesJar) + runtimeLibJars,
                             androidJar = androidJar,
-                            proguardFiles = proguardFiles,
+                            proguardFiles = r8ProguardFiles,
                             outputDir = dexDir,
                             minSdk = manifest.android.minSdk,
                             mappingOut = File(buildRoot, "mapping.txt"),
@@ -1002,6 +1403,25 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         "Shrank and dexed with R8 (${r8Outcome.dexFiles.size} dex ${plural(r8Outcome.dexFiles.size, "file", "files")})",
                         percent = 90,
                         count = r8Outcome.dexFiles.size,
+                    )
+                    val dexOutputs = buildList {
+                        for (d in r8Outcome.dexFiles) {
+                            BuildFingerprint.snapshotFile(d, "dex:${d.name}", alwaysHash = true)
+                                ?.let { add(it) }
+                        }
+                        r8Outcome.mappingFile?.let { mf ->
+                            BuildFingerprint.snapshotFile(mf, "mapping", alwaysHash = true)
+                                ?.let { add(it) }
+                        }
+                    }
+                    BuildFingerprint.writeStageStamp(
+                        dexStageFile,
+                        StageStamp(
+                            schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                            inputHash = dexInputHash,
+                            savedAtEpochMillis = System.currentTimeMillis(),
+                            outputs = dexOutputs,
+                        ),
                     )
                     r8Outcome.dexFiles
                 } else {
@@ -1051,40 +1471,254 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                             subStep = true,
                         )
                     )
+                    val dexOutputs =
+                        d8Outcome.dexFiles.mapNotNull { d ->
+                            BuildFingerprint.snapshotFile(d, "dex:${d.name}", alwaysHash = true)
+                        }
+                    BuildFingerprint.writeStageStamp(
+                        dexStageFile,
+                        StageStamp(
+                            schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                            inputHash = dexInputHash,
+                            savedAtEpochMillis = System.currentTimeMillis(),
+                            outputs = dexOutputs,
+                        ),
+                    )
                     d8Outcome.dexFiles
                 }
 
             val assetDirs = buildList {
-                activeFlavor
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { File(canonicalDir, "src/$it/assets").takeIf { d -> d.isDirectory } }
-                    ?.let { add(it) }
-                resolveAndroidAssetsDir(canonicalDir)?.let { add(it) }
+                flavorAssetsDir?.let { add(it) }
+                appAssetsDir?.let { add(it) }
                 for (aar in aarsHighestFirst) aar.assetsDir?.let { add(it) }
             }
             val jniDirs = buildList {
-                activeFlavor
-                    .takeIf { it.isNotEmpty() }
-                    ?.let { File(canonicalDir, "src/$it/jniLibs").takeIf { d -> d.isDirectory } }
-                    ?.let { add(it) }
-                resolveAndroidJniDir(canonicalDir)?.let { add(it) }
+                flavorJniDir?.let { add(it) }
+                appJniDir?.let { add(it) }
                 for (aar in aarsHighestFirst) aar.jniDir?.let { add(it) }
             }
+            val appJniSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = appJniDir,
+                    keyPrefix = "jni",
+                    filter = { it.extension == "so" },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
+                )
+            val flavorJniSnapshots =
+                BuildFingerprint.snapshotDirectory(
+                    dir = flavorJniDir,
+                    keyPrefix = "flavor-jni",
+                    filter = { it.extension == "so" },
+                    previousByKey = prevInputByKey,
+                    referenceEpochMillis = prevRefEpochMs,
+                )
+
+            val packageStageFile = BuildFingerprint.stageFile(buildRoot, "package")
+            val packageInputHashBase: String? =
+                initialSigningDigest?.let { sigDigest ->
+                    computePackageInputHash(
+                        buildBundle = buildBundle,
+                        apks = options.apks,
+                        release = options.release,
+                        manifestName = manifest.name,
+                        variantName = variantName,
+                        minSdk = manifest.android.minSdk,
+                        baseApk = linkResult.baseApk,
+                        dexFiles = dexFiles,
+                        aarsHighestFirst = aarsHighestFirst,
+                        appAssetSnapshots = appAssetSnapshots,
+                        flavorAssetSnapshots = flavorAssetSnapshots,
+                        appJniSnapshots = appJniSnapshots,
+                        flavorJniSnapshots = flavorJniSnapshots,
+                        runtimeLibJars = runtimeLibJars,
+                        sdkTools = sdkTools,
+                        signingDigest = sigDigest,
+                    )
+                }
+
+            val allDiagnostics = manifestWarnings + compileDiagnostics
 
             if (buildBundle) {
-                beginStep("package", "Packaging and signing Android App Bundle (.aab)", 94)
-                val baseModuleZip = File(buildRoot, "base.zip")
-                AabPackager.buildBaseModuleZip(
-                    protoApk = linkResult.baseApk,
-                    dexFiles = dexFiles,
-                    nativeLibDirs = jniDirs,
-                    libraryJars = runtimeLibJars,
-                    outputZip = baseModuleZip,
-                )
-                val bundleConfigJson =
-                    AabPackager.writeBundleConfig(File(buildRoot, "BundleConfig.json"))
                 val signedAab = File(buildRoot, "${manifest.name}-$variantName.aab")
-                var universalApks: File? = null
+                val expectedApks =
+                    if (options.apks) File(buildRoot, "${manifest.name}-$variantName.apks") else null
+                val cachedPkgStamp =
+                    packageInputHashBase?.let { h ->
+                        BuildFingerprint.verifyStageStamp(packageStageFile, h)
+                    }
+                val canSkipPackage =
+                    cachedPkgStamp != null &&
+                        cachedPkgStamp.outputs.any {
+                            it.key == "aab" && it.path == signedAab.canonicalPath
+                        } &&
+                        (expectedApks == null ||
+                            cachedPkgStamp.outputs.any {
+                                it.key == "apks" && it.path == expectedApks.canonicalPath
+                            })
+                var universalApks: File? = expectedApks
+                if (!canSkipPackage) {
+                    beginStep("package", "Packaging and signing Android App Bundle (.aab)", 94)
+                    val baseModuleZip = File(buildRoot, "base.zip")
+                    AabPackager.buildBaseModuleZip(
+                        protoApk = linkResult.baseApk,
+                        dexFiles = dexFiles,
+                        nativeLibDirs = jniDirs,
+                        libraryJars = runtimeLibJars,
+                        outputZip = baseModuleZip,
+                    )
+                    val bundleConfigJson =
+                        AabPackager.writeBundleConfig(File(buildRoot, "BundleConfig.json"))
+                    universalApks = null
+                    ReleaseSigningResolver.resolve(
+                            projectDir = canonicalDir,
+                            manifest = manifest,
+                            options = options,
+                            signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
+                            flavorName = activeFlavor,
+                            materializeBase64 = true,
+                        )
+                        .use { resolvedSigning ->
+                            AabPackager.buildSignedAab(
+                                baseModuleZip = baseModuleZip,
+                                bundleConfigJson = bundleConfigJson,
+                                outputAab = signedAab,
+                                signing = resolvedSigning.credentials,
+                                cacheDir = options.cacheDir,
+                                locked = options.locked,
+                            )
+                            if (options.apks) {
+                                universalApks =
+                                    AabPackager.buildUniversalApks(
+                                        aabFile = signedAab,
+                                        outputApks =
+                                            File(buildRoot, "${manifest.name}-$variantName.apks"),
+                                        signing = resolvedSigning.credentials,
+                                        cacheDir = options.cacheDir,
+                                        locked = options.locked,
+                                    )
+                            }
+                        }
+                    finishStep("Packaged and signed Android App Bundle", percent = 100)
+                }
+
+                val finalSigningDigest =
+                    initialSigningDigest
+                        ?: BuildFingerprint.computeSigningDigest(canonicalDir, resolvedFlavor, options)
+                val finalPkgHash =
+                    packageInputHashBase
+                        ?: finalSigningDigest?.let { sigDigest ->
+                            computePackageInputHash(
+                                buildBundle = true,
+                                apks = options.apks,
+                                release = options.release,
+                                manifestName = manifest.name,
+                                variantName = variantName,
+                                minSdk = manifest.android.minSdk,
+                                baseApk = linkResult.baseApk,
+                                dexFiles = dexFiles,
+                                aarsHighestFirst = aarsHighestFirst,
+                                appAssetSnapshots = appAssetSnapshots,
+                                flavorAssetSnapshots = flavorAssetSnapshots,
+                                appJniSnapshots = appJniSnapshots,
+                                flavorJniSnapshots = flavorJniSnapshots,
+                                runtimeLibJars = runtimeLibJars,
+                                sdkTools = sdkTools,
+                                signingDigest = sigDigest,
+                            )
+                        }
+                val finalOutputs = buildList {
+                    BuildFingerprint.snapshotFile(signedAab, "aab", alwaysHash = true)?.let { add(it) }
+                    universalApks?.let { apksFile ->
+                        BuildFingerprint.snapshotFile(apksFile, "apks", alwaysHash = true)
+                            ?.let { add(it) }
+                    }
+                    mappingFile?.let { mf ->
+                        BuildFingerprint.snapshotFile(mf, "mapping", alwaysHash = true)
+                            ?.let { add(it) }
+                    }
+                }
+                if (!canSkipPackage && finalPkgHash != null) {
+                    BuildFingerprint.writeStageStamp(
+                        packageStageFile,
+                        StageStamp(
+                            schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                            inputHash = finalPkgHash,
+                            savedAtEpochMillis = System.currentTimeMillis(),
+                            outputs = finalOutputs.filter { it.key == "aab" || it.key == "apks" },
+                        ),
+                    )
+                }
+                if (finalSigningDigest != null) {
+                    saveWholeBuildFingerprint(
+                        fingerprintFile = fingerprintFile,
+                        canonicalDir = canonicalDir,
+                        manifestFile = loaded.file,
+                        resolvedFlavor = resolvedFlavor,
+                        options = options,
+                        hotReloadBuild = hotReloadBuild,
+                        useR8 = useR8,
+                        sdkTools = sdkTools,
+                        androidJar = androidJar,
+                        r8Jar = r8Jar,
+                        signingDigest = finalSigningDigest,
+                        lockFile = lockFile,
+                        resolved = resolved,
+                        androidKt = androidKt,
+                        routesDir = routesDir,
+                        userManifestFile = userManifestFile,
+                        flavorManifestFile = flavorManifestFile,
+                        appResSnapshots = appResSnapshots,
+                        flavorResSnapshots = flavorResSnapshots,
+                        appAssetSnapshots = appAssetSnapshots,
+                        flavorAssetSnapshots = flavorAssetSnapshots,
+                        appJniSnapshots = appJniSnapshots,
+                        flavorJniSnapshots = flavorJniSnapshots,
+                        outputs = finalOutputs,
+                        applicationId = appId,
+                        launchActivity = launchActivity,
+                        diagnostics = allDiagnostics,
+                        prevRecord = prevRecord,
+                        prevInputByKey = prevInputByKey,
+                    )
+                }
+
+                val totalMs = (System.nanoTime() - startNs) / 1_000_000L
+                return AndroidBuildResult(
+                    ok = true,
+                    apkFile = null,
+                    applicationId = appId,
+                    launchActivity = launchActivity,
+                    durationMs = totalMs,
+                    diagnostics = allDiagnostics,
+                    mappingFile = mappingFile,
+                    aabFile = signedAab,
+                    apksFile = universalApks,
+                )
+            }
+
+            // 9. Package aligned APK (4B resources, 16KB .so libs) + Sign with apksigner
+            val unsignedApk = File(buildRoot, "${manifest.name}-$variantName-unsigned.apk")
+            val signedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
+            val cachedPkgStamp =
+                packageInputHashBase?.let { h ->
+                    BuildFingerprint.verifyStageStamp(packageStageFile, h)
+                }
+            val canSkipPackage =
+                cachedPkgStamp != null &&
+                    cachedPkgStamp.outputs.any {
+                        it.key == "apk" && it.path == signedApk.canonicalPath
+                    }
+            if (!canSkipPackage) {
+                beginStep("package", "Packaging and signing APK", 94)
+                ApkPackager.packageApk(
+                    baseApk = linkResult.baseApk,
+                    dexFiles = dexFiles,
+                    assetDirs = assetDirs,
+                    jniDirs = jniDirs,
+                    outputUnsignedApk = unsignedApk,
+                )
+
                 ReleaseSigningResolver.resolve(
                         projectDir = canonicalDir,
                         manifest = manifest,
@@ -1094,70 +1728,92 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         materializeBase64 = true,
                     )
                     .use { resolvedSigning ->
-                        AabPackager.buildSignedAab(
-                            baseModuleZip = baseModuleZip,
-                            bundleConfigJson = bundleConfigJson,
-                            outputAab = signedAab,
-                            signing = resolvedSigning.credentials,
-                            cacheDir = options.cacheDir,
-                            locked = options.locked,
+                        ApkSigner.signApk(
+                            sdkTools = sdkTools,
+                            unsignedApk = unsignedApk,
+                            signedApk = signedApk,
+                            credentials = resolvedSigning.credentials,
+                            minSdk = manifest.android.minSdk,
                         )
-                        if (options.apks) {
-                            universalApks =
-                                AabPackager.buildUniversalApks(
-                                    aabFile = signedAab,
-                                    outputApks = File(buildRoot, "${manifest.name}-$variantName.apks"),
-                                    signing = resolvedSigning.credentials,
-                                    cacheDir = options.cacheDir,
-                                    locked = options.locked,
-                                )
-                        }
                     }
-                finishStep("Packaged and signed Android App Bundle", percent = 100)
-                val totalMs = (System.nanoTime() - startNs) / 1_000_000L
-                return AndroidBuildResult(
-                    ok = true,
-                    apkFile = null,
-                    applicationId = appId,
-                    launchActivity = launchActivity,
-                    durationMs = totalMs,
-                    diagnostics = manifestWarnings + compileOutcome.diagnostics,
-                    mappingFile = mappingFile,
-                    aabFile = signedAab,
-                    apksFile = universalApks,
-                )
+                finishStep("Packaged and signed APK", percent = 100)
             }
 
-            // 9. Package aligned APK (4B resources, 16KB .so libs) + Sign with apksigner
-            beginStep("package", "Packaging and signing APK", 94)
-            val unsignedApk = File(buildRoot, "${manifest.name}-$variantName-unsigned.apk")
-            val signedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
-            ApkPackager.packageApk(
-                baseApk = linkResult.baseApk,
-                dexFiles = dexFiles,
-                assetDirs = assetDirs,
-                jniDirs = jniDirs,
-                outputUnsignedApk = unsignedApk,
-            )
-
-            ReleaseSigningResolver.resolve(
-                    projectDir = canonicalDir,
-                    manifest = manifest,
-                    options = options,
-                    signingEnvPrefix = resolvedFlavor.signingEnvPrefix,
-                    flavorName = activeFlavor,
-                    materializeBase64 = true,
-                )
-                .use { resolved ->
-                    ApkSigner.signApk(
-                        sdkTools = sdkTools,
-                        unsignedApk = unsignedApk,
-                        signedApk = signedApk,
-                        credentials = resolved.credentials,
-                        minSdk = manifest.android.minSdk,
-                    )
+            val finalSigningDigest =
+                initialSigningDigest
+                    ?: BuildFingerprint.computeSigningDigest(canonicalDir, resolvedFlavor, options)
+            val finalPkgHash =
+                packageInputHashBase
+                    ?: finalSigningDigest?.let { sigDigest ->
+                        computePackageInputHash(
+                            buildBundle = false,
+                            apks = options.apks,
+                            release = options.release,
+                            manifestName = manifest.name,
+                            variantName = variantName,
+                            minSdk = manifest.android.minSdk,
+                            baseApk = linkResult.baseApk,
+                            dexFiles = dexFiles,
+                            aarsHighestFirst = aarsHighestFirst,
+                            appAssetSnapshots = appAssetSnapshots,
+                            flavorAssetSnapshots = flavorAssetSnapshots,
+                            appJniSnapshots = appJniSnapshots,
+                            flavorJniSnapshots = flavorJniSnapshots,
+                            runtimeLibJars = runtimeLibJars,
+                            sdkTools = sdkTools,
+                            signingDigest = sigDigest,
+                        )
+                    }
+            val finalOutputs = buildList {
+                BuildFingerprint.snapshotFile(signedApk, "apk", alwaysHash = true)?.let { add(it) }
+                mappingFile?.let { mf ->
+                    BuildFingerprint.snapshotFile(mf, "mapping", alwaysHash = true)?.let { add(it) }
                 }
-            finishStep("Packaged and signed APK", percent = 100)
+            }
+            if (!canSkipPackage && finalPkgHash != null) {
+                BuildFingerprint.writeStageStamp(
+                    packageStageFile,
+                    StageStamp(
+                        schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                        inputHash = finalPkgHash,
+                        savedAtEpochMillis = System.currentTimeMillis(),
+                        outputs = finalOutputs.filter { it.key == "apk" },
+                    ),
+                )
+            }
+            if (finalSigningDigest != null) {
+                saveWholeBuildFingerprint(
+                    fingerprintFile = fingerprintFile,
+                    canonicalDir = canonicalDir,
+                    manifestFile = loaded.file,
+                    resolvedFlavor = resolvedFlavor,
+                    options = options,
+                    hotReloadBuild = hotReloadBuild,
+                    useR8 = useR8,
+                    sdkTools = sdkTools,
+                    androidJar = androidJar,
+                    r8Jar = r8Jar,
+                    signingDigest = finalSigningDigest,
+                    lockFile = lockFile,
+                    resolved = resolved,
+                    androidKt = androidKt,
+                    routesDir = routesDir,
+                    userManifestFile = userManifestFile,
+                    flavorManifestFile = flavorManifestFile,
+                    appResSnapshots = appResSnapshots,
+                    flavorResSnapshots = flavorResSnapshots,
+                    appAssetSnapshots = appAssetSnapshots,
+                    flavorAssetSnapshots = flavorAssetSnapshots,
+                    appJniSnapshots = appJniSnapshots,
+                    flavorJniSnapshots = flavorJniSnapshots,
+                    outputs = finalOutputs,
+                    applicationId = appId,
+                    launchActivity = launchActivity,
+                    diagnostics = allDiagnostics,
+                    prevRecord = prevRecord,
+                    prevInputByKey = prevInputByKey,
+                )
+            }
 
             val totalMs = (System.nanoTime() - startNs) / 1_000_000L
             AndroidBuildResult(
@@ -1166,7 +1822,7 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                 applicationId = appId,
                 launchActivity = launchActivity,
                 durationMs = totalMs,
-                diagnostics = manifestWarnings + compileOutcome.diagnostics,
+                diagnostics = allDiagnostics,
                 mappingFile = mappingFile,
             )
         } catch (e: BuildCancelledException) {
@@ -1196,6 +1852,520 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
         } catch (e: ExecutionException) {
             throw (e.cause ?: e)
         }
+
+    private fun tryWholeBuildUpToDate(
+        canonicalDir: File,
+        buildRoot: File,
+        variantName: String,
+        manifestFile: File,
+        resolvedFlavor: ResolvedFlavorManifest,
+        options: AndroidBuildOptions,
+        hotReloadBuild: Boolean,
+        useR8: Boolean,
+        buildBundle: Boolean,
+        sdkTools: AndroidSdkTools,
+        androidJar: File,
+        r8JarForFingerprint: File,
+        signingDigest: String,
+        lockFile: File,
+        androidKt: List<File>,
+        routesDir: File?,
+        userManifestFile: File?,
+        flavorManifestFile: File?,
+        appResDir: File?,
+        flavorResDir: File?,
+        appAssetsDir: File?,
+        flavorAssetsDir: File?,
+        appJniDir: File?,
+        flavorJniDir: File?,
+        prevRecord: BuildFingerprintRecord,
+        prevInputByKey: Map<String, FileSnapshot>,
+        startNs: Long,
+    ): AndroidBuildResult? {
+        val manifest = resolvedFlavor.manifest
+        val refEpochMs = prevRecord.savedAtEpochMillis
+
+        // 1. Check build flags, tool versions/identities, resolved manifest, signing config.
+        val configDigest =
+            BuildFingerprint.computeConfigDigest(
+                options = options,
+                resolvedFlavor = resolvedFlavor,
+                hotReloadBuild = hotReloadBuild,
+                sdkTools = sdkTools,
+                androidJar = androidJar,
+                r8JarForFingerprint = r8JarForFingerprint,
+                signingDigest = signingDigest,
+            )
+        if (configDigest != prevRecord.configDigest) return null
+
+        // 2. Check raw manifest file (catches comment/line-number changes for diagnostics).
+        val currentManifestSnap =
+            BuildFingerprint.snapshotFile(
+                file = manifestFile,
+                key = "manifestFile",
+                previous = prevRecord.manifestFile,
+                referenceEpochMillis = refEpochMs,
+            ) ?: return null
+        if (
+            currentManifestSnap.path != prevRecord.manifestFile.path ||
+                currentManifestSnap.sha256 != prevRecord.manifestFile.sha256
+        ) {
+            return null
+        }
+
+        // 3. Check crow.lock presence & content.
+        val currentLockSnap =
+            if (lockFile.isFile) {
+                BuildFingerprint.snapshotFile(
+                    file = lockFile,
+                    key = "lockFile",
+                    previous = prevRecord.lockFile,
+                    referenceEpochMillis = refEpochMs,
+                )
+            } else {
+                null
+            }
+        val prevLock = prevRecord.lockFile
+        if ((prevLock == null) != (currentLockSnap == null)) return null
+        if (
+            prevLock != null &&
+                currentLockSnap != null &&
+                (prevLock.path != currentLockSnap.path || prevLock.sha256 != currentLockSnap.sha256)
+        ) {
+            return null
+        }
+
+        // 4. Check recorded resolved artifacts, unpacked AAR markers, local path deps, and
+        //    in-place `file:` (e.g. mavenLocal) source files.
+        if (!BuildFingerprint.verifyRecordedArtifacts(prevRecord.artifacts, refEpochMs)) {
+            return null
+        }
+        for (spec in manifest.dependencies.values) {
+            if (spec is DependencySpec.LocalPath) {
+                if (!resolvePath(canonicalDir, spec.path).exists()) return null
+            }
+        }
+
+        // 5. Check all project source, route, manifest, resource, asset, jni, and proguard inputs.
+        val currentInputs =
+            collectProjectInputSnapshots(
+                canonicalDir = canonicalDir,
+                manifest = manifest,
+                androidKt = androidKt,
+                routesDir = routesDir,
+                userManifestFile = userManifestFile,
+                flavorManifestFile = flavorManifestFile,
+                appResDir = appResDir,
+                flavorResDir = flavorResDir,
+                appAssetsDir = appAssetsDir,
+                flavorAssetsDir = flavorAssetsDir,
+                appJniDir = appJniDir,
+                flavorJniDir = flavorJniDir,
+                useR8 = useR8,
+                previousByKey = prevInputByKey,
+                referenceEpochMillis = refEpochMs,
+            ) ?: return null
+        if (!BuildFingerprint.snapshotsMatchContent(prevRecord.inputFiles, currentInputs)) {
+            return null
+        }
+
+        // 6. Verify expected output artifact(s) strictly by existence, size, and SHA-256 content
+        //    hash (never trusting mtime alone).
+        val outputsByKey = prevRecord.outputs.associateBy { it.key }
+        if (buildBundle) {
+            val expectedAab = File(buildRoot, "${manifest.name}-$variantName.aab")
+            val aabSnap = outputsByKey["aab"] ?: return null
+            if (!BuildFingerprint.verifyOutputFile(aabSnap, expectedAab)) return null
+
+            val expectedApks =
+                if (options.apks) File(buildRoot, "${manifest.name}-$variantName.apks") else null
+            val apksSnap = outputsByKey["apks"]
+            if (expectedApks != null) {
+                if (apksSnap == null || !BuildFingerprint.verifyOutputFile(apksSnap, expectedApks)) {
+                    return null
+                }
+            } else if (apksSnap != null) {
+                return null
+            }
+
+            val mappingSnap = outputsByKey["mapping"]
+            val mappingOut =
+                if (mappingSnap != null) {
+                    val mf = File(mappingSnap.path)
+                    if (!BuildFingerprint.verifyOutputFile(mappingSnap, mf)) return null
+                    mf
+                } else {
+                    null
+                }
+
+            return AndroidBuildResult(
+                ok = true,
+                apkFile = null,
+                applicationId = prevRecord.applicationId,
+                launchActivity = prevRecord.launchActivity,
+                durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                diagnostics = prevRecord.diagnostics,
+                mappingFile = mappingOut,
+                aabFile = expectedAab,
+                apksFile = expectedApks,
+                upToDate = true,
+            )
+        } else {
+            val expectedApk = File(buildRoot, "${manifest.name}-$variantName.apk")
+            val apkSnap = outputsByKey["apk"] ?: return null
+            if (!BuildFingerprint.verifyOutputFile(apkSnap, expectedApk)) return null
+
+            val mappingSnap = outputsByKey["mapping"]
+            val mappingOut =
+                if (mappingSnap != null) {
+                    val mf = File(mappingSnap.path)
+                    if (!BuildFingerprint.verifyOutputFile(mappingSnap, mf)) return null
+                    mf
+                } else {
+                    null
+                }
+
+            return AndroidBuildResult(
+                ok = true,
+                apkFile = expectedApk,
+                applicationId = prevRecord.applicationId,
+                launchActivity = prevRecord.launchActivity,
+                durationMs = (System.nanoTime() - startNs) / 1_000_000L,
+                diagnostics = prevRecord.diagnostics,
+                mappingFile = mappingOut,
+                upToDate = true,
+            )
+        }
+    }
+
+    private fun collectProjectInputSnapshots(
+        canonicalDir: File,
+        manifest: CrowManifest,
+        androidKt: List<File>,
+        routesDir: File?,
+        userManifestFile: File?,
+        flavorManifestFile: File?,
+        appResDir: File?,
+        flavorResDir: File?,
+        appAssetsDir: File?,
+        flavorAssetsDir: File?,
+        appJniDir: File?,
+        flavorJniDir: File?,
+        useR8: Boolean,
+        previousByKey: Map<String, FileSnapshot>,
+        referenceEpochMillis: Long,
+        precomputedAppRes: List<FileSnapshot>? = null,
+        precomputedFlavorRes: List<FileSnapshot>? = null,
+        precomputedAppAssets: List<FileSnapshot>? = null,
+        precomputedFlavorAssets: List<FileSnapshot>? = null,
+        precomputedAppJni: List<FileSnapshot>? = null,
+        precomputedFlavorJni: List<FileSnapshot>? = null,
+    ): List<FileSnapshot>? {
+        val out = ArrayList<FileSnapshot>()
+        val canonicalRootPrefix = canonicalDir.canonicalPath + File.separator
+
+        fun relKey(prefix: String, file: File): String {
+            val cp = file.canonicalPath
+            val rel =
+                if (cp.startsWith(canonicalRootPrefix)) {
+                    cp.removePrefix(canonicalRootPrefix).replace(File.separatorChar, '/')
+                } else {
+                    cp.replace(File.separatorChar, '/')
+                }
+            return "$prefix:$rel"
+        }
+
+        for (kt in androidKt.distinctBy { it.canonicalPath }.sortedBy { it.canonicalPath }) {
+            val key = relKey("kt", kt)
+            val snap =
+                BuildFingerprint.snapshotFile(
+                    file = kt,
+                    key = key,
+                    previous = previousByKey[key],
+                    referenceEpochMillis = referenceEpochMillis,
+                ) ?: return null
+            out += snap
+        }
+        if (routesDir != null && routesDir.isDirectory) {
+            out +=
+                BuildFingerprint.snapshotDirectory(
+                    dir = routesDir,
+                    keyPrefix = "route",
+                    filter = { it.extension == "kt" },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        }
+        if (userManifestFile != null && userManifestFile.isFile) {
+            val key = "manifest:user"
+            val snap =
+                BuildFingerprint.snapshotFile(
+                    file = userManifestFile,
+                    key = key,
+                    previous = previousByKey[key],
+                    referenceEpochMillis = referenceEpochMillis,
+                ) ?: return null
+            out += snap
+        }
+        if (flavorManifestFile != null && flavorManifestFile.isFile) {
+            val key = "manifest:flavor"
+            val snap =
+                BuildFingerprint.snapshotFile(
+                    file = flavorManifestFile,
+                    key = key,
+                    previous = previousByKey[key],
+                    referenceEpochMillis = referenceEpochMillis,
+                ) ?: return null
+            out += snap
+        }
+        out +=
+            precomputedAppRes
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = appResDir,
+                    keyPrefix = "res",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        out +=
+            precomputedFlavorRes
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = flavorResDir,
+                    keyPrefix = "flavor-res",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        out +=
+            precomputedAppAssets
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = appAssetsDir,
+                    keyPrefix = "asset",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        out +=
+            precomputedFlavorAssets
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = flavorAssetsDir,
+                    keyPrefix = "flavor-asset",
+                    filter = { !it.name.startsWith(".") },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        out +=
+            precomputedAppJni
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = appJniDir,
+                    keyPrefix = "jni",
+                    filter = { it.extension == "so" },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        out +=
+            precomputedFlavorJni
+                ?: BuildFingerprint.snapshotDirectory(
+                    dir = flavorJniDir,
+                    keyPrefix = "flavor-jni",
+                    filter = { it.extension == "so" },
+                    previousByKey = previousByKey,
+                    referenceEpochMillis = referenceEpochMillis,
+                )
+        if (useR8) {
+            for ((idx, rel) in manifest.android.proguardFiles.withIndex()) {
+                val f = resolvePath(canonicalDir, rel)
+                if (!f.isFile) return null
+                val key = "proguard:$idx:${f.canonicalPath}"
+                val snap =
+                    BuildFingerprint.snapshotFile(
+                        file = f,
+                        key = key,
+                        previous = previousByKey[key],
+                        referenceEpochMillis = referenceEpochMillis,
+                    ) ?: return null
+                out += snap
+            }
+        }
+        out.sortWith(compareBy({ it.key }, { it.path }))
+        return out
+    }
+
+    private fun computePackageInputHash(
+        buildBundle: Boolean,
+        apks: Boolean,
+        release: Boolean,
+        manifestName: String,
+        variantName: String,
+        minSdk: Int,
+        baseApk: File,
+        dexFiles: List<File>,
+        aarsHighestFirst: List<UnpackedAar>,
+        appAssetSnapshots: List<FileSnapshot>,
+        flavorAssetSnapshots: List<FileSnapshot>,
+        appJniSnapshots: List<FileSnapshot>,
+        flavorJniSnapshots: List<FileSnapshot>,
+        runtimeLibJars: List<File>,
+        sdkTools: AndroidSdkTools,
+        signingDigest: String,
+    ): String =
+        BuildFingerprint.stageHasher().apply {
+            put("buildBundle", buildBundle)
+            put("apks", apks)
+            put("release", release)
+            put("manifestName", manifestName)
+            put("variantName", variantName)
+            put("minSdk", minSdk)
+            put("baseApk", CrowLock.sha256Hex(baseApk))
+            putList(
+                "dexFiles",
+                dexFiles
+                    .sortedWith(compareBy({ InProcessD8.dexIndexOf(it.name) }, { it.name }))
+                    .map { "${it.name}|${CrowLock.sha256Hex(it)}" },
+            )
+            if (!buildBundle) {
+                putList("flavorAssets", flavorAssetSnapshots.map { "${it.key}|${it.sha256}" })
+                putList("appAssets", appAssetSnapshots.map { "${it.key}|${it.sha256}" })
+                putList(
+                    "aarAssets",
+                    aarsHighestFirst.filter { it.assetsDir != null }.map { "${it.coordinate}|${it.sha256}" },
+                )
+            }
+            putList("flavorJni", flavorJniSnapshots.map { "${it.key}|${it.sha256}" })
+            putList("appJni", appJniSnapshots.map { "${it.key}|${it.sha256}" })
+            putList(
+                "aarJni",
+                aarsHighestFirst.filter { it.jniDir != null }.map { "${it.coordinate}|${it.sha256}" },
+            )
+            if (buildBundle) {
+                putList(
+                    "runtimeLibJars",
+                    runtimeLibJars
+                        .filter { it.isFile && it.length() > 0L }
+                        .distinctBy { it.canonicalPath }
+                        .sortedBy { it.canonicalPath }
+                        .map { BuildFingerprint.classpathEntryDigest(it) },
+                )
+                put("bundletoolVersion", BundletoolToolchain.VERSION)
+                put("bundletoolSha256", BundletoolToolchain.SHA256)
+                val jarsigner = runCatching { AabPackager.resolveJdkTool("jarsigner") }.getOrNull()
+                put("jarsigner", BuildFingerprint.toolFileIdentity(jarsigner))
+            } else {
+                put("apksignerJar", BuildFingerprint.toolFileIdentity(sdkTools.apksignerJar))
+                put("apksignerBin", BuildFingerprint.toolFileIdentity(sdkTools.apksignerBin))
+            }
+            put("signingDigest", signingDigest)
+        }.digestHex()
+
+    private fun saveWholeBuildFingerprint(
+        fingerprintFile: File,
+        canonicalDir: File,
+        manifestFile: File,
+        resolvedFlavor: ResolvedFlavorManifest,
+        options: AndroidBuildOptions,
+        hotReloadBuild: Boolean,
+        useR8: Boolean,
+        sdkTools: AndroidSdkTools,
+        androidJar: File,
+        r8Jar: File,
+        signingDigest: String,
+        lockFile: File,
+        resolved: ResolvedGraph,
+        androidKt: List<File>,
+        routesDir: File?,
+        userManifestFile: File?,
+        flavorManifestFile: File?,
+        appResSnapshots: List<FileSnapshot>,
+        flavorResSnapshots: List<FileSnapshot>,
+        appAssetSnapshots: List<FileSnapshot>,
+        flavorAssetSnapshots: List<FileSnapshot>,
+        appJniSnapshots: List<FileSnapshot>,
+        flavorJniSnapshots: List<FileSnapshot>,
+        outputs: List<FileSnapshot>,
+        applicationId: String,
+        launchActivity: String?,
+        diagnostics: List<CompileDiagnostic>,
+        prevRecord: BuildFingerprintRecord?,
+        prevInputByKey: Map<String, FileSnapshot>,
+    ) {
+        val refEpochMs = prevRecord?.savedAtEpochMillis ?: 0L
+        val manifestSnap =
+            BuildFingerprint.snapshotFile(
+                file = manifestFile,
+                key = "manifestFile",
+                previous = prevRecord?.manifestFile,
+                referenceEpochMillis = refEpochMs,
+            ) ?: return
+        val lockSnap =
+            if (lockFile.isFile) {
+                BuildFingerprint.snapshotFile(
+                    file = lockFile,
+                    key = "lockFile",
+                    previous = prevRecord?.lockFile,
+                    referenceEpochMillis = refEpochMs,
+                )
+            } else {
+                null
+            }
+        val configDigest =
+            BuildFingerprint.computeConfigDigest(
+                options = options,
+                resolvedFlavor = resolvedFlavor,
+                hotReloadBuild = hotReloadBuild,
+                sdkTools = sdkTools,
+                androidJar = androidJar,
+                r8JarForFingerprint = r8Jar,
+                signingDigest = signingDigest,
+            )
+        val prevArtifactsByGav = prevRecord?.artifacts?.associateBy { it.gav }.orEmpty()
+        val artifactSnaps =
+            BuildFingerprint.snapshotArtifacts(
+                resolved = resolved,
+                previousByGav = prevArtifactsByGav,
+                referenceEpochMillis = refEpochMs,
+            )
+        val inputSnaps =
+            collectProjectInputSnapshots(
+                canonicalDir = canonicalDir,
+                manifest = resolvedFlavor.manifest,
+                androidKt = androidKt,
+                routesDir = routesDir,
+                userManifestFile = userManifestFile,
+                flavorManifestFile = flavorManifestFile,
+                appResDir = null,
+                flavorResDir = null,
+                appAssetsDir = null,
+                flavorAssetsDir = null,
+                appJniDir = null,
+                flavorJniDir = null,
+                useR8 = useR8,
+                previousByKey = prevInputByKey,
+                referenceEpochMillis = refEpochMs,
+                precomputedAppRes = appResSnapshots,
+                precomputedFlavorRes = flavorResSnapshots,
+                precomputedAppAssets = appAssetSnapshots,
+                precomputedFlavorAssets = flavorAssetSnapshots,
+                precomputedAppJni = appJniSnapshots,
+                precomputedFlavorJni = flavorJniSnapshots,
+            ) ?: return
+
+        BuildFingerprint.writeBuildFingerprint(
+            fingerprintFile,
+            BuildFingerprintRecord(
+                schemaVersion = BuildFingerprint.SCHEMA_VERSION,
+                savedAtEpochMillis = System.currentTimeMillis(),
+                configDigest = configDigest,
+                manifestFile = manifestSnap,
+                lockFile = lockSnap,
+                artifacts = artifactSnaps,
+                inputFiles = inputSnaps,
+                outputs = outputs,
+                applicationId = applicationId,
+                launchActivity = launchActivity,
+                diagnostics = diagnostics,
+            ),
+        )
+    }
 
     /**
      * Runs a fast Kotlin K2 + `:crow-compiler` (`CR1001`–`CR2007`) diagnostic check on [projectDir]
