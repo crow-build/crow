@@ -82,6 +82,7 @@ if [ "${PREWARM:-0}" = "1" ]; then
             "$P0/newproj.sh" "/work/warm-$ds" "$ds" && (cd "/work/warm-$ds" && "$CROW" build) || return 1
             rm -rf "/work/warm-$ds"
         done
+        "$CROW" daemon stop   # as crow setup --headless does after warming
     }
     step prewarm prewarm
 fi

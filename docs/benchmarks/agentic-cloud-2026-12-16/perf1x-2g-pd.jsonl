@@ -1,0 +1,88 @@
+{"kind":"env","label":"perf1x-2g-pd","nproc":1,"mem_total_mib":1971,"swap_total_mib":0,"cpu":"AMD EPYC","agent_mib":300,"kernel":"6.12.119-fly"}
+{"kind":"step","step":"install","ms":2554,"rc":0,"steal_pct":1}
+{"kind": "mem", "step": "install", "peak_used_mib": 502, "peak_swap_mib": 0, "seconds": 2.5}
+{"kind":"step","step":"setup","ms":44428,"rc":0,"steal_pct":1}
+{"kind": "mem", "step": "setup", "peak_used_mib": 658, "peak_swap_mib": 0, "seconds": 44.4}
+{"kind":"step","step":"prewarm","ms":138879,"rc":0,"steal_pct":0}
+{"kind":"step","step":"doctor","ms":11,"rc":0,"steal_pct":0}
+{"kind":"disk","after":"setup","crow_home_mib":400}
+{"kind": "mem", "step": "prewarm", "peak_used_mib": 1356, "peak_swap_mib": 0, "seconds": 138.9}
+{"kind":"step","step":"new","ms":701,"rc":0,"steal_pct":0}
+{"kind": "mem", "step": "new", "peak_used_mib": 1333, "peak_swap_mib": 0, "seconds": 0.7}
+{"kind":"step","step":"build_cold","ms":21015,"rc":0,"steal_pct":0}
+{"kind": "mem", "step": "build_cold", "peak_used_mib": 997, "peak_swap_mib": 0, "seconds": 21.0}
+{"kind":"step","step":"build_warm","ms":184,"rc":0,"steal_pct":0}
+{"kind": "mem", "step": "build_warm", "peak_used_mib": 997, "peak_swap_mib": 0, "seconds": 0.2}
+{"kind":"step","step":"build_edit","ms":5294,"rc":0,"steal_pct":0}
+{"kind": "mem", "step": "build_edit", "peak_used_mib": 1058, "peak_swap_mib": 0, "seconds": 5.3}
+{"kind":"step","step":"test","ms":19041,"rc":0,"steal_pct":0}
+{"kind": "rss", "at": "after_test", "procs": [{"rss_mib": 566, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx512m -XX:MaxMetaspaceSize=160m -XX:Reserve"}, {"rss_mib": 308, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 17, "cmd": "/.fly/hallpass"}, {"rss_mib": 9, "cmd": "python3 /opt/p0/memwatch.py /work/results/.step /work/results/perf1x-2g-pd.jsonl"}, {"rss_mib": 8, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 8, "cmd": "adb -L tcp:5037 fork-server server --reply-fd 4"}, {"rss_mib": 5, "cmd": "/fly/init"}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}]}
+{"kind": "mem", "step": "test", "peak_used_mib": 1308, "peak_swap_mib": 0, "seconds": 19.0}
+{"kind": "mcp", "op": "session_start", "ms": 15188.7, "ok": true, "t": 1797413504.7}
+{"kind": "mcp", "op": "snapshot", "ms": 633.8, "ok": true, "t": 1797413505.3}
+{"kind": "mcp", "op": "snapshot", "ms": 17.4, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 7.0, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 11.5, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 4.8, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 8.7, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 13.7, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 16.5, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 3.4, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "snapshot", "ms": 10.6, "ok": true, "t": 1797413505.4}
+{"kind": "mcp", "op": "act", "ms": 249.3, "ok": true, "t": 1797413505.7}
+{"kind": "mcp", "op": "act", "ms": 29.4, "ok": true, "t": 1797413505.7}
+{"kind": "mcp", "op": "act", "ms": 36.7, "ok": true, "t": 1797413505.8}
+{"kind": "mcp", "op": "act", "ms": 31.9, "ok": true, "t": 1797413505.8}
+{"kind": "mcp", "op": "act", "ms": 39.8, "ok": true, "t": 1797413505.8}
+{"kind": "mcp", "op": "act", "ms": 23.9, "ok": true, "t": 1797413505.8}
+{"kind": "mcp", "op": "act", "ms": 38.0, "ok": true, "t": 1797413505.9}
+{"kind": "mcp", "op": "act", "ms": 41.7, "ok": true, "t": 1797413505.9}
+{"kind": "mcp", "op": "act", "ms": 27.9, "ok": true, "t": 1797413506.0}
+{"kind": "mcp", "op": "act", "ms": 26.1, "ok": true, "t": 1797413506.0}
+{"kind": "mcp", "op": "act_screenshot", "ms": 721.7, "ok": true, "t": 1797413506.7, "image_bytes": 7108}
+{"kind": "mcp", "op": "act_screenshot", "ms": 193.9, "ok": true, "t": 1797413506.9, "image_bytes": 7180}
+{"kind": "mcp", "op": "act_screenshot", "ms": 185.5, "ok": true, "t": 1797413507.1, "image_bytes": 7218}
+{"kind": "mcp", "op": "act_screenshot", "ms": 187.7, "ok": true, "t": 1797413507.3, "image_bytes": 7154}
+{"kind": "mcp", "op": "act_screenshot", "ms": 196.3, "ok": true, "t": 1797413507.5, "image_bytes": 7204}
+{"kind": "mcp", "op": "act_screenshot", "ms": 251.0, "ok": true, "t": 1797413507.7, "image_bytes": 7210}
+{"kind": "mcp", "op": "act_screenshot", "ms": 196.8, "ok": true, "t": 1797413507.9, "image_bytes": 7144}
+{"kind": "mcp", "op": "act_screenshot", "ms": 208.3, "ok": true, "t": 1797413508.1, "image_bytes": 7244}
+{"kind": "mcp", "op": "act_screenshot", "ms": 195.5, "ok": true, "t": 1797413508.3, "image_bytes": 7192}
+{"kind": "mcp", "op": "act_screenshot", "ms": 180.3, "ok": true, "t": 1797413508.5, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 200.6, "ok": true, "t": 1797413508.7, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 427.3, "ok": true, "t": 1797413509.1, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 179.4, "ok": true, "t": 1797413509.3, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 167.3, "ok": true, "t": 1797413509.5, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 181.5, "ok": true, "t": 1797413509.7, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 169.7, "ok": true, "t": 1797413509.8, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 173.0, "ok": true, "t": 1797413510.0, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 176.0, "ok": true, "t": 1797413510.2, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 171.8, "ok": true, "t": 1797413510.3, "image_bytes": 7248}
+{"kind": "mcp", "op": "screenshot", "ms": 163.1, "ok": true, "t": 1797413510.5, "image_bytes": 7248}
+{"kind": "mcp", "op": "hot_reload_screenshot", "ms": 1526.5, "ok": true, "t": 1797413512.0, "image_bytes": 6632}
+{"kind": "mcp", "op": "hot_reload_screenshot", "ms": 1457.2, "ok": true, "t": 1797413513.5, "image_bytes": 6536}
+{"kind": "mcp", "op": "hot_reload_screenshot", "ms": 1502.0, "ok": true, "t": 1797413515.0, "image_bytes": 6650}
+{"kind": "mcp", "op": "state_after_reload", "ms": 3.2, "ok": true, "t": 1797413515.0}
+{"kind": "mcp", "op": "config_dark", "ms": 70.3, "ok": true, "t": 1797413515.1}
+{"kind": "mcp", "op": "checkpoint", "ms": 3275.1, "ok": true, "t": 1797413518.3}
+{"kind": "mcp", "op": "act_after_checkpoint", "ms": 5341.7, "ok": true, "t": 1797413523.7, "image_bytes": 6376}
+{"kind": "mcp_summary", "op": "session_start", "n": 1, "median_ms": 15188.7, "p90_ms": 15188.7, "max_ms": 15188.7}
+{"kind": "mcp_summary", "op": "snapshot", "n": 10, "median_ms": 11.05, "p90_ms": 17.4, "max_ms": 633.8}
+{"kind": "mcp_summary", "op": "act", "n": 10, "median_ms": 34.3, "p90_ms": 41.7, "max_ms": 249.3}
+{"kind": "mcp_summary", "op": "act_screenshot", "n": 10, "median_ms": 195.9, "p90_ms": 251.0, "max_ms": 721.7}
+{"kind": "mcp_summary", "op": "screenshot", "n": 10, "median_ms": 174.5, "p90_ms": 200.6, "max_ms": 427.3}
+{"kind": "mcp_summary", "op": "hot_reload_screenshot", "n": 3, "median_ms": 1502.0, "p90_ms": 1526.5, "max_ms": 1526.5}
+{"kind": "mcp_summary", "op": "state_after_reload", "n": 1, "median_ms": 3.2, "p90_ms": 3.2, "max_ms": 3.2}
+{"kind": "mcp_summary", "op": "config_dark", "n": 1, "median_ms": 70.3, "p90_ms": 70.3, "max_ms": 70.3}
+{"kind": "mcp_summary", "op": "checkpoint", "n": 1, "median_ms": 3275.1, "p90_ms": 3275.1, "max_ms": 3275.1}
+{"kind": "mcp_summary", "op": "act_after_checkpoint", "n": 1, "median_ms": 5341.7, "p90_ms": 5341.7, "max_ms": 5341.7}
+{"kind":"step","step":"headless_mcp","ms":34263,"rc":0,"steal_pct":0}
+{"kind": "rss", "at": "headless_steady", "procs": [{"rss_mib": 756, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx512m -XX:MaxMetaspaceSize=160m -XX:Reserve"}, {"rss_mib": 312, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx512m -XX:MaxMetaspaceSize=160m -XX:Reserve"}, {"rss_mib": 306, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 14, "cmd": "/.fly/hallpass"}, {"rss_mib": 8, "cmd": "python3 /opt/p0/memwatch.py /work/results/.step /work/results/perf1x-2g-pd.jsonl"}, {"rss_mib": 6, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 5, "cmd": "/fly/init"}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}]}
+{"kind": "mem", "step": "headless_mcp", "peak_used_mib": 1738, "peak_swap_mib": 0, "seconds": 34.4}
+{"kind":"step","step":"keys","ms":4077,"rc":0,"steal_pct":0}
+{"kind": "mem", "step": "keys", "peak_used_mib": 1548, "peak_swap_mib": 0, "seconds": 4.0}
+{"kind":"step","step":"release","ms":60945,"rc":0,"steal_pct":0}
+{"kind": "rss", "at": "after_release", "procs": [{"rss_mib": 780, "cmd": "/opt/java/openjdk/bin/java -XX:+UseSerialGC -Xmx512m -XX:MaxMetaspaceSize=160m -XX:Reserve"}, {"rss_mib": 306, "cmd": "python3 /opt/p0/ballast.py 300"}, {"rss_mib": 15, "cmd": "/.fly/hallpass"}, {"rss_mib": 8, "cmd": "python3 /opt/p0/memwatch.py /work/results/.step /work/results/perf1x-2g-pd.jsonl"}, {"rss_mib": 6, "cmd": "python3 -c  import json, sys procs = [] for line in sys.stdin:     rss, args = line.strip("}, {"rss_mib": 5, "cmd": "/fly/init"}, {"rss_mib": 3, "cmd": "adb -L tcp:5037 fork-server server --reply-fd 4"}, {"rss_mib": 3, "cmd": "ps -eo rss=,args= --sort=-rss"}]}
+{"kind":"disk","after":"all","crow_home_mib":698,"project_mib":38}
+{"kind": "mem", "step": "release", "peak_used_mib": 1548, "peak_swap_mib": 0, "seconds": 61.1}
+{"kind":"done","label":"perf1x-2g-pd"}

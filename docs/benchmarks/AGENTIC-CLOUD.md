@@ -36,7 +36,35 @@ What the run found in Crow:
 
 1. **OpenCode doesn't read `.mcp.json`** (nor Codex's file), so before this branch it had no `crow` server in a fresh project (`opencode mcp list`: none configured). `crow new` now also writes `opencode.json`.
 2. **AGENTS.md named the CLI's `crow act tap|type` beside `crow_act`.** The agent's first `crow_act` used `type` and `tap` and got a schema error. The error listed the valid actions, so the next call worked (43 ms lost). AGENTS.md now shows `press` and `setText` steps.
-3. **The first `crow build` on a fresh machine spends 89 s dexing library jars** on 1 vCPU. `crow setup --headless` warms the Maven cache but doesn't pre-dex, so the first build an agent runs pays for it. Open.
+3. **The first `crow build` on a fresh machine spends 89 s dexing library jars** on 1 vCPU. `crow setup --headless` warmed the Maven cache but didn't pre-dex, so the first build an agent ran paid for it. Fixed below: 107 s → 21 s.
+
+## Pre-building the templates in setup (2026-12-16)
+
+Fixes the third finding above. `crow setup --headless` already resolved each `crow new` template (none, Material 3, Lens). Now it also builds each one once with `crow build`'s options, then stops the daemon. The first build of a new app then finds the converted library jars (DEX) and the Kotlin classpath snapshots in the cache, because both are keyed by jar contents, not by project.
+
+Three runs with `bench.sh`, one per fresh Fly `performance-1x` (1 vCPU, 2 GB, no swap, `iad`), each from its own pre-release build: [perf1x-2g-pb.jsonl](agentic-cloud-2026-12-16/perf1x-2g-pb.jsonl), [perf1x-2g-pw.jsonl](agentic-cloud-2026-12-16/perf1x-2g-pw.jsonl), [perf1x-2g-pd.jsonl](agentic-cloud-2026-12-16/perf1x-2g-pd.jsonl). One run each, so there is no variance yet.
+
+- **Control:** the template pre-build failed, which is the old behavior.
+- **Pre-build, same daemon:** the daemon that did the pre-build stays up for everything after it.
+- **Pre-build, then daemon stopped:** what setup now does.
+
+A pre-release can't resolve its own libraries from maven.crow.build, so setup's template steps fail on these images (the control run shows exactly that). In the other two runs, `bench.sh` with `PREWARM=1` does the same pre-build against the image's repository, right after setup.
+
+| Step | Control | Pre-build, same daemon | Pre-build, then daemon stopped |
+|---|---:|---:|---:|
+| `crow setup --headless` + template pre-build | 54.1 s | 54.3 + 175.0 s | 44.4 + 138.9 s |
+| first `crow build` (cold) | 107.1 s | 14.3 s | **21.0 s** |
+| `crow build` after an edit | 8.2 s | 7.8 s | 5.3 s |
+| `crow test` | 21.0 s | 23.4 s | 19.0 s |
+| headless session start | 17.1 s | 16.8 s | 15.2 s |
+| `crow build --release --minify` (session open) | 69.0 s | 102.7 s | **60.9 s** |
+| peak used memory | 1,806 MiB | 1,810 MiB | 1,738 MiB |
+
+The first build of a new app dropped from 107 s to 21 s. With a fresh daemon it pays about 7 s for a cold JVM, which is why it's slower than the same-daemon 14 s. The pre-build costs about 2.5 minutes, once, before any agent starts. Most of that, 115 s in the same-daemon run, goes to the first template, which converts the jars every template shares (86 s). Material 3 added 23 s and Lens 37 s.
+
+Keeping the daemon that pre-built the templates slowed the release build by 49% (69.0 → 102.7 s). R8 runs inside the daemon's 512 MiB heap, and the three template builds' state was still in it. Stopping the daemon after setup brought it back (60.9 s). What setup warms is on disk, so nothing is lost.
+
+`crow setup` also now prints warm-up warnings. Before, a template that failed to resolve or build left the first build cold while setup reported success.
 
 ## Rerun after the gap fixes (2026-12-15)
 
