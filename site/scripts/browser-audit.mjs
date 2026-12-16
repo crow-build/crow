@@ -87,8 +87,11 @@ try {
               document.querySelectorAll(".crow-code-panel .shiki .line"),
             ).some((line) => {
               const style = getComputedStyle(line);
-              return /grid|flex/.test(style.display) ||
-                line.getBoundingClientRect().height > parseFloat(style.lineHeight) * 1.5;
+              return (
+                /grid|flex/.test(style.display) ||
+                line.getBoundingClientRect().height >
+                  parseFloat(style.lineHeight) * 1.5
+              );
             }),
             h1: document.querySelectorAll("h1").length,
             theme: document.documentElement.classList.contains("dark")
@@ -96,9 +99,39 @@ try {
               : "light",
           };
         });
-        if (layout.overflow > 1 || layout.brokenCode || !layout.h1 || layout.theme !== colorScheme)
+        if (
+          layout.overflow > 1 ||
+          layout.brokenCode ||
+          !layout.h1 ||
+          layout.theme !== colorScheme
+        )
           issues.push([path, variant, layout]);
         checks++;
+        if (path === "/") {
+          assert(
+            await page.locator(".poster").isVisible(),
+            "Reduced motion must use the still illustration",
+          );
+          assert.equal(await page.locator(".flight canvas").isVisible(), false);
+          assert.equal(await page.getByText("Raw K2 IR").count(), 0);
+        }
+        if (
+          width === 390 &&
+          colorScheme === "light" &&
+          (await page.locator(".process").count())
+        ) {
+          const controls = page.locator(".process-controls button");
+          const stages = new Set();
+          for (const index of [1, 2, 0]) {
+            await controls.nth(index).click();
+            assert.equal(
+              await controls.nth(index).getAttribute("aria-pressed"),
+              "true",
+            );
+            stages.add(await page.locator(".process p").innerText());
+          }
+          assert.equal(stages.size, 3, path);
+        }
         if (screenshots.includes(path)) {
           const name = (path.slice(1) || "home") + "-" + variant;
           await page.screenshot({ path: report + "/" + name + ".png" });
@@ -140,13 +173,62 @@ try {
   const page = await browser.newPage({
     permissions: ["clipboard-read", "clipboard-write"],
   });
+  page.setDefaultTimeout(8000);
   await page.goto(origin);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const pixels = (selector) =>
+    page
+      .locator(selector)
+      .evaluate((canvas) => canvas.toDataURL().slice(-12000));
+  await button("Replay crow flight").click();
+  const first = await pixels(".flight canvas");
+  await page.waitForTimeout(520);
+  assert.notEqual(
+    await pixels(".flight canvas"),
+    first,
+    "Wings should change during flight",
+  );
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.locator(".poster").waitFor({ state: "visible" });
+  await page.getByRole("link", { name: /Try the demo/ }).click();
+  await button("Save Ember Peak").click();
+  await page.getByLabel("Hiking progress").press("End");
+  await button("Next trail").click();
+  await page.getByText("High Lake", { exact: true }).waitFor();
+  await button("Choose a hike").click();
+  await page.locator(".trail-list button").first().click();
+  assert.equal(
+    await button("Save Ember Peak").getAttribute("aria-pressed"),
+    "true",
+  );
+  assert.equal(await page.getByLabel("Hiking progress").inputValue(), "100");
+  const before = await pixels(".relief canvas");
+  await button("Rotate terrain right").click();
+  await page.waitForFunction(
+    (value) =>
+      document.querySelector(".relief canvas").toDataURL().slice(-12000) !==
+      value,
+    before,
+  );
+  await button("After dark").click();
+  await page.locator('.scenery[data-night="true"]').waitFor();
+  await button("Kotlin/JVM").click();
+  await page.locator("#path-1").waitFor({ state: "visible" });
+  await button("Agents").click();
+  await page.locator("#path-2").waitFor({ state: "visible" });
+  await button("Copy first app commands").click();
+  assert.match(
+    await page.evaluate(() => navigator.clipboard.readText()),
+    /crow new trails/,
+  );
+  await page.goto(origin + "/examples#compiler-trace");
   await page.getByRole("button", { name: "+1", exact: true }).click();
   await page.getByText("Count: 1", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Accent", exact: true }).click();
   await page.getByText("Phase: Draw only", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Raw K2 IR" }).click();
   await page.getByRole("button", { name: "Reset counter" }).click();
+  await page.goto(origin);
   await page.getByRole("button", { name: "Copy installer command" }).click();
   assert.match(
     await page.evaluate(() => navigator.clipboard.readText()),
@@ -172,17 +254,33 @@ try {
     await page.evaluate(() => navigator.clipboard.readText()),
     /crow-compiler/,
   );
-  await page.getByRole("button", { name: "Remove @Inject from Clock" }).click();
+  await page.getByLabel("@Inject Clock").uncheck();
   await page.getByText(/CR2001 · No binding/).waitFor();
+  await page.getByLabel("@Inject Reminder").uncheck();
+  await page.getByText(/No binding for Reminder/).waitFor();
+  await page.getByLabel("Compiler plugin", { exact: true }).uncheck();
+  await page.getByText(/still needs the compiler plugin/).waitFor();
   await page.goto(origin + "/signals");
   await page.locator("#quantity").press("ArrowRight");
   await page.locator("output").filter({ hasText: "$24" }).waitFor();
+  await page.getByLabel("Express shipping").check();
+  await page.locator("output").filter({ hasText: "$31" }).waitFor();
   await page.goto(origin + "/schema");
   await page.locator("#age").press("ArrowRight");
-  await page.getByText("Age accepted").waitFor();
+  await page.getByText(/All three fields passed/).waitFor();
+  await page.getByLabel("Sample email").fill("invalid");
+  await page
+    .locator(".signup output")
+    .filter({ hasText: "Enter a valid email" })
+    .waitFor();
   await page.goto(origin + "/color");
   await page.locator("#surface").fill("#ffffff");
   await page.getByText(/21.00∶1/).waitFor();
+  await page.locator(".tones button").last().click();
+  await page
+    .locator(".type-sample")
+    .filter({ hasText: "white type" })
+    .waitFor();
   console.log("Interactions passed");
 } finally {
   writeFileSync(
