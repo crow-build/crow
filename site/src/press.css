@@ -98,6 +98,7 @@
   gap: 18px;
 }
 .utilities svg,
+.agent-copy svg,
 .copy svg {
   fill: none;
   stroke: currentColor;
@@ -262,6 +263,43 @@
 .press .secondary:hover {
   background: var(--wash);
   color: var(--ink);
+}
+.press .agent-copy {
+  gap: 10px;
+}
+.agent-copy span {
+  min-width: 7.4em;
+}
+.agent-prompt {
+  margin: auto;
+  width: min(90%, 570px);
+  max-height: 90dvh;
+  border: 1px solid var(--rule);
+  border-radius: 12px;
+  padding: clamp(18px, 4vw, 32px);
+  background: var(--paper);
+  color: var(--ink);
+}
+.agent-prompt::backdrop {
+  background: #121410aa;
+}
+.agent-prompt > div {
+  margin-top: 10px;
+  color: var(--soft);
+}
+.agent-prompt textarea {
+  display: block;
+  width: 100%;
+  height: min(40dvh, 320px);
+  margin-block: 20px;
+  padding: 14px;
+  background: var(--wash);
+  font: 14px/1.55 var(--mono);
+  border: 1px solid var(--rule);
+  border-radius: 6px;
+}
+.agent-prompt form {
+  text-align: right;
 }
 .command {
   margin-top: 17px;

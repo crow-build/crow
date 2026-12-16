@@ -2,7 +2,7 @@ import { Flight } from "@/components/home/flight";
 import { getPressContext } from "fumapress";
 import { SITE_DESCRIPTION, SITE_TAGLINE, type app } from "../../press.config";
 import info from "@/generated/build-info.json";
-import { Copy } from "@/components/controls";
+import { AgentPrompt, Copy } from "@/components/controls";
 import { Landscape } from "@/components/landscape";
 import { installCommandFor } from "@/lib/install-command.mjs";
 import { Comparison } from "@/components/home/comparison";
@@ -48,9 +48,7 @@ export default function Home() {
               <a className="primary" href={url("/docs/start/installation")}>
                 Get started <span>→</span>
               </a>
-              <a className="secondary" href="#from-compose">
-                Compare with Compose ↓
-              </a>
+              <AgentPrompt install={install} />
             </div>
             <div className="command">
               <span aria-hidden="true">$</span>

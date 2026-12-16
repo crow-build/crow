@@ -184,8 +184,52 @@ try {
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(".poster").waitFor({ state: "visible" });
-  await page.getByRole("link", { name: /Compare with Compose/ }).click();
-  assert(page.url().endsWith("#from-compose"));
+  const agentCopy = button("Copy for agents");
+  assert(
+    await agentCopy.isVisible(),
+    "The hero needs a setup prompt for agents",
+  );
+  await agentCopy.click();
+  await page
+    .locator(".intro .actions")
+    .getByText("Copied!", { exact: true })
+    .waitFor();
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  for (const required of [
+    "https://crow.build/docs/start/installation.md",
+    await page.locator(".command code").innerText(),
+    "crow doctor",
+    "crow setup",
+    "crow.jsonc",
+    "crow new",
+    "crow test",
+    "crow build",
+    "crow dev",
+  ])
+    assert(prompt.includes(required), required);
+  assert.equal(page.url(), origin + "/");
+
+  const blocked = await browser.newPage({
+    viewport: { width: 390, height: 844 },
+  });
+  await blocked.addInitScript(() => {
+    Object.defineProperty(navigator, "clipboard", { value: undefined });
+  });
+  await blocked.goto(origin);
+  await blocked.getByRole("button", { name: "Copy for agents" }).click();
+  const fallback = blocked.getByRole("dialog", { name: "Crow setup prompt" });
+  const field = fallback.getByRole("textbox");
+  assert.equal(await field.inputValue(), prompt);
+  assert(
+    await field.evaluate(
+      (el) => el.selectionStart === 0 && el.selectionEnd === el.value.length,
+    ),
+  );
+  await fallback.getByRole("button", { name: "Close" }).click();
+  assert(!(await fallback.isVisible()));
+  await blocked.close();
+
+  await page.locator("#from-compose").scrollIntoViewIfNeeded();
   const pairs = JSON.parse(
     readFileSync("src/generated/comparisons.json", "utf8"),
   );
