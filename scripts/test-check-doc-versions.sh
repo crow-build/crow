@@ -43,6 +43,10 @@ d="$(fixture docs)"; printf 'implementation(platform("build.crow:crow-bom:1.2.2"
     >>"$d/site/content/docs/start/installation.mdx"
 expect fail "stale docs snippet" "$d"
 
+d="$(fixture published)"; printf 'The following published libraries share version `1.2.2`\n' \
+    >>"$d/site/content/docs/start/installation.mdx"
+expect fail "stale library version" "$d"
+
 d="$(fixture skill)"; printf -- '---\nmetadata:\n  version: "1.2.2"\n---\n' \
     >"$d/.agents/skills/crow-core/SKILL.md"
 expect fail "stale skill metadata" "$d"

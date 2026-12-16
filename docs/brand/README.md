@@ -1,32 +1,26 @@
-# Crow brand
+# Crow identity
 
-The mark is the founder's cartoon crow (chosen 2026-12-01), traced to vector as flat tone layers. [source/crow.png](source/crow.png) is the master drawing and [source/build.py](source/build.py) rebuilds every file below from it: change the drawing or the script, never the SVGs by hand.
+The C in [the mark](crow.svg) turns the upper stroke into a right-facing crow. Three feather cuts shape the back of the head. The brow and bill use negative space, with a small island of ink for the pupil. Draw from the SVG master in [build.py](source/build.py). Run `python3 docs/brand/source/build.py` with librsvg installed to reproduce the vector family and PNG exports.
 
-| File | Use |
-|---|---|
-| [crow.svg](crow.svg) | The mark on light backgrounds. README, site header, hero and footer in light mode. |
-| [crow-dark.svg](crow-dark.svg) | The same crow with a paper border, for dark backgrounds (a dark crow alone disappears there). |
-| [favicon.svg](favicon.svg) | The crow in a light browser theme; with a thicker border in a dark one, so it survives 16 px. |
-| [crow-icon.svg](crow-icon.svg) | The app icon: the crow on a lime rounded square. Org avatar, plugin icon, PWA. |
-| `crow-preview*.svg`, `favicon-preview.svg` (amber) and `crow-rc*.svg`, `favicon-rc.svg` (blueprint blue) | The same marks recolored for the pre-release sites only (header, tab and API pages): amber on preview.crow.build (`main`), blue on rc.crow.build (release candidates), so nobody mistakes either for the released site. Never on crow.build, in the README or in apps. |
-| `crow-icon-{16,32,64,180,192,512,1024}.png`, `crow-{64,512}.png`, `crow-dark-{64,512}.png`, `crow-{preview,rc}-icon-{32,180}.png` | Rendered by the build script with `rsvg-convert`. |
+| Surface | Asset |
+| --- | --- |
+| Light paper or GitHub README | [Ink](crow.svg) or [wordmark](crow-wordmark.svg) |
+| Dark canvas | [Paper](crow-dark.svg) or [reversed wordmark](crow-wordmark-dark.svg) |
+| Tab or avatar | [Compact icon](crow-icon.svg), [favicon](favicon.svg) or `crow-icon-{16,32,64,180,192,512,1024}.png` |
+| Release candidate or development docs | Blue `-rc` or amber `-preview` variants plus a visible channel label |
 
-An app's launcher icon (adaptive: lime background, the crow inside the 66 dp safe zone) and its splash mark come from [source/android_icons.py](source/android_icons.py): `python3 docs/brand/source/android_icons.py apps/<app>/src/main/res`.
+Allow at least the height of the eye around the mark. At 32 px and below use the favicon cut, which opens the eye and simplifies the feathers. Keep the cutouts transparent. Keep the sun and the illustrated bird out of small icons. The [flight print](../../site/public/flight.svg) belongs on wide canvases and social previews.
 
-## Colors
+The wordmark uses custom paths for portability. Live navigation sets Crow in Geist with close spacing. Set headings in Geist at 620 weight, long text at normal weight and commands in Geist Mono. The site uses an 8 px spacing rhythm, 1 px rules and a wide outer margin. Copy actions and small utilities can use tighter steps.
 
 | Role | Value |
-|---|---|
-| Ink | `#0B0B0C` |
-| Paper | `#FAFAF7` |
-| Lime (fill, and accent on dark) | `#C6F432` |
-| Lime on paper (text, links, lines) | `#4D6A00` |
-| Crow tones (outline, body, highlight, beak shine) | `#08070D`, `#1B1A25`, `#393747`, `#7A7890` |
+| --- | --- |
+| Ink, dark canvas | `#171815` |
+| Paper, reversed text | `#FAF8F2` |
+| Sun and decorative registration marks | `#FF6036` |
+| Links on paper | `#A93312` |
+| Links on ink | `#FF855F` |
 
-Lime is an accent and never part of the crow itself; on paper it is a fill with ink on top and a 1 px ink border, never a thin line. Full rules: [docs/proposal/SITE.md](../proposal/SITE.md) §5.
+The saturated orange is for large shapes and ink-backed labels. Keep paragraph links underlined. Test token combinations with `npm run check:contrast` in `site/`. Motion is brief, responds to a change in state or explains an interaction, and settles immediately under reduced motion. See [the site guide](../../site/README.md) for generation and verification.
 
-## Words
-
-- Name: **Crow**. The site is `https://crow.build`, the GitHub organization `crow-build`, the Maven group `build.crow`.
-- Tagline: *Native Android apps, built precisely.*
-- One line: *A Kotlin framework for native Android: a UI that updates only what changed, everything an app needs, and a fast loop on your phone.*
+The native launcher exporter remains available for apps that opt in. Site builds never edit app resources.

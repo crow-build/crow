@@ -69,7 +69,7 @@ function addModeChecks(modeName, t) {
     });
   }
 
-  // Primary button and lime fill
+  // Primary button and ember fill
   checks.push({
     name: `${modeName}: primaryForeground on primary`,
     fg: t.primaryForeground,
@@ -85,15 +85,15 @@ function addModeChecks(modeName, t) {
     kind: "ui",
   });
   checks.push({
-    name: `${modeName}: limeFillForeground on limeFill`,
-    fg: t.limeFillForeground,
-    bg: t.limeFill,
+    name: `${modeName}: emberFillForeground on emberFill`,
+    fg: t.emberFillForeground,
+    bg: t.emberFill,
     min: TEXT_MIN,
     kind: "text",
   });
   checks.push({
-    name: `${modeName}: limeFillBorder against background (UI)`,
-    fg: t.limeFillBorder,
+    name: `${modeName}: emberFillBorder against background (UI)`,
+    fg: t.emberFillBorder,
     bg: t.background,
     min: UI_MIN,
     kind: "ui",
@@ -209,14 +209,14 @@ addShikiChecks(crowDarkTheme, [
 ]);
 
 // Brand invariant checks from SITE.md §5
-if (THEME_TOKENS.light.accentText.toUpperCase() === BRAND.lime.toUpperCase()) {
-  throw new Error("Light mode accentText must never be raw lime (#C6F432)");
+if (THEME_TOKENS.light.accentText.toUpperCase() === BRAND.ember.toUpperCase()) {
+  throw new Error("Light mode accentText must never be raw ember (#FF855F)");
 }
-if (THEME_TOKENS.light.ring.toUpperCase() === BRAND.lime.toUpperCase()) {
-  throw new Error("Light mode focus ring must never be raw lime (#C6F432)");
+if (THEME_TOKENS.light.ring.toUpperCase() === BRAND.ember.toUpperCase()) {
+  throw new Error("Light mode focus ring must never be raw ember (#FF855F)");
 }
-if (THEME_TOKENS.light.borderUi.toUpperCase() === BRAND.lime.toUpperCase()) {
-  throw new Error("Light mode UI border must never be raw lime (#C6F432)");
+if (THEME_TOKENS.light.borderUi.toUpperCase() === BRAND.ember.toUpperCase()) {
+  throw new Error("Light mode UI border must never be raw ember (#FF855F)");
 }
 
 const failures = [];

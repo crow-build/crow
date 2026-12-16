@@ -1,80 +1,80 @@
 /**
- * Single source of truth for Crow's visual system tokens (SITE.md §5).
+ * Single source of truth for Crow's visual system tokens (docs/brand/README.md).
  * Consumed by `scripts/check-contrast.mjs` and mirrored in `src/app.css`
- * and `docs/dokka/crow-dokka.css`.
+ * and `site/dokka/crow-dokka.css`.
  */
 
 export const BRAND = {
-  ink: "#0B0B0C",
-  paper: "#FAFAF7",
-  lime: "#C6F432",
-  limeOnPaper: "#4D6A00",
+  ink: "#171815",
+  paper: "#FAF8F2",
+  ember: "#FF855F",
+  emberOnPaper: "#A93312",
 };
 
 export const THEME_TOKENS = {
   light: {
-    background: "#FAFAF7",
-    card: "#F3F2EC",
-    popover: "#FAFAF7",
+    background: "#FAF8F2",
+    card: "#F2EFE7",
+    popover: "#FAF8F2",
     muted: "#F0EFE8",
     secondary: "#ECEAE2",
     accent: "#E5E3D9",
-    codeBg: "#F3F2EC",
+    codeBg: "#F2EFE7",
 
-    foreground: "#0B0B0C",
-    cardForeground: "#0B0B0C",
-    popoverForeground: "#0B0B0C",
+    foreground: "#171815",
+    cardForeground: "#171815",
+    popoverForeground: "#171815",
     mutedForeground: "#55544D",
-    secondaryForeground: "#0B0B0C",
-    accentForeground: "#0B0B0C",
+    secondaryForeground: "#171815",
+    accentForeground: "#171815",
 
-    primary: "#0B0B0C",
-    primaryForeground: "#FAFAF7",
+    primary: "#171815",
+    primaryForeground: "#FAF8F2",
 
-    accentText: "#4D6A00",
-    limeFill: "#C6F432",
-    limeFillForeground: "#0B0B0C",
-    limeFillBorder: "#0B0B0C",
+    accentText: "#A93312",
+    emberFill: "#FF855F",
+    emberFillForeground: "#171815",
+    emberFillBorder: "#171815",
 
     border: "#D8D6CC",
     borderUi: "#858379",
-    ring: "#4D6A00",
+    ring: "#A93312",
 
-    info: "#4D6A00",
-    success: "#4D6A00",
+    info: "#A93312",
+    success: "#A93312",
     warning: "#7A4F00",
     error: "#9E2A1C",
   },
   dark: {
-    background: "#0B0B0C",
-    card: "#141416",
-    popover: "#18181B",
-    muted: "#1A1A1D",
-    secondary: "#1F1F23",
-    accent: "#27272B",
-    codeBg: "#141416",
+    background: "#171815",
+    card: "#1F201E",
+    popover: "#242522",
+    muted: "#282925",
+    secondary: "#292A28",
+    accent: "#33342F",
+    codeBg: "#1F201E",
 
-    foreground: "#FAFAF7",
-    cardForeground: "#FAFAF7",
-    popoverForeground: "#FAFAF7",
-    mutedForeground: "#A8A79E",
-    secondaryForeground: "#FAFAF7",
-    accentForeground: "#FAFAF7",
+    foreground: "#FAF8F2",
+    cardForeground: "#FAF8F2",
+    popoverForeground: "#FAF8F2",
+    mutedForeground: "#BEBBB3",
+    secondaryForeground: "#FAF8F2",
+    accentForeground: "#FAF8F2",
 
-    primary: "#C6F432",
-    primaryForeground: "#0B0B0C",
+    primary: "#FF855F",
+    primaryForeground: "#171815",
 
-    accentText: "#C6F432",
-    limeFill: "#C6F432",
-    limeFillForeground: "#0B0B0C",
-    limeFillBorder: "#C6F432",
+    accentText: "#FF855F",
+    emberFill: "#FF855F",
+    emberFillForeground: "#171815",
+    emberFillBorder: "#FF855F",
 
-    border: "#2A2A2F",
-    borderUi: "#706F68",
-    ring: "#C6F432",
+    border: "#3D3D39",
+    borderUi: "#84847D",
+    ring: "#FF855F",
 
-    info: "#C6F432",
-    success: "#C6F432",
+    info: "#FF855F",
+    success: "#FF855F",
     warning: "#E3B341",
     error: "#F27466",
   },

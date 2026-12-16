@@ -25,7 +25,7 @@ export interface CounterArtifactBranch {
 export const COUNTER_ARTIFACT = {
   compilerPhase: "K2 + crow-compiler (before JvmUpgradeCallableReferences)",
   localClassName: "Counter$Local",
-  source: "@Ui\nfun Counter() {\n    var count by signal(0)\n    var accent by signal(false)\n\n    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {\n        Text(\"Count: $count\")\n        Box(Modifier.size(16.dp).background(if (accent) LIME else INK))\n        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {\n            Text(\"+1\", modifier = Modifier.clickable { count++ })\n            Text(\"Accent\", modifier = Modifier.clickable { accent = !accent })\n        }\n    }\n}",
+  source: "@Ui\nfun Counter() {\n    var count by signal(0)\n    var accent by signal(false)\n\n    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {\n        Text(\"Count: $count\")\n        Box(Modifier.size(16.dp).background(if (accent) EMBER else INK))\n        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {\n            Text(\"+1\", modifier = Modifier.clickable { count++ })\n            Text(\"Accent\", modifier = Modifier.clickable { accent = !accent })\n        }\n    }\n}",
   renderedKotlinLines: [
     { text: "class Local : LocalGraph() {", branchSignal: null },
     { text: "    var count: Int", branchSignal: null },
@@ -39,7 +39,7 @@ export const COUNTER_ARTIFACT = {
     { text: "        }", branchSignal: "count" },
     { text: "", branchSignal: null },
     { text: "        if (mask and 2L != 0L) {", branchSignal: "accent" },
-    { text: "            t1?.applyInt(0, if (get$accent()) 0xFFC6F432.toInt() else 0xFF141416.toInt())", branchSignal: "accent" },
+    { text: "            t1?.applyInt(0, if (get$accent()) 0xFFFF855F.toInt() else 0xFF1F201E.toInt())", branchSignal: "accent" },
     { text: "        }", branchSignal: "accent" },
     { text: "    }", branchSignal: null },
     { text: "}", branchSignal: null },
@@ -66,7 +66,7 @@ export const COUNTER_ARTIFACT = {
       targetType: "LNode?",
       applyMethod: "applyInt",
       slot: 0,
-      valueExpr: "if (get$accent()) 0xFFC6F432.toInt() else 0xFF141416.toInt()",
+      valueExpr: "if (get$accent()) 0xFFFF855F.toInt() else 0xFF1F201E.toInt()",
       nodePropertySet: "LNode.setBackgroundColor(value) -> invalidateDraw()",
       renderPhase: "Draw only",
       phaseNote: "Skips measure and layout completely; only the draw pass runs.",
@@ -133,9 +133,9 @@ export const COUNTER_ARTIFACT = {
     "                  BRANCH",
     "                    if: CALL 'public final fun get$accent (): kotlin.Boolean declared in crow.site.counter.Counter.Local' type=kotlin.Boolean origin=null",
     "                      ARG <this>: GET_VAR '<this>: crow.site.counter.Counter.Local declared in crow.site.counter.Counter.Local.update' type=crow.site.counter.Counter.Local origin=null",
-    "                    then: CONST Int type=kotlin.Int value=-3738574",
+    "                    then: CONST Int type=kotlin.Int value=-31393",
     "                  BRANCH",
     "                    if: CONST Boolean type=kotlin.Boolean value=true",
-    "                    then: CONST Int type=kotlin.Int value=-15461354",
+    "                    then: CONST Int type=kotlin.Int value=-14737378",
   ] as readonly string[],
 } as const;

@@ -30,7 +30,7 @@ crow_patterns = [
     rf"Crow is currently at `{V}`",
     rf"under group `build\.crow`, version `{V}`",
     rf"Available Maven coordinates \(`{V}`\)",
-    rf"All libraries share version `{V}`",
+    rf"(?:All|The following published) libraries share version `{V}`",
     rf"^\s*crow {V}\s*$",
     rf'compiler plugin version \(`"{V}"`\)',
     rf"^#+ .*`{V}`",  # a version in a heading, like "## Install (`0.1.1`)"

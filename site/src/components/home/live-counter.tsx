@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { RotateCcw } from "lucide-react";
+
 import {
   COUNTER_ARTIFACT,
   type CounterArtifactBranch,
@@ -66,6 +66,7 @@ export function LiveCounter({
         </div>
 
         <div
+          tabIndex={0} role="region" aria-label="Counter source"
           className="crow-code-panel flex-1 overflow-x-auto px-4 py-4"
           dangerouslySetInnerHTML={{ __html: sourceHtml }}
         />
@@ -75,15 +76,16 @@ export function LiveCounter({
           <div className="flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-3">
               <div
-                aria-label={accent ? "Accent swatch: lime" : "Accent swatch: ink"}
+                role="img"
+                aria-label={accent ? "Accent swatch: ember" : "Accent swatch: ink"}
                 className="size-6 shrink-0 rounded-md border transition-colors"
                 style={{
-                  backgroundColor: accent ? "#C6F432" : "#141416",
-                  borderColor: accent ? "#0B0B0C" : "var(--crow-border-ui)",
+                  backgroundColor: accent ? "#FF855F" : "#1F201E",
+                  borderColor: accent ? "#171815" : "var(--crow-border-ui)",
                 }}
               />
               <div>
-                <p className="font-mono text-lg font-semibold leading-tight text-fd-foreground tabular-nums">
+                <p aria-live="polite" className="font-mono text-lg font-semibold leading-tight text-fd-foreground tabular-nums">
                   Count: {count}
                 </p>
                 <p className="font-mono text-[11px] text-fd-muted-foreground tabular-nums">
@@ -117,7 +119,7 @@ export function LiveCounter({
                 title="Reset"
                 className="crow-btn-icon size-8 border border-[var(--crow-border-ui)] bg-fd-background text-fd-foreground hover:bg-fd-accent disabled:opacity-40"
               >
-                <RotateCcw className="size-3.5" />
+                <svg width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><path d="M2 2v5h5M2 7a6 6 0 1 1 1 5"/></svg>
               </button>
             </div>
           </div>
@@ -137,14 +139,13 @@ export function LiveCounter({
           </div>
 
           <div
-            role="tablist"
+            role="group"
             aria-label="Compiler output view"
             className="inline-flex items-center gap-1"
           >
             <button
               type="button"
-              role="tab"
-              aria-selected={outputView === "kotlin"}
+              aria-pressed={outputView === "kotlin"}
               onClick={() => setOutputView("kotlin")}
               className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
                 outputView === "kotlin"
@@ -156,8 +157,7 @@ export function LiveCounter({
             </button>
             <button
               type="button"
-              role="tab"
-              aria-selected={outputView === "ir"}
+              aria-pressed={outputView === "ir"}
               onClick={() => setOutputView("ir")}
               className={`rounded-md px-2.5 py-1 font-mono text-[11px] font-medium transition-colors ${
                 outputView === "ir"
@@ -171,7 +171,7 @@ export function LiveCounter({
         </div>
 
         {outputView === "kotlin" ? (
-          <div className="crow-code-panel flex-1 overflow-x-auto py-3">
+          <div tabIndex={0} role="region" aria-label="Generated updates" className="crow-code-panel flex-1 overflow-x-auto py-3">
             <pre className="shiki min-w-max">
               <code>
                 {COUNTER_ARTIFACT.renderedKotlinLines.map((line, index) => {
@@ -195,7 +195,7 @@ export function LiveCounter({
             </pre>
           </div>
         ) : (
-          <div className="crow-code-panel max-h-[300px] flex-1 overflow-auto py-3">
+          <div tabIndex={0} role="region" aria-label="Kotlin intermediate representation" className="crow-code-panel max-h-[300px] flex-1 overflow-auto py-3">
             <pre className="min-w-max font-mono text-[11.5px] leading-[1.55] text-fd-foreground">
               <code>
                 {COUNTER_ARTIFACT.rawIrUpdateLines.map((line, index) => {
@@ -226,7 +226,7 @@ export function LiveCounter({
             <code className="font-mono text-xs text-fd-foreground">
               {activeBranch.nodePropertySet}
             </code>
-            <span className="crow-lime-badge rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold">
+            <span className="crow-ember-badge rounded-md px-2 py-0.5 font-mono text-[11px] font-semibold">
               Phase: {activeBranch.renderPhase}
             </span>
           </div>

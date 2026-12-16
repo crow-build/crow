@@ -146,3 +146,20 @@ Previews render through Crow's real Android `crow-ui` renderer (on-device via `c
 
 - Wire screens, tabs, and deep links in [Navigation and file routing](/docs/app/navigation).
 - Connect `@CrowApplication` to a compile-time DI graph in [Dependency injection](/docs/app/dependency-injection).
+
+## Check navigation on the JVM
+
+A stack belongs to the runtime. A test can drive it independently of the
+Android host and verify the route after a pop.
+
+```kotlin
+import crow.runtime.BackStack
+
+fun checkReturnRoute() {
+    val stack = BackStack("home")
+    stack.push("details")
+    check(stack.top.route == "details")
+    check(stack.pop())
+    check(stack.top.route == "home")
+}
+```

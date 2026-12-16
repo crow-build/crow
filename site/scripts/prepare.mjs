@@ -183,20 +183,20 @@ if (hasBuiltDokka) {
   <style>
     :root {
       color-scheme: light dark;
-      --bg: #FAFAF7;
-      --fg: #0B0B0C;
+      --bg: #FAF8F2;
+      --fg: #171815;
       --muted: #55544D;
-      --surface: #F3F2EC;
+      --surface: #F2EFE7;
       --border: #D8D6CC;
-      --accent: #4D6A00;
+      --accent: #A93312;
     }
     html.dark {
-      --bg: #0B0B0C;
-      --fg: #FAFAF7;
-      --muted: #A8A79E;
-      --surface: #141416;
-      --border: #2A2A2F;
-      --accent: #C6F432;
+      --bg: #171815;
+      --fg: #FAF8F2;
+      --muted: #BEBBB3;
+      --surface: #1F201E;
+      --border: #3D3D39;
+      --accent: #FF855F;
     }
     body {
       margin: 0;
@@ -259,3 +259,9 @@ if (hasBuiltDokka || hasExistingApi) {
   }
   patchDokkaTree(apiOut, `${basePrefix}/api/`);
 }
+
+import { generateEcosystem } from "./ecosystem.mjs";
+await generateEcosystem(buildInfo);
+
+import { prepareComparisons } from "./compare.mjs";
+prepareComparisons();

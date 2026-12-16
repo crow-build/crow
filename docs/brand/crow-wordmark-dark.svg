@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 161 48" color="#FAF8F2" fill="currentColor"><title>Crow</title><path fill-rule="evenodd" transform="scale(.48)" d="M24 10C41 2 64 0 74 15C88 19 97 27 99 39C87 34 75 35 66 42C58 31 39 34 33 48C27 63 40 78 55 78C64 78 72 74 79 67L88 77C66 105 22 101 14 67Q12 75 15 83C5 72 4 56 16 41Q6 46 1 58C1 42 11 29 23 22Q14 21 6 27Q16 12 36 12Q30 10 24 10ZM41 14C52 13 60 19 69 21C64 30 52 31 50 20Q48 17 41 14ZM57 19C56 26 62 26 64 21.7ZM65 30Q72 25 75 25C80 25 87 29 91 32Q78 28 65 30Z"/><path d="M82 16a12 12 0 1 0 0 16" stroke-width="6.6" stroke="currentColor" fill="none"/>
+<path d="M88 17h6v3q3-4 8-3v6q-8-1-8 7v9h-6Z"/>
+<path fill-rule="evenodd" d="M114 16a12 12 0 1 0 .01 0Zm0 5.5a5.9 6.5 0 1 0 .01 0Z"/>
+<path d="M125 17h6.6l3.8 14 4-14h5.6l4 14 3.8-14h6.6L152 39h-5.8l-4-13-4 13h-5.8Z"/></svg>
