@@ -14,7 +14,6 @@
     "build": "fumapress build",
     "postbuild": "node scripts/agent-index.mjs && npm run check:site",
     "check:site": "node scripts/check-site.mjs",
-    "check:scenes": "node scripts/check-scenes.mjs",
     "check:browser": "node scripts/browser-audit.mjs",
     "start": "fumapress start",
     "typecheck": "tsc --noEmit",

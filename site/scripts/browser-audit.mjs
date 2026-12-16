@@ -110,11 +110,8 @@ try {
           issues.push([path, variant, layout]);
         checks++;
         if (path === "/") {
-          assert(
-            await page.locator(".poster").isVisible(),
-            "Reduced motion must use the still illustration",
-          );
-          assert.equal(await page.locator(".flight canvas").isVisible(), false);
+          assert(await page.locator('.flight img[src$="/flight.svg"]').isVisible());
+          assert.equal(await page.locator(".flight canvas").count(), 0);
           assert.equal(await page.getByText("Raw K2 IR").count(), 0);
         }
         if (
@@ -150,6 +147,7 @@ try {
   );
   const staticPage = await browser.newPage({ javaScriptEnabled: false });
   for (const [path, selector] of [
+    ["/", ".flight img"],
     ["/", "#from-compose .paired pre"],
     ["/", "#showcase video[controls]"],
     ["/packages", 'a.package-link[href="/inject"]'],
@@ -170,20 +168,15 @@ try {
   page.setDefaultTimeout(8000);
   await page.goto(origin);
   const button = (name) => page.getByRole("button", { name, exact: true });
-  const pixels = (selector) =>
-    page
-      .locator(selector)
-      .evaluate((canvas) => canvas.toDataURL().slice(-12000));
-  await button("Replay crow flight").click();
-  const first = await pixels(".flight canvas");
-  await page.waitForTimeout(520);
-  assert.notEqual(
-    await pixels(".flight canvas"),
-    first,
-    "Wings should change during flight",
-  );
+  const illustration = page.locator('.flight img[src$="/flight.svg"]');
+  await illustration.evaluate((image) => image.decode());
+  assert(await illustration.isVisible());
+  assert.equal(await page.locator(".flight canvas, .flight button").count(), 0);
   await page.emulateMedia({ reducedMotion: "reduce" });
-  await page.locator(".poster").waitFor({ state: "visible" });
+  assert.equal(
+    await illustration.evaluate((image) => getComputedStyle(image).animationName),
+    "none",
+  );
   const agentCopy = button("Copy for agents");
   assert(
     await agentCopy.isVisible(),

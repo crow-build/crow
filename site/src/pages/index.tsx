@@ -1,4 +1,3 @@
-import { Flight } from "@/components/home/flight";
 import { getPressContext } from "fumapress";
 import { SITE_DESCRIPTION, SITE_TAGLINE, type app } from "../../press.config";
 import info from "@/generated/build-info.json";
@@ -56,7 +55,15 @@ export default function Home() {
               <Copy text={install} label="Copy installer command" />
             </div>
           </div>
-          <Flight poster={url("/flight.svg")} />
+          <div className="flight">
+            <img
+              width="760"
+              height="610"
+              fetchPriority="high"
+              src={url("/flight.svg")}
+              alt=""
+            />
+          </div>
         </div>
       </section>
       <section className="wrap chapter compare" id="from-compose">

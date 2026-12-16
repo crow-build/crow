@@ -6,7 +6,7 @@ The homepage helps Android developers decide whether to try Crow. They can compa
 
 A terminal-led direction put the toolchain before the Android experience. An oversized monogram made the product harder to identify. The final composition pairs a crow in flight with a low mountain horizon and a short platform statement. For the small mark, an angular beak and a wing both lost detail at tab size. The open C carries the eye and bill in a single ink. See the [brand masters and usage rules](../docs/brand/README.md).
 
-The [flight](src/components/home/flight.tsx) uses a hand-modeled [3D mesh](src/components/home/plumage.ts) with jointed wings, a folded surface for each feather and a short, replayable flight. It projects onto Canvas 2D. The original [static print](public/flight.svg) remains the first render and the fallback for reduced motion or unavailable JavaScript. Keep the hero’s proportions independent of canvas resolution. The animation ends after two wingbeats and responds to pointer movement while in view.
+The [original flight illustration](public/flight.svg) contains both the crow and the orange sun. The homepage and social previews share this SVG. A short CSS glide introduces the illustration unless the visitor prefers reduced motion.
 
 The **Copy for agents** button copies a setup prompt that reuses the installer command shown in the hero. If clipboard access fails, a dialog selects the prompt for manual copying.
 
@@ -28,7 +28,6 @@ cd site
 npm ci
 DOKKA_REQUIRED=1 npm run build
 npm run typecheck
-npm run check:scenes
 npm run check:browser
 npm run check:site -- --external
 npm run check:consumer
@@ -116,8 +115,7 @@ This review used the redesign branch, a local production-mode static build, Crow
 | Build | Production and preview generation succeeded. TypeScript, configuration schema, doc versions, public tree, API compatibility and Dokka passed. There is no separate site lint script. |
 | Kotlin | The snippet task scanned 68 files, compiled 180 examples, confirmed 18 expected failures and excluded 5 marked examples. The three Compose examples in the comparison also compiled separately in the E1 Android project. |
 | Discovery | 102 sitemap pages, 35 package and tool entries, 33 published Maven POMs confirmed, one separately distributed CLI and one source-only module. Preview output had zero release coordinates. All 90 distinct external HTTPS targets in the production page check resolved. |
-| Browser | 612 Chrome checks across 102 routes, widths 390, 820 and 1440, both themes and reduced motion. No page errors, wrong themes or horizontal overflow detected. Exercised copy, mobile navigation, theme persistence, the search dialog, flight replay, paired Kotlin examples, Android recordings, source and walkthroughs on 31 package pages, the compiler view and four labs. |
-| Geometry | 873 flight poses checked for finite coordinates, collapsed shapes and clipping. An intentionally displaced model failed the check. |
+| Browser | 612 Chrome checks across 102 routes, widths 390, 820 and 1440, both themes and reduced motion. No page errors, wrong themes or horizontal overflow detected. Exercised copy, mobile navigation, theme persistence, the search dialog, paired Kotlin examples, Android recordings, source and walkthroughs on 31 package pages, the compiler view and four labs. |
 | Accessibility | 142 palette checks passed. Lowest text contrast tested was 5.21 to 1 and UI contrast 3.31 to 1. Axe reported no violations in 48 scans of 12 representative pages at mobile and desktop sizes in both themes. |
 | Static output | The largest marketing HTML response was 28,368 bytes gzipped. Without JavaScript, the local static server returned readable HTML for home, catalog, Inject, docs, installation, API module and comparison, and 404 for an unknown path. |
 | Integration | A fresh Gradle JVM consumer compiled and executed Inject, Signals, Runtime, Query, Motion, Color and Schema from the manifest using released artifacts. A separate CLI project created with routes and injection passed one JVM test and one headless test and built a debug APK. |
