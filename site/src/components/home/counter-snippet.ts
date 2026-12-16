@@ -18,8 +18,8 @@ import crow.ui.clickable // hide
 import crow.ui.dp // hide
 import crow.ui.size // hide
 
-private const val LIME: Int = 0xFFC6F432.toInt() // hide
-private const val INK: Int = 0xFF141416.toInt() // hide
+private const val EMBER: Int = 0xFFFF855F.toInt() // hide
+private const val INK: Int = 0xFF1F201E.toInt() // hide
 
 @Ui
 fun Counter() {
@@ -28,7 +28,7 @@ fun Counter() {
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text("Count: \$count")
-        Box(Modifier.size(16.dp).background(if (accent) LIME else INK))
+        Box(Modifier.size(16.dp).background(if (accent) EMBER else INK))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("+1", modifier = Modifier.clickable { count++ })
             Text("Accent", modifier = Modifier.clickable { accent = !accent })

@@ -22,6 +22,8 @@ if (!CROW_VERSION) throw new Error("gradle.properties has no crow.version");
 
 function escapeTableCell(text) {
   return String(text)
+    // Example deep links in the schema describe syntax, not websites to visit.
+    .replace(/https?:\/\/example\.com[\w./-]*/g, escapeCodeSpan)
     .replace(/\|/g, "\\|")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")

@@ -23,9 +23,11 @@ import { crowFeedbackPlugin } from "./src/lib/feedback";
 // Written by scripts/prepare.mjs before every dev run and build.
 import buildInfo from "./src/generated/build-info.json";
 
-export const SITE_TAGLINE = "Native Android apps, built precisely.";
+import products from "./src/generated/packages.json";
+
+export const SITE_TAGLINE = "Crow — Native Android app framework for Kotlin";
 export const SITE_DESCRIPTION =
-  "A Kotlin framework for native Android: a UI that updates only what changed, everything an app needs, and a fast loop on your phone.";
+  "Build native Android apps with Kotlin signals, unstyled UI controls, typed navigation and state-preserving hot reload. Explore Crow’s standalone JVM libraries.";
 
 const docs = defineDocs({
   dir: "content/docs",
@@ -71,7 +73,8 @@ const baseUrl = siteOrigin ? `${siteOrigin}${basePrefix}` : undefined;
 const channel = buildInfo.channel as "production" | "rc" | "preview";
 const marks = channel === "production" ? "crow" : `crow-${channel}`;
 const brand = {
-  favicon: channel === "production" ? "/favicon.svg" : `/favicon-${channel}.svg`,
+  favicon:
+    channel === "production" ? "/favicon.svg" : `/favicon-${channel}.svg`,
   icon32: `/${marks}-icon-32.png`,
   icon180: `/${marks}-icon-180.png`,
   light: `/${marks}.svg`,
@@ -81,15 +84,20 @@ const channelPill = {
   production: null,
   rc: {
     text: "rc",
-    className: "bg-[#1A46A3]/10 text-[#1A46A3] dark:bg-[#9BBCF7]/15 dark:text-[#9BBCF7]",
+    className:
+      "bg-[#1A46A3]/10 text-[#1A46A3] dark:bg-[#9BBCF7]/15 dark:text-[#9BBCF7]",
   },
   preview: {
     text: "preview",
-    className: "bg-[#D27A00]/12 text-[#8A4B00] dark:bg-[#FFC25C]/15 dark:text-[#FFC25C]",
+    className:
+      "bg-[#D27A00]/12 text-[#8A4B00] dark:bg-[#FFC25C]/15 dark:text-[#FFC25C]",
   },
 }[channel];
 // A build with no release version (a push to main) shows its commit: main is past every version.
-const buildLabel = buildInfo.version === "main" && buildInfo.commit ? buildInfo.commit : buildInfo.version;
+const buildLabel =
+  buildInfo.version === "main" && buildInfo.commit
+    ? buildInfo.commit
+    : buildInfo.version;
 // rc and preview builds say so above every page, with a way back to the released docs
 // (the usual "unreleased docs" banner). It stays put: a dismissed warning is no warning.
 const unreleasedBanner =
@@ -106,10 +114,6 @@ const unreleasedBanner =
             : "bg-[#D27A00]/12 text-[#5C3200] dark:bg-[#FFC25C]/12 dark:text-[#FFDCA0]",
       };
 
-/** The landing hero's eyebrow: what this site documents, and the Kotlin it needs. */
-export const HERO_BUILD_LINE = `${
-  buildInfo.version === "main" && buildInfo.commit ? `main @ ${buildInfo.commit}` : buildInfo.version
-} · Kotlin ${buildInfo.kotlin} · Android`;
 const buildTitle = buildInfo.commitFull
   ? `Crow ${buildInfo.version}, built from commit ${buildInfo.commitFull}`
   : undefined;
@@ -134,7 +138,11 @@ const staticApiLinkPlugin: LoaderPlugin = {
   name: "crow:static-api-link",
   transformPageTree: {
     file(node) {
-      if (node.url === "/api" || node.url === "/api/" || node.url.startsWith("/api/")) {
+      if (
+        node.url === "/api" ||
+        node.url === "/api/" ||
+        node.url.startsWith("/api/")
+      ) {
         node.url = `${basePrefix}${node.url}`;
         node.external = true;
       }
@@ -157,9 +165,10 @@ const baseAwareLinkValidation: Plugin = (() => {
         fetch: (request) => {
           const url = new URL(request.url);
           if (url.origin === "http://localhost") {
-            const unprefixed = basePrefix && url.pathname.startsWith(basePrefix)
-              ? url.pathname.slice(basePrefix.length) || "/"
-              : url.pathname;
+            const unprefixed =
+              basePrefix && url.pathname.startsWith(basePrefix)
+                ? url.pathname.slice(basePrefix.length) || "/"
+                : url.pathname;
             if (staticPublicExists(unprefixed)) {
               return Promise.resolve(new Response(null, { status: 200 }));
             }
@@ -181,6 +190,17 @@ export const app = createPress(
     loaderPlugins: [lucideIconsPlugin(), staticApiLinkPlugin],
   },
 ).plugins(
+  {
+    name: "crow:product-data",
+    transformPage(_, { path }) {
+      const product = products.find((p) => "/" + p.slug === path);
+      if (product)
+        return {
+          title: product.title + " · Crow " + product.name,
+          description: product.description,
+        };
+    },
+  },
   baseAwareLinkValidation,
   crowAiPlugin,
   crowFeedbackPlugin,
@@ -191,16 +211,17 @@ export default app.config({
   preset: recommendedPreset({
     image: false,
     ogImage: false,
-    ...(indexable ? {} : { robots: { rules: [{ userAgent: "*", disallow: "/" }] } }),
+
+    ...(indexable
+      ? {}
+      : { robots: { rules: [{ userAgent: "*", disallow: "/" }] } }),
   }),
   site: {
     name: "Crow",
     ...(baseUrl ? { baseUrl } : {}),
   },
-  head({ page, route }): HeadTag[] | undefined {
-    const ogImageUrl = baseUrl
-      ? `${baseUrl}/og.png`
-      : this.withBase("/og.png");
+  head({ page, route, path }): HeadTag[] | undefined {
+    const ogImageUrl = baseUrl ? `${baseUrl}/og.png` : this.withBase("/og.png");
 
     if (!page && !route) {
       const baseTags: HeadTag[] = [
@@ -298,53 +319,114 @@ export default app.config({
       return baseTags;
     }
 
-    if (page?.data.title) {
-      const pageTitle = `${page.data.title} · Crow`;
-      const pageDescription = page.data.description || SITE_DESCRIPTION;
-      const pageTags: HeadTag[] = [
+    const product = products.find((p) => "/" + p.slug === path);
+    const title =
+      path === "/changelog"
+        ? "Crow release notes and API changes"
+        : product
+          ? product.title + " · Crow " + product.name
+          : page?.data.title
+            ? page.data.title + " · Crow"
+            : route?.data?.title || SITE_TAGLINE;
+    const description =
+      path === "/changelog"
+        ? "Track Crow releases, Kotlin compatibility changes, fixes and upgrade instructions for apps and development tools."
+        : product?.description ||
+          page?.data.description ||
+          route?.data?.description ||
+          SITE_DESCRIPTION;
+    const image = product
+      ? baseUrl + "/social/" + product.slug + ".png"
+      : ogImageUrl;
+    const url = baseUrl + (page?.url || path || "/");
+    const graph: object[] = [];
+    if (path === "/") {
+      graph.push(
         {
-          tag: "title",
-          children: pageTitle,
+          "@type": "Organization",
+          name: "Crow",
+          url,
+          logo: baseUrl + "/crow-icon-512.png",
+          sameAs: "https://github.com/crow-build",
+        },
+        { "@type": "WebSite", name: "Crow", url, description },
+      );
+    } else if (product) {
+      graph.push(
+        {
+          "@type": "SoftwareSourceCode",
+          name: "Crow " + product.name,
+          url,
+          description,
+          codeRepository: product.source,
+          programmingLanguage: product.slug === "cli" ? "Rust" : "Kotlin",
+          license: "https://www.apache.org/licenses/LICENSE-2.0",
+          runtimePlatform: product.platform,
         },
         {
-          tag: "meta",
-          attrs: {
-            property: "og:title",
-            content: pageTitle,
-          },
+          "@type": "BreadcrumbList",
+          itemListElement: [
+            ["Crow", baseUrl + "/"],
+            ["Packages", baseUrl + "/packages"],
+            [product.name, url],
+          ].map(([name, item], i) => ({
+            "@type": "ListItem",
+            name,
+            item,
+            position: i + 1,
+          })),
         },
-        {
-          tag: "meta",
-          attrs: {
-            property: "og:description",
-            content: pageDescription,
-          },
-        },
-      ];
-      return pageTags;
+      );
+    } else if (
+      page?.url.startsWith("/docs") ||
+      path === "/jetpack-compose-alternative"
+    ) {
+      graph.push({
+        "@type": "TechArticle",
+        headline: title,
+        description,
+        url,
+        inLanguage: "en",
+      });
     }
-
-    if (route) {
-      const routeTitle = `Crow — ${SITE_TAGLINE}`;
-      const routeTags: HeadTag[] = [
-        {
-          tag: "meta",
-          attrs: {
-            property: "og:title",
-            content: routeTitle,
-          },
+    const tags: HeadTag[] = [
+      { tag: "title", children: title },
+      { tag: "meta", attrs: { name: "description", content: description } },
+      { tag: "meta", attrs: { property: "og:title", content: title } },
+      {
+        tag: "meta",
+        attrs: { property: "og:description", content: description },
+      },
+      { tag: "meta", attrs: { property: "og:image", content: image } },
+      { tag: "meta", attrs: { property: "og:image:alt", content: title } },
+      { tag: "meta", attrs: { name: "twitter:image", content: image } },
+      { tag: "meta", attrs: { name: "twitter:title", content: title } },
+      {
+        tag: "meta",
+        attrs: { name: "twitter:description", content: description },
+      },
+    ];
+    if (product)
+      tags.push({
+        tag: "link",
+        attrs: {
+          rel: "alternate",
+          type: "text/markdown",
+          href: this.withBase("/" + product.slug + ".md"),
         },
-        {
-          tag: "meta",
-          attrs: {
-            property: "og:description",
-            content: SITE_DESCRIPTION,
-          },
-        },
-      ];
-      return routeTags;
-    }
-    return undefined;
+      });
+    if (!indexable)
+      tags.push({ tag: "meta", attrs: { name: "robots", content: "noindex" } });
+    if (graph.length)
+      tags.push({
+        tag: "script",
+        attrs: { type: "application/ld+json" },
+        children: JSON.stringify({
+          "@context": "https://schema.org",
+          "@graph": graph,
+        }).replaceAll("<", "\\u003c"),
+      });
+    return tags;
   },
   ui: {
     providerProps: {
@@ -365,7 +447,10 @@ export default app.config({
                   className={`sticky top-0 z-40 flex h-9 items-center justify-center gap-1.5 whitespace-nowrap px-4 text-center text-[13px] font-medium ${unreleasedBanner.className}`}
                 >
                   <span>{unreleasedBanner.text}</span>
-                  <a href="https://crow.build" className="underline underline-offset-2">
+                  <a
+                    href="https://crow.build"
+                    className="underline underline-offset-2"
+                  >
                     Stable docs →
                   </a>
                 </div>
@@ -419,6 +504,11 @@ export default app.config({
             text: "Docs",
             url: "/docs",
             active: "nested-url" as const,
+          },
+          {
+            text: "Packages",
+            url: "/packages",
+            external: true,
           },
           {
             text: "For AI",

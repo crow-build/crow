@@ -171,3 +171,21 @@ fun AlbumTile(@Once id: String, title: String, @Once onOpen: () -> Unit) {
 
 - Connect touch drags, flings, and multi-touch gestures directly to springs in [Gestures](/docs/ui/gestures).
 - Pair `Modifier.graphicsLayer` with state-driven animations in [Styling and interaction states](/docs/ui/styling).
+
+## Sampling a spring without a display
+
+Use frame timestamps in nanoseconds. Sample the initial frame to establish the
+start time, then inspect the position and velocity at a later frame.
+
+```kotlin
+import crow.motion.Spring
+import crow.motion.SpringMotion
+
+fun samplePosition(): Float {
+    val motion = SpringMotion()
+    motion.start(1f, Spring.Default)
+    motion.sample(0L)
+    motion.sample(20_000_000L)
+    return motion.value
+}
+```

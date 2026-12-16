@@ -241,3 +241,30 @@ To break intentional dependency cycles (`CR2003`) or defer heavy work, inject `L
 
 - Model explicit workflows and async state transitions in [State machines](/docs/app/state-machines).
 - Review every DI error code in [Compiler diagnostics](/docs/reference/diagnostics#dependency-injection-cr2001cr2007).
+
+## A graph in a Kotlin JVM module
+
+For a program without Android, put `crow-inject` on the application classpath and
+`crow-compiler` on the Kotlin compiler classpath. See the [JVM setup](/inject).
+Check the graph in the module that calls `createGraph`. Omitting the plugin
+leaves a runtime stub that throws when called.
+
+```kotlin title="StandaloneGraph.kt"
+import crow.inject.*
+
+@Inject class Clock
+@Inject class Reminder(val clock: Clock)
+
+@AppGraph interface StandaloneGraph {
+    val reminder: Reminder
+}
+
+fun main() {
+    val graph = createGraph<StandaloneGraph>()
+    try {
+        println(graph.reminder.clock)
+    } finally {
+        graph.close()
+    }
+}
+```

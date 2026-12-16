@@ -12,8 +12,12 @@
     "dev": "fumapress dev",
     "prebuild": "npm run prepare:assets && npm run check:schema-doc && npm run check:contrast",
     "build": "fumapress build",
+    "postbuild": "node scripts/agent-index.mjs && npm run check:site",
+    "check:site": "node scripts/check-site.mjs",
+    "check:browser": "node scripts/browser-audit.mjs",
     "start": "fumapress start",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "check:consumer": "node scripts/check-consumer.mjs"
   },
   "dependencies": {
     "@base-ui/react": "1.9.0",
@@ -35,11 +39,14 @@
     "waku": "1.0.0-rc.5"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@tailwindcss/vite": "4.3.5",
     "@types/mdx": "2.0.14",
     "@types/node": "26.6.11",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",
+    "playwright": "1.66.0",
+    "sharp": "0.35.5",
     "tailwindcss": "4.3.5",
     "typescript": "7.0.2",
     "vite": "8.4.0",

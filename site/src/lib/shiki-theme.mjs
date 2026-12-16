@@ -1,5 +1,5 @@
 /**
- * Custom Shiki themes for Crow (ink, warm grays, lime).
+ * Custom Shiki themes for Crow (ink, warm grays, ember).
  * Every token foreground color is verified >= 4.5:1 against its code background
  * by `scripts/check-contrast.mjs` (comments included).
  */
@@ -12,15 +12,15 @@ export const crowLightTheme = {
   type: "light",
   colors: {
     "editor.background": THEME_TOKENS.light.codeBg,
-    "editor.foreground": "#0B0B0C",
+    "editor.foreground": "#171815",
     "editorLineNumber.foreground": "#55544D",
-    "editor.selectionBackground": "#C6F43255",
+    "editor.selectionBackground": "#FF855F55",
   },
   tokenColors: [
     {
       name: "Default",
       scope: ["source", "variable", "variable.other", "meta.body"],
-      settings: { foreground: "#0B0B0C" },
+      settings: { foreground: "#171815" },
     },
     {
       name: "Comments",
@@ -41,7 +41,7 @@ export const crowLightTheme = {
         "storage.type.annotation",
         "punctuation.definition.annotation",
       ],
-      settings: { foreground: "#4D6A00", fontStyle: "bold" },
+      settings: { foreground: "#A93312", fontStyle: "bold" },
     },
     {
       name: "Strings",
@@ -51,7 +51,7 @@ export const crowLightTheme = {
         "string.template",
         "punctuation.definition.string",
       ],
-      settings: { foreground: "#3C5300" },
+      settings: { foreground: "#21574C" },
     },
     {
       name: "Constants and numbers",
@@ -62,7 +62,7 @@ export const crowLightTheme = {
         "constant.character",
         "support.constant",
       ],
-      settings: { foreground: "#445E00" },
+      settings: { foreground: "#8F321D" },
     },
     {
       name: "Functions and methods",
@@ -72,7 +72,7 @@ export const crowLightTheme = {
         "meta.function-call",
         "variable.function",
       ],
-      settings: { foreground: "#283509" },
+      settings: { foreground: "#43261A" },
     },
     {
       name: "Types and classes",
@@ -104,7 +104,7 @@ export const crowLightTheme = {
     {
       name: "Inserted / Deleted",
       scope: ["markup.inserted", "diff.inserted"],
-      settings: { foreground: "#3C5300" },
+      settings: { foreground: "#21574C" },
     },
     {
       name: "Deleted / Invalid",
@@ -120,15 +120,15 @@ export const crowDarkTheme = {
   type: "dark",
   colors: {
     "editor.background": THEME_TOKENS.dark.codeBg,
-    "editor.foreground": "#FAFAF7",
+    "editor.foreground": "#FAF8F2",
     "editorLineNumber.foreground": "#9E9D94",
-    "editor.selectionBackground": "#C6F43233",
+    "editor.selectionBackground": "#FF855F33",
   },
   tokenColors: [
     {
       name: "Default",
       scope: ["source", "variable", "variable.other", "meta.body"],
-      settings: { foreground: "#FAFAF7" },
+      settings: { foreground: "#FAF8F2" },
     },
     {
       name: "Comments",
@@ -149,7 +149,7 @@ export const crowDarkTheme = {
         "storage.type.annotation",
         "punctuation.definition.annotation",
       ],
-      settings: { foreground: "#C6F432", fontStyle: "bold" },
+      settings: { foreground: "#FF855F", fontStyle: "bold" },
     },
     {
       name: "Strings",
@@ -159,7 +159,7 @@ export const crowDarkTheme = {
         "string.template",
         "punctuation.definition.string",
       ],
-      settings: { foreground: "#DCF77E" },
+      settings: { foreground: "#A2DECD" },
     },
     {
       name: "Constants and numbers",
@@ -170,7 +170,7 @@ export const crowDarkTheme = {
         "constant.character",
         "support.constant",
       ],
-      settings: { foreground: "#C6F432" },
+      settings: { foreground: "#FF855F" },
     },
     {
       name: "Functions and methods",
@@ -180,7 +180,7 @@ export const crowDarkTheme = {
         "meta.function-call",
         "variable.function",
       ],
-      settings: { foreground: "#D6E3AD" },
+      settings: { foreground: "#FFC8AD" },
     },
     {
       name: "Types and classes",
@@ -212,7 +212,7 @@ export const crowDarkTheme = {
     {
       name: "Inserted",
       scope: ["markup.inserted", "diff.inserted"],
-      settings: { foreground: "#C6F432" },
+      settings: { foreground: "#FF855F" },
     },
     {
       name: "Deleted / Invalid",

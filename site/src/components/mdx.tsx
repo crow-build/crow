@@ -16,7 +16,12 @@ const DocsLink = defaultMdxComponents.a;
 export function isFileLink(href: string | undefined): boolean {
   if (!href?.startsWith("/") || href.startsWith("//")) return false;
   const path = href.split(/[?#]/, 1)[0];
-  return /\.[a-z0-9]+$/i.test(path) || path === "/api" || path.startsWith("/api/");
+  return (
+    (/^\/[a-z0-9-]+$/.test(path) && !["/docs", "/changelog"].includes(path)) ||
+    /\.[a-z0-9]+$/i.test(path) ||
+    path === "/api" ||
+    path.startsWith("/api/")
+  );
 }
 
 /**

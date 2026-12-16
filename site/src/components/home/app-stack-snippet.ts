@@ -1,4 +1,4 @@
-// Composed screen snippet for the "Everything an app needs" section.
+// Composed screen snippet for the examples page.
 // Verified by `gradle :checkSiteSnippets` against local Crow modules with crow-compiler.
 
 export const APP_STACK_SNIPPET_RAW = /* kotlin */ `import crow.material3.Button // hide

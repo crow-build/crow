@@ -181,3 +181,24 @@ Calling `FeedQuery.invalidate(api, client)` refetches the currently displayed pa
 
 - Persist local reactive records and encrypted secrets in [Storage and secrets](/docs/app/storage-and-secrets).
 - Validate user inputs and forms in [Forms and validation](/docs/app/forms-and-validation).
+
+## A cache outside Android
+
+A JVM service can pass a client explicitly on the graph thread. Close it when
+the service stops. Reading with `peek` leaves the caller unsubscribed.
+
+```kotlin
+import crow.query.QueryClient
+import crow.query.query
+
+fun checkLocalCache() {
+    val client = QueryClient()
+    try {
+        val items = query<Int, String> { id -> "item-$id" }
+        items.set(42, "saved", client)
+        check(items.peek(42, client) == "saved")
+    } finally {
+        client.close()
+    }
+}
+```

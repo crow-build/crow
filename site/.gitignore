@@ -15,3 +15,7 @@ public/favicon-preview.svg
 public/favicon-rc.svg
 public/crow-preview*
 public/crow-rc*
+
+public/social/
+public/packages.json
+public/*.md
