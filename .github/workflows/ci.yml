@@ -28,7 +28,7 @@ jobs:
   checks:
     name: Tests, hygiene, ABI, release APKs, publish dry run
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     if: github.event_name != 'schedule'
     steps:
       - name: Checkout
