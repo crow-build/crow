@@ -1762,15 +1762,15 @@ pub fn run_setup<Out: Write, Err: Write>(
             );
         }
         match warm_headless_runtimes(&opts.crow_home, caps, err) {
-            Ok(warmed) => {
+            Ok((warmed, warnings)) => {
                 actions.push(format!("Warmed headless runtimes: {}", warmed.join(", ")));
+                // A template that couldn't be resolved or pre-built leaves the first `crow build`
+                // of a new app cold; say so instead of reporting success alone.
+                for w in &warnings {
+                    actions.push(format!("Warning: {w}"));
+                }
                 if !opts.json {
-                    let _ = writeln!(
-                        err,
-                        "  {} Warmed headless runtimes ({})",
-                        st_err.ok_glyph(),
-                        warmed.join(", ")
-                    );
+                    write_warm_summary(err, &st_err, &warmed, &warnings);
                 }
             }
             Err(cli_err) => {
@@ -1881,11 +1881,20 @@ pub fn has_fixable_issues(report: &DoctorReport) -> bool {
     })
 }
 
+/// The human lines for `setup/warmHeadless`'s result: what was warmed, then one line per warning.
+fn write_warm_summary<Err: Write>(err: &mut Err, st: &Style, warmed: &[String], warnings: &[String]) {
+    let _ = writeln!(err, "  {} Warmed headless runtimes ({})", st.ok_glyph(), warmed.join(", "));
+    for w in warnings {
+        let _ = writeln!(err, "  {} {}", st.warn_glyph(), w);
+    }
+}
+
+/// Runs the daemon's `setup/warmHeadless`: what it warmed, and a warning for each part it couldn't.
 fn warm_headless_runtimes<Err: Write>(
     crow_home: &Path,
     caps: &TermCaps,
     err: &mut Err,
-) -> Result<Vec<String>, CliError> {
+) -> Result<(Vec<String>, Vec<String>), CliError> {
     let (_info, mut stream) = crate::daemon::ensure_daemon_running_with_caps(crow_home, caps, err)
         .map_err(|e| e.to_cli_error())?;
     let params = JsonObjectBuilder::new()
@@ -1902,17 +1911,19 @@ fn warm_headless_runtimes<Err: Write>(
     .map_err(|e| CliError::new("setup_warm_failed", format!("Failed warming headless runtimes: {e}")))?;
     match outcome {
         crate::protocol::RpcOutcome::Success { result, .. } => {
-            let warmed = result
-                .get("warmed")
-                .and_then(JsonValue::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(JsonValue::as_str)
-                        .map(ToOwned::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(warmed)
+            let strings = |key: &str| -> Vec<String> {
+                result
+                    .get(key)
+                    .and_then(JsonValue::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            Ok((strings("warmed"), strings("warnings")))
         }
         crate::protocol::RpcOutcome::RpcError { message, .. } => Err(CliError::new(
             "setup_warm_failed",
@@ -1940,6 +1951,24 @@ fn emit_setup_error<Out: Write, Err: Write>(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+
+    #[test]
+    fn warm_summary_prints_each_warning_after_what_was_warmed() {
+        let st = Style::new(TermProfile::plain(80));
+        let mut err = Vec::new();
+        write_warm_summary(
+            &mut err,
+            &st,
+            &["r8-9.5.29".to_string(), "build-lens".to_string()],
+            &["Could not pre-build 'none' template: offline".to_string()],
+        );
+        let text = String::from_utf8(err).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains("Warmed headless runtimes (r8-9.5.29, build-lens)"), "{text}");
+        assert!(lines[1].contains("Could not pre-build 'none' template: offline"), "{text}");
+    }
 
     #[test]
     fn detects_shells_and_profile_paths() {

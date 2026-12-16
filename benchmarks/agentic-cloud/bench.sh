@@ -3,7 +3,10 @@
 # `crow mcp`, and a minified release build, with a coding-agent stand-in resident the whole time.
 #
 # Usage: bench.sh <label> [sustain-seconds]
-# Env:   AGENT_MIB (default 300; 0 disables the stand-in), RESULTS (default /work/results)
+# Env:   AGENT_MIB (default 300; 0 disables the stand-in), RESULTS (default /work/results),
+#        PREWARM=1 (after setup, build each crow new template once and delete it: what
+#        `crow setup --headless` does for a published version, which a pre-release image can't
+#        resolve from maven.crow.build)
 # Output: $RESULTS/<label>.jsonl, one JSON object per line ("step", "mem", "mcp", "env", ...).
 
 set -uo pipefail
@@ -73,6 +76,15 @@ if [ ! -x "$CROW" ]; then
 fi
 # Idempotent: on an image that baked setup in, this measures the already-set-up check.
 step setup "$CROW" setup --headless --yes
+if [ "${PREWARM:-0}" = "1" ]; then
+    prewarm() {
+        for ds in none material3 lens; do
+            "$P0/newproj.sh" "/work/warm-$ds" "$ds" && (cd "/work/warm-$ds" && "$CROW" build) || return 1
+            rm -rf "/work/warm-$ds"
+        done
+    }
+    step prewarm prewarm
+fi
 step doctor "$CROW" doctor --json
 emit "{\"kind\":\"disk\",\"after\":\"setup\",\"crow_home_mib\":$(du -sm "$HOME/.crow" | cut -f1)}"
 
