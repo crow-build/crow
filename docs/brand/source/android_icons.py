@@ -1,8 +1,8 @@
 """Writes an Android app's launcher icon and splash mark from the built brand SVGs.
 
-The launcher icon is adaptive: a lime background color and the crow as the foreground, sized
+The launcher icon is adaptive: a ember background color and the crow as the foreground, sized
 to stay inside the 66 dp safe zone that every launcher mask keeps. The splash mark is the
-bordered crow (the splash window is dark), padded so the platform's circular mask doesn't
+light crow (the splash window is dark), padded so the platform's circular mask doesn't
 clip it. Run `build.py` first if the drawing changed, then for each app:
 
     python3 docs/brand/source/android_icons.py apps/showcase/src/main/res
@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 BRAND = Path(__file__).resolve().parent.parent
-LIME = "#C6F432"
+EMBER = "#FF693F"
 # Adaptive icons are 108 dp; launchers show at least the centered 66 dp circle. The crow's
 # bounding box at 56% of the canvas keeps its beak and tail inside that circle.
 FOREGROUND_FILL = 0.56
@@ -32,11 +32,11 @@ def padded(svg_name, fill, background=None, round_corners=None):
     sx, sy = x + w / 2 - side / 2, y + h / 2 - side / 2
     under = ""
     if background == "circle":
-        under = f'<circle cx="{sx + side / 2:g}" cy="{sy + side / 2:g}" r="{side / 2:g}" fill="{LIME}"/>'
+        under = f'<circle cx="{sx + side / 2:g}" cy="{sy + side / 2:g}" r="{side / 2:g}" fill="{EMBER}"/>'
     elif background == "square":
         under = (
             f'<rect x="{sx:g}" y="{sy:g}" width="{side:g}" height="{side:g}" '
-            f'rx="{side * (round_corners or 0):g}" fill="{LIME}"/>'
+            f'rx="{side * (round_corners or 0):g}" fill="{EMBER}"/>'
         )
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="{sx:g} {sy:g} {side:g} {side:g}">{under}{body}</svg>'
 
@@ -49,7 +49,7 @@ def render(svg_text, size, out):
 def main(res):
     res = Path(res)
     foreground = padded("crow.svg", FOREGROUND_FILL)
-    # Legacy icons (pre-adaptive launchers): the brand's lime square and a lime circle.
+    # Legacy icons (pre-adaptive launchers): the brand's ember square and a ember circle.
     legacy_square = padded("crow.svg", 0.72, background="square", round_corners=0.226)
     legacy_round = padded("crow.svg", 0.66, background="circle")
     for name, scale in DENSITIES.items():
@@ -69,7 +69,7 @@ def main(res):
     (res / "values").mkdir(parents=True, exist_ok=True)
     (res / "values" / "ic_launcher_background.xml").write_text(
         '<?xml version="1.0" encoding="utf-8"?>\n<resources>\n'
-        f'    <color name="ic_launcher_background">{LIME}</color>\n</resources>\n'
+        f'    <color name="ic_launcher_background">{EMBER}</color>\n</resources>\n'
     )
     render(padded("crow-dark.svg", SPLASH_FILL), 432, res / "drawable-nodpi" / "crow_mark.png")
     print(f"wrote the launcher icon and splash mark into {res}")
