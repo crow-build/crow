@@ -1,10 +1,11 @@
-"""Draw the Crow aperture and channel variants. Run with Python and librsvg."""
+"""Draw the Crow profile and channel variants. Run with Python and librsvg."""
 from pathlib import Path
 from subprocess import run
 
 ROOT = Path(__file__).resolve().parents[1]
-# The bill, eye and open C are cut out of one continuous shape.
-MARK = """<path fill-rule="evenodd" d="M1 21Q4 14 13 12C19 2 35 2 44 12L34 18Q29 13 23 17L40 21L27 25Q28 33 40 28L46 35C33 49 11 44 9 25L23 21ZM15 15a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0-4.6 0"/>"""
+# The top terminal forms the crown. The lower mandible and the eye
+# remain open in one ink, including when the mark is reversed.
+MARK = """<path fill-rule="evenodd" d="M47 21Q45 13 37 10C30 0 16-1 7 9A22 22 0 1 0 43 33L32 27A10 10 0 1 1 25 14L19 20L31 18L41 22L33 15ZM26 10a2.25 2.25 0 1 0 4.5 0a2.25 2.25 0 1 0-4.5 0Z"/>"""
 
 
 def save(name, body, sizes=()):

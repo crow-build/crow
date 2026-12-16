@@ -1,6 +1,6 @@
 # Crow identity
 
-The C in [the mark](crow.svg) opens into the bill and throat of a crow. The eye is a hole, so one ink works on any sufficiently contrasting surface. Draw from the SVG master in [build.py](source/build.py). Run `python3 docs/brand/source/build.py` with librsvg installed to reproduce the vector family and PNG exports.
+The C in [the mark](crow.svg) turns the upper stroke into a right-facing crow. The beak ends in two points above the open center. The eye is a hole, so one ink works on any sufficiently contrasting surface. Draw from the SVG master in [build.py](source/build.py). Run `python3 docs/brand/source/build.py` with librsvg installed to reproduce the vector family and PNG exports.
 
 | Surface | Asset |
 | --- | --- |
