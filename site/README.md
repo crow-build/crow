@@ -1,6 +1,6 @@
 # Maintaining crow.build
 
-Two questions shape the site. **What can I make?** The home page opens with a trail guide where visitors can bookmark hikes, change the light and move a marker over a 3D map. A short Kotlin example explains how to keep each trail’s state independent. **Can I use one library in my existing project?** Every package has a stable address, platform and setup, a use case, an example with its source, a failure mode or adoption question, and paths to related code.
+The homepage helps Android developers decide whether to try Crow. They can compare Kotlin components with Jetpack Compose, watch the repository’s Showcase app, check what can be reused and create a first app. Every package has a stable address, platform and setup, a use case, an example with its source, an adoption question and paths to related code.
 
 ## Design and architecture
 
@@ -8,9 +8,11 @@ A terminal-led direction put the toolchain before the Android experience. An ove
 
 The [flight](src/components/home/flight.tsx) uses a hand-modeled [3D mesh](src/components/home/plumage.ts) with jointed wings, a folded surface for each feather and a short, replayable flight. It projects onto Canvas 2D. The original [static print](public/flight.svg) remains the first render and the fallback for reduced motion or unavailable JavaScript. Keep the hero’s proportions independent of canvas resolution. The animation ends after two wingbeats and responds to pointer movement while in view.
 
-The [trail guide](src/components/home/trails.tsx) is an interactive browser model. Its [terrain renderer](src/components/home/terrain.ts) draws a triangulated height field and samples the same surface for the route. Each of the three fictional hikes keeps separate progress in memory. The linked Kotlin state example in [Signals](content/docs/concepts/signals.mdx) covers selection, progress, theme and bookmarks. It does not implement the terrain renderer. The more technical compiler demonstration is at [Examples](src/pages/examples.tsx) under `#compiler-trace`.
+The [comparison](src/components/home/comparison.tsx) uses the same paired examples as the [Compose guide](content/docs/start/from-compose.mdx). [Preparation](scripts/compare.mjs) reads the two Kotlin fences for each function. The Crow fences run through `checkSiteSnippets`. Compose fences are separate because that task targets Crow. The build checks the highlight targets. The browser test checks the visible source and both complete clipboard payloads.
 
-The [package experiments](src/components/labs.tsx) model dependency resolution, cart updates, validation and contrast locally. The remaining packages use [three-step walkthroughs](src/components/walkthroughs.ts) and CSS 3D layers. Keep captions in the same order as the package’s catalog flow and test every stage with the keyboard. The experiments run without a server or a Kotlin runtime. The site ships its small assets through the existing Cloudflare deployment.
+The [Showcase recordings](public/showcase) come from the repository’s [Android app](../apps/showcase). To refresh one, build `:apps:showcase:assembleDebug`, install it on a clean emulator and open `crow://showcase/design`, `crow://showcase/gestures` or `crow://showcase/glass`. Capture only the sample app with Android screenrecord. Export silent H.264 MP4 at 576 × 1284 with the metadata at the front, and use the first frame as a WebP poster. Check the text description, playback and Kotlin source link in [Showcase](src/components/home/showcase.tsx). The more technical compiler demonstration lives in [Examples](src/pages/examples.tsx) under `#compiler-trace`.
+
+The [package experiments](src/components/labs.tsx) model dependency resolution, cart updates, validation and contrast locally. The other package pages open with their source example. Keep the [three-step explanation](src/components/walkthroughs.ts) consistent with the package’s scenario and catalog flow.
 
 The existing Fumapress/Waku pipeline already builds static routes, MDX, search, changelog, Markdown and a Worker for dynamic services. It keeps deep links intact and lets Dokka own Kotlin symbols. The public layout, illustrations and product pages live under [src/pages](src/pages) and [src/components](src/components). Edit [press.css](src/press.css) for the public surfaces, [tokens.mjs](src/lib/tokens.mjs) for shared colors, [app.css](src/app.css) for documentation and [crow-dokka.css](dokka/crow-dokka.css) for API output.
 
@@ -110,31 +112,32 @@ This review used the redesign branch, a local production-mode static build, Crow
 | Area | Observed result |
 | --- | --- |
 | Build | Production and preview generation succeeded. TypeScript, configuration schema, doc versions, public tree, API compatibility and Dokka passed. There is no separate site lint script. |
-| Kotlin | The snippet task scanned 68 files, compiled 181 examples, confirmed 18 expected failures and excluded 5 marked examples. |
-| Discovery | 102 sitemap pages, 35 package and tool entries, 33 published Maven POMs confirmed, one separately distributed CLI and one source-only module. Preview output had zero release coordinates. All 89 distinct external HTTPS targets in the production page check resolved. |
-| Browser | 612 Chrome checks across 102 routes, widths 390, 820 and 1440, both themes and reduced motion. No page errors, wrong themes or horizontal overflow detected. Exercised copy, mobile navigation, theme persistence, the search dialog, flight replay, the terrain model, trail state, package paths, all three stages on 31 package pages, the compiler view and four labs. |
-| Geometry | 873 flight poses and 27 terrain projections checked for finite coordinates, collapsed shapes and clipping. An intentionally displaced model failed the check. |
+| Kotlin | The snippet task scanned 68 files, compiled 180 examples, confirmed 18 expected failures and excluded 5 marked examples. The three Compose examples in the comparison also compiled separately in the E1 Android project. |
+| Discovery | 102 sitemap pages, 35 package and tool entries, 33 published Maven POMs confirmed, one separately distributed CLI and one source-only module. Preview output had zero release coordinates. All 90 distinct external HTTPS targets in the production page check resolved. |
+| Browser | 612 Chrome checks across 102 routes, widths 390, 820 and 1440, both themes and reduced motion. No page errors, wrong themes or horizontal overflow detected. Exercised copy, mobile navigation, theme persistence, the search dialog, flight replay, paired Kotlin examples, Android recordings, source and walkthroughs on 31 package pages, the compiler view and four labs. |
+| Geometry | 873 flight poses checked for finite coordinates, collapsed shapes and clipping. An intentionally displaced model failed the check. |
 | Accessibility | 142 palette checks passed. Lowest text contrast tested was 5.21 to 1 and UI contrast 3.31 to 1. Axe reported no violations in 48 scans of 12 representative pages at mobile and desktop sizes in both themes. |
-| Static output | The largest marketing HTML response was 25,293 bytes gzipped. Without JavaScript, the local static server returned readable HTML for home, catalog, Inject, docs, installation, API module and comparison, and 404 for an unknown path. |
+| Static output | The largest marketing HTML response was 28,368 bytes gzipped. Without JavaScript, the local static server returned readable HTML for home, catalog, Inject, docs, installation, API module and comparison, and 404 for an unknown path. |
 | Integration | A fresh Gradle JVM consumer compiled and executed Inject, Signals, Runtime, Query, Motion, Color and Schema from the manifest using released artifacts. A separate CLI project created with routes and injection passed one JVM test and one headless test and built a debug APK. |
 
 The independent Codex review tested whether someone looking for Kotlin dependency injection could select and install a package without the Android renderer. It caught an unpublished GenUI coordinate, missing compiler requirements, examples that depended on UI or internal methods and missing package Markdown. The resulting fixes distinguish source and release availability, include compiler setup, supply public JVM examples and expose Markdown beside each page. Review also caught a duplicate changelog title and a misapplied structured-data field. The package graph now specifies the runtime platform.
 
 Browser review found link contrast, scroll-region keyboard access and swatch semantics issues. A subsequent fragment audit found four Gradle headings behind an inactive tab. The installation guide now renders both paths in HTML. The site check verifies fragment targets within the sitemap. The external check follows redirects and tests status codes, without checking fragments on third-party sites or exhaustively crawling Dokka symbols.
 
-A separate Android Chrome check on a read-only API 37 emulator followed the homepage and Inject installation flow. The software renderer showed duplicated screen tiles, so the review was repeated with host graphics. That review exposed a CSS collision between package links and syntax highlighting. Renaming the link class restored inline tokens. The new browser assertion failed against the old layout and passed on the final build. The installation code was also rechecked visually on Android. With the revised homepage on the same emulator, the demo link reached the trail guide, the night palette and bookmark changed on tap, and touch input rotated the terrain and moved the distance marker.
+A separate Android Chrome check on a read-only API 37 emulator followed the homepage and Inject installation flow. The software renderer showed duplicated screen tiles, so the review was repeated with host graphics. That review exposed a CSS collision between package links and syntax highlighting. Renaming the link class restored inline tokens. The new browser assertion failed against the old layout and passed on the final build. The installation code was also rechecked visually on Android. On the revised site, tapping Compare with Compose, switching to Effects and selecting Disconnect showed the two cleanup lines together. Expanding the functions revealed their surrounding code. Playing Glass effects brought the recording into view.
 
 ### Performance and limits
 
-The first three mobile Lighthouse 13.8 runs provide a baseline for the interactive homepage revision.
+The mobile Lighthouse 13.8 runs below use the local static server.
 
 | Conditions | Performance | LCP | Total blocking time | CLS |
 | --- | ---: | ---: | ---: | ---: |
 | During the browser sweep | 70 | 1.1 s | 3,290 ms | 0 |
 | After the sweep | 99 | 1.0 s | 130 ms | 0.003 |
 | Initial build after code styling fix | 100 | 1.0 s | 0 ms | 0.003 |
-| Interactive homepage with flight and trails | 100 | 1.0 s | 90 ms | 0.003 |
+| Earlier homepage with flight and trails | 100 | 1.0 s | 90 ms | 0.003 |
+| Compose comparison and Android recordings | 100 | 1.0 s | 50 ms | 0.003 |
 
-All four runs scored 100 for accessibility, best practices and SEO. The interactive homepage transferred 468 KiB. Lighthouse estimated 140 KiB of unused JavaScript. Investigate loading the docs assistant on demand before expanding the client bundle. These are lab samples. They cannot establish field Core Web Vitals, INP, accessibility conformance or ranking.
+All five runs scored 100 for accessibility, best practices and SEO. The latest build transferred 520 KiB. The initial page load requested one Showcase poster and no video files. Investigate loading the docs assistant on demand before expanding the client bundle. These are lab samples. They cannot establish field Core Web Vitals, INP, accessibility conformance or ranking.
 
 The browser matrix covers sitemap pages in Chrome. Other engines, hardware, assistive technology and the full generated API tree require separate review. The CLI app was built without installing it on an Android device. Local Wrangler startup failed with `spawn EBADF` in workerd on Node 22 and 24. The static server did not exercise Cloudflare redirects, bindings, rate limits or live assistant and feedback requests. No public deployment, indexing, external AI retrieval, recommendation or conversion was verified.

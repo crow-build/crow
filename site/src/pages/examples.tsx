@@ -33,8 +33,8 @@ export default async function Examples() {
         Android project.
       </p>
       <div className="jump-links">
-        <a href={url("/docs/concepts/signals#trail-guide-controls")}>
-          Trail guide controls →
+        <a href={url("/#from-compose")}>
+          Compare with Compose →
         </a>
         <a href="#compiler-trace">Compiler lab →</a>
         <a href={url("/docs/start/first-app")}>Build a task list →</a>

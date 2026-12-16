@@ -17,6 +17,8 @@ const types = {
   ".woff2": "font/woff2",
   ".json": "application/json",
   ".png": "image/png",
+  ".mp4": "video/mp4",
+  ".webp": "image/webp",
 };
 const server = createServer((req, res) => {
   const path = new URL(req.url, "http://localhost").pathname;
@@ -118,19 +120,10 @@ try {
         if (
           width === 390 &&
           colorScheme === "light" &&
-          (await page.locator(".process").count())
+          (await page.locator(".walkthrough").count())
         ) {
-          const controls = page.locator(".process-controls button");
-          const stages = new Set();
-          for (const index of [1, 2, 0]) {
-            await controls.nth(index).click();
-            assert.equal(
-              await controls.nth(index).getAttribute("aria-pressed"),
-              "true",
-            );
-            stages.add(await page.locator(".process p").innerText());
-          }
-          assert.equal(stages.size, 3, path);
+          assert.equal(await page.locator(".walkthrough li").count(), 3, path);
+          assert(await page.locator(".product .codebox").isVisible(), path);
         }
         if (screenshots.includes(path)) {
           const name = (path.slice(1) || "home") + "-" + variant;
@@ -157,7 +150,8 @@ try {
   );
   const staticPage = await browser.newPage({ javaScriptEnabled: false });
   for (const [path, selector] of [
-    ["/", "#ui-engine"],
+    ["/", "#from-compose .paired pre"],
+    ["/", "#showcase video[controls]"],
     ["/packages", 'a.package-link[href="/inject"]'],
     ["/inject", "#setup"],
     ["/docs/start/installation", '[id="1-configure-plugin-repositories"]'],
@@ -190,36 +184,82 @@ try {
   );
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.locator(".poster").waitFor({ state: "visible" });
-  await page.getByRole("link", { name: /Try the demo/ }).click();
-  await button("Save Ember Peak").click();
-  await page.getByLabel("Hiking progress").press("End");
-  await button("Next trail").click();
-  await page.getByText("High Lake", { exact: true }).waitFor();
-  await button("Choose a hike").click();
-  await page.locator(".trail-list button").first().click();
-  assert.equal(
-    await button("Save Ember Peak").getAttribute("aria-pressed"),
-    "true",
+  await page.getByRole("link", { name: /Compare with Compose/ }).click();
+  assert(page.url().endsWith("#from-compose"));
+  const pairs = JSON.parse(
+    readFileSync("src/generated/comparisons.json", "utf8"),
   );
-  assert.equal(await page.getByLabel("Hiking progress").inputValue(), "100");
-  const before = await pixels(".relief canvas");
-  await button("Rotate terrain right").click();
-  await page.waitForFunction(
-    (value) =>
-      document.querySelector(".relief canvas").toDataURL().slice(-12000) !==
-      value,
-    before,
-  );
-  await button("After dark").click();
-  await page.locator('.scenery[data-night="true"]').waitFor();
-  await button("Kotlin/JVM").click();
-  await page.locator("#path-1").waitFor({ state: "visible" });
-  await button("Agents").click();
-  await page.locator("#path-2").waitFor({ state: "visible" });
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    for (const [index, title] of [
+      "Local state",
+      "Lists",
+      "Effects",
+    ].entries()) {
+      await button(title).click();
+      const panes = page.locator(".listing");
+      assert.equal(await panes.count(), 2);
+      if (width === 390) {
+        const expand = page.getByLabel("Show full functions");
+        await expand.uncheck();
+        assert.equal(await panes.locator(".source-row:visible").count(), 2);
+        await expand.check();
+        assert((await panes.locator(".source-row:visible").count()) > 2);
+      }
+      const seen = new Set();
+      for (const step of await page.locator(".reading button").all()) {
+        await step.press("Enter");
+        const marked = panes.locator('[data-highlight="true"]');
+        assert.equal(await marked.count(), 2);
+        seen.add((await marked.allTextContents()).join("|"));
+      }
+      assert.equal(seen.size, 3);
+      for (const [i, key] of ["compose", "crow"].entries()) {
+        const pane = panes.nth(i);
+        const code = await pane.locator("code").textContent();
+        assert.equal(
+          code.replaceAll("\u00a0", " ").trim(),
+          pairs[index][key].shown,
+        );
+        await pane.getByRole("button").click();
+        assert.equal(
+          await page.evaluate(() => navigator.clipboard.readText()),
+          pairs[index][key].full,
+        );
+      }
+      assert.equal(
+        await page.evaluate(
+          () => document.documentElement.scrollWidth - innerWidth,
+        ),
+        0,
+      );
+    }
+  }
+  for (const [name, file] of [
+    ["Glass effects", "GlassShaderStudio"],
+    ["Drag to reorder", "GesturesChatStudio"],
+    ["Design systems", "DesignStudio"],
+  ]) {
+    await button("Play " + name).click();
+    const clip = page.locator(".reel video");
+    assert(await clip.isVisible());
+    assert.equal(await clip.evaluate((v) => !v.autoplay && v.controls), true);
+    assert(
+      (await page.locator(".reel a").getAttribute("href")).endsWith(
+        file + ".kt",
+      ),
+    );
+    await button("Pause " + name).waitFor();
+    await page.waitForFunction(
+      () => document.querySelector(".reel video").currentTime > 0.15,
+    );
+    await button("Pause " + name).click();
+    assert(await clip.evaluate((v) => v.paused));
+  }
   await button("Copy first app commands").click();
   assert.match(
     await page.evaluate(() => navigator.clipboard.readText()),
-    /crow new trails/,
+    /crow new notes/,
   );
   await page.goto(origin + "/examples#compiler-trace");
   await page.getByRole("button", { name: "+1", exact: true }).click();

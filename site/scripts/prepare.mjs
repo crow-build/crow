@@ -262,3 +262,6 @@ if (hasBuiltDokka || hasExistingApi) {
 
 import { generateEcosystem } from "./ecosystem.mjs";
 await generateEcosystem(buildInfo);
+
+import { prepareComparisons } from "./compare.mjs";
+prepareComparisons();

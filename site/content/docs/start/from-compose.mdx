@@ -3,15 +3,15 @@ title: "Coming from Jetpack Compose"
 description: "Side-by-side mental model and API comparison for Android developers familiar with Jetpack Compose."
 ---
 
-By the end of this page, you will know how Jetpack Compose concepts map to Crow, which familiar API names carry over, and which habits change when components run once instead of recomposing.
+If you know `Row`, `Column` and `Modifier`, you can already read much of a Crow screen. [Compare the same Kotlin component side by side](/#from-compose), or start here to see what changes when you port one.
 
-Jetpack Compose brought declarative Kotlin UI to Android and shaped much of Crow's surface: `@Ui` mirrors `@Composable`, and layouts, modifiers, arrangements, and Material 3 components keep familiar names so Android developers can read Crow code right away. The difference is underneath: Compose re-runs composable functions when state changes, whereas Crow runs each `@Ui` function once at mount and updates individual render-node properties through a fine-grained signal graph.
+Crow has its own Android renderer. You can embed an [Android View](/docs/ui/native-view). Existing composables need to be rewritten as Crow components.
 
 ## The mental model shift
 
-In Jetpack Compose, a `@Composable` function is a description of UI that re-executes whenever inputs or snapshot state change. Remembering values across recompositions (`remember`), avoiding redundant recomputation (`derivedStateOf`), capturing fresh callbacks (`rememberUpdatedState`), and stabilizing parameters (`@Stable`, `@Immutable`) all follow from re-execution.
+In Jetpack Compose, reading state during composition lets Compose schedule recomposition of the affected scope. It can skip work, and reads in later phases can avoid composition entirely. See [Compose phases](https://developer.android.com/develop/ui/compose/phases).
 
-In Crow, a `@Ui` function is a **constructor for a subtree**. It runs once when mounted, creates its render nodes, and wires reactive bindings from signals directly to node properties. When a signal changes, the function does not run again — only the properties that read that signal update.
+In Crow, a `@Ui` function runs once when mounted. It creates the nodes for its part of the screen. When a signal changes, Crow updates the properties that read it. A conditional can still add or remove a whole branch.
 
 | Concept | Jetpack Compose | Crow |
 |---|---|---|
@@ -33,19 +33,26 @@ In Crow, a `@Ui` function is a **constructor for a subtree**. It runs once when 
 
 ### State and derived values
 
-Because a Crow component runs once, you do not wrap state in `remember`, and derived values use `val by { }` rather than `derivedStateOf`.
+Tap **Add one** to update the quantity and the total. In Compose, simple multiplication can run directly during composition. In Crow, `val total by { ... }` keeps the calculation live after the component mounts.
 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
     ```kotlin no-compile
+    import androidx.compose.foundation.layout.Column // hide
+    import androidx.compose.material3.Button // hide
+    import androidx.compose.material3.Text // hide
+    import androidx.compose.runtime.Composable // hide
+    import androidx.compose.runtime.getValue // hide
+    import androidx.compose.runtime.mutableIntStateOf // hide
+    import androidx.compose.runtime.remember // hide
+    import androidx.compose.runtime.setValue // hide
+
     @Composable
     fun PriceSummary(unitPrice: Int) {
         var quantity by remember { mutableIntStateOf(1) }
-        val total by remember(unitPrice) {
-            derivedStateOf { unitPrice * quantity }
-        }
+        val total = unitPrice * quantity
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             Text("Quantity: $quantity · Total: $$total")
             Button(onClick = { quantity++ }) {
                 Text("Add one")
@@ -63,17 +70,15 @@ Because a Crow component runs once, you do not wrap state in `remember`, and der
     import crow.signals.provideDelegate // hide
     import crow.signals.setValue // hide
     import crow.signals.signal // hide
-    import crow.ui.Arrangement // hide
     import crow.ui.Column // hide
     import crow.ui.Text // hide
-    import crow.ui.dp // hide
 
     @Ui
     fun PriceSummary(unitPrice: Int) {
         var quantity by signal(1)
         val total by { unitPrice * quantity }
 
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column {
             Text("Quantity: $quantity · Total: $$total")
             Button(onClick = { quantity += 1 }) {
                 Text("Add one")
@@ -84,7 +89,7 @@ Because a Crow component runs once, you do not wrap state in `remember`, and der
   </Tab>
 </Tabs>
 
-Notice that `unitPrice` is an unannotated parameter of a `@Ui` function, so the Crow compiler automatically gives it a live getter. `val total by { unitPrice * quantity }` stays current if either `unitPrice` or `quantity` changes — without a `remember(unitPrice)` key list.
+The total also updates if the parent changes `unitPrice`. Crow gives plain `@Ui` parameters a live getter, so the calculation can read the current price.
 
 ### Effects and cleanup
 
@@ -93,8 +98,17 @@ In Compose, `LaunchedEffect` and `DisposableEffect` restart when their explicit 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
     ```kotlin no-compile
+    import androidx.compose.runtime.Composable // hide
+    import androidx.compose.runtime.DisposableEffect // hide
+    // hide
+    interface Subscription { fun close() } // hide
+    interface ChatClient { fun subscribe(roomId: String): Subscription } // hide
+
     @Composable
-    fun RoomSubscription(roomId: String, client: ChatClient) {
+    fun RoomSubscription(
+        roomId: String,
+        client: ChatClient,
+    ) {
         DisposableEffect(roomId, client) {
             val handle = client.subscribe(roomId)
             onDispose { handle.close() }
@@ -113,7 +127,10 @@ In Compose, `LaunchedEffect` and `DisposableEffect` restart when their explicit 
     interface ChatClient { fun subscribe(roomId: String): Subscription } // hide
 
     @Ui
-    fun RoomSubscription(roomId: String, @Once client: ChatClient) {
+    fun RoomSubscription(
+        roomId: String,
+        @Once client: ChatClient,
+    ) {
         effect({ roomId }) { id, _ ->
             val handle = client.subscribe(id)
             onCleanup { handle.close() }
@@ -130,9 +147,13 @@ In Compose, calling `items.forEach { ... }` inside a `Column` works because the 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
     ```kotlin no-compile
+    import androidx.compose.foundation.layout.Column // hide
+    import androidx.compose.material3.Text // hide
+    import androidx.compose.runtime.Composable // hide
+
     @Composable
     fun TagList(tags: List<String>) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column {
             tags.forEach { tag ->
                 Text(tag)
             }
@@ -145,14 +166,12 @@ In Compose, calling `items.forEach { ... }` inside a `Column` works because the 
     ```kotlin
     import crow.runtime.For // hide
     import crow.runtime.Ui // hide
-    import crow.ui.Arrangement // hide
     import crow.ui.Column // hide
     import crow.ui.Text // hide
-    import crow.ui.dp // hide
 
     @Ui
     fun TagList(tags: List<String>) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Column {
             For(tags, key = { it }) { tag ->
                 Text(tag)
             }

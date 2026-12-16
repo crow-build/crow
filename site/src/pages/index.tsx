@@ -5,8 +5,8 @@ import info from "@/generated/build-info.json";
 import { Copy } from "@/components/controls";
 import { Landscape } from "@/components/landscape";
 import { installCommandFor } from "@/lib/install-command.mjs";
-import { Trails } from "@/components/home/trails";
-import { Paths } from "@/components/home/paths";
+import { Comparison } from "@/components/home/comparison";
+import { Showcase } from "@/components/home/showcase";
 import { LANDING_BENCHMARKS as measurements } from "@/components/home/benchmarks.generated";
 import packages from "@/generated/packages.json";
 
@@ -22,6 +22,7 @@ export default function Home() {
   const url = (path: string) => ctx.withBase(path);
   const install = installCommandFor(info);
   const { hotReload } = measurements;
+  const commands = ["crow new notes", "cd notes", "crow dev"];
   return (
     <>
       <section className="sky">
@@ -39,16 +40,16 @@ export default function Home() {
               Pure Kotlin<span>.</span>
             </h1>
             <p>
-              Crow is a Kotlin framework for native Android apps. Build your UI
-              with signals, update only what changes, and hot reload on a real
-              device.
+              Crow is a UI framework for Android. Write your screens in Kotlin,
+              change a line and see it on your device without restarting the
+              app.
             </p>
             <div className="actions">
               <a className="primary" href={url("/docs/start/installation")}>
                 Get started <span>→</span>
               </a>
-              <a className="secondary" href="#ui-engine">
-                Try the demo ↓
+              <a className="secondary" href="#from-compose">
+                Compare with Compose ↓
               </a>
             </div>
             <div className="command">
@@ -60,26 +61,67 @@ export default function Home() {
           <Flight poster={url("/flight.svg")} />
         </div>
       </section>
-      <section className="trail-show" id="ui-engine">
-        <Trails guide={url("/docs/concepts/signals#trail-guide-controls")} />
+      <section className="wrap chapter compare" id="from-compose">
+        <h2>Coming from Jetpack Compose?</h2>
+        <p className="story">
+          A Crow component runs once when it mounts. Change a signal and Crow
+          updates the parts of the screen that read it. Choose a topic to
+          compare the Kotlin line by line.
+        </p>
+        <Comparison />
+        <div className="jump-links">
+          <a href={url("/docs/start/from-compose")}>
+            Map Compose APIs to Crow →
+          </a>
+          <a href={url("/jetpack-compose-alternative")}>
+            Migration and benchmarks →
+          </a>
+          <a href="#showcase">Watch Crow on Android ↓</a>
+        </div>
       </section>
-      <section className="wrap chapter" id="app-stack">
-        <Paths total={packages.length} base={url("/").replace(/\/$/, "")} />
+      <Showcase base={url("/showcase")} />
+      <section className="wrap chapter decisions">
+        <h2>Will Crow fit my project?</h2>
+        <div>
+          <h3>Can I keep my existing Android UI?</h3>
+          <p>
+            You can{" "}
+            <a href={url("/docs/ui/native-view")}>embed Android Views</a> in a
+            Crow screen. Compose components need a rewrite. Try one screen
+            before planning a migration.
+          </p>
+          <h3>Do I need to replace my whole stack?</h3>
+          <p>
+            Use <a href={url("/query")}>Query</a> to cache requests or{" "}
+            <a href={url("/schema")}>Schema</a> to validate data in a Kotlin
+            project without Crow UI.{" "}
+            <a href={url("/packages")}>
+              Explore all {packages.length} packages and tools
+            </a>
+            .
+          </p>
+          <h3>Can I test without a device?</h3>
+          <p>
+            <a href={url("/ui-test")}>Run a screen test on the JVM</a> to check
+            taps and text. On a device, a{" "}
+            <a href={url("/docs/tools/ai-agents")}>coding agent</a> can inspect
+            your debug build and try the same steps.
+          </p>
+        </div>
       </section>
       <section className="wash" id="fast-loop">
         <div className="wrap chapter launch">
           <div>
             <div className="overline">Your first app</div>
-            <h2>From a blank folder to your phone.</h2>
+            <h2>Run your first screen.</h2>
             <p className="story">
-              Connect an Android device or start an emulator. With the Crow CLI
-              installed, three commands get your app on screen.
+              Install the CLI on macOS or Linux, then connect an Android device
+              or start an emulator. Run these commands to create a project and
+              start hot reload.
             </p>
             <div className="jump-links">
               <a href={url("/docs/start/installation")}>Install Crow →</a>
-              <a href={url("/jetpack-compose-alternative")}>
-                Compare with Compose →
-              </a>
+              <a href={url("/docs/start/first-app")}>Build a task list →</a>
             </div>
           </div>
           <div>
@@ -88,10 +130,10 @@ export default function Home() {
                 <span>Terminal</span>
                 <Copy
                   label="Copy first app commands"
-                  text={"crow new trails\ncd trails\ncrow dev"}
+                  text={commands.join("\n")}
                 />
               </div>
-              {["crow new trails", "cd trails", "crow dev"].map((line) => (
+              {commands.map((line) => (
                 <code key={line}>
                   <span aria-hidden="true">$ </span>
                   {line}

@@ -2,7 +2,6 @@
 // Node 24 loads these type-only TypeScript modules without a separate bundler.
 import assert from "node:assert/strict";
 import { drawCrow } from "../src/components/home/plumage.ts";
-import { landscape, renderTerrain } from "../src/components/home/terrain.ts";
 
 function projection(width, height) {
   let left = width,
@@ -59,20 +58,4 @@ for (let n = 0; n <= 96; n++) {
       poses++;
     }
 }
-for (const range of [0, 1, 2]) {
-  const mesh = landscape(range);
-  for (const bearing of [12, 39, 78])
-    for (const distance of [0, 0.5, 1]) {
-      const ctx = projection(800, 565);
-      renderTerrain(
-        ctx,
-        mesh,
-        (bearing * Math.PI) / 180,
-        range,
-        distance === 1,
-        distance,
-      );
-      ctx.check("Terrain " + [range, bearing, distance]);
-    }
-}
-console.log("Verified", poses, "flight poses and 27 terrain projections.");
+console.log("Verified", poses, "flight poses.");
