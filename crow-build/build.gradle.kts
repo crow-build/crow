@@ -1,3 +1,5 @@
+import java.time.Duration
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     application
@@ -97,7 +99,7 @@ tasks.withType<Test>().configureEach {
     // Overrides the root's 15-minute hang limit: this suite runs real builds, headless sessions and
     // incremental-compile property tests (about 9 minutes on an M1 Pro, more than 15 on CI's
     // 2-core runner).
-    timeout.set(java.time.Duration.ofMinutes(30))
+    timeout.set(Duration.ofMinutes(30))
 }
 
 // The parity check of docs/proposal/BUILD-PATHS.md §4: builds apps/showcase with crow-build and
