@@ -11,6 +11,8 @@ One run on one machine (`bench.sh <label> [sustain-seconds]`):
 
 A 300 MiB resident process (`ballast.py`, `AGENT_MIB`) stands in for the coding agent the whole time. `memwatch.py` records each step's peak used memory (`MemTotal - MemAvailable`) and swap; `bench.sh` records each step's wall time and the share of CPU time the hypervisor withheld (steal). Everything goes to `results/<label>.jsonl`.
 
+`agent_run.sh <label> [timeout-seconds]` runs a real coding agent instead: on the fresh machine it installs `crow`, runs `crow setup --headless`, installs OpenCode and runs `crow new`. It then gives OpenCode (`opencode/big-pickle`, free, no credentials; `MODEL` overrides it) one prompt that mentions neither MCP nor the headless device. Afterwards it runs `crow build` and `crow test` itself, and records the agent's event stream and a tarball of the app it left.
+
 ## Running it
 
 From the repo root, build a pre-release (any version string works; it only has to match everywhere):
@@ -32,6 +34,7 @@ fly deploy --build-only --push --image-label p0 --remote-only
 fly machine run registry.fly.io/<app>:p0 --region iad --restart no --vm-cpu-kind performance --vm-cpus 1 --vm-memory 2048
 fly ssh console --machine <id> -C "sh -c 'cd /work && nohup /opt/p0/bench.sh perf1x-2g 600 >/work/run.out 2>&1 &'"
 fly ssh console --machine <id> -C "cat /work/results/perf1x-2g.jsonl"
+# or a real agent: /opt/p0/agent_run.sh perf1x-opencode 2700
 ```
 
 **Cloudflare Containers.** A container's disk starts from the image every time it wakes, so its image has setup baked in (`--build-arg BAKE_SETUP=1`, about 850 MB compressed). Build that image on Fly's builder too and copy it to Cloudflare's registry from a Fly machine with `crane copy`, using short-lived credentials from `wrangler containers registries credentials registry.cloudflare.com --push` and `fly tokens create deploy --expiry 1h`. Then deploy the Worker in `cf/` (copy `wrangler.template.jsonc` to `wrangler.jsonc`, set the account id, `npx wrangler deploy`, `npx wrangler secret put BENCH_TOKEN`) and drive it over HTTP with the `x-bench-token` header:
