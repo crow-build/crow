@@ -194,6 +194,26 @@ class SmallMachineAndAgentSetupTest {
             assertTrue("""command = "crow"""" in codexToml)
             assertTrue("""args = ["mcp"]""" in codexToml)
 
+            // 4b. opencode.json (OpenCode ignores .mcp.json)
+            val openCode =
+                JsoncParser.parse(File(root, "opencode.json").readText(), "opencode.json")
+                    as ConfigNode.ObjectNode
+            assertEquals(
+                "https://opencode.ai/config.json",
+                (openCode.entries["\$schema"] as ConfigNode.StringNode).value,
+            )
+            val ocCrow =
+                (openCode.entries["mcp"] as ConfigNode.ObjectNode).entries["crow"]
+                    as ConfigNode.ObjectNode
+            assertEquals("local", (ocCrow.entries["type"] as ConfigNode.StringNode).value)
+            assertEquals(
+                listOf("crow", "mcp"),
+                (ocCrow.entries["command"] as ConfigNode.ArrayNode).elements.map {
+                    (it as ConfigNode.StringNode).value
+                },
+            )
+            assertEquals(true, (ocCrow.entries["enabled"] as ConfigNode.BoolNode).value)
+
             // 5. Adaptive launcher icon
             assertTrue(File(root, "src/main/res/mipmap-anydpi-v26/ic_launcher.xml").isFile)
             assertTrue(File(root, "src/main/res/drawable/ic_launcher_background.xml").isFile)

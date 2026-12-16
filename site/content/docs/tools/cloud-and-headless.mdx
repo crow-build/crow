@@ -68,7 +68,7 @@ crow act wait --text "1" --target headless
 crow inspect screenshot --out shot.webp --node "Increment" --target headless
 ```
 
-Over MCP (`crow mcp`, configured automatically by `crow new` in `.mcp.json`, `.claude/settings.json`, and `.codex/config.toml`):
+Over MCP (`crow mcp`, configured automatically by `crow new` in `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, and `opencode.json`):
 
 - `crow_session`: `start`, `status`, `checkpoint`, `restart`, `stop`, `config` (`darkTheme`, `locale`, `fontScale`, `size`), `permissions` (`grant`, `deny`), `clock` (`freeze`, `unfreeze`, `advance`).
 - `crow_act`: runs semantic `AgentBridge` steps (including `waitFor`) and, with `screenshot: true`, returns the settled snapshot plus an inline secret-masked WebP image in one tool call.

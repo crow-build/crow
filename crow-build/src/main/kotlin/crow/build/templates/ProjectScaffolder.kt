@@ -299,6 +299,7 @@ internal object ProjectScaffolder {
         write(".mcp.json", renderMcpJson())
         write(".claude/settings.json", renderClaudeSettingsJson())
         write(".codex/config.toml", renderCodexConfigToml())
+        write("opencode.json", renderOpenCodeJson())
         if (request.gradle) {
             write("build.gradle.kts", renderBuildGradleKts(crowVersion, agpVersion))
             write("settings.gradle.kts", renderSettingsGradleKts(request.name, crowVersion))
@@ -962,7 +963,7 @@ internal object ProjectScaffolder {
         """
         # $name — Agent Guide
 
-        This is a Crow Android app (`$packageName`). Use the `crow` MCP server (preconfigured in `.mcp.json` and `.codex/config.toml`) or the `crow` CLI to develop, inspect, test, and ship it.
+        This is a Crow Android app (`$packageName`). Use the `crow` MCP server (preconfigured in `.mcp.json`, `.codex/config.toml` and `opencode.json`) or the `crow` CLI to develop, inspect, test, and ship it.
 
         ## Development loop
 
@@ -1007,6 +1008,23 @@ internal object ProjectScaffolder {
         [mcp_servers.crow]
         command = "crow"
         args = ["mcp"]
+        """
+            .trimIndent() + "\n"
+
+    // OpenCode reads neither `.mcp.json` nor Codex's file: its project config is `opencode.json`,
+    // where a stdio server is `type: "local"` with the whole command line in one array.
+    private fun renderOpenCodeJson(): String =
+        """
+        {
+          "${'$'}schema": "https://opencode.ai/config.json",
+          "mcp": {
+            "crow": {
+              "type": "local",
+              "command": ["crow", "mcp"],
+              "enabled": true
+            }
+          }
+        }
         """
             .trimIndent() + "\n"
 
