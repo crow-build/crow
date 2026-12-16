@@ -4319,18 +4319,21 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             crowVersion = config.crowVersion,
                         )
                     val loaded = ManifestLoader.load(res.projectDir)
-                    runCatching {
-                            resolver.resolve(
-                                projectDir = res.projectDir,
-                                manifest = loaded.manifest,
-                                query = ResolutionQuery.AndroidTest,
-                                locked = locked,
-                            )
-                            warmed += "scaffold-$dsName"
-                        }
-                        .onFailure { err ->
-                            warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
-                        }
+                    val resolved =
+                        runCatching {
+                                resolver.resolve(
+                                    projectDir = res.projectDir,
+                                    manifest = loaded.manifest,
+                                    query = ResolutionQuery.AndroidTest,
+                                    locked = locked,
+                                )
+                                warmed += "scaffold-$dsName"
+                            }
+                            .onFailure { err ->
+                                warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
+                            }
+                    // A template whose libraries didn't resolve can't build either: one warning.
+                    if (resolved.isFailure) return@forEachIndexed
                     BuildCancellation.checkCancelled()
                     emitProgress(
                         BuildProgressEvent(
