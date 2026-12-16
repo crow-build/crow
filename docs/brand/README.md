@@ -1,6 +1,6 @@
 # Crow identity
 
-The C in [the mark](crow.svg) turns the upper stroke into a right-facing crow. The beak ends in two points above the open center. The eye is a hole, so one ink works on any sufficiently contrasting surface. Draw from the SVG master in [build.py](source/build.py). Run `python3 docs/brand/source/build.py` with librsvg installed to reproduce the vector family and PNG exports.
+The C in [the mark](crow.svg) turns the upper stroke into a right-facing crow. Three feather cuts shape the back of the head. The brow and bill use negative space, with a small island of ink for the pupil. Draw from the SVG master in [build.py](source/build.py). Run `python3 docs/brand/source/build.py` with librsvg installed to reproduce the vector family and PNG exports.
 
 | Surface | Asset |
 | --- | --- |
@@ -9,7 +9,7 @@ The C in [the mark](crow.svg) turns the upper stroke into a right-facing crow. T
 | Tab or avatar | [Compact icon](crow-icon.svg), [favicon](favicon.svg) or `crow-icon-{16,32,64,180,192,512,1024}.png` |
 | Release candidate or development docs | Blue `-rc` or amber `-preview` variants plus a visible channel label |
 
-Allow at least the height of the eye around the mark. Use the compact version below 24 px. Keep the cutouts transparent. Keep the sun and the illustrated bird out of small icons. The [flight print](../../site/public/flight.svg) belongs on wide canvases and social previews.
+Allow at least the height of the eye around the mark. At 32 px and below use the favicon cut, which opens the eye and simplifies the feathers. Keep the cutouts transparent. Keep the sun and the illustrated bird out of small icons. The [flight print](../../site/public/flight.svg) belongs on wide canvases and social previews.
 
 The wordmark uses custom paths for portability. Live navigation sets Crow in Geist with close spacing. Set headings in Geist at 620 weight, long text at normal weight and commands in Geist Mono. The site uses an 8 px spacing rhythm, 1 px rules and a wide outer margin. Copy actions and small utilities can use tighter steps.
 
