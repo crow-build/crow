@@ -109,22 +109,25 @@ This review used the redesign branch, a local production-mode static build, Crow
 | Discovery | 102 sitemap pages, 35 package and tool entries, 33 published Maven POMs confirmed, one separately distributed CLI and one source-only module. Preview output had zero release coordinates. All 89 distinct external HTTPS targets in the production page check resolved. |
 | Browser | 612 Chrome checks across 102 routes, widths 390, 820 and 1440, both themes and reduced motion. No page errors, wrong themes or horizontal overflow detected. Exercised copy, mobile navigation, theme persistence, the search dialog, counter, compiler view and four labs. |
 | Accessibility | 142 palette checks passed. Lowest text contrast tested was 5.21 to 1 and UI contrast 3.31 to 1. Axe reported no violations in 48 scans of 12 representative pages at mobile and desktop sizes in both themes. |
-| Static output | The largest marketing HTML response was 28,345 bytes gzipped. Without JavaScript, the local static server returned readable HTML for home, catalog, Inject, docs, installation, API module and comparison, and 404 for an unknown path. |
+| Static output | The largest marketing HTML response was 28,347 bytes gzipped. Without JavaScript, the local static server returned readable HTML for home, catalog, Inject, docs, installation, API module and comparison, and 404 for an unknown path. |
 | Integration | A fresh Gradle JVM consumer compiled and executed Inject, Signals, Runtime, Query, Motion, Color and Schema from the manifest using released artifacts. A separate CLI project created with routes and injection passed one JVM test and one headless test and built a debug APK. |
 
 The independent Codex review tested whether someone looking for Kotlin dependency injection could select and install a package without the Android renderer. It caught an unpublished GenUI coordinate, missing compiler requirements, examples that depended on UI or internal methods and missing package Markdown. The resulting fixes distinguish source and release availability, include compiler setup, supply public JVM examples and expose Markdown beside each page. Review also caught a duplicate changelog title and a misapplied structured-data field. The package graph now specifies the runtime platform.
 
 Browser review found link contrast, scroll-region keyboard access and swatch semantics issues. A subsequent fragment audit found four Gradle headings behind an inactive tab. The installation guide now renders both paths in HTML. The site check verifies fragment targets within the sitemap. The external check follows redirects and tests status codes, without checking fragments on third-party sites or exhaustively crawling Dokka symbols.
 
+A separate Android Chrome check on a read-only API 37 emulator followed the homepage and Inject installation flow. The software renderer showed duplicated screen tiles, so the review was repeated with host graphics. That review exposed a CSS collision between package links and syntax highlighting. Renaming the link class restored inline tokens. The new browser assertion failed against the old layout and passed on the final build. The installation code was also rechecked visually on Android.
+
 ### Performance and limits
 
-Two mobile Lighthouse 13.8 runs against the local static homepage yielded different results.
+Three mobile Lighthouse 13.8 runs against the local static homepage yielded different results.
 
 | Conditions | Performance | LCP | Total blocking time | CLS |
 | --- | ---: | ---: | ---: | ---: |
 | During the browser sweep | 70 | 1.1 s | 3,290 ms | 0 |
 | After the sweep | 99 | 1.0 s | 130 ms | 0.003 |
+| Final build after code styling fix | 100 | 1.0 s | 0 ms | 0.003 |
 
-Both runs scored 100 for accessibility, best practices and SEO. The page transferred 462 KiB. Lighthouse estimated 143 KiB of unused JavaScript. Investigate loading the docs assistant on demand before expanding the client bundle. These are lab samples. They cannot establish field Core Web Vitals, INP, accessibility conformance or ranking.
+All three runs scored 100 for accessibility, best practices and SEO. The page transferred 462 KiB. Lighthouse estimated 143 KiB of unused JavaScript. Investigate loading the docs assistant on demand before expanding the client bundle. These are lab samples. They cannot establish field Core Web Vitals, INP, accessibility conformance or ranking.
 
 The browser matrix covers sitemap pages in Chrome. Other engines, hardware, assistive technology and the full generated API tree require separate review. The CLI app was built without installing it on an Android device. Local Wrangler startup failed with `spawn EBADF` in workerd on Node 22 and 24. The static server did not exercise Cloudflare redirects, bindings, rate limits or live assistant and feedback requests. No public deployment, indexing, external AI retrieval, recommendation or conversion was verified.

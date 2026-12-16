@@ -29,7 +29,7 @@ export function Trail({
 }
 export function Rows({ items }: { items: Product[] }) {
   return items.map((p) => (
-    <a className="line" href={url("/" + p.slug)} key={p.slug}>
+    <a className="package-link" href={url("/" + p.slug)} key={p.slug}>
       <b>{p.name}</b>
       <span>{p.title}</span>
       <small>{p.version ? p.adoption : "Source checkout"}</small>

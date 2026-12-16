@@ -124,7 +124,7 @@ export default async function Home() {
               ),
             )
             .map((p) => (
-              <a className="line" href={url("/" + p.slug)} key={p.slug}>
+              <a className="package-link" href={url("/" + p.slug)} key={p.slug}>
                 <b>{p.name}</b>
                 <span>{p.title}</span>
                 <small>{p.adoption}</small>

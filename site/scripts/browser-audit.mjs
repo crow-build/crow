@@ -81,13 +81,22 @@ try {
           await document.fonts.ready;
           return {
             overflow: document.documentElement.scrollWidth - innerWidth,
+            // Shiki splits tokens into spans. Grid or flex on the parent
+            // breaks their whitespace and can superimpose tokens on mobile.
+            brokenCode: Array.from(
+              document.querySelectorAll(".crow-code-panel .shiki .line"),
+            ).some((line) => {
+              const style = getComputedStyle(line);
+              return /grid|flex/.test(style.display) ||
+                line.getBoundingClientRect().height > parseFloat(style.lineHeight) * 1.5;
+            }),
             h1: document.querySelectorAll("h1").length,
             theme: document.documentElement.classList.contains("dark")
               ? "dark"
               : "light",
           };
         });
-        if (layout.overflow > 1 || !layout.h1 || layout.theme !== colorScheme)
+        if (layout.overflow > 1 || layout.brokenCode || !layout.h1 || layout.theme !== colorScheme)
           issues.push([path, variant, layout]);
         checks++;
         if (screenshots.includes(path)) {
@@ -116,7 +125,7 @@ try {
   const staticPage = await browser.newPage({ javaScriptEnabled: false });
   for (const [path, selector] of [
     ["/", "#ui-engine"],
-    ["/packages", 'a.line[href="/inject"]'],
+    ["/packages", 'a.package-link[href="/inject"]'],
     ["/inject", "#setup"],
     ["/docs/start/installation", '[id="1-configure-plugin-repositories"]'],
     ["/api/crow-inject", "h1"],
@@ -156,7 +165,7 @@ try {
     .click();
   await page.waitForURL(origin + "/packages");
   await page.locator("html.dark").waitFor();
-  await page.locator('a.line[href="/inject"]').click();
+  await page.locator('a.package-link[href="/inject"]').click();
   await page.waitForURL(origin + "/inject");
   await page.getByRole("button", { name: "Copy build.gradle.kts" }).click();
   assert.match(
