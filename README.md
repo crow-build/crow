@@ -1,56 +1,87 @@
 <p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/crow-dark.svg">
-    <img src="docs/brand/crow.svg" width="96" height="96" alt="Crow">
-  </picture>
+  <a href="https://crow.build"><img src="docs/brand/crow-icon-180.png" width="80" height="80" alt=""></a>
 </p>
 
-# Crow
+<h1 align="center">Crow</h1>
 
-*Native Android. Pure Kotlin.*
+<p align="center"><strong>Native Android. Pure Kotlin.</strong></p>
 
-Crow is a Kotlin framework for native Android apps. A component runs once when it mounts. The K2 compiler connects signal reads to the work they affect, from changing a layer property to laying out a screen. Crow also handles screen lifetimes, navigation and saved state.
+<p align="center">
+  <a href="https://crow.build/docs/start/installation">Get started</a> ·
+  <a href="https://crow.build/docs">Documentation</a> ·
+  <a href="https://crow.build/docs/start/from-compose">Coming from Compose</a> ·
+  <a href="apps/showcase">Showcase</a> ·
+  <a href="https://github.com/crow-build/crow/releases">Releases</a>
+</p>
 
-You can use individual [packages](https://crow.build/packages) in an existing project. [Signals](https://crow.build/signals) runs on the JVM. [Inject](https://crow.build/inject) adds compile-time dependency injection with a matching Kotlin compiler plugin. Neither requires the Crow renderer.
+Crow is an Android UI framework for Kotlin. Write a screen once, bind its controls to state and see edits on your device with hot reload. Navigation, saved state and testing work together, and you can choose Material 3, Lens or your own design system.
 
-[Explore examples](https://crow.build/examples) · [Compare with Jetpack Compose](https://crow.build/jetpack-compose-alternative) · [Package manifest](https://crow.build/packages.json)
+Crow is Android-only and pre-1.0. Check the [roadmap](docs/ROADMAP.md) and [release notes](https://github.com/crow-build/crow/releases) before adopting it.
 
-- **Vision & philosophy:** [docs/VISION.md](docs/VISION.md)
-- **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
-- **Zero-Gradle Android build engine (`crow.jsonc` / `crow` CLI):** [docs/proposal/BUILD.md](docs/proposal/BUILD.md)
-- **Documentation & developer guide:** [https://crow.build/docs](https://crow.build/docs)
-- **Agent Skills:** installed by `crow new` and managed with `crow skills list|add|update`, or `npx skills add crow-build/crow` for Claude Code, Cursor, Codex, Gemini CLI, Antigravity and other agents ([.agents/README.md](.agents/README.md))
-- **Core RFC:** [docs/proposal/CROW.md](docs/proposal/CROW.md)
-- **Benchmarks:** [docs/benchmarks/](docs/benchmarks/)
+## A screen in Kotlin
 
-## Install
+<img align="right" src="site/public/showcase/design.webp" alt="Crow Showcase on Android with the Lens theme and design system controls" width="175">
 
-Install the `crow` CLI and daemon into `~/.crow`, scaffold an app, and run it on a connected Android device or emulator:
+A component runs once when it mounts. Here, tapping **Add one** changes the quantity. Crow recalculates the total and updates the text. The button stays in place.
 
-```bash
+```kotlin
+@Ui
+fun PriceSummary(unitPrice: Int) {
+    var quantity by signal(1)
+    val total by { unitPrice * quantity }
+
+    Column {
+        Text("Quantity: $quantity · Total: $$total")
+        Button(onClick = { quantity += 1 }) {
+            Text("Add one")
+        }
+    }
+}
+```
+
+This example uses a Material 3 button. [Compare it with the Compose version](https://crow.build/docs/start/from-compose) or explore the [design system switcher in Showcase](apps/showcase/src/main/kotlin/crow/showcase/design/DesignStudio.kt).
+
+<br clear="right">
+
+## Run your first app
+
+Install the CLI on macOS or Linux, then open a new terminal.
+
+```sh
 curl -fsSL https://crow.build/install.sh | sh
-crow doctor
-crow new my-app --design-system lens --routes --inject
-cd my-app
+```
+
+Run `crow doctor` to check your environment. If the JDK or Android SDK is missing, run `crow setup`. Start an emulator or connect an Android device for the last command.
+
+```sh
+crow new notes --design-system material3
+cd notes
 crow test
 crow dev
 ```
 
-Libraries and Gradle plugins publish to Crow's Maven repository (`https://maven.crow.build`, with milestone releases also on Maven Central) under group `build.crow`, version `0.1.3` (aligned via `build.crow:crow-bom:0.1.3`). See [Installation](https://crow.build/docs/start/installation) for Gradle setup and [Your first app](https://crow.build/docs/start/first-app) for your first screen.
+Edit a label and save the file to see it change. Next, [build a two-screen task list](https://crow.build/docs/start/first-app) or [set up Gradle and Android Studio](https://crow.build/docs/start/installation).
 
-## Quick verification (in-repo)
+## Explore the project
 
-```bash
-# Pure-JVM reactive core (millisecond tests, zero Android dependency)
+| I want to… | Start here |
+| --- | --- |
+| Build a screen | [UI](crow-ui) · [Material 3](crow-material3) · [Lens](crow-lens) · [Router](crow-router) |
+| Use a library in an existing Kotlin project | [Signals](crow-signals) · [Query](crow-query) · [Schema](crow-schema) · [Inject](crow-inject) |
+| Work with a coding agent | [Agent setup and MCP](https://crow.build/docs/tools/ai-agents) · [Bundled skills](.agents/README.md) |
+| Check behavior and performance | [Headless UI tests](crow-ui-test) · [Device measurements](https://crow.build/docs/reference/benchmarks) · [Raw data](docs/benchmarks/) |
+| Understand Crow’s design | [Vision](docs/VISION.md) · [Core RFC](docs/proposal/CROW.md) · [Build engine](docs/proposal/BUILD.md) |
+
+Signals, Query, Schema and Inject can run without Crow UI. Inject also needs the matching Kotlin compiler plugin. Libraries and Gradle plugins publish to Crow’s Maven repository (`https://maven.crow.build`) under group `build.crow`, version `0.1.3`. Align dependencies with `build.crow:crow-bom:0.1.3`.
+
+## Contribute
+
+Read the [contributing guide](CONTRIBUTING.md) and [repository instructions](AGENTS.md) for the full test matrix. These checks cover the reactive core, CLI and public module boundaries.
+
+```sh
 gradle :crow-signals:test
-
-# Native Rust CLI (crow-cli)
-cd crow-cli && cargo test
-
-# Full Android-first test & hygiene suite
+(cd crow-cli && cargo test)
 gradle checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
 ```
 
-Contributing: [CONTRIBUTING.md](CONTRIBUTING.md) · [AGENTS.md](AGENTS.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md).
-
-License: [Apache-2.0](LICENSE). Third-party notices: [NOTICE](NOTICE). Projects whose ideas shaped Crow: [ACKNOWLEDGMENTS.md](ACKNOWLEDGMENTS.md).
+[Code of conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Apache 2.0](LICENSE) · [Third-party notices](NOTICE) · [Acknowledgments](ACKNOWLEDGMENTS.md)
