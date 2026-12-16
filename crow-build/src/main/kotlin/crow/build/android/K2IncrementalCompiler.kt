@@ -161,8 +161,9 @@ internal class K2IncrementalCompiler {
         val allSources =
             sources
                 .filter { it.isFile && it.extension == "kt" }
-                .distinctBy { it.canonicalPath }
-                .sortedBy { it.canonicalPath }
+                .map { it.canonicalFile }
+                .distinctBy { it.path }
+                .sortedBy { it.path }
 
         if (allSources.isEmpty()) {
             return K2IncrementalCompileOutcome(
@@ -386,7 +387,10 @@ internal class K2IncrementalCompiler {
                 }
                 icBuilder[BaseIncrementalCompilationConfiguration.MODULE_BUILD_DIR] =
                     canonicalIcDir.toPath()
-                icBuilder[BaseIncrementalCompilationConfiguration.BACKUP_CLASSES] = true
+                // BACKUP_CLASSES must match KEEP_IC_CACHES_IN_MEMORY=false: restoring .class files
+                // while on-disk IC caches already cleared source->class mappings leaves orphan
+                // .class files that cause "Conflicting overloads" on the next compile after a fix.
+                icBuilder[BaseIncrementalCompilationConfiguration.BACKUP_CLASSES] = false
                 icBuilder[BaseIncrementalCompilationConfiguration.KEEP_IC_CACHES_IN_MEMORY] = false
                 icBuilder[BaseIncrementalCompilationConfiguration.FORCE_RECOMPILATION] =
                     forceRecompilation
