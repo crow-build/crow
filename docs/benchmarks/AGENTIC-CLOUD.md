@@ -28,7 +28,14 @@ Phase 0 of [AGENTIC-CLOUD.md](../proposal/AGENTIC-CLOUD.md): Crow's agent loop m
 | peak used memory (with 300 MiB agent, 0 MiB swap) | 1,639 MiB (1.60 GiB) | 1,713 MiB (1.67 GiB) | +74 MiB |
 | steal % | not recorded (`null`) | 0–1% | — |
 
-Unchanged `crow build` dropped from 14.6 s to 137 ms (30 ms inside the daemon), edit build dropped 1.1 s, session start dropped 3.1 s, and checkpoint restore dropped 4.0 s. First-3 hot reloads moved only slightly (2.48 s to 2.24 s), while the initial 10 `act + screenshot` calls right after session start rose from 88 ms to 221 ms (falling to 51.5 ms in the sustained loop after post-start background warm-up finished), `checkpoint` rose from 1.1 s to 3.2 s while writing an AppCDS archive on exit, and peak memory rose 74 MiB during release. For the suspend check, `release` had parked the headless worker at the end of `bench.sh`, so the worker was woken via `mcp_bench.py --resume-only` (25.8 s), confirmed live alongside the daemon at `/proc/uptime` 1206.0 s, suspended for ~60 s, started back up with uptime continuing at 1239.6 s (no reboot), and measured with `--resume-only` (215.5 ms).
+Unchanged `crow build` dropped from 14.6 s to 137 ms (30 ms inside the daemon), the edit build by 1.2 s, session start by 3.1 s and checkpoint restore by 4.0 s. The first 3 hot reloads barely moved, because each still compiles the whole app; incremental Kotlin compilation is the next task.
+
+Two regressions, both found in review of this run:
+
+- **The AppCDS archive is rebuilt after every edit.** Its key includes the app's own classes jar, whose size and mtime change on each edit, so every restart or restore writes a new 76 MB archive at exit. That cost the 3.2 s `checkpoint` (1.1 s before), the 25.8 s wake after `release` parked the worker, and 179 MiB more in `~/.crow` (three archives).
+- **The first calls after session start are slower** (`act + screenshot` 88 → 221 ms, `screenshot` alone 57 → 191 ms) while the background hot-reload warm-up compiles on the single vCPU. In the 10-minute loop, after warm-up, press + screenshot is 51.5 ms (55.2 ms before).
+
+Peak memory rose 74 MiB, during `release`. For the suspend check, `release` had parked the headless worker at the end of `bench.sh`, so the worker was woken with `mcp_bench.py --resume-only` (25.8 s), confirmed live at `/proc/uptime` 1206.0 s, suspended for about 60 s and started again with uptime continuing at 1239.6 s (no reboot); the first press with a screenshot then took 215.5 ms.
 
 ## Verdicts
 
