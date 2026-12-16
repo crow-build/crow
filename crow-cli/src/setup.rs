@@ -1761,16 +1761,16 @@ pub fn run_setup<Out: Write, Err: Write>(
                 st_err.dim("›")
             );
         }
-        match warm_headless_runtimes(&opts.crow_home, caps, err) {
-            Ok(warmed) => {
+        match warm_headless_then_stop_daemon(&opts.crow_home, caps, err) {
+            Ok((warmed, warnings)) => {
                 actions.push(format!("Warmed headless runtimes: {}", warmed.join(", ")));
+                // A template that couldn't be resolved or pre-built leaves the first `crow build`
+                // of a new app cold; say so instead of reporting success alone.
+                for w in &warnings {
+                    actions.push(format!("Warning: {w}"));
+                }
                 if !opts.json {
-                    let _ = writeln!(
-                        err,
-                        "  {} Warmed headless runtimes ({})",
-                        st_err.ok_glyph(),
-                        warmed.join(", ")
-                    );
+                    write_warm_summary(err, &st_err, &warmed, &warnings);
                 }
             }
             Err(cli_err) => {
@@ -1881,11 +1881,34 @@ pub fn has_fixable_issues(report: &DoctorReport) -> bool {
     })
 }
 
+/// The human lines for `setup/warmHeadless`'s result: what was warmed, then one line per warning.
+fn write_warm_summary<Err: Write>(err: &mut Err, st: &Style, warmed: &[String], warnings: &[String]) {
+    let _ = writeln!(err, "  {} Warmed headless runtimes ({})", st.ok_glyph(), warmed.join(", "));
+    for w in warnings {
+        let _ = writeln!(err, "  {} {}", st.warn_glyph(), w);
+    }
+}
+
+/// [warm_headless_runtimes], then stops the daemon. Pre-building the templates leaves the
+/// long-lived daemon holding their compiler and build state, which crowds a small machine's 512 MiB
+/// heap (a release build's in-process R8 ran 49% slower afterwards on Fly performance-1x). What
+/// setup warms is on disk, so the next command starts a fresh daemon instead.
+fn warm_headless_then_stop_daemon<Err: Write>(
+    crow_home: &Path,
+    caps: &TermCaps,
+    err: &mut Err,
+) -> Result<(Vec<String>, Vec<String>), CliError> {
+    let warmed = warm_headless_runtimes(crow_home, caps, err)?;
+    let _ = crate::daemon::stop_daemon(crow_home);
+    Ok(warmed)
+}
+
+/// Runs the daemon's `setup/warmHeadless`: what it warmed, and a warning for each part it couldn't.
 fn warm_headless_runtimes<Err: Write>(
     crow_home: &Path,
     caps: &TermCaps,
     err: &mut Err,
-) -> Result<Vec<String>, CliError> {
+) -> Result<(Vec<String>, Vec<String>), CliError> {
     let (_info, mut stream) = crate::daemon::ensure_daemon_running_with_caps(crow_home, caps, err)
         .map_err(|e| e.to_cli_error())?;
     let params = JsonObjectBuilder::new()
@@ -1902,17 +1925,19 @@ fn warm_headless_runtimes<Err: Write>(
     .map_err(|e| CliError::new("setup_warm_failed", format!("Failed warming headless runtimes: {e}")))?;
     match outcome {
         crate::protocol::RpcOutcome::Success { result, .. } => {
-            let warmed = result
-                .get("warmed")
-                .and_then(JsonValue::as_array)
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(JsonValue::as_str)
-                        .map(ToOwned::to_owned)
-                        .collect()
-                })
-                .unwrap_or_default();
-            Ok(warmed)
+            let strings = |key: &str| -> Vec<String> {
+                result
+                    .get(key)
+                    .and_then(JsonValue::as_array)
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(JsonValue::as_str)
+                            .map(ToOwned::to_owned)
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            Ok((strings("warmed"), strings("warnings")))
         }
         crate::protocol::RpcOutcome::RpcError { message, .. } => Err(CliError::new(
             "setup_warm_failed",
@@ -1940,6 +1965,107 @@ fn emit_setup_error<Out: Write, Err: Write>(
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+
+
+    /// After warming, setup stops the daemon so the next command doesn't inherit the template
+    /// builds' heap: a fake daemon must see `setup/warmHeadless`, then `daemon/shutdown`.
+    #[test]
+    fn headless_warm_stops_the_daemon_afterwards() {
+        use crate::json::JsonObjectBuilder;
+        use crate::protocol::{self, Frame, CHANNEL_HELLO, CHANNEL_RPC, PROTOCOL_VERSION};
+        use std::net::TcpListener;
+
+        let home = env::temp_dir().join(format!("crow-warm-stop-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let doc = JsonObjectBuilder::new()
+            .int_field("protocolVersion", i64::from(PROTOCOL_VERSION))
+            .str_field("transport", "tcp")
+            .str_field("endpoint", listener.local_addr().unwrap().to_string())
+            .str_field("token", "7".repeat(64))
+            .int_field("pid", i64::from(std::process::id()))
+            .build();
+        fs::write(home.join("daemon.json"), doc.to_json_string()).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut methods = Vec::new();
+            // A missing request fails the assertion below instead of hanging the test.
+            listener.set_nonblocking(true).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+            for _ in 0..2 {
+                let accepted = loop {
+                    match listener.accept() {
+                        Ok((conn, _)) => break Some(conn),
+                        Err(_) if std::time::Instant::now() < deadline => {
+                            std::thread::sleep(std::time::Duration::from_millis(10))
+                        }
+                        Err(_) => break None,
+                    }
+                };
+                let Some(mut conn) = accepted else { break };
+                conn.set_nonblocking(false).unwrap();
+                let _ = protocol::read_frame(&mut conn).unwrap();
+                protocol::write_frame(
+                    &mut conn,
+                    &Frame {
+                        channel_kind: CHANNEL_HELLO,
+                        stream_id: 0,
+                        payload: PROTOCOL_VERSION.to_be_bytes().to_vec(),
+                    },
+                )
+                .unwrap();
+                let req = protocol::read_frame(&mut conn).unwrap();
+                let parsed = crate::json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
+                let id = parsed.get("id").and_then(JsonValue::as_i64).unwrap();
+                methods.push(parsed.get("method").and_then(JsonValue::as_str).unwrap().to_string());
+                let result = JsonObjectBuilder::new()
+                    .bool_field("ok", true)
+                    .field("warmed", JsonValue::Array(vec![JsonValue::String("build-lens".into())]))
+                    .field("warnings", JsonValue::Array(vec![]))
+                    .build();
+                let resp = JsonObjectBuilder::new()
+                    .str_field("jsonrpc", "2.0")
+                    .int_field("id", id)
+                    .field("result", result)
+                    .build();
+                protocol::write_frame(
+                    &mut conn,
+                    &Frame {
+                        channel_kind: CHANNEL_RPC,
+                        stream_id: 1,
+                        payload: resp.to_json_string().into_bytes(),
+                    },
+                )
+                .unwrap();
+            }
+            methods
+        });
+
+        let caps = TermCaps::non_interactive_plain(false);
+        let mut err = Vec::new();
+        let (warmed, warnings) = warm_headless_then_stop_daemon(&home, &caps, &mut err).unwrap();
+        assert_eq!(warmed, vec!["build-lens".to_string()]);
+        assert!(warnings.is_empty());
+        assert_eq!(server.join().unwrap(), vec!["setup/warmHeadless", "daemon/shutdown"]);
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn warm_summary_prints_each_warning_after_what_was_warmed() {
+        let st = Style::new(TermProfile::plain(80));
+        let mut err = Vec::new();
+        write_warm_summary(
+            &mut err,
+            &st,
+            &["r8-9.5.29".to_string(), "build-lens".to_string()],
+            &["Could not pre-build 'none' template: offline".to_string()],
+        );
+        let text = String::from_utf8(err).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        assert_eq!(lines.len(), 2, "{text}");
+        assert!(lines[0].contains("Warmed headless runtimes (r8-9.5.29, build-lens)"), "{text}");
+        assert!(lines[1].contains("Could not pre-build 'none' template: offline"), "{text}");
+    }
 
     #[test]
     fn detects_shells_and_profile_paths() {

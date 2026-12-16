@@ -1,13 +1,14 @@
 #!/usr/bin/env bash
 # Scaffolds the benchmark app with `crow new` and points it at the image's pre-release libraries.
-# Usage: newproj.sh <dir>
+# Usage: newproj.sh <dir> [design-system, default lens]
 set -euo pipefail
 DIR="$1"
+DS="${2:-lens}"
 P0="${CROW_P0:-/opt/p0}"
 rm -rf "$DIR"
 mkdir -p "$(dirname "$DIR")"
 cd "$(dirname "$DIR")"
-"$HOME/.crow/bin/crow" new "$(basename "$DIR")" --design-system lens
+"$HOME/.crow/bin/crow" new "$(basename "$DIR")" --design-system "$DS"
 cd "$DIR"
 python3 - crow.jsonc "file://$P0/m2" <<'PY'
 import re, sys

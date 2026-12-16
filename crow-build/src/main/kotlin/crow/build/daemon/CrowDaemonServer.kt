@@ -27,6 +27,7 @@ import crow.build.android.TestRunner
 import crow.build.android.clientEnvLookup
 import crow.build.android.installFailureHint
 import crow.build.android.plural
+import crow.build.android.prebuildTemplate
 import crow.build.format.KotlinFormatter
 import crow.build.headless.HeadlessDeviceProfile
 import crow.build.headless.HeadlessSessionManager
@@ -4318,18 +4319,53 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
                             crowVersion = config.crowVersion,
                         )
                     val loaded = ManifestLoader.load(res.projectDir)
-                    runCatching {
-                            resolver.resolve(
-                                projectDir = res.projectDir,
-                                manifest = loaded.manifest,
-                                query = ResolutionQuery.AndroidTest,
-                                locked = locked,
-                            )
-                            warmed += "scaffold-$dsName"
+                    val resolved =
+                        runCatching {
+                                resolver.resolve(
+                                    projectDir = res.projectDir,
+                                    manifest = loaded.manifest,
+                                    query = ResolutionQuery.AndroidTest,
+                                    locked = locked,
+                                )
+                                warmed += "scaffold-$dsName"
+                            }
+                            .onFailure { err ->
+                                warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
+                            }
+                    // A template whose libraries didn't resolve can't build either: one warning.
+                    if (resolved.isFailure) return@forEachIndexed
+                    BuildCancellation.checkCancelled()
+                    emitProgress(
+                        BuildProgressEvent(
+                            phase = "setup",
+                            message = "Pre-building '$dsName' template (library DEX cache)",
+                            percent = 70 + (idx * 10),
+                            status = BuildProgressEvent.STATUS_RUNNING,
+                        )
+                    )
+                    val built = runCatching {
+                        withHeavyJob(forksJvm = false) {
+                            withProjectLock(res.projectDir) {
+                                prebuildTemplate(
+                                    pipeline = androidPipeline,
+                                    projectDir = res.projectDir,
+                                    cacheDir = cacheDir,
+                                    locked = locked,
+                                )
+                            }
                         }
-                        .onFailure { err ->
-                            warnings += "Could not warm '$dsName' scaffold deps: ${err.message}"
-                        }
+                    }
+                    (built.exceptionOrNull() as? BuildCancelledException)?.let { throw it }
+                    val result = built.getOrNull()
+                    if (result?.ok == true) {
+                        warmed += "build-$dsName"
+                    } else {
+                        val why =
+                            result?.errorMessage
+                                ?: built.exceptionOrNull()?.message
+                                ?: "build failed"
+                        warnings += "Could not pre-build '$dsName' template: $why"
+                    }
                 }
             } finally {
                 try {

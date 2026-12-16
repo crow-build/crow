@@ -145,7 +145,7 @@ crow new my-app && cd my-app
 crow dev --headless
 ```
 
-- `crow setup --headless` installs JDK 21, `build-tools`, one platform, `platform-tools` (20 MB; adb is how a real phone joins later), and pre-fetches every pinned runtime artifact (Robolectric and its native runtime, R8, `bundletool`), so no later command stalls on a download. It never offers an emulator.
+- `crow setup --headless` installs JDK 21, `build-tools`, one platform, `platform-tools` (20 MB; adb is how a real phone joins later), and pre-fetches every pinned runtime artifact (Robolectric and its native runtime, R8, `bundletool`), so no later command stalls on a download. It also builds each `crow new` template once, so a new app's first build finds its library DEX cached (107 s → 21 s on Fly `performance-1x`). Then it stops the daemon so that state doesn't crowd the agent's heap. It never offers an emulator.
 - **Licenses.** `--yes` accepts the SDK licenses for agents and prints the text it accepted; without it, a terminal shows them. Both the `android` CLI and `sdkmanager` paths follow this.
 - **Disk.** Expect 2–3 GB (JDK, SDK, Robolectric, R8 and `bundletool`, Maven cache, builds); Phase 0 records it.
 - **Architecture.** Linux x86_64 is supported. On linux arm64, `crow setup` checks up front that Google's `aapt2` and Robolectric's native runtime exist for it and stops with the exact missing binary, rather than downloading what won't run.
