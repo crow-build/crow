@@ -113,6 +113,21 @@ try {
       await context.close();
     }),
   );
+  const staticPage = await browser.newPage({ javaScriptEnabled: false });
+  for (const [path, selector] of [
+    ["/", "#ui-engine"],
+    ["/packages", 'a.line[href="/inject"]'],
+    ["/inject", "#setup"],
+    ["/docs/start/installation", '[id="1-configure-plugin-repositories"]'],
+    ["/api/crow-inject", "h1"],
+    ["/jetpack-compose-alternative", "article h2"],
+  ]) {
+    const response = await staticPage.goto(origin + path);
+    assert.equal(response.status(), 200, path);
+    assert(await staticPage.locator(selector).first().isVisible(), path);
+  }
+  await staticPage.close();
+  console.log("Static content passed without JavaScript");
   const page = await browser.newPage({
     permissions: ["clipboard-read", "clipboard-write"],
   });

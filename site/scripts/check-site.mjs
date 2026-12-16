@@ -12,6 +12,8 @@ const urls = [...read("/sitemap.xml").matchAll(/<loc>([^<]*)<\/loc>/g)].map(
 const paths = urls.map((u) => u.slice(site.length));
 const seen = new Set(),
   external = new Set();
+const pagePaths = new Set(paths);
+const fragments = new Map();
 let largest = 0;
 
 function unique(value, path) {
@@ -51,6 +53,20 @@ for (const path of paths) {
   for (const [, href] of html.matchAll(/<a [^>]*href="([^"]+)"/g)) {
     if (href.startsWith("https://") && !href.startsWith(site + "/"))
       external.add(href.split("#")[0].replaceAll("&amp;", "&"));
+    if (href.includes("#")) {
+      const link = new URL(href, site + path);
+      const target = link.pathname.slice(new URL(site).pathname.replace(/\/$/, "").length);
+      if (link.origin === new URL(site).origin && link.hash && pagePaths.has(target)) {
+        if (!fragments.has(target)) {
+          const page = read(target.replace(/\/$/, "") + "/index.html");
+          fragments.set(target, new Set([...page.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1])));
+        }
+        assert(
+          fragments.get(target).has(decodeURIComponent(link.hash.slice(1))),
+          path + ": missing fragment " + href,
+        );
+      }
+    }
     if (!href.startsWith("/") || href.startsWith("//")) continue;
     const target = new URL(href, site).pathname.slice(
       new URL(site).pathname.replace(/\/$/, "").length,
