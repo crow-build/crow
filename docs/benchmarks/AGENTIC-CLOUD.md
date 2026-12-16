@@ -4,6 +4,39 @@ Phase 0 of [AGENTIC-CLOUD.md](../proposal/AGENTIC-CLOUD.md): Crow's agent loop m
 
 **Build:** `main` at `ed5f77d1`, packaged as pre-release `0.1.4-p0`: the linux-x64 CLI archive and the libraries from `validateLocalStaging`, installed with `site/public/install.sh`. **App:** `crow new bench --design-system lens`. **Agent:** a 300 MiB resident process stood in for the coding agent on every machine (a real agent wasn't run: it needs credentials on the machine). **Runs:** one per machine; latencies are medians of 10 calls unless noted. Fly region `iad`; Cloudflare placed the container itself.
 
+## Rerun after the gap fixes (2026-12-15)
+
+**Build:** `main` at `f3512040`, packaged as pre-release `0.1.4-p0r` on one Fly `performance-1x` (1 vCPU, 2 GB RAM, no swap, region `iad`). Raw data: [perf1x-2g-r.jsonl](agentic-cloud-2026-12-15/perf1x-2g-r.jsonl) and [perf1x-2g-r-resume.jsonl](agentic-cloud-2026-12-15/perf1x-2g-r-resume.jsonl). One run per machine, so there is no variance yet.
+
+| Step | Before (`ed5f77d1`) | After (`f3512040`) | Change |
+|---|---:|---:|---:|
+| `crow setup --headless` | 44.5 s | 45.0 s | +1.1% |
+| first `crow build` (cold) | 103.6 s | 103.6 s | +0.1% |
+| `crow build`, nothing changed | 14.6 s | 137 ms | −99.1% |
+| `crow build` after an edit | 11.9 s | 10.7 s | −9.6% |
+| `crow test` | 18.6 s | 20.6 s | +10.8% |
+| `crow build --release --minify` (session open) | 68.8 s | 71.7 s | +4.3% |
+| headless session start | 15.1 s | 12.0 s | −20.4% |
+| act (press, median of 10) | 25.7 ms | 32.3 ms | +25.5% |
+| act + screenshot (WebP, median of 10) | 88.4 ms | 220.7 ms | +149.8% |
+| hot reload + screenshot (first 3 median) | 2.48 s | 2.24 s | −9.5% |
+| checkpoint | 1.11 s | 3.24 s | +192.7% |
+| first press after checkpoint (restore) | 14.5 s | 10.5 s | −27.9% |
+| sustained hot reload + screenshot, 10 min median (p90) | 781 ms (1,166 ms) | 750 ms (1,117 ms) | −3.9% |
+| sustained press + screenshot, 10 min median (p90) | 55.2 ms (107.8 ms) | 51.5 ms (98.1 ms) | −6.7% |
+| first act + screenshot after Fly suspend (~60 s) | 191.3 ms | 215.5 ms | +12.7% |
+| peak used memory (with 300 MiB agent, 0 MiB swap) | 1,639 MiB (1.60 GiB) | 1,713 MiB (1.67 GiB) | +74 MiB |
+| steal % | not recorded (`null`) | 0–1% | — |
+
+Unchanged `crow build` dropped from 14.6 s to 137 ms (30 ms inside the daemon), the edit build by 1.2 s, session start by 3.1 s and checkpoint restore by 4.0 s. The first 3 hot reloads barely moved, because each still compiles the whole app; incremental Kotlin compilation is the next task.
+
+Two regressions, both found in review of this run:
+
+- **The AppCDS archive is rebuilt after every edit.** Its key includes the app's own classes jar, whose size and mtime change on each edit, so every restart or restore writes a new 76 MB archive at exit. That cost the 3.2 s `checkpoint` (1.1 s before), the 25.8 s wake after `release` parked the worker, and 179 MiB more in `~/.crow` (three archives).
+- **The first calls after session start are slower** (`act + screenshot` 88 → 221 ms, `screenshot` alone 57 → 191 ms) while the background hot-reload warm-up compiles on the single vCPU. In the 10-minute loop, after warm-up, press + screenshot is 51.5 ms (55.2 ms before).
+
+Peak memory rose 74 MiB, during `release`. For the suspend check, `release` had parked the headless worker at the end of `bench.sh`, so the worker was woken with `mcp_bench.py --resume-only` (25.8 s), confirmed live at `/proc/uptime` 1206.0 s, suspended for about 60 s and started again with uptime continuing at 1239.6 s (no reboot); the first press with a screenshot then took 215.5 ms.
+
 ## Verdicts
 
 1. **Recommended machine: Fly `performance-1x`, 2 GB, no swap.** The whole loop fits (peak 1.64 GiB with the 300 MiB agent stand-in, during the release build), nothing swaps, so the machine can suspend, and a dedicated CPU doesn't throttle. $0.046 an hour while running; storage only while suspended.
