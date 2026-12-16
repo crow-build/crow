@@ -1,0 +1,2 @@
+{"kind": "mcp", "op": "first_act_after_resume", "ms": 215.5, "ok": true, "t": 1797386620.2, "image_bytes": 7096}
+{"kind": "mcp_summary", "op": "first_act_after_resume", "n": 1, "median_ms": 215.5, "p90_ms": 215.5, "max_ms": 215.5}
