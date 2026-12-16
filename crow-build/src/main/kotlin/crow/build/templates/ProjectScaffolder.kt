@@ -299,6 +299,7 @@ internal object ProjectScaffolder {
         write(".mcp.json", renderMcpJson())
         write(".claude/settings.json", renderClaudeSettingsJson())
         write(".codex/config.toml", renderCodexConfigToml())
+        write("opencode.json", renderOpenCodeJson())
         if (request.gradle) {
             write("build.gradle.kts", renderBuildGradleKts(crowVersion, agpVersion))
             write("settings.gradle.kts", renderSettingsGradleKts(request.name, crowVersion))
@@ -962,13 +963,13 @@ internal object ProjectScaffolder {
         """
         # $name — Agent Guide
 
-        This is a Crow Android app (`$packageName`). Use the `crow` MCP server (preconfigured in `.mcp.json` and `.codex/config.toml`) or the `crow` CLI to develop, inspect, test, and ship it.
+        This is a Crow Android app (`$packageName`). Use the `crow` MCP server (preconfigured in `.mcp.json`, `.codex/config.toml` and `opencode.json`) or the `crow` CLI to develop, inspect, test, and ship it.
 
         ## Development loop
 
         1. **Start the headless device:** run `crow dev --headless` (or call `crow_session` with `action: "start"`).
         2. **See the screen:** call `crow_snapshot` (or `crow inspect snapshot`) to read the semantic tree, and `crow_screenshot` (or `crow inspect screenshot --out shot.png`) to inspect pixels.
-        3. **Drive the app:** call `crow_act` (or `crow act tap|type|scroll|back|wait`) — each call returns the settled diff and optional `screenshot: true`.
+        3. **Drive the app:** call `crow_act` with steps such as `{"action": "press", "target": "c4"}` or `{"action": "setText", "target": "c3", "text": "84.50"}`, using refs or labels from `crow_snapshot` (the CLI spells these `crow act tap|type|scroll|back|wait`). Each call returns the settled diff, and the screen too with `screenshot: true`.
         4. **Edit and reload:** edit Kotlin or resource files, then call `crow_hot_reload` (with `screenshot: true` to reload and verify in one call).
         5. **Verify:** run `crow test` for plain-JVM logic tests and headless UI tests (`HomeScreenTest.kt`).
         6. **Ship:** before your first release, set a real `package` / `applicationId` (Google Play rejects `com.example.*`, so pass `--package com.yourorg.app` or update `crow.jsonc`), generate an upload key with `crow keys new`, build with `crow build --release --bundle`, and publish with `crow publish`.
@@ -1007,6 +1008,23 @@ internal object ProjectScaffolder {
         [mcp_servers.crow]
         command = "crow"
         args = ["mcp"]
+        """
+            .trimIndent() + "\n"
+
+    // OpenCode reads neither `.mcp.json` nor Codex's file: its project config is `opencode.json`,
+    // where a stdio server is `type: "local"` with the whole command line in one array.
+    private fun renderOpenCodeJson(): String =
+        """
+        {
+          "${'$'}schema": "https://opencode.ai/config.json",
+          "mcp": {
+            "crow": {
+              "type": "local",
+              "command": ["crow", "mcp"],
+              "enabled": true
+            }
+          }
+        }
         """
             .trimIndent() + "\n"
 

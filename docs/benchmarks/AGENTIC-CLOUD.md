@@ -4,6 +4,40 @@ Phase 0 of [AGENTIC-CLOUD.md](../proposal/AGENTIC-CLOUD.md): Crow's agent loop m
 
 **Build:** `main` at `ed5f77d1`, packaged as pre-release `0.1.4-p0`: the linux-x64 CLI archive and the libraries from `validateLocalStaging`, installed with `site/public/install.sh`. **App:** `crow new bench --design-system lens`. **Agent:** a 300 MiB resident process stood in for the coding agent on every machine (a real agent wasn't run: it needs credentials on the machine). **Runs:** one per machine; latencies are medians of 10 calls unless noted. Fly region `iad`; Cloudflare placed the container itself.
 
+## A real coding agent on the machine (2026-12-16)
+
+The first run with a real agent instead of the 300 MiB stand-in. **Build:** branch `agent/agent-run` (`main` at `a5128d19` plus `opencode.json` in `crow new`), packaged as pre-release `0.1.4-p1`. **Machine:** one Fly `performance-1x` (1 vCPU, 2 GB RAM, no swap, region `iad`). **Agent:** OpenCode 1.19.6 with the free `opencode/big-pickle` model, run non-interactively (`opencode run --auto`), no credentials. **Harness:** [agent_run.sh](../../benchmarks/agentic-cloud/agent_run.sh). Raw data: [perf1x-opencode.jsonl](agentic-cloud-2026-12-16/perf1x-opencode.jsonl) (steps, memory, process samples) and [perf1x-opencode.agent.jsonl](agentic-cloud-2026-12-16/perf1x-opencode.agent.jsonl) (OpenCode's event stream). One run.
+
+The machine got `install.sh`, `crow setup --headless --yes`, OpenCode and `crow new`, then this one prompt, which mentions neither MCP nor the headless device:
+
+> Build a tip calculator in this Crow app. The user enters the bill amount, picks a tip of 10%, 15% or 20%, and sets how many people split the bill (at least 1). Show the tip, the total and the amount per person, updating as they type. Keep the calculation in a plain class with unit tests. When you are done, prove it works in the running app: enter a bill of 84.50, pick 20%, split it between 3 people, and check that the screen shows 33.80 per person. Save a screenshot of that screen as tip.png in the project root. crow build and crow test must pass.
+
+**It worked with no manual step.** In 11.8 minutes the agent read the Crow skills and the library sources, wrote the calculator, the screen and 5 tests, and fixed its compile errors from Crow's diagnostics (CR1005, CR1001). Its own UI test then caught a real bug: the per-person line showed the total. Next it found `crow mcp` through `opencode.json`. Over MCP it started a headless session, read the snapshot, typed 84.50, pressed 20% and pressed + twice, then saved the screenshot, which shows $16.90 / $101.40 / $33.80. Afterwards the harness's own `crow build` (258 ms, up to date) and `crow test` (5 passed, 24.1 s) both passed.
+
+| Step | Time |
+|---|---:|
+| `install.sh` | 2.1 s |
+| `crow setup --headless --yes` | 44.6 s |
+| OpenCode install | 3.7 s |
+| `crow new` | 76 ms |
+| agent, prompt to done | 708 s (11.8 min) |
+| of which: waiting on the model (longest single wait) | 193 s |
+| of which: headless session start (cold: first compile of the app) | 21.3 s |
+| of which: first `crow build` (dexes 16 library jars, 89 s) | 98 s |
+
+The agent made 47 model turns and 62 tool calls: 49 shell (12 of them ran `crow test`), 4 skill loads and 9 MCP calls (`crow_session` 1, `crow_snapshot` 3, `crow_act` 4, `crow_screenshot` 1). Tokens: 111k input, 8k output, 6k reasoning and 1.67M cache reads.
+
+**Memory is the real limit: the agent, not Crow.** Peak used memory was **1,815 MiB of 1,971 MiB** with no swap, so about 150 MiB was left. OpenCode alone held 1.1–1.5 GiB RSS during its first six minutes of planning, then settled at 0.5–0.6 GiB. Crow's daemon idled at 113 MiB and reached 780 MiB during the build, and the headless worker used about 330 MiB. The 300 MiB stand-in in the earlier runs was too small for this agent. Two consequences:
+
+- 2 GB still runs the whole loop with this agent, but with little headroom.
+- A heavier agent, or a longer session, may need the 4 GB size.
+
+What the run found in Crow:
+
+1. **OpenCode doesn't read `.mcp.json`** (nor Codex's file), so before this branch it had no `crow` server in a fresh project (`opencode mcp list`: none configured). `crow new` now also writes `opencode.json`.
+2. **AGENTS.md named the CLI's `crow act tap|type` beside `crow_act`.** The agent's first `crow_act` used `type` and `tap` and got a schema error. The error listed the valid actions, so the next call worked (43 ms lost). AGENTS.md now shows `press` and `setText` steps.
+3. **The first `crow build` on a fresh machine spends 89 s dexing library jars** on 1 vCPU. `crow setup --headless` warms the Maven cache but doesn't pre-dex, so the first build an agent runs pays for it. Open.
+
 ## Rerun after the gap fixes (2026-12-15)
 
 **Build:** `main` at `f3512040`, packaged as pre-release `0.1.4-p0r` on one Fly `performance-1x` (1 vCPU, 2 GB RAM, no swap, region `iad`). Raw data: [perf1x-2g-r.jsonl](agentic-cloud-2026-12-15/perf1x-2g-r.jsonl) and [perf1x-2g-r-resume.jsonl](agentic-cloud-2026-12-15/perf1x-2g-r-resume.jsonl). One run per machine, so there is no variance yet.
