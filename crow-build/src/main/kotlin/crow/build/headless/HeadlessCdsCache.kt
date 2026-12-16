@@ -21,18 +21,31 @@ import java.util.zip.ZipOutputStream
  *   placed last and only rewritten when their fingerprint changes, keeping path/size/mtime stable
  *   across checkpoints and restarts.
  *
- * Archive selection is keyed by JDK binary/version, OS/arch, CDS-relevant JVM flags, and the exact
- * JAR classpath metadata. Missing, stale, or corrupt archives never fail a session start: HotSpot
- * runs with `-Xshare:auto` and any archive flagged as unreadable/stale on worker stderr is pruned
- * so the next clean worker exit writes a fresh one atomically.
+ * Archive selection is keyed by JDK binary/version, OS/arch, CDS-relevant JVM flags, format
+ * version, and only the stable (non-project-dynamic) JAR metadata. App classes are loaded inside
+ * Robolectric's `SandboxClassLoader` rather than the JVM's app class loader, so HotSpot never
+ * archives classes from the trailing project JARs and validates the shared classpath only up to
+ * the last stable JAR that contributed archived classes. Missing, stale, or corrupt archives never
+ * fail a session start: HotSpot runs with `-Xshare:auto` and any archive flagged as
+ * unreadable/stale on worker stderr is pruned so the next clean worker exit writes a fresh one
+ * atomically.
  */
 internal object HeadlessCdsCache {
-    private const val ARCHIVE_FORMAT_VERSION: String = "v1"
+    private const val ARCHIVE_FORMAT_VERSION: String = "v2"
     private const val MAX_ARCHIVES: Int = 4
     private const val MIN_VALID_ARCHIVE_BYTES: Long = 4096L
+    private val PACKED_PROJECT_JAR_REGEX: Regex = Regex("""proj-\d+-.*\.jar""")
 
     private val javaFeatureCache = ConcurrentHashMap<String, Int>()
     private val workerDirJarCache = ConcurrentHashMap<String, File>()
+
+    internal data class PartitionedJarClasspath(
+        val stableJars: List<File>,
+        val projectJars: List<File>,
+    ) {
+        val allJars: List<File>
+            get() = stableJars + projectJars
+    }
 
     internal data class PreparedCdsPlan(
         val jarClasspath: List<File>,
@@ -72,10 +85,11 @@ internal object HeadlessCdsCache {
 
         val dir = cdsDir(cacheDir).apply { mkdirs() }
         val projectJarsDir = File(sessionBuildDir, "jars").apply { mkdirs() }
-        val jarClasspath = toJarOnlyClasspath(classpath, projectJarsDir, dir, projectDirsFingerprint)
+        val partitioned = partitionJarOnlyClasspath(classpath, projectJarsDir, dir, projectDirsFingerprint)
+        val jarClasspath = partitioned.allJars
 
         val javaFeature = detectJavaFeatureVersion(javaBin)
-        val key = computeArchiveKey(javaBin, javaFeature, baseJvmFlags, jarClasspath)
+        val key = computeArchiveKey(javaBin, javaFeature, baseJvmFlags, partitioned.stableJars)
         val archiveFile = overrideArchiveFile ?: File(dir, "worker-$key.jsa")
 
         val canReuse = hasValidArchiveHeader(archiveFile)
@@ -98,6 +112,7 @@ internal object HeadlessCdsCache {
 
         // Remove any truncated/tiny leftover file before scheduling creation.
         if (archiveFile.exists()) {
+            runCatching { archiveFile.setWritable(true) }
             runCatching { archiveFile.delete() }
         }
 
@@ -163,8 +178,14 @@ internal object HeadlessCdsCache {
                 workerOutput.contains("shared archive file is inconsistent", ignoreCase = true) ||
                 workerOutput.contains("The shared archive file was created by a different version", ignoreCase = true) ||
                 workerOutput.contains("Shared class paths mismatch", ignoreCase = true) ||
-                workerOutput.contains("An error has occurred while processing the shared archive file", ignoreCase = true)
+                workerOutput.contains("An error has occurred while processing the shared archive file", ignoreCase = true) ||
+                workerOutput.contains("The shared archive file has been truncated", ignoreCase = true) ||
+                workerOutput.contains("Cannot handle shared archive file version", ignoreCase = true) ||
+                workerOutput.contains("common app classpath prefix", ignoreCase = true) ||
+                workerOutput.contains("A jar file is not the one used while building the shared archive file", ignoreCase = true) ||
+                workerOutput.contains("The top archive failed to load", ignoreCase = true)
         if (rejected) {
+            runCatching { archiveFile.setWritable(true) }
             runCatching { archiveFile.delete() }
         }
         return rejected
@@ -205,7 +226,15 @@ internal object HeadlessCdsCache {
         projectJarsDir: File,
         sharedCdsDir: File,
         projectDirsFingerprint: String,
-    ): List<File> {
+    ): List<File> =
+        partitionJarOnlyClasspath(classpath, projectJarsDir, sharedCdsDir, projectDirsFingerprint).allJars
+
+    internal fun partitionJarOnlyClasspath(
+        classpath: List<File>,
+        projectJarsDir: File,
+        sharedCdsDir: File,
+        projectDirsFingerprint: String,
+    ): PartitionedJarClasspath {
         val stableJars = ArrayList<File>(classpath.size)
         val projectJars = ArrayList<File>(8)
         for ((idx, entry) in classpath.withIndex()) {
@@ -243,16 +272,17 @@ internal object HeadlessCdsCache {
                 }
             }
         }
-        return stableJars + projectJars
+        return PartitionedJarClasspath(stableJars = stableJars, projectJars = projectJars)
     }
 
-    private fun isProjectDynamicEntry(entry: File): Boolean {
+    internal fun isProjectDynamicEntry(entry: File): Boolean {
         val name = entry.name
-        val normPath = entry.path.replace('\\', '/')
+        val normPath = entry.absolutePath.replace('\\', '/')
         return name == "main-classes" ||
             name == "config" ||
             name == "fallback-config" ||
             name == "r-classes.jar" ||
+            PACKED_PROJECT_JAR_REGEX.matches(name) ||
             normPath.endsWith("/src/test/resources") ||
             normPath.endsWith("/src/main/resources") ||
             "/.crow/build/headless/" in normPath
@@ -322,6 +352,7 @@ internal object HeadlessCdsCache {
             if (isCdsRelevantFlag(flag)) feed("flag:$flag")
         }
         for (jar in jarClasspath) {
+            if (isProjectDynamicEntry(jar)) continue
             feed("jar:${jar.canonicalPath}:${jar.length()}:${jar.lastModified()}")
         }
         return md.digest().take(12).joinToString("") { "%02x".format(it) }
@@ -356,14 +387,15 @@ internal object HeadlessCdsCache {
 
     private fun pruneOldArchives(dir: File?, keep: File) {
         if (dir == null || !dir.isDirectory) return
-        val archives =
+        val keepCanonical = keep.canonicalFile
+        val others =
             dir.listFiles { f -> f.isFile && f.name.startsWith("worker-") && f.name.endsWith(".jsa") }
+                ?.filter { it.canonicalFile != keepCanonical }
                 ?.sortedByDescending { it.lastModified() }
                 ?: return
-        for (stale in archives.drop(MAX_ARCHIVES)) {
-            if (stale.canonicalFile != keep.canonicalFile) {
-                runCatching { stale.delete() }
-            }
+        for (stale in others.drop((MAX_ARCHIVES - 1).coerceAtLeast(0))) {
+            runCatching { stale.setWritable(true) }
+            runCatching { stale.delete() }
         }
     }
 

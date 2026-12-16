@@ -24,7 +24,59 @@ public data class K2CompileOutcome(
  */
 public class K2BuildCompiler {
     private val compiler = K2JVMCompiler()
+    private val incrementalCompiler = K2IncrementalCompiler()
     private val compileLock = Any()
+
+    /**
+     * Last [K2IncrementalCompileOutcome] produced by [compileIncremental] on this compiler
+     * instance, exposed internally so integration tests can verify incremental file sets.
+     */
+    @Volatile internal var lastIncrementalOutcomeForTests: K2IncrementalCompileOutcome? = null
+
+    /**
+     * Compiles [sources] incrementally into [outputDir] against [classpath] using the Kotlin Build
+     * Tools API, storing IC caches under [icCacheDir] and classpath snapshots under
+     * [snapshotCacheDir]. Falls back safely to [compile] on any IC error or corrupt cache.
+     */
+    internal fun compileIncremental(
+        moduleName: String,
+        sources: List<File>,
+        classpath: List<File>,
+        outputDir: File,
+        icCacheDir: File,
+        snapshotCacheDir: File,
+        rootProjectDir: File? = null,
+        jvmTarget: Int = 17,
+        crowCompilerPluginJar: File? = null,
+        hotReload: Boolean = false,
+    ): K2IncrementalCompileOutcome =
+        synchronized(compileLock) {
+            incrementalCompiler
+                .compile(
+                    moduleName = moduleName,
+                    sources = sources,
+                    classpath = classpath,
+                    outputDir = outputDir,
+                    icCacheDir = icCacheDir,
+                    snapshotCacheDir = snapshotCacheDir,
+                    rootProjectDir = rootProjectDir,
+                    jvmTarget = jvmTarget,
+                    crowCompilerPluginJar = crowCompilerPluginJar,
+                    hotReload = hotReload,
+                    fullCompileFallback = {
+                        compile(
+                            moduleName = moduleName,
+                            sources = sources,
+                            classpath = classpath,
+                            outputDir = outputDir,
+                            jvmTarget = jvmTarget,
+                            crowCompilerPluginJar = crowCompilerPluginJar,
+                            hotReload = hotReload,
+                        )
+                    },
+                )
+                .also { lastIncrementalOutcomeForTests = it }
+        }
 
     /** Compiles [sources] into [outputDir] against [classpath]. */
     public fun compile(

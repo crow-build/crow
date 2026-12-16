@@ -1,0 +1,5 @@
+{"op": "build_edit", "run": 1, "ms": 15450, "compile_line": "\u2713 Compiled 72 Kotlin files             11.5s"}
+{"op": "build_edit", "run": 2, "ms": 10190, "compile_line": "\u2713 Compiled 72 Kotlin files              6.4s"}
+{"op": "build_edit", "run": 3, "ms": 9039, "compile_line": "\u2713 Compiled 72 Kotlin files              5.6s"}
+{"op": "build_edit", "run": 4, "ms": 9740, "compile_line": "\u2713 Compiled 72 Kotlin files              5.4s"}
+{"op": "build_edit", "run": 5, "ms": 9193, "compile_line": "\u2713 Compiled 72 Kotlin files              6.3s"}
