@@ -31,6 +31,11 @@ dependencies {
     api(project(":crow-schema"))
     api(project(":crow-live"))
     implementation(libs.kotlin.compiler.embeddable)
+    implementation(libs.kotlin.build.tools.api)
+    implementation(libs.kotlin.build.tools.impl) {
+        // JS/Wasm-only TypeScript declaration exporter (~10.85 MB); Crow only compiles JVM/Android.
+        exclude(group = "org.jetbrains.kotlin", module = "typescript-export-standalone-embeddable")
+    }
     implementation(project(":crow-compiler"))
     implementation("org.ow2.asm:asm:9.11.1")
     // Compile-only for WorkerMain / PreviewWorkerSuite, which only ever execute inside the forked

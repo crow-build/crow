@@ -2,12 +2,13 @@ package crow.build.headless
 
 import crow.build.android.AndroidSdkLocator
 import crow.build.android.BuildCancellation
-import crow.build.android.clientEnvLookup
 import crow.build.android.BuildCancelledException
+import crow.build.android.BuildFingerprint
 import crow.build.android.BuildProgressEvent
 import crow.build.android.K2BuildCompiler
 import crow.build.android.ManifestDiagnostics
 import crow.build.android.SourceLayout
+import crow.build.android.clientEnvLookup
 import crow.build.android.hostTestLibraries
 import crow.build.android.plural
 import crow.build.android.routesDirCandidates
@@ -300,11 +301,7 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
             )
 
             val buildRoot = File(canonicalDir, ".crow/build/headless/preview").apply { mkdirs() }
-            val genDir =
-                File(buildRoot, "gen").apply {
-                    if (exists()) deleteRecursively()
-                    mkdirs()
-                }
+            val genDir = File(buildRoot, "gen").apply { mkdirs() }
             val generatedMain =
                 generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
             val allMainSources = mainSources + generatedMain
@@ -334,15 +331,18 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                 count = allMainSources.size,
             )
             val mainCompile =
-                k2Compiler.compile(
+                k2Compiler.compileIncremental(
                     moduleName = "${manifest.kotlinModuleName}_main",
                     sources = allMainSources,
                     classpath = compileClasspath,
                     outputDir = mainClassesDir,
+                    icCacheDir = File(buildRoot, "ic"),
+                    snapshotCacheDir = File(options.cacheDir, "ic-classpath-snapshots"),
+                    rootProjectDir = canonicalDir,
                     jvmTarget = manifest.crow.jvmTarget,
                     crowCompilerPluginJar = options.crowCompilerPluginJar,
                     hotReload = false,
-                )
+                ).outcome
             if (!mainCompile.ok) {
                 finishStep(
                     "Compiling ${allMainSources.size} Kotlin ${plural(allMainSources.size, "file", "files")}",
@@ -575,8 +575,10 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                 )
             val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
             val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
-            cfgOut.parentFile.mkdirs()
-            cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+            BuildFingerprint.writeTextIfChanged(
+                cfgOut,
+                CrowConfigGenerator.generate(resolvedFlavor, isDebug = true),
+            )
             generated += cfgOut
         }
         if (manifest.routes.enabled || manifest.crow.routes) {
@@ -597,8 +599,10 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                 if (routeSources.isNotEmpty()) {
                     val routesPkg = manifest.routes.packageName ?: "${manifest.packageName}.routes"
                     val outFile = File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
-                    outFile.parentFile.mkdirs()
-                    outFile.writeText(generateRoutes(routeSources, routesPkg))
+                    BuildFingerprint.writeTextIfChanged(
+                        outFile,
+                        generateRoutes(routeSources, routesPkg),
+                    )
                     generated += outFile
                 }
             }
@@ -614,16 +618,30 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
             val targetPkg = manifest.packageName.ifBlank { crowPlan.defaultPackageName }
             crowPlan.process?.let { proc ->
                 val out = File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
-                out.parentFile.mkdirs()
-                out.writeText(generateCrowApplicationKotlin(proc, targetPkg))
+                BuildFingerprint.writeTextIfChanged(
+                    out,
+                    generateCrowApplicationKotlin(proc, targetPkg),
+                )
                 generated += out
             }
             crowPlan.app?.let { entry ->
                 val out =
                     File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
-                out.parentFile.mkdirs()
-                out.writeText(generateCrowActivityKotlin(entry, targetPkg, crowPlan.process))
+                BuildFingerprint.writeTextIfChanged(
+                    out,
+                    generateCrowActivityKotlin(entry, targetPkg, crowPlan.process),
+                )
                 generated += out
+            }
+        }
+        val activeGenPaths = generated.map { it.canonicalPath }.toSet()
+        genDir.walkBottomUp().forEach { f ->
+            if (f != genDir) {
+                if (f.isFile && f.canonicalPath !in activeGenPaths) {
+                    f.delete()
+                } else if (f.isDirectory && f.list()?.isEmpty() == true) {
+                    f.delete()
+                }
             }
         }
         return generated

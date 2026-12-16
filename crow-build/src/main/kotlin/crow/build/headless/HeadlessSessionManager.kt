@@ -1,6 +1,7 @@
 package crow.build.headless
 
 import crow.build.android.AndroidSdkLocator
+import crow.build.android.BuildFingerprint
 import crow.build.android.BuildProgressEvent
 import crow.build.android.K2BuildCompiler
 import crow.build.android.SourceLayout
@@ -971,11 +972,7 @@ public class HeadlessSessionManager(
             else CrowLock.sha256Hex(testResources.resourceApk)
 
         val buildRoot = File(canonicalDir, ".crow/build/headless/session-build").apply { mkdirs() }
-        val genDir =
-            File(buildRoot, "gen").apply {
-                if (exists()) deleteRecursively()
-                mkdirs()
-            }
+        val genDir = File(buildRoot, "gen").apply { mkdirs() }
         val generatedMain = generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
         val allMainSources = mainSources + generatedMain
 
@@ -1017,19 +1014,21 @@ public class HeadlessSessionManager(
         } else {
             lastCompileCacheHit = false
             if (compileStampFile.exists()) runCatching { compileStampFile.delete() }
-            if (mainClassesDir.exists()) mainClassesDir.deleteRecursively()
             mainClassesDir.mkdirs()
 
             val compileRes =
-                k2Compiler.compile(
+                k2Compiler.compileIncremental(
                     moduleName = "${manifest.kotlinModuleName}_headless",
                     sources = allMainSources,
                     classpath = compileClasspath,
                     outputDir = mainClassesDir,
+                    icCacheDir = File(buildRoot, "ic"),
+                    snapshotCacheDir = File(options.cacheDir, "ic-classpath-snapshots"),
+                    rootProjectDir = canonicalDir,
                     jvmTarget = manifest.crow.jvmTarget,
                     crowCompilerPluginJar = options.crowCompilerPluginJar,
                     hotReload = true,
-                )
+                ).outcome
             if (!compileRes.ok) {
                 return CompiledHeadlessApp(
                     ok = false,
@@ -1305,8 +1304,10 @@ public class HeadlessSessionManager(
                 )
             val cfgPkg = resolvedFlavor.manifest.packageName.ifBlank { resolvedFlavor.applicationId }
             val cfgOut = File(genDir, "config/${cfgPkg.replace('.', '/')}/CrowConfig.kt")
-            cfgOut.parentFile.mkdirs()
-            cfgOut.writeText(CrowConfigGenerator.generate(resolvedFlavor, isDebug = true))
+            BuildFingerprint.writeTextIfChanged(
+                cfgOut,
+                CrowConfigGenerator.generate(resolvedFlavor, isDebug = true),
+            )
             generated += cfgOut
         }
         if (manifest.routes.enabled || manifest.crow.routes) {
@@ -1330,8 +1331,10 @@ public class HeadlessSessionManager(
                 if (routeSources.isNotEmpty()) {
                     val routesPkg = manifest.routes.packageName ?: "${manifest.packageName}.routes"
                     val outFile = File(genDir, "routes/${routesPkg.replace('.', '/')}/Routes.kt")
-                    outFile.parentFile.mkdirs()
-                    outFile.writeText(generateRoutes(routeSources, routesPkg))
+                    BuildFingerprint.writeTextIfChanged(
+                        outFile,
+                        generateRoutes(routeSources, routesPkg),
+                    )
                     generated += outFile
                 }
             }
@@ -1348,16 +1351,30 @@ public class HeadlessSessionManager(
             val targetPkg = manifest.packageName.ifBlank { crowPlan.defaultPackageName }
             crowPlan.process?.let { proc ->
                 val out = File(genDir, "app/${targetPkg.replace('.', '/')}/${proc.className}.kt")
-                out.parentFile.mkdirs()
-                out.writeText(generateCrowApplicationKotlin(proc, targetPkg))
+                BuildFingerprint.writeTextIfChanged(
+                    out,
+                    generateCrowApplicationKotlin(proc, targetPkg),
+                )
                 generated += out
             }
             crowPlan.app?.let { entry ->
                 val out =
                     File(genDir, "app/${targetPkg.replace('.', '/')}/${entry.activityName}.kt")
-                out.parentFile.mkdirs()
-                out.writeText(generateCrowActivityKotlin(entry, targetPkg, crowPlan.process))
+                BuildFingerprint.writeTextIfChanged(
+                    out,
+                    generateCrowActivityKotlin(entry, targetPkg, crowPlan.process),
+                )
                 generated += out
+            }
+        }
+        val activeGenPaths = generated.map { it.canonicalPath }.toSet()
+        genDir.walkBottomUp().forEach { f ->
+            if (f != genDir) {
+                if (f.isFile && f.canonicalPath !in activeGenPaths) {
+                    f.delete()
+                } else if (f.isDirectory && f.list()?.isEmpty() == true) {
+                    f.delete()
+                }
             }
         }
         return generated
@@ -1440,6 +1457,7 @@ public class HeadlessSessionManager(
         val jvmTarget = compiled.jvmTarget
         val classpath = compiled.compileClasspath.toList()
         val pluginJar = options.crowCompilerPluginJar
+        val snapshotCacheDir = File(options.cacheDir, "ic-classpath-snapshots")
         val sourceSnapshots =
             compiled.allMainSources.mapNotNull { src ->
                 runCatching { src.name to src.readBytes() }.getOrNull()
@@ -1457,26 +1475,38 @@ public class HeadlessSessionManager(
                         if (scratchRoot == null) return@Thread
                         val srcDir = File(scratchRoot, "src").apply { mkdirs() }
                         val outDir = File(scratchRoot, "out").apply { mkdirs() }
+                        val icDir = File(scratchRoot, "ic").apply { mkdirs() }
                         val scratchSources =
                             sourceSnapshots.mapIndexed { idx, (name, bytes) ->
                                 File(srcDir, "s${idx}_$name").apply { writeBytes(bytes) }
                             }
+                        val baseFirstSourceText = scratchSources.first().readText()
+                        var passIdx = 0
                         while (
                             !closed.get() &&
                                 !warmupCancelRequested.get() &&
                                 k2WarmupCompletedPasses.get() < targetPasses
                         ) {
+                            if (passIdx > 0) {
+                                scratchSources
+                                    .first()
+                                    .writeText("$baseFirstSourceText\n// warmup pass $passIdx\n")
+                            }
                             runCatching {
-                                k2Compiler.compile(
+                                k2Compiler.compileIncremental(
                                     moduleName = moduleName,
                                     sources = scratchSources,
                                     classpath = classpath,
                                     outputDir = outDir,
+                                    icCacheDir = icDir,
+                                    snapshotCacheDir = snapshotCacheDir,
+                                    rootProjectDir = scratchRoot,
                                     jvmTarget = jvmTarget,
                                     crowCompilerPluginJar = pluginJar,
                                     hotReload = true,
                                 )
                             }
+                            passIdx++
                             k2WarmupCompletedPasses.incrementAndGet()
                         }
                     } finally {
@@ -1512,7 +1542,9 @@ public class HeadlessSessionManager(
         }
         feed("headless-compile-v1")
         // A new Crow can compile the same sources differently (compiler flags, plugin wiring).
-        feed("crow:${crow.codegen.CrowVersion.CURRENT}|kotlin:${crow.codegen.CrowVersion.KOTLIN}")
+        val effectiveCrowVersion =
+            BuildFingerprint.toolVersionOverrideForTests ?: crow.codegen.CrowVersion.CURRENT
+        feed("crow:$effectiveCrowVersion|kotlin:${crow.codegen.CrowVersion.KOTLIN}")
         feed("crow-build:${codeSourceIdentity(HeadlessSessionManager::class.java)}")
         feed(moduleName)
         feed(jvmTarget.toString())

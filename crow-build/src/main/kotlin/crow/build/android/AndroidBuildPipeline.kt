@@ -1184,16 +1184,22 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                     72,
                     count = ktCount,
                 )
-                val compileOutcome =
-                    k2Compiler.compile(
+                val icCacheDir = File(buildRoot, "ic")
+                val snapshotCacheDir = File(options.cacheDir, "ic-classpath-snapshots")
+                val incrementalOutcome =
+                    k2Compiler.compileIncremental(
                         moduleName = manifest.kotlinModuleName,
                         sources = allAndroidSources,
                         classpath = compileClasspath,
                         outputDir = classesDir,
+                        icCacheDir = icCacheDir,
+                        snapshotCacheDir = snapshotCacheDir,
+                        rootProjectDir = canonicalDir,
                         jvmTarget = manifest.crow.jvmTarget,
                         crowCompilerPluginJar = options.crowCompilerPluginJar,
                         hotReload = hotReloadBuild,
                     )
+                val compileOutcome = incrementalOutcome.outcome
                 if (!compileOutcome.ok) {
                     finishStep(
                         "Compiling $ktCount Kotlin ${plural(ktCount, "file", "files")}",
@@ -1220,10 +1226,22 @@ public class AndroidBuildPipeline(private val k2Compiler: K2BuildCompiler = K2Bu
                         errorMessage = msg,
                     )
                 }
+                val compiledCount =
+                    if (incrementalOutcome.incremental && incrementalOutcome.compiledFiles.isNotEmpty()) {
+                        incrementalOutcome.compiledFiles.size
+                    } else {
+                        ktCount
+                    }
+                val compileDoneLabel =
+                    if (incrementalOutcome.incremental && compiledCount < ktCount) {
+                        "Compiled $compiledCount/$ktCount Kotlin ${plural(ktCount, "file", "files")} (incremental)"
+                    } else {
+                        "Compiled $ktCount Kotlin ${plural(ktCount, "file", "files")}"
+                    }
                 finishStep(
-                    "Compiled $ktCount Kotlin ${plural(ktCount, "file", "files")}",
+                    compileDoneLabel,
                     percent = 78,
-                    count = ktCount,
+                    count = compiledCount,
                     durationMs = compileOutcome.durationMs,
                 )
                 compileDiagnostics = compileOutcome.diagnostics
