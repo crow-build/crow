@@ -43,6 +43,34 @@ class SearchState {
 }
 ```
 
+### Trail guide controls
+
+In the [trail guide](/#ui-engine), switching the theme keeps the distance and bookmarks for each trail. The browser draws the terrain separately. Here is the Kotlin state behind those controls. Keep this object with the screen owner and pass the selected index to the map. Bind a slider to `progress[selected].value` and the bookmark button to `toggleSaved()`.
+
+```kotlin title="Trails.kt"
+import crow.signals.getValue
+import crow.signals.setValue
+import crow.signals.signal
+
+class Trails {
+    val names = listOf("Ember Peak", "High Lake", "North Ridge")
+    val progress = listOf(signal(32), signal(12), signal(65))
+    var selected by signal(0)
+    var night by signal(false)
+    var saved by signal(emptySet<Int>())
+
+    fun next() {
+        selected = (selected + 1) % names.size
+    }
+
+    fun toggleSaved() {
+        saved = if (selected in saved) saved - selected else saved + selected
+    }
+}
+```
+
+Try saving Ember Peak, calling `next()` three times and reading `selected in saved`. This example keeps the choices in memory. Use [Store](/store) to retain bookmarks across launches.
+
 ### Equality
 
 By default, `signal` compares writes using structural equality (`Equality.Structural`, i.e. `==`). Writing a value equal to the current value notifies nobody.

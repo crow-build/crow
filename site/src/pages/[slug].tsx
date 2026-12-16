@@ -1,3 +1,4 @@
+import { walkthroughs } from "@/components/walkthroughs";
 import products from "@/generated/packages.json";
 import info from "@/generated/build-info.json";
 import { Code, Rows, Trail, url, type Product } from "@/components/catalog";
@@ -141,7 +142,7 @@ export default function ProductPage({ slug }: { slug: string }) {
           {["inject", "color", "schema", "signals"].includes(slug) ? (
             <Lab slug={slug} />
           ) : (
-            <Plate index={index} category={p.category} flow={p.flow} />
+            <Plate pattern={index} flow={p.flow} guide={walkthroughs[slug]} />
           )}
         </div>
       </section>

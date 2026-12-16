@@ -3,6 +3,8 @@
 
 @import 'tailwindcss';
 @import './press.css';
+@import './scenes.css';
+@import './labs.css';
 @import 'fumadocs-ui/css/neutral.css';
 @import 'fumadocs-ui/css/preset.css';
 @import 'fumapress/css/preset.css';

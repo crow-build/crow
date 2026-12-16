@@ -41,7 +41,7 @@ export default function Compare() {
         layout, while a background change can stay in drawing. A conditional
         branch can still create or remove nodes.
       </p>
-      <a className="more" href={url("/#ui-engine")}>
+      <a className="more" href={url("/examples#compiler-trace")}>
         Trace a compiled update →
       </a>
       <h2 className="section-title">What would you have to move?</h2>

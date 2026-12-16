@@ -1,4 +1,4 @@
-// Canonical @Ui Counter snippet for the landing page UI Engine section.
+// Canonical @Ui Counter snippet for the compiler lab on the examples page.
 // Verified by `gradle :checkSiteSnippets` and lowered by `gradle :generateSiteCounterArtifact`
 // using K2JVMCompiler + crow-compiler (`-Xphases-to-dump-before=JvmUpgradeCallableReferences`).
 

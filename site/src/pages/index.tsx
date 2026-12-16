@@ -1,15 +1,12 @@
+import { Flight } from "@/components/home/flight";
 import { getPressContext } from "fumapress";
 import { SITE_DESCRIPTION, SITE_TAGLINE, type app } from "../../press.config";
 import info from "@/generated/build-info.json";
 import { Copy } from "@/components/controls";
 import { Landscape } from "@/components/landscape";
 import { installCommandFor } from "@/lib/install-command.mjs";
-import { LiveCounter } from "@/components/home/live-counter";
-import { COUNTER_ARTIFACT as counter } from "@/components/home/counter-artifact.generated";
-import {
-  highlightKotlinHtml,
-  highlightKotlinLines,
-} from "@/components/home/highlight";
+import { Trails } from "@/components/home/trails";
+import { Paths } from "@/components/home/paths";
 import { LANDING_BENCHMARKS as measurements } from "@/components/home/benchmarks.generated";
 import packages from "@/generated/packages.json";
 
@@ -20,7 +17,7 @@ export function getConfig() {
   } as const;
 }
 
-export default async function Home() {
+export default function Home() {
   const ctx = getPressContext<typeof app>();
   const url = (path: string) => ctx.withBase(path);
   const install = installCommandFor(info);
@@ -50,8 +47,8 @@ export default async function Home() {
               <a className="primary" href={url("/docs/start/installation")}>
                 Get started <span>→</span>
               </a>
-              <a className="secondary" href={url("/packages")}>
-                Explore packages
+              <a className="secondary" href="#ui-engine">
+                Try the demo ↓
               </a>
             </div>
             <div className="command">
@@ -60,135 +57,56 @@ export default async function Home() {
               <Copy text={install} label="Copy installer command" />
             </div>
           </div>
-          <div className="flight">
-            <img
-              width="760"
-              height="610"
-              fetchPriority="high"
-              src={url("/flight.svg")}
-              alt=""
-            />
-          </div>
+          <Flight poster={url("/flight.svg")} />
         </div>
       </section>
-      <section className="wrap chapter" id="ui-engine">
-        <div className="overline">01 / Rendering</div>
-        <div className="split">
-          <h2>
-            One signal.
-            <br />
-            One update.
-          </h2>
+      <section className="trail-show" id="ui-engine">
+        <Trails guide={url("/docs/concepts/signals#trail-guide-controls")} />
+      </section>
+      <section className="wrap chapter" id="app-stack">
+        <Paths total={packages.length} base={url("/").replace(/\/$/, "")} />
+      </section>
+      <section className="wash" id="fast-loop">
+        <div className="wrap chapter launch">
           <div>
-            <p>
-              A Crow component runs once when it mounts. The compiler connects
-              each reactive read to its destination. Change the count to update
-              text, or switch the accent to repaint the box.
+            <div className="overline">Your first app</div>
+            <h2>From a blank folder to your phone.</h2>
+            <p className="story">
+              Connect an Android device or start an emulator. With the Crow CLI
+              installed, three commands get your app on screen.
             </p>
-            <a className="more" href={url("/docs/concepts/rendering")}>
-              Follow a frame →
-            </a>
-          </div>
-        </div>
-        <p className="caption">
-          Interactive simulation · Generated from the Kotlin compiler’s output
-        </p>
-        <LiveCounter
-          sourceHtml={await highlightKotlinHtml(counter.source)}
-          compiledLinesHtml={await highlightKotlinLines(
-            counter.renderedKotlinLines.map((line) => line.text).join("\n"),
-          )}
-        />
-        <a className="more" href={url("/jetpack-compose-alternative")}>
-          How does this compare with Jetpack Compose? →
-        </a>
-      </section>
-      <section className="wash" id="app-stack">
-        <div className="wrap chapter">
-          <div className="overline">02 / Packages</div>
-          <div className="split">
-            <h2>
-              Start with
-              <br />a single library.
-            </h2>
-            <p>
-              Try validation in a JVM service or bring reactive storage to an
-              existing Android app. For a new screen, choose unstyled controls,
-              Material 3 or Lens.
-            </p>
-          </div>
-          {packages
-            .filter((p) =>
-              ["signals", "inject", "schema", "store", "ui", "lens"].includes(
-                p.slug,
-              ),
-            )
-            .map((p) => (
-              <a className="package-link" href={url("/" + p.slug)} key={p.slug}>
-                <b>{p.name}</b>
-                <span>{p.title}</span>
-                <small>{p.adoption}</small>
-                <em>↗</em>
-              </a>
-            ))}
-          <a className="more" href={url("/packages")}>
-            All {packages.length} packages and tools →
-          </a>
-        </div>
-      </section>
-      <section className="wrap chapter" id="fast-loop">
-        <div className="overline">03 / Development</div>
-        <div className="split">
-          <h2>
-            Edit on your laptop.
-            <br />
-            See it on Android.
-          </h2>
-          <div>
-            <p>
-              Run <code>crow dev</code> to build, install and watch your app.
-              Compatible edits keep the screen open. Android Studio and Gradle
-              read the same manifest when you’re ready to ship.
-            </p>
-            <a className="more" href={url("/cli")}>
-              Set up the CLI →
-            </a>
-          </div>
-        </div>
-        <div className="measure">
-          <strong>{hotReload.editToUiMedianMs} ms</strong>
-          <div>
-            Median edit to screen in {hotReload.runs} warm development reloads
-            of Showcase on a Snapdragon 695. State survived{" "}
-            {hotReload.stateKeptRuns} of {hotReload.runs} edits.
-            <br />
-            <a className="more" href={url("/docs/reference/benchmarks")}>
-              Read the measurements →
-            </a>
-          </div>
-        </div>
-      </section>
-      <section className="wash" id="for-agents">
-        <div className="wrap chapter">
-          <div className="overline">04 / Automation</div>
-          <div className="split">
-            <h2>
-              Give your agent
-              <br />a running app.
-            </h2>
-            <div>
-              <p>
-                Use <code>crow mcp</code> to let a coding agent build a debug
-                app, inspect its semantic tree and try an interaction. Keep a
-                headless test for the behavior it found.
-              </p>
-              <a className="more" href={url("/docs/tools/ai-agents")}>
-                Connect an agent →
-              </a>
-              <a className="more" href={url("/examples")}>
-                Browse examples →
+            <div className="jump-links">
+              <a href={url("/docs/start/installation")}>Install Crow →</a>
+              <a href={url("/jetpack-compose-alternative")}>
+                Compare with Compose →
               </a>
             </div>
+          </div>
+          <div>
+            <div className="shell-demo">
+              <div>
+                <span>Terminal</span>
+                <Copy
+                  label="Copy first app commands"
+                  text={"crow new trails\ncd trails\ncrow dev"}
+                />
+              </div>
+              {["crow new trails", "cd trails", "crow dev"].map((line) => (
+                <code key={line}>
+                  <span aria-hidden="true">$ </span>
+                  {line}
+                </code>
+              ))}
+            </div>
+            <p>
+              Keep editing with the app open. In {hotReload.runs} warm reloads
+              of Showcase on a Snapdragon 695, the median time from edit to
+              screen was {hotReload.editToUiMedianMs} ms.{" "}
+              <a href={url("/docs/reference/benchmarks")}>
+                See the measurements
+              </a>
+              .
+            </p>
           </div>
         </div>
       </section>

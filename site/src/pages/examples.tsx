@@ -1,3 +1,9 @@
+import { LiveCounter } from "@/components/home/live-counter";
+import { COUNTER_ARTIFACT as counter } from "@/components/home/counter-artifact.generated";
+import {
+  highlightKotlinHtml,
+  highlightKotlinLines,
+} from "@/components/home/highlight";
 import { Code, Trail, url } from "@/components/catalog";
 import {
   APP_STACK_SNIPPET_RAW,
@@ -16,7 +22,7 @@ export function getConfig() {
   } as const;
 }
 
-export default function Examples() {
+export default async function Examples() {
   return (
     <div className="wrap chapter">
       <Trail>Examples</Trail>
@@ -27,6 +33,10 @@ export default function Examples() {
         Android project.
       </p>
       <div className="jump-links">
+        <a href={url("/docs/concepts/signals#trail-guide-controls")}>
+          Trail guide controls →
+        </a>
+        <a href="#compiler-trace">Compiler lab →</a>
         <a href={url("/docs/start/first-app")}>Build a task list →</a>
         <a href="https://github.com/crow-build/crow/tree/main/apps/showcase">
           Showcase app ↗
@@ -98,6 +108,26 @@ export default function Examples() {
             code={APP_STACK_SNIPPET_VISIBLE}
             full={APP_STACK_SNIPPET_RAW.replaceAll(" // hide", "")}
           />
+        </section>
+        <section className="chapter" id="compiler-trace">
+          <div className="overline">06 / Compiler lab</div>
+          <h2 className="section-title">Trace a UI update</h2>
+          <p className="story">
+            Increment the count or change the accent. The browser simulates the
+            screen and highlights the branch from the actual Kotlin compiler
+            output.
+          </p>
+          <a className="more" href={url("/docs/concepts/rendering")}>
+            How rendering works →
+          </a>
+          <div className="mt-8">
+            <LiveCounter
+              sourceHtml={await highlightKotlinHtml(counter.source)}
+              compiledLinesHtml={await highlightKotlinLines(
+                counter.renderedKotlinLines.map((line) => line.text).join("\n"),
+              )}
+            />
+          </div>
         </section>
       </div>
     </div>
