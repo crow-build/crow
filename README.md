@@ -7,9 +7,13 @@
 
 # Crow
 
-*Unapologetically native Android UI. Zero recomposition. Zero glue. Pure signal.*
+*Native Android. Pure Kotlin.*
 
-Crow is a clean-slate, K2-compiled native Android application framework built for the AI era. Components run once; local reactive state compiles into plain fields and dirty bitmasks; updates touch a single Android `RenderNode` property in the cheapest render phase (`layer < draw < placement < layout < structure`). The runtime handles configuration changes and process death, and routing, state, persistence and dependency injection come built in, so an app needs no ViewModels, lifecycle wiring or glue between libraries.
+Crow is a Kotlin framework for native Android apps. A component runs once when it mounts. The K2 compiler connects signal reads to the work they affect, from changing a layer property to laying out a screen. Crow also handles screen lifetimes, navigation and saved state.
+
+You can use individual [packages](https://crow.build/packages) in an existing project. [Signals](https://crow.build/signals) runs on the JVM. [Inject](https://crow.build/inject) adds compile-time dependency injection with a matching Kotlin compiler plugin. Neither requires the Crow renderer.
+
+[Explore examples](https://crow.build/examples) · [Compare with Jetpack Compose](https://crow.build/jetpack-compose-alternative) · [Package manifest](https://crow.build/packages.json)
 
 - **Vision & philosophy:** [docs/VISION.md](docs/VISION.md)
 - **Roadmap:** [docs/ROADMAP.md](docs/ROADMAP.md)
