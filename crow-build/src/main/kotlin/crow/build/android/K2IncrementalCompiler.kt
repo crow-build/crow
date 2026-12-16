@@ -105,8 +105,9 @@ private data class IcStateRecord(
  *
  * Uses snapshot-based JVM incremental compilation (`JvmSnapshotBasedIncrementalCompilationConfiguration`)
  * with on-disk classpath snapshots cached per content digest, exact content-hashed source diffs
- * (`SourcesChanges.Known`), class backup/rollback on compile errors (`BACKUP_CLASSES = true`), and
- * fail-safe cache wipe + full-compile fallback on any internal error or cache corruption.
+ * (`SourcesChanges.Known`), and fail-safe cache wipe + full-compile fallback on any internal error
+ * or cache corruption. A failed compile leaves `ic-key.json` at the last successful compile, so the
+ * next compile re-diffs every file changed since then.
  *
  * Keeps IC caches strictly on disk (`KEEP_IC_CACHES_IN_MEMORY = false`) and executes in-process
  * (`ExecutionPolicy.InProcess`) with zero extra daemons or processes to stay within the 2.5 GiB
@@ -452,9 +453,9 @@ internal class K2IncrementalCompiler {
                     }
                     result == CompilationResult.COMPILATION_ERROR &&
                         (hasReportedErrors || diagnostics.any { it.severity == "error" }) -> {
-                        // Normal user compilation error: do NOT wipe caches or update ic-key.json.
-                        // BACKUP_CLASSES = true keeps outputDir and IC caches rolled back to the
-                        // last successful compile so the next compile after a fix is consistent.
+                        // Normal user compilation error: do NOT wipe caches or update ic-key.json,
+                        // so the next compile treats every file changed since the last success as
+                        // modified (covered by the signature-break and property tests).
                         K2IncrementalCompileOutcome(
                             outcome =
                                 K2CompileOutcome(
