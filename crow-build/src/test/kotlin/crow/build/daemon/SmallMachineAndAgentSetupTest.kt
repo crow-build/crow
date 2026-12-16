@@ -157,6 +157,9 @@ class SmallMachineAndAgentSetupTest {
             assertTrue("crow dev --headless" in agentsText)
             assertTrue("crow_snapshot" in agentsText)
             assertTrue("crow_act" in agentsText)
+            // MCP takes AgentBridge action names, not the CLI's `tap`/`type` words.
+            assertTrue(""""action": "press"""" in agentsText)
+            assertTrue(""""action": "setText"""" in agentsText)
             assertTrue("crow publish" in agentsText)
             assertTrue("--package" in agentsText)
             assertEquals("@AGENTS.md\n", File(root, "CLAUDE.md").readText())

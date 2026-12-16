@@ -25,7 +25,7 @@ RUN if [ "$BAKE_SETUP" = "1" ]; then \
     fi
 
 # Scripts last, so editing the harness doesn't redo the baked setup above.
-COPY bench.sh cold.sh newproj.sh mcp_bench.py memwatch.py ballast.py server.py /opt/p0/
+COPY agent_run.sh bench.sh cold.sh newproj.sh mcp_bench.py memwatch.py ballast.py server.py /opt/p0/
 RUN chmod +x /opt/p0/*.sh
 
 WORKDIR /work

@@ -969,7 +969,7 @@ internal object ProjectScaffolder {
 
         1. **Start the headless device:** run `crow dev --headless` (or call `crow_session` with `action: "start"`).
         2. **See the screen:** call `crow_snapshot` (or `crow inspect snapshot`) to read the semantic tree, and `crow_screenshot` (or `crow inspect screenshot --out shot.png`) to inspect pixels.
-        3. **Drive the app:** call `crow_act` (or `crow act tap|type|scroll|back|wait`) — each call returns the settled diff and optional `screenshot: true`.
+        3. **Drive the app:** call `crow_act` with steps such as `{"action": "press", "target": "c4"}` or `{"action": "setText", "target": "c3", "text": "84.50"}`, using refs or labels from `crow_snapshot` (the CLI spells these `crow act tap|type|scroll|back|wait`). Each call returns the settled diff, and the screen too with `screenshot: true`.
         4. **Edit and reload:** edit Kotlin or resource files, then call `crow_hot_reload` (with `screenshot: true` to reload and verify in one call).
         5. **Verify:** run `crow test` for plain-JVM logic tests and headless UI tests (`HomeScreenTest.kt`).
         6. **Ship:** before your first release, set a real `package` / `applicationId` (Google Play rejects `com.example.*`, so pass `--package com.yourorg.app` or update `crow.jsonc`), generate an upload key with `crow keys new`, build with `crow build --release --bundle`, and publish with `crow publish`.
