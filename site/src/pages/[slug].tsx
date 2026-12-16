@@ -3,7 +3,6 @@ import products from "@/generated/packages.json";
 import info from "@/generated/build-info.json";
 import { Code, Rows, Trail, url, type Product } from "@/components/catalog";
 import { Lab } from "@/components/labs";
-import { Plate } from "@/components/plate";
 
 export function getConfig() {
   return {
@@ -110,10 +109,36 @@ function Alternatives() {
 }
 
 export default function ProductPage({ slug }: { slug: string }) {
-  const index = products.findIndex((p) => p.slug === slug);
-  const p = products[index];
+  const p = products.find((item) => item.slug === slug);
+  if (!p) throw Error("Unknown package " + slug);
   const docs = url("/docs/" + p.guide);
   const test = p.example.language.includes("test");
+  const hasLab = ["inject", "color", "schema", "signals"].includes(slug);
+  const sample = (
+    <div className="package-example">
+      <Code
+        label={p.example.language}
+        code={p.example.code}
+        full={p.example.full}
+      />
+      {test && (
+        <p>
+          This excerpt uses the fixtures and imports in the linked test file.
+        </p>
+      )}
+      {p.example.additionalPackages.length > 0 && (
+        <p>
+          This example also uses{" "}
+          {p.example.additionalPackages.map((d) => (
+            <a key={d} href={url("/" + d)}>
+              crow-{d}
+            </a>
+          ))}
+          .
+        </p>
+      )}
+    </div>
+  );
   return (
     <>
       <section className="wrap chapter">
@@ -139,11 +164,7 @@ export default function ProductPage({ slug }: { slug: string }) {
               <span>{p.availability}</span>
             </div>
           </div>
-          {["inject", "color", "schema", "signals"].includes(slug) ? (
-            <Lab slug={slug} />
-          ) : (
-            <Plate pattern={index} flow={p.flow} guide={walkthroughs[slug]} />
-          )}
+          {hasLab ? <Lab slug={slug} /> : sample}
         </div>
       </section>
       <section id="setup" className="wash">
@@ -211,34 +232,26 @@ export default function ProductPage({ slug }: { slug: string }) {
               <div className="overline">
                 {test ? "From the test suite" : "In practice"}
               </div>
-              <h2 className="section-title">{p.flow.join(" → ")}</h2>
+              <h2 className="section-title">
+                {hasLab ? p.flow.join(" → ") : "How " + p.name + " works"}
+              </h2>
               <p>{p.scenario}</p>
               <a className="more" href={p.example.source}>
                 {test ? "Open the full test" : "Example source"} ↗
               </a>
             </div>
             <div>
-              <Code
-                label={p.example.language}
-                code={p.example.code}
-                full={p.example.full}
-              />
-              {test && (
-                <p>
-                  This excerpt uses the fixtures and imports in the linked test
-                  file.
-                </p>
-              )}
-              {p.example.additionalPackages.length > 0 && (
-                <p>
-                  This example also uses{" "}
-                  {p.example.additionalPackages.map((d) => (
-                    <a key={d} href={url("/" + d)}>
-                      crow-{d}
-                    </a>
+              {hasLab ? (
+                sample
+              ) : (
+                <ol className="walkthrough">
+                  {p.flow.map((name, i) => (
+                    <li key={name}>
+                      <b>{name}</b>
+                      <p>{walkthroughs[slug][i]}</p>
+                    </li>
                   ))}
-                  .
-                </p>
+                </ol>
               )}
             </div>
           </div>

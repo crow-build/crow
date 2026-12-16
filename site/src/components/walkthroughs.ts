@@ -1,9 +1,9 @@
 // One concrete case for each stage in the package's catalog flow.
 export const walkthroughs: Record<string, string[]> = {
   query: [
-    "The inbox key includes the account and folder.",
-    "Open the inbox again to read its cached messages.",
-    "Refresh stale mail in the background while the last result stays visible.",
+    "Use the same item ID for the feed and the detail screen.",
+    "When someone taps the heart, update that item in the cache.",
+    "Refresh the item to reconcile the local change with the server.",
   ],
   state: [
     "An upload receives a cancellation event.",
@@ -11,9 +11,9 @@ export const walkthroughs: Record<string, string[]> = {
     "Return to idle. A late success has no transition from this state.",
   ],
   store: [
-    "Encode a draft and its revision as typed values.",
-    "Write the draft and its index together in one transaction.",
-    "Subscribers see the new revision and its matching index.",
+    "Encode the draft and its conversation ID as typed values.",
+    "Write the draft and the last open ID together in one transaction.",
+    "Reopen the app to find the draft in the correct conversation.",
   ],
   image: [
     "Two profile photos share a URL but request different sizes.",
@@ -21,9 +21,9 @@ export const walkthroughs: Record<string, string[]> = {
     "The thumbnail and full-size photo keep distinct cache entries.",
   ],
   ui: [
-    "A product row mounts its photo, price and buy button.",
-    "The price label reads a signal for the current offer.",
-    "A new label may need layout. A tint change only needs a repaint.",
+    "Create a row with an avatar, a name and a role.",
+    "The text labels read the current name and role.",
+    "A longer name can change layout. A new avatar tint only needs a repaint.",
   ],
   runtime: [
     "A process owner opens the account’s shared connection.",
@@ -52,8 +52,8 @@ export const walkthroughs: Record<string, string[]> = {
   ],
   guide: [
     "A writer finishes their first note.",
-    "The guide checks whether the export tip has already appeared.",
-    "Point the tip at the export control once it is on screen.",
+    "The guide checks whether the pinning tip has already appeared.",
+    "Point the tip at the pin button once it is on screen.",
   ],
   material3: [
     "Generate light and dark colors for the app.",
@@ -71,8 +71,8 @@ export const walkthroughs: Record<string, string[]> = {
     "Display the selected symbol at the desired size and weight.",
   ],
   agent: [
-    "Record a proposed calendar edit in the run log.",
-    "Pause the edit until the person approves it.",
+    "Record a proposed message in the run log.",
+    "Wait for approval before sending the message.",
     "After a restart, restore the pending decision from recorded events.",
   ],
   "agent-android": [
@@ -81,8 +81,8 @@ export const walkthroughs: Record<string, string[]> = {
     "The decision applies only to the reviewed request and arguments.",
   ],
   "agent-ui": [
-    "A tool proposes a change to a document.",
-    "Display the proposed arguments in your own approval panel.",
+    "A tool proposes sending a message.",
+    "Show the recipient and body in your approval panel.",
     "Return the user’s decision to the suspended run.",
   ],
   "agent-bridge": [
@@ -96,9 +96,9 @@ export const walkthroughs: Record<string, string[]> = {
     "Display the code block in the conversation.",
   ],
   genui: [
-    "A response describes a small form.",
+    "A response describes a card and includes a text explanation.",
     "Check the document version and its root against the supported format.",
-    "Render a supported form or handle a rejected document explicitly.",
+    "Render a supported card or fall back to the text explanation.",
   ],
   "lens-agent": [
     "A response arrives with a series of events.",
