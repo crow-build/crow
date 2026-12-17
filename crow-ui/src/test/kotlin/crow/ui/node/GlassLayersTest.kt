@@ -248,4 +248,34 @@ class GlassLayersTest {
             "LiquidSingle must evaluate a single rect directly",
         )
     }
+
+    @Test
+    fun quarterResInteractiveStripPreservesThreeSigmaSeparationFromLensBoundary() {
+        val interactiveBlur12 =
+            GlassStyle(blur = 12.dp, refractionAmount = 28.dp, interactive = true)
+        headless(widthDp = 400, heightDp = 300, density = 2f) {
+            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(interactiveBlur12))
+            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(interactiveBlur12))
+        }.use { app ->
+            app.settle()
+            val surfaces = List(2) { checkNotNull(app.root.child(it).glassSurface) }
+            for (s in surfaces) s.prepare(1f / 60f, 0f)
+            GlassSurface.shareBlurs(surfaces, ArrayList())
+            for (s in surfaces) s.recordLensLayer()
+
+            val (s0, s1) = surfaces
+            assertTrue(s0.blurLayer === s1.blurLayer, "interactive 12dp controls share a quarter-res strip")
+            assertEquals(0, s0.lensShift, "interactive swell makes lensMargin == margin (lensShift == 0)")
+
+            val sigma3 = kotlin.math.ceil(3.0 * 12.0 * 2.0 * 0.25).toInt() + 1
+            val sw0 = kotlin.math.ceil((s0.node.measuredWidth + 2 * s0.margin) * 0.25).toInt()
+            val slot0LensRight = s0.blurX + sw0 - kotlin.math.floor(s0.lensShift * 0.25).toInt()
+            val slot1BackdropLeft = (s0.blurX + sw0 + s1.blurX) / 2
+            val separation = slot1BackdropLeft - slot0LensRight
+            assertTrue(
+                separation >= sigma3,
+                "quarter-res interactive lens edge must stay >= 3 sigmas ($sigma3 texels) from neighbor backdrop, got $separation",
+            )
+        }
+    }
 }

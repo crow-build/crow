@@ -965,4 +965,219 @@ class DynamicLayoutStreamingTest {
             }
         }
     }
+
+    @Test
+    fun wideningDynamicLayoutToSingleLineThenAppendingMeasuresAndDrawsCorrectly() {
+        val style = TextNodeStyle(sizePx = 30f, color = 0xFF111111.toInt())
+        val node = TextNode("Hello world", style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 120, maxHeight = LNode.INFINITE)
+        node.setText("Hello world foo")
+        node.measure(maxWidth = 120, maxHeight = LNode.INFINITE)
+        assertIs<DynamicLayout>(node.currentLayout)
+
+        // Widen so the text fits on a single line via the MeasuredText fast path.
+        node.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+        assertTrue(node.drawsShapedRuns, "Widened text should use single-line MeasuredText fast path")
+        assertTrue(node.measuredWidth > 0)
+
+        // Append more plain text while still fitting on one line at width 1000.
+        val longer = "Hello world foo bar"
+        node.setText(longer)
+        node.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+
+        val fresh = TextNode(longer, style).apply { width = LNode.WRAP }
+        fresh.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+        assertEquals(fresh.measuredWidth, node.measuredWidth, "Widened appended text must match fresh width")
+
+        val bmp = android.graphics.Bitmap.createBitmap(1000, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            node.drawContent(android.graphics.Canvas(bmp), 0f, 0f)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun mixedDirectionStreamingWrapTextDoesNotRebuildDynamicLayoutEveryAppend() {
+        val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt())
+        val node = TextNode("Hello world\nسلام دنیا", style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+
+        val probe = CountingProbe()
+        activeMountProbe = probe
+        try {
+            var text = "Hello world\nسلام دنیا"
+            repeat(20) { i ->
+                text += " $i"
+                node.setText(text)
+                node.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+            }
+            assertTrue(
+                probe.dynamicBuilt <= 1,
+                "Mixed-direction narrow WRAP stream must not rebuild DynamicLayout on every append (dynamicBuilt=${probe.dynamicBuilt}, staticBuilt=${probe.staticBuilt})",
+            )
+            // Verify layout still matches a fresh TextNode.
+            val fresh = TextNode(text, style).apply { width = LNode.WRAP }
+            fresh.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+            assertEquals(fresh.measuredWidth, node.measuredWidth)
+            assertEquals(fresh.measuredHeight, node.measuredHeight)
+        } finally {
+            activeMountProbe = null
+        }
+    }
+
+    @Test
+    fun customLineHeightMatchesStaticLayoutForTrailingNewlineAndEmptyParagraphs() {
+        val rng = Random(1234L)
+        for (lineHeightPx in floatArrayOf(18f, 56f)) {
+            val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), lineHeightPx = lineHeightPx)
+            val cases =
+                listOf(
+                    listOf("a", "a\n"),
+                    listOf("a", "a\n", "a\n\n"),
+                    listOf("a", "a\n", "a\n\n", "a\n\nb"),
+                    listOf("a", "a\n\nb"),
+                    listOf("a", "a\n\nb\n"),
+                    listOf("\n", "\n\n", "\n\na\n\n"),
+                    listOf("First line\n", "First line\n\n", "First line\n\nSecond line\n"),
+                )
+            for ((idx, steps) in cases.withIndex()) {
+                val node = TextNode(steps[0], style).apply {
+                    width = LNode.FILL
+                    keepLayout = true
+                }
+                node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                for (s in 1 until steps.size) {
+                    val cur = steps[s]
+                    node.setText(cur)
+                    node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                    val actual = assertIs<DynamicLayout>(node.currentLayout)
+                    val expected = buildReferenceStaticLayout(cur, style, 360, rtl = false)
+                    assertLayoutsEqual(
+                        expected,
+                        actual,
+                        rng,
+                        "lh=$lineHeightPx case=$idx step=$s text=${cur.replace("\n", "\\n")}",
+                    )
+                    val fresh = TextNode(cur, style).apply {
+                        width = LNode.FILL
+                        keepLayout = true
+                    }
+                    fresh.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                    assertEquals(fresh.measuredHeight, node.measuredHeight)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun plainLtrDrawMatchesLayoutWithStrikethroughSpacingAndDiscardsChunksOnTabAppend() {
+        val trickyText =
+            "First paragraph with strikethrough and spacing   \n\n" +
+                "Soft wrap line with spaces before break    word word word word word word\n" +
+                "Emoji 👨‍👩‍👧‍👦 🚀 ✨ and accents café\r\n" +
+                "Trailing spaces at end   "
+        val styles =
+            listOf(
+                TextNodeStyle(
+                    sizePx = 28f,
+                    color = 0xFF1A1A1A.toInt(),
+                    lineHeightPx = 44f,
+                    strikethrough = true,
+                    letterSpacingEm = 0.08f,
+                ),
+                TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt(), strikethrough = true),
+                TextNodeStyle(
+                    sizePx = 28f,
+                    color = 0xFF1A1A1A.toInt(),
+                    letterSpacingEm = -0.03f,
+                    lineHeightPx = 48f,
+                ),
+            )
+        for ((si, style) in styles.withIndex()) {
+            val node = TextNode("First", style).apply { width = LNode.FILL }
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            node.setText(trickyText)
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            val dyn = assertIs<DynamicLayout>(node.currentLayout)
+
+            val w = 380
+            val h = node.measuredHeight + 20
+            val bmpFast =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val bmpRef =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                node.drawContent(android.graphics.Canvas(bmpFast), 0f, 0f)
+                dyn.paint.color = style.color
+                dyn.draw(android.graphics.Canvas(bmpRef))
+                val pFast = IntArray(w * h)
+                val pRef = IntArray(w * h)
+                bmpFast.getPixels(pFast, 0, w, 0, 0, w, h)
+                bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+                assertTrue(
+                    pFast.contentEquals(pRef),
+                    "style $si: drawDynamicPlainLtr must match DynamicLayout.draw pixel-for-pixel",
+                )
+            } finally {
+                bmpFast.recycle()
+                bmpRef.recycle()
+            }
+        }
+
+        // Verify RenderNode chunk bounds when line 31 is followed by an empty line, and that
+        // appending a tab discards previously cached chunk RenderNodes immediately.
+        val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), lineHeightPx = 42f)
+        val lines32 = (0 until 32).joinToString("\n") { "Line $it" } + "\n\n"
+        val node = TextNode("Line 0", style).apply { width = LNode.FILL }
+        node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        node.setText(lines32)
+        node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val dyn = assertIs<DynamicLayout>(node.currentLayout)
+        val host = android.graphics.RenderNode("test-host-empty")
+        fun drawHw() {
+            host.setPosition(0, 0, 600, node.measuredHeight + 100)
+            val c = host.beginRecording()
+            try {
+                node.drawContent(c, 0f, 0f)
+            } finally {
+                host.endRecording()
+            }
+        }
+        try {
+            drawHw()
+            val expectedTop0 = dyn.getLineTop(0)
+            val expectedBottom31 = dyn.getLineBottom(31)
+            node.setText(lines32 + "After empty line\n" + (34..66).joinToString("\n") { "Line $it" })
+            node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+            drawHw()
+            assertEquals(expectedTop0, dyn.getLineTop(0))
+            assertEquals(expectedBottom31, dyn.getLineBottom(31))
+            assertEquals(dyn.getLineBottom(31), dyn.getLineTop(32))
+
+            val extField = TextNode::class.java.getDeclaredField("textExt").apply { isAccessible = true }
+            val ext = extField.get(node)!!
+            val dynField = ext.javaClass.getDeclaredField("dynamic").apply { isAccessible = true }
+            val dynState = dynField.get(ext)!!
+            val chunksField = dynState.javaClass.getDeclaredField("chunks").apply { isAccessible = true }
+            val chunksBefore = chunksField.get(dynState) as List<*>
+            assertEquals(2, chunksBefore.size)
+            val rn0 = chunksBefore[0] as android.graphics.RenderNode
+            val rn1 = chunksBefore[1] as android.graphics.RenderNode
+            assertEquals(dyn.getLineTop(0), rn0.top)
+            assertEquals(dyn.getLineBottom(31), rn0.bottom)
+            assertEquals(dyn.getLineTop(32), rn1.top)
+            assertEquals(dyn.getLineBottom(63), rn1.bottom)
+
+            node.setText(node.text.toString() + "\tindented")
+            node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+            assertEquals(
+                null,
+                chunksField.get(dynState),
+                "Appending a tab/RTL char disables plain-LTR fast draw and must discard cached chunks",
+            )
+        } finally {
+            host.discardDisplayList()
+        }
+    }
 }

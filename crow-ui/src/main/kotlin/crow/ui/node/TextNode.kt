@@ -342,13 +342,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = (textFlags and TF_APPEND_SEEN) != 0
         set(value) = setTextFlag(TF_APPEND_SEEN, value)
 
+    private var mixedDirFallback: Boolean
+        get() = (textFlags and TF_MIXED_DIR_FALLBACK) != 0
+        set(value) = setTextFlag(TF_MIXED_DIR_FALLBACK, value)
+
     private fun clearDynamicLayout(resetAppend: Boolean = false) {
         val te = textExt
         te?.dynamic?.let {
             if (Build.VERSION.SDK_INT >= 29) it.discardChunks()
             te.dynamic = null
         }
-        if (resetAppend) appendSeen = false
+        if (resetAppend) {
+            appendSeen = false
+            mixedDirFallback = false
+        }
     }
 
     @TargetApi(29)
@@ -397,6 +404,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             return
         }
         appendSeen = isPlainAppend
+        if (!isPlainAppend) mixedDirFallback = false
         clearDynamicLayout()
         measured = null
         clearLayout()
@@ -757,6 +765,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         ) {
             if (measuredTextWidth < 0f) shape()
             if (measuredTextWidth <= maxWidth) {
+                if (existingDyn != null) {
+                    clearDynamicLayout()
+                    layout = null
+                }
                 singleLine = true
                 clipToBox = false
                 setTextFlag(TF_LAYOUT_MEASURED_W, false)
@@ -777,6 +789,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         } else {
             val existing = layout
             if (existing == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
+                if (layoutMaxWidth != maxWidth || layoutRtl != rtl) mixedDirFallback = false
                 current = buildPreferredLayout(maxWidth, rtl)
                 activeDyn = textExt?.dynamic?.takeIf { it.layout === current }
                 layout = current
@@ -915,10 +928,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 if (right == visibleLines) {
                     linesAlignRight = right > 0
                 } else if (right > 0) {
+                    mixedDirFallback = true
                     clearDynamicLayout()
                     current = buildLayout(contentWidth, rtl)
                     layout = current
                 }
+            } else if (contentWidth >= maxWidth) {
+                mixedDirFallback = false
             }
             val overflowW = w > contentWidth || (!softWrap && w > maxWidth)
             if (activeDyn == null) {
@@ -1612,14 +1628,17 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val lastNl = TextUtils.lastIndexOf(value, '\n', oldLen, newLen - 1)
         if (lastNl >= 0) dyn.lastParaStart = lastNl + 1
-        if (!dyn.hasTabsOrRtl && containsTabOrRtl(value, oldLen, newLen)) dyn.hasTabsOrRtl = true
+        if (!dyn.hasTabsOrRtl && containsTabOrRtl(value, oldLen, newLen)) {
+            dyn.hasTabsOrRtl = true
+            if (Build.VERSION.SDK_INT >= 29) dyn.discardChunks()
+        }
         activeMountProbe?.onTextDynamicLayoutAppended(this)
         return true
     }
 
     private fun buildPreferredLayout(maxWidth: Int, rtl: Boolean): Layout {
         clearDynamicLayout()
-        if (appendSeen && isDynamicEligible(maxWidth)) {
+        if (appendSeen && !mixedDirFallback && isDynamicEligible(maxWidth)) {
             val dyn = buildDynamicLayout(maxWidth, rtl)
             textExt().dynamic = dyn
             return dyn.layout
@@ -2148,6 +2167,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_APPEND_SEEN: Int = 1 shl 12
         private const val TF_LAYOUT_MEASURED_W: Int = 1 shl 13
         private const val TF_LAYOUT_OVERFLOW_W: Int = 1 shl 14
+        private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 15
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

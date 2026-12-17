@@ -164,15 +164,17 @@ internal class GlassSurface(
         private val radius = first.style.blur.value * first.density
         val height = heights.max()
         // Skia's blur samples three sigmas on either side (+1 texel for filtering). At quarter-res,
-        // each slot's own blur margin already contributes one sigma on each side, so two extra
-        // sigmas per side preserve full 3-sigma separation without inflating backdrop width.
-        val gutter = ceil((if (scale == 0.25f) 2f else 3f) * radius * scale).toInt() + 1
+        // a slot's unused blur margin (lensShift) can supply up to one sigma per side; any missing
+        // margin (e.g. interactive swell or strong refraction) is made up in the gutter so kernels
+        // stay 3-sigma disjoint from neighboring slots.
+        val gutter = computeStripGutter(slots, scale, radius)
 
         fun matches(controls: List<GlassSurface>): Boolean {
             if (
                 controls.size != slots.size ||
                     scale != GlassEffects.blurScale(first.style, first.density) ||
                     radius != first.style.blur.value * first.density ||
+                    gutter != computeStripGutter(controls, scale, radius) ||
                     !inner.hasDisplayList() ||
                     !small.hasDisplayList()
             ) return false
@@ -803,10 +805,18 @@ internal class GlassSurface(
             canvas.translate(m + extra - gx, m + inv * blurY - gy)
             var ox = root.x.toFloat()
             var oy = root.y.toFloat()
+            var ancestorHasLayer = false
             for (i in chain.size - 1 downTo 1) {
                 val p = chain[i]
                 val c = chain[i - 1]
-                if (p.drawBeneathChild(canvas, ox, oy, c, at, clipL, clipT, clipR, clipB)) {
+                // drawBeneathChild paints each ancestor's own background/drawings inline onto the
+                // backdrop canvas; if that ancestor (or one above it) owns a hardware layer, its
+                // draw invalidations route through hostInvalidateLayers without bumping structGen.
+                if (p.extOrNull?.layer != null) ancestorHasLayer = true
+                if (
+                    p.drawBeneathChild(canvas, ox, oy, c, at, clipL, clipT, clipR, clipB) ||
+                        ancestorHasLayer
+                ) {
                     drewInline = true
                 }
                 ox = at[0] + c.offsetX + c.layerTranslationX
@@ -1374,6 +1384,21 @@ internal class GlassSurface(
         // to replay a full screen of content.
         private const val STRIP_CAPACITY = 3
         private var stripVisited = BooleanArray(16)
+
+        private fun computeStripGutter(
+            controls: List<GlassSurface>,
+            scale: Float,
+            radius: Float,
+        ): Int {
+            if (scale != 0.25f) return ceil(3f * radius * scale).toInt() + 1
+            var minShift = radius
+            for (i in controls.indices) {
+                val shift = controls[i].lensShift.toFloat()
+                if (shift < minShift) minShift = shift
+            }
+            val missing = max(0f, radius - max(0f, minShift))
+            return ceil((2f * radius + missing) * scale).toInt() + 1
+        }
 
         @TargetApi(31)
         fun shareBlurs(surfaces: List<GlassSurface>, controls: MutableList<GlassSurface>) {
