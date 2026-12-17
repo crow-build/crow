@@ -236,8 +236,12 @@ internal class GlassSurface(
         blurInner = null
     }
 
-    private var shader: Any? = null // RuntimeShader, compiled once per surface
-    private var shaderSingle = false
+    // RuntimeShaders (typed Any? so this class loads below API 33), each compiled at most once per
+    // surface: a press or a second shape switches between them, and keeping both means a tap and
+    // release reuse them instead of compiling two shaders on the UI thread once the prewarmed ones
+    // run out.
+    private var shader: Any? = null
+    private var singleShader: Any? = null
     private val shadows =
         ArrayList<Any>(1) // the RenderNode of the shapes' one shadow, when there is one
     private var contentW = -1
@@ -941,14 +945,13 @@ internal class GlassSurface(
                     style.dispersion <= 0f &&
                     highlight.value <= 0.001f &&
                     !shapes[0].ghost
+            // Safe casts: only this block writes these fields, always with a RuntimeShader.
             val rs =
-                if (shader != null && shaderSingle == useSingle) {
-                    shader as RuntimeShader
+                if (useSingle) {
+                    singleShader as RuntimeShader?
+                        ?: GlassShaders.obtainSingle().also { singleShader = it }
                 } else {
-                    shaderSingle = useSingle
-                    (if (useSingle) GlassShaders.obtainSingle() else GlassShaders.obtain()).also {
-                        shader = it
-                    }
+                    shader as RuntimeShader? ?: GlassShaders.obtain().also { shader = it }
                 }
             if (useSingle) {
                 GlassEffects.setSingleUniforms(rs, this, style, density, lightAngle, press.value)
@@ -2227,7 +2230,7 @@ half4 main(float2 coord) {
 
     float2 normal = f.xy;
     float2 bend = normal;
-    if (depth > 0.0) {
+    if (depth != 0.0) {
         float2 center = rect.xy + rect.zw * 0.5;
         float2 toCenter = coord - center;
         float2 dome = toCenter / max(length(toCenter), refractionHeight);
