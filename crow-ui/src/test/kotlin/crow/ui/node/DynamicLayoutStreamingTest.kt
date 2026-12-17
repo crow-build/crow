@@ -1180,4 +1180,213 @@ class DynamicLayoutStreamingTest {
             host.discardDisplayList()
         }
     }
+
+    @Test
+    fun mutatedNonStringCharSequenceBypassesDynamicAppendAndMatchesFreshNode() {
+        val style = TextNodeStyle(sizePx = 30f, color = 0xFF111111.toInt(), lineHeightPx = 42f)
+        val node = TextNode("iiiii\nsec", style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+
+        // Promote to DynamicLayout using a mutable non-String CharSequence (StringBuilder).
+        val sb = StringBuilder("iiiii\nsecond")
+        node.setText(sb)
+        node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+        assertIs<DynamicLayout>(node.currentLayout)
+        val widthBefore = node.measuredWidth
+
+        // Mutate the previously held StringBuilder in place (same length) so an identity/prefix
+        // check against `old` alone would wrongly conclude the next value extends `dyn.base`.
+        sb.replace(0, 5, "WWWWW")
+        val next = StringBuilder("WWWWW\nsecond more")
+        node.setText(next)
+        node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+
+        val fresh = TextNode("WWWWW\nsecond more", style).apply { width = LNode.WRAP }
+        fresh.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+        assertTrue(
+            fresh.measuredWidth > widthBefore,
+            "Test setup must widen line 1 (before=$widthBefore, fresh=${fresh.measuredWidth})",
+        )
+        assertEquals("WWWWW\nsecond more", assertNotNull(node.currentLayout).text.toString())
+        assertEquals(fresh.measuredWidth, node.measuredWidth)
+        assertEquals(fresh.measuredHeight, node.measuredHeight)
+
+        val w = maxOf(node.measuredWidth, fresh.measuredWidth) + 16
+        val h = maxOf(node.measuredHeight, fresh.measuredHeight) + 16
+        val bmpActual =
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val bmpFresh =
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            node.drawContent(android.graphics.Canvas(bmpActual), 0f, 0f)
+            fresh.drawContent(android.graphics.Canvas(bmpFresh), 0f, 0f)
+            val pActual = IntArray(w * h)
+            val pFresh = IntArray(w * h)
+            bmpActual.getPixels(pActual, 0, w, 0, 0, w, h)
+            bmpFresh.getPixels(pFresh, 0, w, 0, 0, w, h)
+            assertTrue(
+                pActual.contentEquals(pFresh),
+                "Rendered pixels after in-place CharSequence mutation must match a fresh TextNode",
+            )
+        } finally {
+            bmpActual.recycle()
+            bmpFresh.recycle()
+        }
+    }
+
+    @Test
+    fun swappingOnlyMonospaceRemeasuresOnStaticAndStreamingPaths() {
+        val prop = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), monospace = false)
+        val mono = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), monospace = true)
+
+        // 1. Static single-line fast path.
+        val singleText = "iiiiiiiiiiii"
+        val single = TextNode(singleText, prop).apply { width = LNode.WRAP }
+        single.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val singlePropW = single.measuredWidth
+        single.setStyle(mono)
+        single.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val freshSingle = TextNode(singleText, mono).apply { width = LNode.WRAP }
+        freshSingle.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        assertTrue(
+            single.measuredWidth > singlePropW,
+            "Static single-line width must grow when swapping to monospace ($singlePropW -> ${single.measuredWidth})",
+        )
+        assertEquals(freshSingle.measuredWidth, single.measuredWidth)
+
+        // 2. Static multi-line path.
+        val multiText = "iiiiiiiiiiii\niiiiiiiiiiii"
+        val staticMulti = TextNode(multiText, prop).apply { width = LNode.WRAP }
+        staticMulti.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        assertFalse(staticMulti.currentLayout is DynamicLayout)
+        val multiPropW = staticMulti.measuredWidth
+        staticMulti.setStyle(mono)
+        staticMulti.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val freshMulti = TextNode(multiText, mono).apply { width = LNode.WRAP }
+        freshMulti.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        assertTrue(
+            staticMulti.measuredWidth > multiPropW,
+            "Static multi-line width must grow when swapping to monospace ($multiPropW -> ${staticMulti.measuredWidth})",
+        )
+        assertEquals(freshMulti.measuredWidth, staticMulti.measuredWidth)
+
+        // 3. Streaming DynamicLayout path.
+        val stream = TextNode("iiiiiiii\niiii", prop).apply { width = LNode.WRAP }
+        stream.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        stream.setText("iiiiiiii\niiiiiiiiiiii")
+        stream.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        assertIs<DynamicLayout>(stream.currentLayout)
+        val streamPropW = stream.measuredWidth
+        stream.setStyle(mono)
+        stream.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val freshStream = TextNode("iiiiiiii\niiiiiiiiiiii", mono).apply { width = LNode.WRAP }
+        freshStream.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        assertTrue(
+            stream.measuredWidth > streamPropW,
+            "Streaming DynamicLayout width must grow when swapping to monospace ($streamPropW -> ${stream.measuredWidth})",
+        )
+        assertEquals(freshStream.measuredWidth, stream.measuredWidth)
+        assertFalse(prop.sameLayoutAs(mono), "sameLayoutAs must distinguish monospace")
+        assertFalse(mono.sameLayoutAs(prop), "sameLayoutAs must be symmetric for monospace")
+    }
+
+    @Test
+    fun plainLtrFastDrawSkippedWhenBrushIsSetOnStaticAndDynamicPaths() {
+        val text = "MMMMMM\nMMMMMM"
+        val red = 0xFFFF0000.toInt()
+        val green = 0xFF00AA00.toInt()
+        val blue = 0xFF0000FF.toInt()
+        val transparent = 0x00000000
+
+        // Test both a SolidColor brush (where plain-LTR draw would overwrite paint.color with the
+        // node's base color) and a LinearGradient brush with a transparent base color (where
+        // plain-LTR draw would overwrite paint alpha with 0 and wipe out the gradient).
+        val cases =
+            listOf(
+                Triple("solid", red, crow.ui.Brush.solid(green)),
+                Triple("gradient", transparent, crow.ui.Brush.horizontalGradient(listOf(red, blue))),
+            )
+
+        for ((label, baseColor, brush) in cases) {
+            val style = TextNodeStyle(sizePx = 32f, color = baseColor)
+
+            // 1. Static plain-LTR multi-line path.
+            val staticNode = TextNode(text, style).apply { width = LNode.FILL }
+            staticNode.setBrush(brush)
+            staticNode.measure(maxWidth = 300, maxHeight = LNode.INFINITE)
+            val staticLayout = assertNotNull(staticNode.currentLayout)
+            assertFalse(staticLayout is DynamicLayout)
+
+            // 2. Dynamic plain-LTR streaming path.
+            val dynNode = TextNode("MMMMMM", style).apply { width = LNode.FILL }
+            dynNode.measure(maxWidth = 300, maxHeight = LNode.INFINITE)
+            dynNode.setText(text)
+            dynNode.setBrush(brush)
+            dynNode.measure(maxWidth = 300, maxHeight = LNode.INFINITE)
+            val dynLayout = assertIs<DynamicLayout>(dynNode.currentLayout)
+
+            val w = 300
+            val h = maxOf(staticNode.measuredHeight, dynNode.measuredHeight) + 16
+            val bmpStatic =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val bmpDyn =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val bmpRef =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val probe = CountingProbe()
+            activeMountProbe = probe
+            try {
+                staticNode.drawContent(android.graphics.Canvas(bmpStatic), 0f, 0f)
+                dynNode.drawContent(android.graphics.Canvas(bmpDyn), 0f, 0f)
+                assertEquals(
+                    0,
+                    probe.dynamicLinesDrawn,
+                    "$label: plain-LTR dynamic draw must not run when a Brush is set",
+                )
+
+                // Reference: Layout.draw with the same Brush applied to its paint.
+                val refPaint = staticLayout.paint
+                val prevColor = refPaint.color
+                val prevShader = refPaint.shader
+                try {
+                    crow.ui.applyBrushToPaint(
+                        staticNode,
+                        refPaint,
+                        brush,
+                        staticNode.measuredWidth.toFloat(),
+                        staticNode.measuredHeight.toFloat(),
+                        hardwareAccelerated = false,
+                    )
+                    staticLayout.draw(android.graphics.Canvas(bmpRef))
+                } finally {
+                    refPaint.color = prevColor
+                    refPaint.shader = prevShader
+                }
+
+                val pStatic = IntArray(w * h)
+                val pDyn = IntArray(w * h)
+                val pRef = IntArray(w * h)
+                bmpStatic.getPixels(pStatic, 0, w, 0, 0, w, h)
+                bmpDyn.getPixels(pDyn, 0, w, 0, 0, w, h)
+                bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+                assertTrue(
+                    pRef.any { (it ushr 24) >= 180 },
+                    "$label: reference Layout.draw must paint opaque glyph pixels",
+                )
+                assertTrue(
+                    pStatic.contentEquals(pRef),
+                    "$label: static plain-LTR with Brush must match Layout.draw pixel-for-pixel",
+                )
+                assertTrue(
+                    pDyn.contentEquals(pRef),
+                    "$label: dynamic plain-LTR with Brush must match Layout.draw pixel-for-pixel (dynLayout=$dynLayout)",
+                )
+            } finally {
+                activeMountProbe = null
+                bmpStatic.recycle()
+                bmpDyn.recycle()
+                bmpRef.recycle()
+            }
+        }
+    }
 }

@@ -278,4 +278,133 @@ class GlassLayersTest {
             )
         }
     }
+
+    @Test
+    fun blurStripRebuildsWhenOnlyBlurRadiusChangesWithSameSlotWidths() {
+        // Interactive swell margin on 80x44 at density=1 is 11px, which dominates both 4dp (5px)
+        // and 6dp (7px) blur margins: slot widths, heights, scale (0.5), and gutter stay identical,
+        // isolating BlurStrip.matches' radius check.
+        val interactive4 = GlassStyle(blur = 4.dp, interactive = true)
+        headless(widthDp = 300, heightDp = 120, density = 1f) {
+            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(interactive4))
+            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(interactive4))
+        }.use { app ->
+            app.settle()
+            val controls = List(2) { checkNotNull(app.root.child(it).glassSurface) }
+            val (first, second) = controls
+            fun runFrame(gen: Long) {
+                for (s in controls) s.prepare(1f / 60f, 0f)
+                GlassSurface.shareBlurs(controls, ArrayList())
+                for (s in controls) s.recordLensLayer(gen)
+            }
+
+            runFrame(1L)
+            val stripBefore = checkNotNull(first.blurLayer)
+            assertTrue(stripBefore === second.blurLayer, "controls must share initial half-res strip")
+            val marginBefore = first.margin
+
+            val interactive6 = interactive4.copy(blur = 6.dp)
+            first.style = interactive6
+            second.style = interactive6
+            runFrame(2L)
+
+            assertEquals(
+                marginBefore,
+                first.margin,
+                "test setup requires identical margin/slot width across the blur radius change",
+            )
+            val stripAfter = checkNotNull(first.blurLayer)
+            assertTrue(stripAfter === second.blurLayer, "controls still share a strip at 6dp")
+            assertTrue(
+                stripAfter !== stripBefore,
+                "changing only blur radius while slot widths match must rebuild BlurStrip",
+            )
+        }
+    }
+
+    @Test
+    fun singleShapeShaderSelectedOnlyForOnePlainNonArrowNonDispersiveUntouchedShape() {
+        val plain = GlassStyle.Regular.copy(dispersion = 0f, interactive = true)
+        glassApp(plain).use { app ->
+            val s = app.preparedSurface()
+
+            // 1. One plain, non-arrow, non-dispersive, untouched shape -> single shader.
+            s.recordLensLayer(1L)
+            assertTrue(s.shouldUseSingleShader(), "one plain shape must select single shader")
+            assertTrue(s.selectedSingleShader, "applyEffect must choose LiquidSingle for one plain shape")
+
+            // 2. Arrow shape -> full shader.
+            s.arrowSource = { floatArrayOf(10f, 50f, 30f, 50f, 20f, 62f, 2f) }
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(2L)
+            assertTrue(!s.shouldUseSingleShader(), "arrow shape must select full shader")
+            assertTrue(!s.selectedSingleShader, "applyEffect must choose Liquid when arrow is present")
+
+            // Removing arrow returns to single shader.
+            s.arrowSource = null
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(3L)
+            assertTrue(s.shouldUseSingleShader())
+            assertTrue(s.selectedSingleShader)
+
+            // 3. Dispersion > 0 -> full shader.
+            s.style = plain.copy(dispersion = 0.08f)
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(4L)
+            assertTrue(!s.shouldUseSingleShader(), "dispersion > 0 must select full shader")
+            assertTrue(!s.selectedSingleShader, "applyEffect must choose Liquid when dispersion > 0")
+
+            // Removing dispersion returns to single shader.
+            s.style = plain
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(5L)
+            assertTrue(s.shouldUseSingleShader())
+            assertTrue(s.selectedSingleShader)
+
+            // 4. Touched / highlight > 0.001 -> full shader.
+            s.touchDown(50f, 25f)
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(6L)
+            assertTrue(!s.shouldUseSingleShader(), "touched/highlighted surface must select full shader")
+            assertTrue(!s.selectedSingleShader, "applyEffect must choose Liquid while touch highlight is active")
+        }
+
+        // 5. Two shapes in a GlassGroup -> full shader.
+        headless(widthDp = 300, heightDp = 100, density = 1f) {
+            crow.ui.GlassGroup(Modifier.size(200.dp, 60.dp), style = plain) {
+                crow.ui.Row {
+                    crow.ui.Box(Modifier.size(60.dp, 40.dp).glass(plain))
+                    crow.ui.Box(Modifier.size(60.dp, 40.dp).glass(plain))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val groupSurface = checkNotNull(app.root.child(0).glassSurface)
+            groupSurface.prepare(1f / 60f, 0f)
+            assertEquals(2, groupSurface.shapes.size)
+            groupSurface.recordLensLayer(1L)
+            assertTrue(!groupSurface.shouldUseSingleShader(), "2-shape group must select full shader")
+            assertTrue(!groupSurface.selectedSingleShader, "applyEffect must choose Liquid for 2 shapes")
+        }
+
+        // 6. Single shrinking ghost shape -> full shader.
+        headless(widthDp = 300, heightDp = 100, density = 1f) {
+            crow.ui.GlassGroup(Modifier.size(200.dp, 60.dp), style = plain) {
+                crow.ui.Box(Modifier.size(60.dp, 40.dp).glass(plain))
+            }
+        }.use { app ->
+            app.settle()
+            val groupNode = app.root.child(0)
+            val groupSurface = checkNotNull(groupNode.glassSurface)
+            val memberSurface = checkNotNull(groupNode.child(0).glassSurface)
+            groupSurface.prepare(1f / 60f, 0f)
+            groupSurface.removeMember(memberSurface)
+            groupSurface.prepare(1f / 60f, 0f)
+            assertEquals(1, groupSurface.shapes.size)
+            assertTrue(groupSurface.shapes[0].ghost)
+            groupSurface.recordLensLayer(2L)
+            assertTrue(!groupSurface.shouldUseSingleShader(), "ghost shape must select full shader")
+            assertTrue(!groupSurface.selectedSingleShader, "applyEffect must choose Liquid for a ghost shape")
+        }
+    }
 }
