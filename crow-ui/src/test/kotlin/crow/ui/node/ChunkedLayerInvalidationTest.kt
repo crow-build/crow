@@ -266,4 +266,31 @@ class ChunkedLayerInvalidationTest {
                 )
             }
     }
+
+    @Test
+    fun anchorInsertionsAndRemovalsDoNotTriggerLayerPromotion() {
+        headless(widthDp = 360, heightDp = 640, density = 1f) {
+                Box(Modifier.fillMaxSize()) { Text("plain") }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                val container = app.root.child(0)
+                val endAnchor = LNode(LNode.BOX).apply { isAnchor = true }
+                container.append(endAnchor)
+                // Insert and remove invisible region anchors (more than PROMOTE_AFTER): must not
+                // count as visible structure changes or promote the container to an HW layer.
+                repeat(4) {
+                    val a = LNode(LNode.BOX).apply { isAnchor = true }
+                    container.insertBefore(a, endAnchor)
+                    container.remove(a)
+                }
+                app.drawHardware()
+                assertEquals(
+                    null,
+                    container.extOrNull?.layer,
+                    "invisible anchor insertBefore/remove must not promote container to an HW layer",
+                )
+            }
+    }
 }
