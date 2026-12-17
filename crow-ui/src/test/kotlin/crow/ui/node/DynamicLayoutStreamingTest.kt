@@ -965,4 +965,108 @@ class DynamicLayoutStreamingTest {
             }
         }
     }
+
+    @Test
+    fun wideningDynamicLayoutToSingleLineThenAppendingMeasuresAndDrawsCorrectly() {
+        val style = TextNodeStyle(sizePx = 30f, color = 0xFF111111.toInt())
+        val node = TextNode("Hello world", style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 120, maxHeight = LNode.INFINITE)
+        node.setText("Hello world foo")
+        node.measure(maxWidth = 120, maxHeight = LNode.INFINITE)
+        assertIs<DynamicLayout>(node.currentLayout)
+
+        // Widen so the text fits on a single line via the MeasuredText fast path.
+        node.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+        assertTrue(node.drawsShapedRuns, "Widened text should use single-line MeasuredText fast path")
+        assertTrue(node.measuredWidth > 0)
+
+        // Append more plain text while still fitting on one line at width 1000.
+        val longer = "Hello world foo bar"
+        node.setText(longer)
+        node.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+
+        val fresh = TextNode(longer, style).apply { width = LNode.WRAP }
+        fresh.measure(maxWidth = 1000, maxHeight = LNode.INFINITE)
+        assertEquals(fresh.measuredWidth, node.measuredWidth, "Widened appended text must match fresh width")
+
+        val bmp = android.graphics.Bitmap.createBitmap(1000, 100, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            node.drawContent(android.graphics.Canvas(bmp), 0f, 0f)
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    @Test
+    fun mixedDirectionStreamingWrapTextDoesNotRebuildDynamicLayoutEveryAppend() {
+        val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt())
+        val node = TextNode("Hello world\nسلام دنیا", style).apply { width = LNode.WRAP }
+        node.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+
+        val probe = CountingProbe()
+        activeMountProbe = probe
+        try {
+            var text = "Hello world\nسلام دنیا"
+            repeat(20) { i ->
+                text += " $i"
+                node.setText(text)
+                node.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+            }
+            assertTrue(
+                probe.dynamicBuilt <= 1,
+                "Mixed-direction narrow WRAP stream must not rebuild DynamicLayout on every append (dynamicBuilt=${probe.dynamicBuilt}, staticBuilt=${probe.staticBuilt})",
+            )
+            // Verify layout still matches a fresh TextNode.
+            val fresh = TextNode(text, style).apply { width = LNode.WRAP }
+            fresh.measure(maxWidth = 800, maxHeight = LNode.INFINITE)
+            assertEquals(fresh.measuredWidth, node.measuredWidth)
+            assertEquals(fresh.measuredHeight, node.measuredHeight)
+        } finally {
+            activeMountProbe = null
+        }
+    }
+
+    @Test
+    fun customLineHeightMatchesStaticLayoutForTrailingNewlineAndEmptyParagraphs() {
+        val rng = Random(1234L)
+        for (lineHeightPx in floatArrayOf(18f, 56f)) {
+            val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), lineHeightPx = lineHeightPx)
+            val cases =
+                listOf(
+                    listOf("a", "a\n"),
+                    listOf("a", "a\n", "a\n\n"),
+                    listOf("a", "a\n", "a\n\n", "a\n\nb"),
+                    listOf("a", "a\n\nb"),
+                    listOf("a", "a\n\nb\n"),
+                    listOf("\n", "\n\n", "\n\na\n\n"),
+                    listOf("First line\n", "First line\n\n", "First line\n\nSecond line\n"),
+                )
+            for ((idx, steps) in cases.withIndex()) {
+                val node = TextNode(steps[0], style).apply {
+                    width = LNode.FILL
+                    keepLayout = true
+                }
+                node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                for (s in 1 until steps.size) {
+                    val cur = steps[s]
+                    node.setText(cur)
+                    node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                    val actual = assertIs<DynamicLayout>(node.currentLayout)
+                    val expected = buildReferenceStaticLayout(cur, style, 360, rtl = false)
+                    assertLayoutsEqual(
+                        expected,
+                        actual,
+                        rng,
+                        "lh=$lineHeightPx case=$idx step=$s text=${cur.replace("\n", "\\n")}",
+                    )
+                    val fresh = TextNode(cur, style).apply {
+                        width = LNode.FILL
+                        keepLayout = true
+                    }
+                    fresh.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+                    assertEquals(fresh.measuredHeight, node.measuredHeight)
+                }
+            }
+        }
+    }
 }

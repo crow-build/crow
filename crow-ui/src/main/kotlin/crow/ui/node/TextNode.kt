@@ -342,13 +342,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = (textFlags and TF_APPEND_SEEN) != 0
         set(value) = setTextFlag(TF_APPEND_SEEN, value)
 
+    private var mixedDirFallback: Boolean
+        get() = (textFlags and TF_MIXED_DIR_FALLBACK) != 0
+        set(value) = setTextFlag(TF_MIXED_DIR_FALLBACK, value)
+
     private fun clearDynamicLayout(resetAppend: Boolean = false) {
         val te = textExt
         te?.dynamic?.let {
             if (Build.VERSION.SDK_INT >= 29) it.discardChunks()
             te.dynamic = null
         }
-        if (resetAppend) appendSeen = false
+        if (resetAppend) {
+            appendSeen = false
+            mixedDirFallback = false
+        }
     }
 
     @TargetApi(29)
@@ -386,11 +393,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val isPlainAppend =
             !neverMeasured && old !is Spanned && value !is Spanned && isPrefixAppend(old, value)
         if (isPlainAppend && tryAppendDynamic(old, value)) {
+            measured = null
             clearWidthCaches()
             invalidateLayout()
             return
         }
         appendSeen = isPlainAppend
+        if (!isPlainAppend) mixedDirFallback = false
         clearDynamicLayout()
         measured = null
         layout = null
@@ -740,6 +749,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         ) {
             if (measured == null) shape()
             if (measuredTextWidth <= maxWidth) {
+                if (existingDyn != null) {
+                    clearDynamicLayout()
+                    layout = null
+                }
                 singleLine = true
                 clipToBox = false
                 layoutRtl = rtl
@@ -756,6 +769,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         } else {
             val existing = layout
             if (existing == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
+                if (layoutMaxWidth != maxWidth || layoutRtl != rtl) mixedDirFallback = false
                 current = buildPreferredLayout(maxWidth, rtl)
                 activeDyn = textExt?.dynamic?.takeIf { it.layout === current }
                 layout = current
@@ -875,10 +889,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 if (right == visibleLines) {
                     linesAlignRight = right > 0
                 } else if (right > 0) {
+                    mixedDirFallback = true
                     clearDynamicLayout()
                     current = buildLayout(contentWidth, rtl)
                     layout = current
                 }
+            } else if (contentWidth >= maxWidth) {
+                mixedDirFallback = false
             }
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
@@ -1576,7 +1593,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     private fun buildPreferredLayout(maxWidth: Int, rtl: Boolean): Layout {
         clearDynamicLayout()
-        if (appendSeen && isDynamicEligible(maxWidth)) {
+        if (appendSeen && !mixedDirFallback && isDynamicEligible(maxWidth)) {
             val dyn = buildDynamicLayout(maxWidth, rtl)
             textExt().dynamic = dyn
             return dyn.layout
@@ -2044,6 +2061,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_OVERFLOW_SHIFT: Int = 10
         private const val TF_OVERFLOW_MASK: Int = 0x3 shl TF_OVERFLOW_SHIFT
         private const val TF_APPEND_SEEN: Int = 1 shl 12
+        private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 13
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.
