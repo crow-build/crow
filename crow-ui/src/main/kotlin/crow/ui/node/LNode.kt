@@ -1420,7 +1420,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (child.has(F_SUBTREE_GLOBAL_POS)) markSubtreeHasGlobalPos()
         if (child.ext?.subtreeTouchExpansion == true) markSubtreeHasTouchExpansion()
         for (i in at until list.size) list[i].indexInParent = i
-        structureChanged()
+        if (child.isAnchor) {
+            ext?.chunksStale = true
+        } else {
+            structureChanged()
+        }
         return child
     }
 
@@ -1434,7 +1438,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         addGlassBelow(-child.glassBelow)
         pruneInactiveShaderClock()
         for (i in at until list.size) list[i].indexInParent = i
-        structureChanged()
+        if (child.isAnchor) {
+            ext?.chunksStale = true
+        } else {
+            structureChanged()
+        }
     }
 
     /**

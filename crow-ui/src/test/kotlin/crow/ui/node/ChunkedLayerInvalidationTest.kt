@@ -1,6 +1,8 @@
 package crow.ui.node
 
 import android.graphics.RenderNode
+import crow.runtime.BackStack
+import crow.runtime.NavHost
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -8,6 +10,7 @@ import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Modifier
+import crow.ui.Text
 import crow.ui.VerticalScroll
 import crow.ui.dp
 import crow.ui.drawBehind
@@ -174,6 +177,92 @@ class ChunkedLayerInvalidationTest {
                     1,
                     row80HwDraws,
                     "scrolling row 80 into view must record its chunk on demand",
+                )
+            }
+    }
+
+    @Test
+    fun verticalScrollWithDirectChildrenDefersOffscreenChunksAndUpdatesDirtyChunk() {
+        var row0HwDraws = 0
+        var row45HwDraws = 0
+        var accent by signal(0xFF000000.toInt())
+        var lastRow45Color = 0
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                VerticalScroll(Modifier.fillMaxSize()) {
+                    repeat(60) { i ->
+                        Box(
+                            Modifier.fillMaxWidth().height(40.dp).drawBehind {
+                                if (canvas.isHardwareAccelerated) {
+                                    if (i == 0) row0HwDraws++
+                                    if (i == 45) {
+                                        row45HwDraws++
+                                        lastRow45Color = accent
+                                    }
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                assertEquals(1, row0HwDraws, "visible chunk 0 must be recorded on mount")
+                assertEquals(
+                    0,
+                    row45HwDraws,
+                    "off-screen direct-child chunk 1 must stay unrecorded on mount",
+                )
+
+                val scroll = app.root.child(0)
+                assertTrue(
+                    scroll.extOrNull?.chunkDirty != null,
+                    "VerticalScroll with >32 direct children must record in chunks",
+                )
+
+                scroll.scrollY = 45 * 40
+                app.drawHardware()
+                assertEquals(1, row0HwDraws, "chunk 0 must stay recorded once while scrolling")
+                assertEquals(1, row45HwDraws, "scrolling row 45 into view records chunk 1 once")
+                assertEquals(0xFF000000.toInt(), lastRow45Color)
+
+                // Invalidating a child inside chunk 1 re-records chunk 1 without re-recording chunk 0.
+                accent = 0xFFFF0000.toInt()
+                app.settle()
+                app.drawHardware()
+                assertEquals(1, row0HwDraws, "clean chunk 0 must not re-record")
+                assertEquals(2, row45HwDraws, "dirty chunk 1 must re-record on child draw change")
+                assertEquals(0xFFFF0000.toInt(), lastRow45Color)
+            }
+    }
+
+    @Test
+    fun navHostContainerBoxDoesNotPromoteToRedundantHardwareLayerAcrossPushes() {
+        val stack = BackStack("home")
+        headless(widthDp = 360, heightDp = 640, density = 2f) {
+                Box(Modifier.fillMaxSize()) {
+                    NavHost(stack) { route ->
+                        Box(Modifier.fillMaxSize()) { Text(route) }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                val container = app.root.child(0)
+
+                // Push multiple screens (exceeding PROMOTE_AFTER = 3); the bare NavHost wrapper Box
+                // must never allocate its own redundant RenderNode layer.
+                for (i in 1..4) {
+                    stack.push("detail-$i")
+                    app.frame(dtMillis = 0L)
+                    app.drawHardware()
+                    app.settle()
+                }
+                assertEquals(
+                    null,
+                    container.extOrNull?.layer,
+                    "bare NavHost wrapper Box must not wrap promoted screen layers in an extra layer",
                 )
             }
     }
