@@ -913,4 +913,150 @@ class DormancyWakeAndMountPrimeTest {
                 assertTrue(app.findOrNull("outer1/inner3") != null)
             }
     }
+
+    @Test
+    fun resizedLayerQueuesDirtyDuringMeasureBeforeDraw() {
+        headless(widthDp = 240, heightDp = 400, density = 1f) {
+                Box(Modifier.fillMaxSize()) {
+                    Column(Modifier.fillMaxSize().graphicsLayer { alpha = 0.99f }) {
+                        Text("Header")
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.hardwareFrame()
+                val screenLayer = app.root.child(0).child(0)
+                screenLayer.isDormant = true
+                app.hardwareFrame()
+                app.resize(widthDp = 300, heightDp = 400)
+                app.hardwareFrame()
+
+                // Wake and run ONLY measure/layout (not draw): LNode.measure() must detect the
+                // size mismatch against the RenderNode and queue screenLayer in host.dirtyLayers.
+                screenLayer.isDormant = false
+                crow.signals.flush()
+                app.host.measure(
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        app.widthPx,
+                        android.view.View.MeasureSpec.EXACTLY,
+                    ),
+                    android.view.View.MeasureSpec.makeMeasureSpec(
+                        app.heightPx,
+                        android.view.View.MeasureSpec.EXACTLY,
+                    ),
+                )
+                assertTrue(
+                    app.host.dirtyLayers.contains(screenLayer),
+                    "measure() must queue resized dormant layer before draw runs",
+                )
+            }
+    }
+
+    @Test
+    fun directMeasureAndDrawInvalidateReleasedSingleLineTextOnRtlFlip() {
+        val style = crow.ui.node.TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt())
+        val rn = RenderNode("rtl-direct-test")
+        rn.setPosition(0, 0, 400, 100)
+        try {
+            // 1. Direct measureContent() (no ParallelShaper) after HW release + RTL flip.
+            val nodeForMeasure = TextNode("123!", style).apply { width = LNode.WRAP }
+            nodeForMeasure.measure(maxWidth = 400, maxHeight = LNode.INFINITE)
+            val c1 = rn.beginRecording()
+            try {
+                nodeForMeasure.drawContent(c1, 0f, 0f)
+            } finally {
+                rn.endRecording()
+            }
+            val shapesBeforeMeasureFlip = nodeForMeasure.shapeCount
+            nodeForMeasure.setExplicitRtl(true)
+            nodeForMeasure.measure(maxWidth = 400, maxHeight = LNode.INFINITE)
+            assertTrue(
+                nodeForMeasure.shapeCount > shapesBeforeMeasureFlip,
+                "measureContent() must re-shape released single-line text when RTL flips",
+            )
+
+            // 2. Direct drawContent() after HW release + RTL flip (before measure runs).
+            val nodeForDraw = TextNode("123!", style).apply { width = LNode.WRAP }
+            nodeForDraw.measure(maxWidth = 400, maxHeight = LNode.INFINITE)
+            val c2 = rn.beginRecording()
+            try {
+                nodeForDraw.drawContent(c2, 0f, 0f)
+            } finally {
+                rn.endRecording()
+            }
+            val shapesBeforeDrawFlip = nodeForDraw.shapeCount
+            nodeForDraw.setExplicitRtl(true)
+            val bmp =
+                android.graphics.Bitmap.createBitmap(200, 60, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                nodeForDraw.drawContent(android.graphics.Canvas(bmp), 0f, 0f)
+            } finally {
+                bmp.recycle()
+            }
+            assertTrue(
+                nodeForDraw.shapeCount > shapesBeforeDrawFlip,
+                "drawMeasured() must re-shape released single-line text when RTL flips before measure",
+            )
+        } finally {
+            rn.discardDisplayList()
+        }
+    }
+
+    @Test
+    fun ellipsizedPlainStringDrawsEllipsisAndTabbedStringMeasuresTabStops() {
+        val style = crow.ui.node.TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt())
+        // 1. Ellipsized plain LTR String must NOT take drawStaticPlainLtr (must render ellipsis).
+        val ellipNode =
+            TextNode(
+                    "This plain ASCII paragraph is long enough to overflow two lines and show a trailing ellipsis.",
+                    style,
+                )
+                .apply {
+                    width = LNode.WRAP
+                    setMaxLines(2)
+                    setOverflow(TextNode.OVERFLOW_ELLIPSIS)
+                }
+        ellipNode.measure(maxWidth = 220, maxHeight = LNode.INFINITE)
+        val ellipLayout = checkNotNull(ellipNode.currentLayout)
+        assertTrue(ellipLayout.getEllipsisCount(1) > 0, "line 1 must be ellipsized")
+        val w = 240
+        val h = ellipNode.measuredHeight + 20
+        val bmpActual =
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        val bmpRef =
+            android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+        try {
+            ellipNode.drawContent(android.graphics.Canvas(bmpActual), 0f, 0f)
+            ellipLayout.paint.color = style.color
+            ellipLayout.draw(android.graphics.Canvas(bmpRef))
+            val pActual = IntArray(w * h)
+            val pRef = IntArray(w * h)
+            bmpActual.getPixels(pActual, 0, w, 0, 0, w, h)
+            bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+            assertTrue(
+                pActual.contentEquals(pRef),
+                "ellipsized plain LTR String must fall back to Layout.draw and render ellipsis",
+            )
+        } finally {
+            bmpActual.recycle()
+            bmpRef.recycle()
+        }
+
+        // 2. Wrapped plain String with tabs must NOT take plainForMeasure (must honor tab stops).
+        val tabText = "A\t\t\tB\nX"
+        val tabNode = TextNode(tabText, style).apply { width = LNode.WRAP }
+        tabNode.measure(maxWidth = 400, maxHeight = LNode.INFINITE)
+        val tabLayout = checkNotNull(tabNode.currentLayout)
+        var expectedTabW = 0
+        for (line in 0 until tabLayout.lineCount) {
+            expectedTabW =
+                maxOf(expectedTabW, kotlin.math.ceil(tabLayout.getLineWidth(line)).toInt())
+        }
+        assertEquals(
+            kotlin.math.min(expectedTabW, 400),
+            tabNode.measuredWidth,
+            "tab-containing String must fall back from plainForMeasure to StaticLayout.getLineWidth",
+        )
+    }
 }
