@@ -744,16 +744,25 @@ class MountCostProbeTest {
         val snapE = measureDetailScreenPushScenario()
         println(snapE.report())
 
-        // Sanity & perf guard assertions locking mount-cost gains across Scenarios A–D.
+        // Sanity & perf guard assertions locking mount-cost gains across Scenarios A–E.
         assertEquals(702, snapA.nodesCreated, "Scenario A node count")
         assertEquals(200, snapA.textNodesCreated, "Scenario A text node count")
         assertTrue(
-            snapA.netBytes <= 560_000L,
-            "Scenario A net bytes ${snapA.netBytes} exceeded guard 560,000 B (baseline 1,080,528 B)",
+            snapA.netBytes <= 340_000L,
+            "Scenario A net bytes ${snapA.netBytes} exceeded guard 340,000 B (baseline 308,888 B)",
         )
         assertTrue(
             snapA.nodeExtAllocated <= 310,
             "Scenario A nodeExt ${snapA.nodeExtAllocated} exceeded guard 310 (baseline 402)",
+        )
+        assertTrue(
+            (snapA.nodeSubExtByKind["Semantics"] ?: 0) <= 105,
+            "Scenario A Semantics subExt ${snapA.nodeSubExtByKind["Semantics"]} exceeded guard 105 (baseline 300)",
+        )
+        assertEquals(
+            0,
+            snapA.semanticsScopesAllocated,
+            "Scenario A must allocate 0 SemanticsScopes",
         )
         assertEquals(
             0,
@@ -763,6 +772,7 @@ class MountCostProbeTest {
         assertEquals(0, snapA.nodesMeasuredMoreThanOnce, "Scenario A must not double-measure nodes")
         assertEquals(0, snapA.intrinsicQueries, "Scenario A must not run intrinsic queries")
         assertEquals(200, snapA.textShaped, "Scenario A must shape each TextNode exactly once")
+        assertEquals(0, snapA.textDoubleShaped, "Scenario A must not double-shape any TextNode")
         assertEquals(0, snapA.textStaticBuilt, "Scenario A must stay on single-line MeasuredText path")
         assertEquals(0, snapA.textBoringBuilt, "Scenario A must stay on single-line MeasuredText path")
         assertTrue(
@@ -796,8 +806,13 @@ class MountCostProbeTest {
         assertEquals(101, snapB.nodesCreated, "Scenario B node count")
         assertEquals(20, snapB.textNodesCreated, "Scenario B text node count")
         assertTrue(
-            snapB.netBytes <= 92_000L,
-            "Scenario B net bytes ${snapB.netBytes} exceeded guard 92,000 B (baseline 107,568 B)",
+            snapB.netBytes <= 65_000L,
+            "Scenario B net bytes ${snapB.netBytes} exceeded guard 65,000 B (baseline 50,736 B)",
+        )
+        assertEquals(
+            0,
+            snapB.nodeSubExtByKind["Semantics"] ?: 0,
+            "Scenario B clickable cards must not allocate NodeSemanticsExt (baseline 20)",
         )
         assertEquals(0, snapB.nodesMeasuredMoreThanOnce, "Scenario B must not double-measure nodes")
         assertEquals(20, snapB.textShaped, "Scenario B must shape each TextNode once")
@@ -815,12 +830,17 @@ class MountCostProbeTest {
         assertEquals(121, snapC.nodesCreated, "Scenario C must mount direct LazyListNode (baseline 128)")
         assertEquals(60, snapC.textNodesCreated, "Scenario C text node count")
         assertTrue(
-            snapC.netBytes <= 135_000L,
-            "Scenario C net bytes ${snapC.netBytes} exceeded guard 135,000 B (baseline 165,440 B)",
+            snapC.netBytes <= 125_000L,
+            "Scenario C net bytes ${snapC.netBytes} exceeded guard 125,000 B (baseline 116,688 B)",
         )
         assertTrue(
             snapC.nodeExtAllocated <= 32,
             "Scenario C nodeExt ${snapC.nodeExtAllocated} exceeded guard 32 (baseline 35)",
+        )
+        assertEquals(
+            0,
+            snapC.semanticsScopesAllocated,
+            "Scenario C must reuse scratch SemanticsScope (baseline 30)",
         )
         assertEquals(0, snapC.nodesMeasuredMoreThanOnce, "Scenario C must not double-measure nodes")
         assertEquals(60, snapC.textShaped, "Scenario C must shape each TextNode once")
@@ -843,8 +863,12 @@ class MountCostProbeTest {
         assertEquals(705, snapD.nodesCreated, "Scenario D node count")
         assertEquals(200, snapD.textNodesCreated, "Scenario D text node count")
         assertTrue(
-            snapD.netBytes <= 565_000L,
-            "Scenario D net bytes ${snapD.netBytes} exceeded guard 565,000 B (baseline 1,087,088 B)",
+            snapD.netBytes <= 345_000L,
+            "Scenario D net bytes ${snapD.netBytes} exceeded guard 345,000 B (baseline 314,176 B)",
+        )
+        assertTrue(
+            (snapD.nodeSubExtByKind["Semantics"] ?: 0) <= 105,
+            "Scenario D Semantics subExt ${snapD.nodeSubExtByKind["Semantics"]} exceeded guard 105 (baseline 300)",
         )
         assertEquals(
             0,
@@ -853,21 +877,26 @@ class MountCostProbeTest {
         )
         assertEquals(0, snapD.nodesMeasuredMoreThanOnce, "Scenario D must not double-measure nodes")
         assertEquals(200, snapD.textShaped, "Scenario D must shape each TextNode once")
+        assertEquals(0, snapD.textDoubleShaped, "Scenario D must not double-shape any TextNode")
         assertTrue(
-            snapD.ownersCreated <= 19,
-            "Scenario D owners ${snapD.ownersCreated} exceeded guard 19 (baseline 1,319)",
+            snapD.ownersCreated <= 16,
+            "Scenario D owners ${snapD.ownersCreated} exceeded guard 16 (baseline 19)",
         )
         assertTrue(
-            snapD.signalsCreated <= 8,
-            "Scenario D signals ${snapD.signalsCreated} exceeded guard 8 (baseline 1,108)",
+            snapD.signalsCreated <= 2,
+            "Scenario D signals ${snapD.signalsCreated} exceeded guard 2 (baseline 8)",
         )
         assertTrue(
-            snapD.activeSubscriptions <= 4,
-            "Scenario D active subs ${snapD.activeSubscriptions} exceeded guard 4 (baseline 704)",
+            snapD.signalWrites <= 2,
+            "Scenario D signal writes ${snapD.signalWrites} exceeded guard 2 (baseline 8)",
         )
         assertTrue(
-            snapD.hwLayersRecorded <= 3,
-            "Scenario D HW layers ${snapD.hwLayersRecorded} exceeded guard 3 (baseline 105)",
+            snapD.activeSubscriptions <= 3,
+            "Scenario D active subs ${snapD.activeSubscriptions} exceeded guard 3 (baseline 4)",
+        )
+        assertTrue(
+            snapD.hwLayersRecorded <= 2,
+            "Scenario D HW layers ${snapD.hwLayersRecorded} exceeded guard 2 (baseline 3)",
         )
         assertTrue(
             snapD.hwChunksRecorded <= 1,
@@ -876,6 +905,54 @@ class MountCostProbeTest {
         assertTrue(
             snapD.hwDrawSelfCalls <= 255,
             "Scenario D hwDrawSelf ${snapD.hwDrawSelfCalls} exceeded guard 255 (baseline 713)",
+        )
+
+        assertEquals(78, snapE.nodesCreated, "Scenario E node count")
+        assertEquals(68, snapE.textNodesCreated, "Scenario E text node count")
+        assertTrue(
+            snapE.netBytes <= 105_000L,
+            "Scenario E net bytes ${snapE.netBytes} exceeded guard 105,000 B (baseline 94,880 B)",
+        )
+        assertEquals(
+            0,
+            snapE.nodeSubExtByKind["Semantics"] ?: 0,
+            "Scenario E clickable lines must not allocate NodeSemanticsExt (baseline 65)",
+        )
+        assertEquals(0, snapE.nodesMeasuredMoreThanOnce, "Scenario E must not double-measure nodes")
+        assertEquals(68, snapE.textShaped, "Scenario E must shape each TextNode once")
+        assertEquals(0, snapE.textDoubleShaped, "Scenario E must not double-shape any TextNode")
+        assertTrue(
+            snapE.ownersCreated <= 26,
+            "Scenario E owners ${snapE.ownersCreated} exceeded guard 26 (baseline 29)",
+        )
+        assertTrue(
+            snapE.signalsCreated <= 4,
+            "Scenario E signals ${snapE.signalsCreated} exceeded guard 4 (baseline 13)",
+        )
+        assertTrue(
+            snapE.signalWrites <= 2,
+            "Scenario E signal writes ${snapE.signalWrites} exceeded guard 2 (baseline 9)",
+        )
+        assertTrue(
+            snapE.activeSubscriptions <= 7,
+            "Scenario E active subs ${snapE.activeSubscriptions} exceeded guard 7 (baseline 9)",
+        )
+        assertTrue(
+            snapE.modifiersAllocated <= 10,
+            "Scenario E modifiers ${snapE.modifiersAllocated} exceeded guard 10 (baseline 133)",
+        )
+        assertTrue(
+            snapE.hwLayersRecorded <= 3,
+            "Scenario E HW layers ${snapE.hwLayersRecorded} exceeded guard 3 (baseline 4)",
+        )
+        assertEquals(
+            1,
+            snapE.hwChunksRecorded,
+            "Scenario E direct VerticalScroll children must record 1 visible chunk (baseline 0)",
+        )
+        assertTrue(
+            snapE.hwDrawSelfCalls <= 65,
+            "Scenario E hwDrawSelf ${snapE.hwDrawSelfCalls} exceeded guard 65 (baseline 86)",
         )
     }
 
