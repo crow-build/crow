@@ -21,52 +21,96 @@ internal class NodeExt {
      */
     var explicitRtl: Boolean = false
 
-    private fun layout(): NodeLayoutExt = layout ?: NodeLayoutExt().also { layout = it }
+    private fun layout(): NodeLayoutExt =
+        layout ?: NodeLayoutExt().also {
+            layout = it
+            activeMountProbe?.onNodeSubExtAllocated("Layout")
+        }
 
     private fun layoutExtra(): NodeLayoutExtra {
         val l = layout()
-        return l.extra ?: NodeLayoutExtra().also { l.extra = it }
+        return l.extra ?: NodeLayoutExtra().also {
+            l.extra = it
+            activeMountProbe?.onNodeSubExtAllocated("LayoutExtra")
+        }
     }
 
-    private fun visual(): NodeVisualExt = visual ?: NodeVisualExt().also { visual = it }
+    private fun visual(): NodeVisualExt =
+        visual ?: NodeVisualExt().also {
+            visual = it
+            activeMountProbe?.onNodeSubExtAllocated("Visual")
+        }
 
     private fun visualExtra(): NodeVisualExtra {
         val v = visual()
-        return v.extra ?: NodeVisualExtra().also { v.extra = it }
+        return v.extra ?: NodeVisualExtra().also {
+            v.extra = it
+            activeMountProbe?.onNodeSubExtAllocated("VisualExtra")
+        }
     }
 
-    private fun layerExt(): NodeLayerExt = layerExt ?: NodeLayerExt().also { layerExt = it }
+    private fun layerExt(): NodeLayerExt =
+        layerExt ?: NodeLayerExt().also {
+            layerExt = it
+            activeMountProbe?.onNodeSubExtAllocated("Layer")
+        }
 
     private fun layerExtra(): NodeLayerExtra {
         val le = layerExt()
-        return le.extra ?: NodeLayerExtra().also { le.extra = it }
+        return le.extra ?: NodeLayerExtra().also {
+            le.extra = it
+            activeMountProbe?.onNodeSubExtAllocated("LayerExtra")
+        }
     }
 
-    private fun input(): NodeInputExt = input ?: NodeInputExt().also { input = it }
+    private fun input(): NodeInputExt =
+        input ?: NodeInputExt().also {
+            input = it
+            activeMountProbe?.onNodeSubExtAllocated("Input")
+        }
 
     private fun inputExtra(): NodeInputExtra {
         val i = input()
-        return i.extra ?: NodeInputExtra().also { i.extra = it }
+        return i.extra ?: NodeInputExtra().also {
+            i.extra = it
+            activeMountProbe?.onNodeSubExtAllocated("InputExtra")
+        }
     }
 
     private fun semantics(): NodeSemanticsExt =
-        semantics ?: NodeSemanticsExt().also { semantics = it }
+        semantics ?: NodeSemanticsExt().also {
+            semantics = it
+            activeMountProbe?.onNodeSubExtAllocated("Semantics")
+        }
 
     private fun semanticsExtra(): NodeSemanticsExtra {
         val s = semantics()
-        return s.extra ?: NodeSemanticsExtra().also { s.extra = it }
+        return s.extra ?: NodeSemanticsExtra().also {
+            s.extra = it
+            activeMountProbe?.onNodeSubExtAllocated("SemanticsExtra")
+        }
     }
 
-    private fun misc(): NodeMiscExt = misc ?: NodeMiscExt().also { misc = it }
+    private fun misc(): NodeMiscExt =
+        misc ?: NodeMiscExt().also {
+            misc = it
+            activeMountProbe?.onNodeSubExtAllocated("Misc")
+        }
 
     private fun scroll(): NodeScrollExt {
         val m = misc()
-        return m.scroll ?: NodeScrollExt().also { m.scroll = it }
+        return m.scroll ?: NodeScrollExt().also {
+            m.scroll = it
+            activeMountProbe?.onNodeSubExtAllocated("Scroll")
+        }
     }
 
     private fun callbacks(): NodeCallbacksExt {
         val m = misc()
-        return m.callbacks ?: NodeCallbacksExt().also { m.callbacks = it }
+        return m.callbacks ?: NodeCallbacksExt().also {
+            m.callbacks = it
+            activeMountProbe?.onNodeSubExtAllocated("Callbacks")
+        }
     }
 
     // --- Misc (host, owner) -----------------------------------------------------------------

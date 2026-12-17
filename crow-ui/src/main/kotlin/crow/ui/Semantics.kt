@@ -33,6 +33,9 @@ public enum class LiveRegion(internal val platform: Int) {
  * accessibility services in place (like [Modifier.rangeSemantics]).
  */
 public class SemanticsScope internal constructor() {
+    init {
+        crow.ui.node.activeMountProbe?.onSemanticsScopeAllocated()
+    }
     private var _contentDescription: String? = null
     internal var hasContentDescription: Boolean = false
         private set

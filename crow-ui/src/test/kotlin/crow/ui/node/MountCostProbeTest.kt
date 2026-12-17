@@ -38,6 +38,15 @@ import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
+import crow.ui.graphicsLayer
+import crow.ui.height
+import crow.ui.nestedScroll
+import crow.ui.NestedScrollConnection
+import crow.ui.NestedScrollSource
+import crow.ui.Offset
+import crow.ui.ScrollState
+import crow.ui.safeDrawingPadding
+import crow.style.style
 import crow.ui.node.PerfGuardHelpers.allocatedBytes
 import crow.ui.padding
 import crow.ui.semantics
@@ -54,6 +63,20 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+
+private val DetailHeadingStyle = TextStyle(fontSizeSp = 18f, color = 0xFF1B1B1F.toInt())
+private val DetailBodyStyle = TextStyle(fontSizeSp = 15f, color = 0xFF5E5E66.toInt())
+private val DetailButtonStyle = style {
+    background(0xFF6750A4.toInt())
+    contentColor(0xFFFFFFFF.toInt())
+    shape(RoundedCornerShape(20.dp))
+    padding(horizontal = 24.dp, vertical = 10.dp)
+    textStyle(TextStyle(fontSizeSp = 15f, fontWeight = FontWeight.Medium))
+    pressed {
+        scale(0.96f)
+        overlay(0x29FFFFFF)
+    }
+}
 
 /**
  * Deterministic mount-cost probe for Crow UI's core mount path (build + first measure/layout +
@@ -111,6 +134,8 @@ class MountCostProbeTest {
         val nodesCreated: Int,
         val textNodesCreated: Int,
         val nodeExtAllocated: Int,
+        val nodeSubExtByKind: Map<String, Int>,
+        val semanticsScopesAllocated: Int,
         val layoutChainPromoted: Int,
         val measureEntered: Int,
         val measureExecuted: Int,
@@ -122,6 +147,8 @@ class MountCostProbeTest {
         val textBoringChecks: Int,
         val textBoringBuilt: Int,
         val textStaticBuilt: Int,
+        val textDoubleShaped: Int,
+        val textLineWidthMeasured: Int,
         val textDesiredWidth: Int,
         val ownersCreated: Int,
         val ownersDisposed: Int,
@@ -136,12 +163,18 @@ class MountCostProbeTest {
         val swDrawSelfCalls: Int,
         val hwDrawSelfCalls: Int,
         val hwLayersRecorded: Int,
+        val hwLayerKinds: List<String>,
         val hwChunksRecorded: Int,
         val hwRootRecorded: Int,
     ) {
         fun report(): String {
             val n = nodesCreated.coerceAtLeast(1).toDouble()
             val t = textNodesCreated.coerceAtLeast(1).toDouble()
+            val subExtTop =
+                nodeSubExtByKind.entries
+                    .sortedByDescending { it.value }
+                    .joinToString(", ") { "${it.key}=${it.value}" }
+            val subExtTotal = nodeSubExtByKind.values.sum()
             val modTop =
                 modifiersByType.entries
                     .sortedByDescending { it.value }
@@ -164,13 +197,13 @@ class MountCostProbeTest {
                     "  bytes: net=$netBytes B (raw=$rawBytes, base=$baselineBytes), perNode=${(netBytes / n).toLong()} B"
                 )
                 appendLine(
-                    "  nodes: created=$nodesCreated (text=$textNodesCreated), nodeExt=$nodeExtAllocated (${String.format("%.2f", nodeExtAllocated / n)}/node), chainPromoted=$layoutChainPromoted"
+                    "  nodes: created=$nodesCreated (text=$textNodesCreated), nodeExt=$nodeExtAllocated (${String.format("%.2f", nodeExtAllocated / n)}/node), subExt=$subExtTotal [$subExtTop], semScopes=$semanticsScopesAllocated, chainPromoted=$layoutChainPromoted"
                 )
                 appendLine(
                     "  layout: measureEntered=$measureEntered, measureExec=$measureExecuted (${String.format("%.2f", measureExecuted / n)}/node), multiMeasured=$nodesMeasuredMoreThanOnce (max=$maxMeasuresPerNode), intrinsics=$intrinsicQueries, placeExec=$placeExecuted (${String.format("%.2f", placeExecuted / n)}/node)"
                 )
                 appendLine(
-                    "  text: shaped=$textShaped (${String.format("%.2f", textShaped / t)}/text), boringChecks=$textBoringChecks, boringBuilt=$textBoringBuilt, staticBuilt=$textStaticBuilt, desiredWidth=$textDesiredWidth"
+                    "  text: shaped=$textShaped (${String.format("%.2f", textShaped / t)}/text), boringChecks=$textBoringChecks, boringBuilt=$textBoringBuilt, staticBuilt=$textStaticBuilt, doubleShaped=$textDoubleShaped, lineWMeasured=$textLineWidthMeasured, desiredWidth=$textDesiredWidth"
                 )
                 appendLine(
                     "  signals: ownersCreated=$ownersCreated (disposed=$ownersDisposed, live=${ownersCreated - ownersDisposed}, ${String.format("%.2f", ownersCreated / n)}/node), signalsCreated=$signalsCreated, writes=$signalWrites, activeSubs=$activeSubscriptions (${String.format("%.2f", activeSubscriptions / n)}/node)"
@@ -182,7 +215,7 @@ class MountCostProbeTest {
                     "  modifiers: total=$modifiersAllocated (${String.format("%.2f", modifiersAllocated / n)}/node) [$modTop]"
                 )
                 appendLine(
-                    "  draw: swDrawSelf=$swDrawSelfCalls (${String.format("%.2f", swDrawSelfCalls / n)}/node) | hwDrawSelf=$hwDrawSelfCalls (${String.format("%.2f", hwDrawSelfCalls / n)}/node), hwLayers=$hwLayersRecorded, hwChunks=$hwChunksRecorded, hwRoot=$hwRootRecorded"
+                    "  draw: swDrawSelf=$swDrawSelfCalls (${String.format("%.2f", swDrawSelfCalls / n)}/node) | hwDrawSelf=$hwDrawSelfCalls (${String.format("%.2f", hwDrawSelfCalls / n)}/node), hwLayers=$hwLayersRecorded $hwLayerKinds, hwChunks=$hwChunksRecorded, hwRoot=$hwRootRecorded"
                 )
             }
         }
@@ -192,6 +225,7 @@ class MountCostProbeTest {
         var nodesCreated = 0
         var textNodesCreated = 0
         var nodeExtAllocated = 0
+        var semanticsScopesAllocated = 0
         var layoutChainPromoted = 0
         var measureEntered = 0
         var measureExecuted = 0
@@ -201,6 +235,7 @@ class MountCostProbeTest {
         var textBoringChecks = 0
         var textBoringBuilt = 0
         var textStaticBuilt = 0
+        var textLineWidthMeasured = 0
         var textDesiredWidth = 0
         var modifiersAllocated = 0
         var drawSelfCalls = 0
@@ -209,6 +244,10 @@ class MountCostProbeTest {
         var rootRecorded = 0
 
         val measuresPerNode = IdentityHashMap<LNode, Int>()
+        val shapedTextNodes = IdentityHashMap<TextNode, Boolean>()
+        val staticTextNodes = IdentityHashMap<TextNode, Boolean>()
+        val subExtByKind = HashMap<String, Int>()
+        val layerKinds = ArrayList<String>()
         val modifiersByType = HashMap<String, Int>()
 
         val createdOwners = ArrayList<Owner>()
@@ -225,6 +264,14 @@ class MountCostProbeTest {
 
         override fun onNodeExtAllocated(node: LNode) {
             nodeExtAllocated++
+        }
+
+        override fun onNodeSubExtAllocated(kind: String) {
+            subExtByKind[kind] = (subExtByKind[kind] ?: 0) + 1
+        }
+
+        override fun onSemanticsScopeAllocated() {
+            semanticsScopesAllocated++
         }
 
         override fun onLayoutChainPromoted(node: LNode) {
@@ -250,6 +297,7 @@ class MountCostProbeTest {
 
         override fun onTextShaped(node: TextNode) {
             textShaped++
+            shapedTextNodes[node] = true
         }
 
         override fun onTextBoringLayoutCheck(node: TextNode) {
@@ -262,6 +310,11 @@ class MountCostProbeTest {
 
         override fun onTextStaticLayoutBuilt(node: TextNode) {
             textStaticBuilt++
+            staticTextNodes[node] = true
+        }
+
+        override fun onTextLineWidthMeasured(node: TextNode, lines: Int) {
+            textLineWidthMeasured += lines
         }
 
         override fun onTextDesiredWidth(node: TextNode) {
@@ -280,6 +333,18 @@ class MountCostProbeTest {
 
         override fun onLayerRecorded(node: LNode) {
             layersRecorded++
+            val kindName =
+                when (node.kind) {
+                    LNode.BOX -> "BOX"
+                    LNode.ROW -> "ROW"
+                    LNode.COLUMN -> "COLUMN"
+                    LNode.SCROLL -> "SCROLL"
+                    LNode.HSCROLL -> "HSCROLL"
+                    LNode.TEXT -> "TEXT"
+                    LNode.LAZY -> "LAZY"
+                    else -> "K${node.kind}"
+                }
+            layerKinds.add("$kindName(${node.measuredWidth}x${node.measuredHeight})")
         }
 
         override fun onChunkRecorded(node: LNode) {
@@ -404,6 +469,7 @@ class MountCostProbeTest {
             var activeSubs = 0
             val hwDraw: Int
             val hwLayers: Int
+            val hwLayerKinds: List<String>
             val hwChunks: Int
             val hwRoot: Int
             run {
@@ -444,6 +510,7 @@ class MountCostProbeTest {
                         }
                         hwDraw = hwRec.drawSelfCalls
                         hwLayers = hwRec.layersRecorded
+                        hwLayerKinds = hwRec.layerKinds
                         hwChunks = hwRec.chunksRecorded
                         hwRoot = hwRec.rootRecorded
                     }
@@ -459,6 +526,7 @@ class MountCostProbeTest {
                 swDraw = swDraw,
                 hwDraw = hwDraw,
                 hwLayers = hwLayers,
+                hwLayerKinds = hwLayerKinds,
                 hwChunks = hwChunks,
                 hwRoot = hwRoot,
             )
@@ -477,6 +545,7 @@ class MountCostProbeTest {
         swDraw: Int,
         hwDraw: Int,
         hwLayers: Int,
+        hwLayerKinds: List<String>,
         hwChunks: Int,
         hwRoot: Int,
     ): MountSnapshot {
@@ -486,6 +555,10 @@ class MountCostProbeTest {
             if (count > 1) multiMeasured++
             if (count > maxMeasures) maxMeasures = count
         }
+        var doubleShaped = 0
+        for (node in rec.staticTextNodes.keys) {
+            if (rec.shapedTextNodes.containsKey(node)) doubleShaped++
+        }
         return MountSnapshot(
             name = name,
             netBytes = (rawBytes - baseline).coerceAtLeast(0L),
@@ -494,6 +567,8 @@ class MountCostProbeTest {
             nodesCreated = rec.nodesCreated,
             textNodesCreated = rec.textNodesCreated,
             nodeExtAllocated = rec.nodeExtAllocated,
+            nodeSubExtByKind = rec.subExtByKind,
+            semanticsScopesAllocated = rec.semanticsScopesAllocated,
             layoutChainPromoted = rec.layoutChainPromoted,
             measureEntered = rec.measureEntered,
             measureExecuted = rec.measureExecuted,
@@ -505,6 +580,8 @@ class MountCostProbeTest {
             textBoringChecks = rec.textBoringChecks,
             textBoringBuilt = rec.textBoringBuilt,
             textStaticBuilt = rec.textStaticBuilt,
+            textDoubleShaped = doubleShaped,
+            textLineWidthMeasured = rec.textLineWidthMeasured,
             textDesiredWidth = rec.textDesiredWidth,
             ownersCreated = rec.createdOwners.size,
             ownersDisposed = rec.ownersDisposed,
@@ -519,6 +596,7 @@ class MountCostProbeTest {
             swDrawSelfCalls = swDraw,
             hwDrawSelfCalls = hwDraw,
             hwLayersRecorded = hwLayers,
+            hwLayerKinds = hwLayerKinds,
             hwChunksRecorded = hwChunks,
             hwRootRecorded = hwRoot,
         )
@@ -660,6 +738,11 @@ class MountCostProbeTest {
         // Scenario D: one push of a new screen through NavHost with default SlideNavTransition.
         val snapD = measureNavHostPushScenario()
         println(snapD.report())
+
+        // Scenario E: E1 DetailScreen-shaped push (60 lines in VerticalScroll + collapsing header +
+        // safeDrawingPadding + styled ButtonBase, at SD695 1080x2400 / 2.75x density).
+        val snapE = measureDetailScreenPushScenario()
+        println(snapE.report())
 
         // Sanity & perf guard assertions locking mount-cost gains across Scenarios A–D.
         assertEquals(702, snapA.nodesCreated, "Scenario A node count")
@@ -980,6 +1063,265 @@ class MountCostProbeTest {
                 swDraw = swDraw,
                 hwDraw = hwRec.drawSelfCalls,
                 hwLayers = hwRec.layersRecorded,
+                hwLayerKinds = hwRec.layerKinds,
+                hwChunks = hwRec.chunksRecorded,
+                hwRoot = hwRec.rootRecorded,
+            )
+        } finally {
+            ParallelShaper.workers = savedWorkers
+        }
+    }
+
+    @Ui
+    private fun ScenarioEDetailContent() {
+        var taps by signal(0)
+        var lastTapped by signal(-1)
+        val density = 2.75f
+        val maxHeader = 160f * density
+        val minHeader = 56f * density
+        var headerPx by signal(maxHeader)
+        val collapse =
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (available.y >= 0f) return Offset.Zero
+                    val take = maxOf(available.y, minHeader - headerPx)
+                    headerPx += take
+                    return Offset(0f, take)
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource,
+                ): Offset {
+                    if (available.y <= 0f) return Offset.Zero
+                    val give = minOf(available.y, maxHeader - headerPx)
+                    headerPx += give
+                    return Offset(0f, give)
+                }
+            }
+        val scrollState = ScrollState()
+        Column(
+            Modifier.fillMaxSize()
+                .background(0xFFF3F0FA.toInt())
+                .safeDrawingPadding()
+                .padding(horizontal = 24.dp, vertical = 16.dp)
+        ) {
+            Text("Detail 1", style = DetailHeadingStyle)
+            Text(
+                "Tapped $taps times (tap me)",
+                style = DetailBodyStyle,
+                modifier = Modifier.padding(vertical = 12.dp).clickable { taps++ },
+            )
+            Text(
+                "Open detail 2 →",
+                style = DetailHeadingStyle,
+                modifier = Modifier.padding(vertical = 12.dp).clickable {},
+            )
+            Text(
+                "Ask (dialog) → answer: none yet",
+                style = DetailHeadingStyle,
+                modifier = Modifier.padding(vertical = 12.dp).clickable {},
+            )
+            Text(
+                "← Back",
+                style = DetailHeadingStyle,
+                modifier = Modifier.padding(vertical = 12.dp).clickable {},
+            )
+            Text("Last tapped line: $lastTapped", style = DetailBodyStyle)
+            Column(Modifier.weight(1f).nestedScroll(collapse)) {
+                Box(
+                    Modifier.fillMaxWidth()
+                        .height { (headerPx / density).dp }
+                        .background(0xFF6750A4.toInt())
+                        .padding(all = 16.dp)
+                ) {
+                    Text(
+                        "Collapsing header (scroll the lines)",
+                        style = DetailHeadingStyle,
+                        color = 0xFFFFFFFF.toInt(),
+                    )
+                }
+                Box(Modifier.weight(1f).fillMaxWidth()) {
+                    VerticalScroll(Modifier.fillMaxSize(), state = scrollState) {
+                        repeat(60) { i ->
+                            Text(
+                                "Line $i (drag to scroll, tap to select)",
+                                style = DetailHeadingStyle,
+                                modifier =
+                                    Modifier.padding(vertical = 10.dp).clickable { lastTapped = i },
+                            )
+                        }
+                    }
+                    Box(
+                        Modifier.fillMaxSize().padding(all = 12.dp).graphicsLayer {
+                            alpha = (scrollState.value / (40f * density)).coerceIn(0f, 1f)
+                        },
+                        contentAlignment = Alignment.BottomEnd,
+                    ) {
+                        ButtonBase(onClick = {}, style = DetailButtonStyle) {
+                            Text("↑ Back to top")
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private fun measureDetailScreenPushScenario(): MountSnapshot {
+        val savedWorkers = ParallelShaper.workers
+        ParallelShaper.workers = 0
+        val wDp = 393
+        val hDp = 873
+        val dens = 2.75f
+        try {
+            run {
+                val stack = BackStack<ProbeRoute>(ProbeRoute.Home)
+                headless(widthDp = wDp, heightDp = hDp, density = dens) {
+                        Box(Modifier.fillMaxSize()) {
+                            NavHost(stack) { route ->
+                                when (route) {
+                                    ProbeRoute.Home ->
+                                        Box(Modifier.fillMaxSize()) {
+                                            Text("Home", style = DetailHeadingStyle)
+                                        }
+                                    is ProbeRoute.Detail -> ScenarioEDetailContent()
+                                }
+                            }
+                        }
+                    }
+                    .use { app ->
+                        app.settle()
+                        stack.push(ProbeRoute.Detail(0))
+                        app.frame(dtMillis = 0L)
+                        app.drawHardwareOnce()
+                        app.settle()
+                    }
+            }
+
+            val baseline = measureToggleBaseline(widthDp = wDp, heightDp = hDp, density = dens)
+
+            val byteSamples = LongArray(3)
+            for (runIdx in 0 until 3) {
+                val stack = BackStack<ProbeRoute>(ProbeRoute.Home)
+                headless(widthDp = wDp, heightDp = hDp, density = dens) {
+                        Box(Modifier.fillMaxSize()) {
+                            NavHost(stack) { route ->
+                                when (route) {
+                                    ProbeRoute.Home ->
+                                        Box(Modifier.fillMaxSize()) {
+                                            Text("Home", style = DetailHeadingStyle)
+                                        }
+                                    is ProbeRoute.Detail -> ScenarioEDetailContent()
+                                }
+                            }
+                        }
+                    }
+                    .use { app ->
+                        app.settle()
+                        val before = allocatedBytes()
+                        stack.push(ProbeRoute.Detail(1))
+                        app.frame(dtMillis = 0L)
+                        byteSamples[runIdx] = allocatedBytes() - before
+                        if (runIdx == 0) assertTrue(app.findOrNull("Detail 1") != null)
+                    }
+            }
+            byteSamples.sort()
+            val rawBytes = byteSamples[1]
+
+            val rec = Recorder()
+            val swDraw: Int
+            val liveOwnersByKind = HashMap<String, Int>()
+            var activeSubs = 0
+            run {
+                val stack = BackStack<ProbeRoute>(ProbeRoute.Home)
+                headless(widthDp = wDp, heightDp = hDp, density = dens) {
+                        Box(Modifier.fillMaxSize()) {
+                            NavHost(stack) { route ->
+                                when (route) {
+                                    ProbeRoute.Home ->
+                                        Box(Modifier.fillMaxSize()) {
+                                            Text("Home", style = DetailHeadingStyle)
+                                        }
+                                    is ProbeRoute.Detail -> ScenarioEDetailContent()
+                                }
+                            }
+                        }
+                    }
+                    .use { app ->
+                        app.settle()
+                        activeMountProbe = rec
+                        installSignalInspector(rec)
+                        try {
+                            stack.push(ProbeRoute.Detail(1))
+                            app.frame(dtMillis = 0L)
+                        } finally {
+                            uninstallSignalInspector()
+                            activeMountProbe = null
+                        }
+                        swDraw = rec.drawSelfCalls
+                        for (owner in rec.createdOwners) {
+                            if (!owner.isDisposed) {
+                                val k = nodeKindOf(owner)
+                                liveOwnersByKind[k] = (liveOwnersByKind[k] ?: 0) + 1
+                                activeSubs += dependenciesOf(owner).size
+                            }
+                        }
+                    }
+            }
+
+            val hwRec = Recorder()
+            run {
+                val stack = BackStack<ProbeRoute>(ProbeRoute.Home)
+                headless(widthDp = wDp, heightDp = hDp, density = dens) {
+                        Box(Modifier.fillMaxSize()) {
+                            NavHost(stack) { route ->
+                                when (route) {
+                                    ProbeRoute.Home ->
+                                        Box(Modifier.fillMaxSize()) {
+                                            Text("Home", style = DetailHeadingStyle)
+                                        }
+                                    is ProbeRoute.Detail -> ScenarioEDetailContent()
+                                }
+                            }
+                        }
+                    }
+                    .use { app ->
+                        app.settle()
+                        app.drawHardwareOnce()
+                        stack.push(ProbeRoute.Detail(1))
+                        crow.signals.flush()
+                        app.host.measure(
+                            android.view.View.MeasureSpec.makeMeasureSpec(
+                                app.widthPx,
+                                android.view.View.MeasureSpec.EXACTLY,
+                            ),
+                            android.view.View.MeasureSpec.makeMeasureSpec(
+                                app.heightPx,
+                                android.view.View.MeasureSpec.EXACTLY,
+                            ),
+                        )
+                        app.host.layout(0, 0, app.widthPx, app.heightPx)
+                        activeMountProbe = hwRec
+                        try {
+                            app.drawHardwareOnce()
+                        } finally {
+                            activeMountProbe = null
+                        }
+                    }
+            }
+
+            return buildSnapshot(
+                name = "E_DetailScreenPush",
+                rawBytes = rawBytes,
+                baseline = baseline,
+                rec = rec,
+                liveOwnersByKind = liveOwnersByKind,
+                activeSubs = activeSubs,
+                swDraw = swDraw,
+                hwDraw = hwRec.drawSelfCalls,
+                hwLayers = hwRec.layersRecorded,
+                hwLayerKinds = hwRec.layerKinds,
                 hwChunks = hwRec.chunksRecorded,
                 hwRoot = hwRec.rootRecorded,
             )
