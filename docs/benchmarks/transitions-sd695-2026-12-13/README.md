@@ -57,3 +57,5 @@ re-recorded). On the phone, demo home, 3 s idle:
 The remaining transition cost is the mount in the first frame. Build the arriving screen before the
 slide's first frame (the router already holds a pushed screen until it mounts) so the animation starts
 on a frame that only moves layers.
+
+Done on 2026-12-17: [mount priming](../transitions-sd695-2026-12-17/README.md) halved the slow UI-thread frames in animated runs.

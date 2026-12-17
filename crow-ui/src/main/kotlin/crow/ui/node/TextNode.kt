@@ -363,6 +363,11 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textExt?.dynamic?.discardChunks()
     }
 
+    private fun clearLayout() {
+        layout = null
+        setTextFlag(TF_LAYOUT_MEASURED_W, false)
+    }
+
     private fun clearWidthCaches() {
         measuredTextWidth = -1f
         textExt?.let {
@@ -402,7 +407,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (!isPlainAppend) mixedDirFallback = false
         clearDynamicLayout()
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         // A node never measured has nothing to invalidate (it is born dirty): its binding's first
         // apply must not count as a change (layer promotion) or allocate the node's extension.
@@ -426,7 +431,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textOwnedSpannable = ownedSpannable
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -442,7 +447,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         textOwnedSpannable = true
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -474,7 +479,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         clearDynamicLayout(resetAppend = true)
         measured = null
-        layout = null
+        clearLayout()
         clearWidthCaches()
         if (neverMeasured) return
         invalidateLayout()
@@ -547,7 +552,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (clamped == maxLines) return
         maxLines = clamped
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -569,7 +574,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (value == softWrap) return
         softWrap = value
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -582,7 +587,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (value == overflow) return
         overflow = value
         clearDynamicLayout(resetAppend = true)
-        layout = null
+        clearLayout()
         if (neverMeasured) return
         invalidateLayout()
     }
@@ -670,8 +675,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text !is Spanned &&
                 text.indexOf('\n') < 0
         if (fastPath) {
-            if (measuredTextWidth >= 0f) return measuredTextWidth
-            if (measured == null) shape()
+            if (measuredTextWidth >= 0f && shapedInRtlLayout == effectiveRtl()) {
+                return measuredTextWidth
+            }
+            shape()
             return measuredTextWidth
         }
         val cached = textExt?.cachedMaxWidthPx ?: -1f
@@ -716,6 +723,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             // Nothing to shape (MeasuredText rejects empty text): reserve effectiveMinLines.
             singleLine = true
             clipToBox = false
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             contentWidth = 0
             contentHeight = minL * style.lineHeight
             return
@@ -735,7 +743,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 null
             }
         // The layout direction decides the paragraph direction of text with no strong character.
-        if (reusableDyn == null && measured != null && shapedInRtlLayout != rtl) measured = null
+        if (
+            reusableDyn == null &&
+                (measured != null || measuredTextWidth >= 0f) &&
+                shapedInRtlLayout != rtl
+        ) {
+            measured = null
+            measuredTextWidth = -1f
+        }
         if (
             reusableDyn == null &&
                 Build.VERSION.SDK_INT >= 29 &&
@@ -745,9 +760,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text.indexOf('\n') < 0 &&
                 (maxWidth == INFINITE ||
                     measured != null ||
+                    measuredTextWidth >= 0f ||
                     text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
         ) {
-            if (measured == null) shape()
+            if (measuredTextWidth < 0f) shape()
             if (measuredTextWidth <= maxWidth) {
                 if (existingDyn != null) {
                     clearDynamicLayout()
@@ -755,17 +771,21 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 }
                 singleLine = true
                 clipToBox = false
+                setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutRtl = rtl
                 contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
             }
         }
+        val wasSingleLine = singleLine
         singleLine = false
         var current: Layout
         var activeDyn: DynamicState? = reusableDyn
+        var reusedStatic = false
         if (reusableDyn != null) {
             current = reusableDyn.layout
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
         } else {
             val existing = layout
             if (existing == null || layoutMaxWidth != maxWidth || layoutRtl != rtl) {
@@ -773,11 +793,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 current = buildPreferredLayout(maxWidth, rtl)
                 activeDyn = textExt?.dynamic?.takeIf { it.layout === current }
                 layout = current
+                setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutMaxWidth = maxWidth
                 layoutRtl = rtl
             } else {
                 if (existingDyn != null) clearDynamicLayout()
                 current = existing
+                reusedStatic = !wasSingleLine
             }
         }
         val visibleLines = min(current.lineCount, maxLines)
@@ -807,13 +829,23 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 maxWidth >=
                     style.paint.textSize *
                         (FIXED_BOX_MIN_EMS + maxOf(0f, style.paint.letterSpacing))
-        linesAlignRight = false
         if (fixedBoxWidth) {
+            linesAlignRight = false
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             contentWidth = maxWidth
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
                     (visibleLines < current.lineCount || layoutHeight > maxHeight)
+        } else if (reusedStatic && (textFlags and TF_LAYOUT_MEASURED_W) != 0) {
+            // Reusing the exact same StaticLayout at the same constraints (e.g. waking a dormant
+            // screen): contentWidth, linesAlignRight and horizontal overflow are unchanged.
+            clipToBox =
+                overflow == OVERFLOW_CLIP &&
+                    (visibleLines < current.lineCount ||
+                        (textFlags and TF_LAYOUT_OVERFLOW_W) != 0 ||
+                        layoutHeight > maxHeight)
         } else {
+            linesAlignRight = false
             var w = 0
             var rightAlignCount = -1
             if (activeDyn != null) {
@@ -821,19 +853,25 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 w = (packed ushr 32).toInt()
                 rightAlignCount = packed.toInt()
             } else {
-                // When a Spanned has no MetricAffectingSpans (e.g. syntax-highlighted code with only
-                // ForegroundColorSpans), measuring each LTR line on style.paint avoids StaticLayout's
-                // TextLine.handleRun -> TextPaint.set path (which triggers expensive OEM font hooks on
-                // every colored token without changing glyph advances).
+                // For plain ASCII LTR text (and Spanned text with no MetricAffectingSpans, such as
+                // syntax-highlighted code), measuring each line on style.paint avoids
+                // StaticLayout's TextLine.handleRun -> TextPaint.set path (which triggers
+                // expensive OEM font hooks on every line without changing glyph advances).
                 val plainForMeasure =
-                    if (
-                        text is Spanned &&
-                            !layoutRtl &&
-                            !containsRtlChars(text) &&
-                            text.indexOf('\t') < 0 &&
-                            !hasMetricAffectingSpan(text as Spanned)
-                    ) {
-                        text.toString()
+                    if (!layoutRtl) {
+                        when (val t = text) {
+                            is Spanned ->
+                                if (
+                                    !containsTabOrRtl(t, 0, t.length) &&
+                                        !hasMetricAffectingSpan(t)
+                                ) {
+                                    t.toString()
+                                } else {
+                                    null
+                                }
+                            is String -> if (isPlainAscii(t)) t else null
+                            else -> null
+                        }
                     } else {
                         null
                     }
@@ -845,7 +883,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                                 current.getLineWidth(line)
                             } else {
                                 val start = current.getLineStart(line)
-                                val end = current.getLineEnd(line)
+                                var end = current.getLineEnd(line)
+                                if (end > start && plainForMeasure[end - 1] == '\n') end--
                                 if (end > start) {
                                     paint.getRunAdvance(
                                         plainForMeasure,
@@ -897,12 +936,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             } else if (contentWidth >= maxWidth) {
                 mixedDirFallback = false
             }
+            val overflowW = w > contentWidth || (!softWrap && w > maxWidth)
+            if (activeDyn == null) {
+                setTextFlag(TF_LAYOUT_MEASURED_W, true)
+                setTextFlag(TF_LAYOUT_OVERFLOW_W, overflowW)
+            }
             clipToBox =
                 overflow == OVERFLOW_CLIP &&
-                    (visibleLines < current.lineCount ||
-                        w > contentWidth ||
-                        (!softWrap && w > maxWidth) ||
-                        layoutHeight > maxHeight)
+                    (visibleLines < current.lineCount || overflowW || layoutHeight > maxHeight)
         }
     }
 
@@ -952,7 +993,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 !editable &&
                 !keepLayout &&
                 text !is Spanned &&
-                measured == null &&
+                (measuredTextWidth < 0f || shapedInRtlLayout != effectiveRtl()) &&
                 text.isNotEmpty() &&
                 text.indexOf('\n') < 0
 
@@ -971,7 +1012,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             setTextFlag(TF_KEEP_LAYOUT, value)
             clearDynamicLayout()
             measured = null
-            layout = null
+            clearLayout()
             clearWidthCaches()
             if (!neverMeasured) invalidateLayout()
         }
@@ -987,7 +1028,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             setTextFlag(TF_EDITABLE, value)
             clearDynamicLayout()
             measured = null
-            layout = null
+            clearLayout()
             clearWidthCaches()
             invalidateLayout()
         }
@@ -999,6 +1040,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val rtl = effectiveRtl()
         return buildPreferredLayout(layoutMaxWidth, rtl).also {
             layout = it
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             layoutRtl = rtl
         }
     }
@@ -1609,7 +1651,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val truncate = truncateAt()
         val hasLineHeight = style.lineHeightSpan != null
         val maybeSingleLine =
-            !(measured != null && measuredTextWidth > maxWidth) &&
+            !(measuredTextWidth >= 0f && measuredTextWidth > maxWidth) &&
                 text.indexOf('\n') < 0 &&
                 (maxWidth == INFINITE ||
                     text.length * paint.textSize * BORING_MIN_EM_PER_CHAR <= maxWidth)
@@ -1803,6 +1845,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     text !is Spanned
             ) {
                 drawDynamicPlainLtr(canvas, activeDyn, color)
+            } else if (
+                activeDyn == null &&
+                    !hasBrush &&
+                    !layoutRtl &&
+                    !rtl &&
+                    style.align == TextNodeStyle.ALIGN_START &&
+                    text is String &&
+                    truncateAt() == null &&
+                    !containsTabOrRtl(text, 0, text.length) &&
+                    text.indexOf('\u00AD') < 0
+            ) {
+                drawStaticPlainLtr(canvas, l, text as String, color)
             } else {
                 val runs =
                     if (
@@ -1912,6 +1966,39 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         return fullChunks * TEXT_CHUNK_LINES
     }
 
+    private fun isPlainAscii(s: String): Boolean {
+        for (i in 0 until s.length) {
+            val c = s[i]
+            if (c !in ' '..'~' && c != '\n') return false
+        }
+        return true
+    }
+
+    private fun drawStaticPlainLtr(canvas: Canvas, layout: Layout, str: String, drawColor: Int) {
+        val visibleLines = min(layout.lineCount, maxLines)
+        val paint = layout.paint
+        val prevColor = paint.color
+        paint.color = drawColor
+        try {
+            for (line in 0 until visibleLines) {
+                val start = layout.getLineStart(line)
+                val end = layout.getLineVisibleEnd(line)
+                if (end > start && end <= str.length) {
+                    canvas.drawText(
+                        str,
+                        start,
+                        end,
+                        0f,
+                        layout.getLineBaseline(line).toFloat(),
+                        paint,
+                    )
+                }
+            }
+        } finally {
+            paint.color = prevColor
+        }
+    }
+
     private fun drawPlainLtrRange(
         canvas: Canvas,
         dyn: DynamicState,
@@ -1955,8 +2042,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         boxH: Float,
         rtl: Boolean,
     ) {
-        if (measured == null) shape() // released after an earlier recording; shape again
-        val mt = measured as MeasuredText? ?: return
+        if (measured == null && (measuredTextWidth < 0f || shapedInRtlLayout != rtl)) {
+            shape()
+        }
+        val mt = measured as MeasuredText?
         val n = text.length
         val paint = style.paint
         val te = textExt
@@ -1996,7 +2085,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // Once static glyphs are in a display list, drop native shaping data to save memory.
         // Keep shaped text alive when a brush, shimmer, or tracked draw reaction may re-record.
         if (
-            canvas.isHardwareAccelerated &&
+            mt != null &&
+                canvas.isHardwareAccelerated &&
                 te?.textBrush == null &&
                 te?.shimmer == null &&
                 extOrNull?.drawReaction == null
@@ -2007,12 +2097,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Draws the shaped line with its left edge at [x]: one LTR run, or each bidi run left to right
-     * in visual order (a run's `drawTextRun` x is its left edge in either direction).
+     * in visual order (a run's `drawTextRun` x is its left edge in either direction). When [mt]
+     * was released after an earlier hardware recording, draws the same runs directly from [text]
+     * without re-allocating a native [MeasuredText].
      */
     @TargetApi(29)
     private fun drawShapedRuns(
         canvas: Canvas,
-        mt: MeasuredText,
+        mt: MeasuredText?,
         n: Int,
         x: Float,
         y: Float,
@@ -2022,14 +2114,23 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val runs = te?.bidiRuns
         val widths = te?.bidiRunWidths
         if (runs == null || widths == null) {
-            canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
+            if (mt != null) {
+                canvas.drawTextRun(mt, 0, n, 0, n, x, y, false, paint)
+            } else {
+                canvas.drawTextRun(text, 0, n, 0, n, x, y, false, paint)
+            }
             return
         }
         var left = x
         for (i in widths.indices) {
             val start = runs[i * 3]
             val end = runs[i * 3 + 1]
-            canvas.drawTextRun(mt, start, end, start, end, left, y, runs[i * 3 + 2] != 0, paint)
+            val runRtl = runs[i * 3 + 2] != 0
+            if (mt != null) {
+                canvas.drawTextRun(mt, start, end, start, end, left, y, runRtl, paint)
+            } else {
+                canvas.drawTextRun(text, start, end, start, end, left, y, runRtl, paint)
+            }
             left += widths[i]
         }
     }
@@ -2064,7 +2165,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_OVERFLOW_SHIFT: Int = 10
         private const val TF_OVERFLOW_MASK: Int = 0x3 shl TF_OVERFLOW_SHIFT
         private const val TF_APPEND_SEEN: Int = 1 shl 12
-        private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 13
+        private const val TF_LAYOUT_MEASURED_W: Int = 1 shl 13
+        private const val TF_LAYOUT_OVERFLOW_W: Int = 1 shl 14
+        private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 15
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

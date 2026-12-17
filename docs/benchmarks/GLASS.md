@@ -177,6 +177,19 @@ a helper extraction and test cleanup. Both builds used the vector fallback for m
 
 Under thermal throttling, `crow-glass-tail` beat `crow-main` on janky frames (−58%), total p50 (−28%), RenderThread p50 (−0.82 ms), and GPU p50 (−0.52 ms) in every round (3 of 3), and on GPU p99 (−0.84 ms) in 2 of 3 (round 1: 7.87 vs 7.79 ms), and beat `hooshone` on janky frames (504 vs 510), RenderThread p50/p90 (7.32/8.59 vs 7.88/8.73 ms), and total p90/p99 (21.05/25.34 vs 23.82/34.87 ms).
 
+## Glass-lab after the backdrop-skip fix (2026-12-17)
+
+The 12-17 audit made the backdrop-skip check conservative: a glass sibling that moved by a layer-only change, or a parent that owns a layer and draws itself, now forces the backdrop to be recorded again. That could have given back part of the 12-13 gain, so the scene was measured again.
+
+**Same phone, 120 Hz, `crow` flavor only, `25b8da5b` (before) against `441c7169` (after), release R8 compiled with `speed`, 4 rounds in ABBA order with 2 runs per build per round.** CPU cooling rose from 6 to 14 during the first round and stayed there; battery 36.4–38.8 °C. Raw data: [`skip-ab`](glass-lab-phone-sd695-2026-12-17-skip-ab.jsonl).
+
+| Variant | Janky (>16 ms), median | Total p50 / p90 / p99 (ms) | RenderThread p50 / p90 (ms) | GPU p50 / p90 / p99 (ms) |
+|---|---:|---:|---:|---:|
+| before | 614 | 14.73 / 21.20 / 31.82 | 7.14 / 8.58 | 5.41 / 5.97 / 7.69 |
+| after | 631 | 14.99 / 21.34 / 31.76 | 7.29 / 8.67 | 5.33 / 5.85 / 7.68 |
+
+No difference beyond run-to-run noise: the builds split the rounds 2–2 on janky frames, and the spread within one build (312–840 janky frames) is far larger than the gap between medians. The only run that wasn't throttled was the first one, a `before` run with 10 janky frames, so a cool phone may show a gap this run can't.
+
 ## Emulator Smoke Data (NOT Performance Claims)
 
 > [!WARNING]
