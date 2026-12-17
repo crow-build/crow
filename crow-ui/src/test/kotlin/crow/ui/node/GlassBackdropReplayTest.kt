@@ -359,4 +359,191 @@ class GlassBackdropReplayTest {
             )
         }
     }
+
+    @Test
+    fun movingGlassSurfaceByLayoutOrTranslationForcesBackdropReRecord() {
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.Center) {
+                    Box(Modifier.size(120.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val glassNode = app.root.child(0).child(1).child(0)
+            val surface = glassNode.glassSurface!!
+            val host = app.root.host as CrowView
+            surface.prepare(1f / 60f, 0f)
+
+            // Promote the background sibling to a hardware layer so subsequent layer-only frames
+            // can skip backdrop re-recording while the surface stays put.
+            recordBackdrop(surface, generation = 1L)
+            app.frame()
+            recordBackdrop(surface, generation = 2L)
+
+            val bdField = GlassSurface::class.java.getDeclaredField("backdrop").apply {
+                isAccessible = true
+            }
+            val bd = bdField.get(surface) as android.graphics.RenderNode
+
+            fun renderAt(gen: Long, structGen: Long) {
+                GlassSurface.replayGeneration = gen
+                val err = runCatching { surface.render(generation = gen, structGen = structGen) }.exceptionOrNull()
+                assertTrue(
+                    err == null || err.message.orEmpty().contains("layout qualifier"),
+                    "only the shader compile may fail here: $err",
+                )
+            }
+
+            // Control: unmoved surface with unchanged structGen skips re-recording.
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = 3L, structGen = 2L)
+            assertEquals(1, bd.left, "control: unmoved surface must skip backdrop re-record")
+
+            // 1. Layout position moves (X, then Y) with unchanged structGen must re-record.
+            glassNode.x += 12
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = 4L, structGen = 2L)
+            assertEquals(0, bd.left, "layout X move must re-record backdrop")
+
+            glassNode.y += 14
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = 5L, structGen = 2L)
+            assertEquals(0, bd.left, "layout Y move must re-record backdrop")
+
+            // 2. Give glassNode a hardware layer (as HWUI does once layer/offset props are active)
+            // so placement offset and layer translation take the layer-only invalidation path
+            // (contentGeneration advances while structureGeneration stays unchanged).
+            glassNode.setLayerProperties(translationX = 0f, translationY = 0f)
+            val hw = android.graphics.RenderNode("test-glass-hw")
+            hw.setPosition(0, 0, 300, 300)
+            val hwCanvas = hw.beginRecording()
+            try {
+                glassNode.draw(hwCanvas, 0f, 0f)
+            } finally {
+                hw.endRecording()
+                hw.discardDisplayList()
+            }
+            assertTrue(glassNode.extOrNull?.layer != null, "glassNode must own a hardware layer")
+
+            // Sync recorded generation with the host's real counters.
+            renderAt(gen = host.contentGeneration, structGen = host.structureGeneration)
+            val structBefore = host.structureGeneration
+
+            // Placement offset (Modifier.offset) keeps host.structureGeneration unchanged.
+            glassNode.setPlacementOffset(10, 0)
+            assertEquals(structBefore, host.structureGeneration)
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = host.contentGeneration, structGen = host.structureGeneration)
+            assertEquals(0, bd.left, "placement offset X must re-record backdrop")
+
+            glassNode.setPlacementOffset(10, -10)
+            assertEquals(structBefore, host.structureGeneration)
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = host.contentGeneration, structGen = host.structureGeneration)
+            assertEquals(0, bd.left, "placement offset Y must re-record backdrop")
+
+            // 3. Layer translation keeps host.structureGeneration unchanged and must re-record.
+            glassNode.setLayerProperties(translationX = 8f)
+            assertEquals(structBefore, host.structureGeneration)
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = host.contentGeneration, structGen = host.structureGeneration)
+            assertEquals(0, bd.left, "layer translation X must re-record backdrop")
+
+            glassNode.setLayerProperties(translationX = 8f, translationY = -12f)
+            assertEquals(structBefore, host.structureGeneration)
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+            renderAt(gen = host.contentGeneration, structGen = host.structureGeneration)
+            assertEquals(0, bd.left, "layer translation Y must re-record backdrop")
+        }
+    }
+
+    @Test
+    fun scaledGlassSiblingExpandingIntoBackdropIsNotCulled() {
+        headless(widthDp = 300, heightDp = 600, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.TopCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp))) {
+                        Text("top")
+                    }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val topWrapper = app.root.child(0).child(1)
+            val topBar = topWrapper.child(0)
+            val topGlass = topBar.glassSurface!!
+            val bottomGlass = app.root.child(0).child(2).child(0).glassSurface!!
+            topGlass.prepare(1f / 60f, 0f)
+            bottomGlass.prepare(1f / 60f, 0f)
+
+            // Unscaled bounds (y = 0..48) are disjoint from the bottom bar backdrop (y ~ 539..600).
+            recordBackdrop(bottomGlass, generation = 1L)
+            assertEquals(null, topWrapper.extOrNull?.replayLayer, "unscaled top bar starts culled")
+
+            // Scale the top bar vertically from its top edge so scaled bounds reach into the
+            // bottom bar's backdrop while unscaled layout bounds remain at y = 0..48.
+            topBar.setLayerProperties(scaleY = 15f, transformOriginY = 0f)
+            topGlass.prepare(1f / 60f, 0f)
+            recordBackdrop(bottomGlass, generation = 2L)
+            assertTrue(
+                topWrapper.extOrNull?.replayLayer != null,
+                "scaled glass sibling reaching into backdrop must not be culled",
+            )
+        }
+    }
+
+    @Test
+    fun glassSiblingWithOutsideBoundsDrawEntryIsNotCulled() {
+        var outsideDraws = 0
+        headless(widthDp = 300, heightDp = 600, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.TopCenter) {
+                    Box(
+                        Modifier.size(200.dp, 48.dp)
+                            .drawBehind {
+                                outsideDraws++
+                                drawRect(
+                                    color = 0xFFFF0000.toInt(),
+                                    left = 0f,
+                                    top = 550f,
+                                    right = 200f,
+                                    bottom = 590f,
+                                )
+                            }
+                            .glass(style, RoundedCornerShape(24.dp))
+                    ) {
+                        Text("top")
+                    }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val topWrapper = app.root.child(0).child(1)
+            val topGlass = topWrapper.child(0).glassSurface!!
+            val bottomGlass = app.root.child(0).child(2).child(0).glassSurface!!
+            topGlass.prepare(1f / 60f, 0f)
+            bottomGlass.prepare(1f / 60f, 0f)
+
+            outsideDraws = 0
+            recordBackdrop(bottomGlass, generation = 1L)
+            assertTrue(
+                topWrapper.extOrNull?.replayLayer != null,
+                "glass sibling with drawEntries reaching outside its bounds must not be culled",
+            )
+            assertTrue(
+                outsideDraws > 0,
+                "outside-bounds drawBehind entry must execute during backdrop replay",
+            )
+        }
+    }
 }
