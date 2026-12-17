@@ -922,6 +922,21 @@ internal class GlassSurface(
         }
     }
 
+    /**
+     * Whether the Android 13+ lens pass selects [GlassShaders.LiquidSingle] over
+     * [GlassShaders.Liquid].
+     */
+    internal fun shouldUseSingleShader(): Boolean =
+        shapes.size == 1 &&
+            !hasArrow &&
+            style.dispersion <= 0f &&
+            highlight.value <= 0.001f &&
+            !shapes[0].ghost
+
+    /** Last shader variant selected by [applyEffect] (`true` = single, `false` = full). */
+    internal var selectedSingleShader: Boolean = false
+        private set
+
     @TargetApi(31)
     private fun applyEffect() {
         val cn = content as RenderNode? ?: return
@@ -939,12 +954,9 @@ internal class GlassSurface(
             return
         }
         if (Build.VERSION.SDK_INT >= 33) {
-            val useSingle =
-                shapes.size == 1 &&
-                    !hasArrow &&
-                    style.dispersion <= 0f &&
-                    highlight.value <= 0.001f &&
-                    !shapes[0].ghost
+            val useSingle = shouldUseSingleShader()
+            // Set before obtaining: host tests can't compile the AGSL, but still read the choice.
+            selectedSingleShader = useSingle
             // Safe casts: only this block writes these fields, always with a RuntimeShader.
             val rs =
                 if (useSingle) {
