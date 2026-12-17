@@ -175,7 +175,7 @@ a helper extraction and test cleanup. Both builds used the vector fallback for m
 | `crow-glass-tail` | **504** (−58%) | **14.66** / **21.05** / **25.34** | **7.32** / **8.59** | **5.32 / 5.69 / 7.08** |
 | `hooshone` | 510 | 14.38 / 23.82 / 34.87 | 7.88 / 8.73 | 4.51 / 4.89 / 6.28 |
 
-Under thermal throttling, `crow-glass-tail` beat `crow-main` in every round (3 of 3) on janky frames (−58%), total p50 (−28%), RenderThread p50 (−0.82 ms), and GPU p50/p99 (−0.52 / −0.84 ms), and beat `hooshone` on janky frames (504 vs 510), RenderThread p50/p90 (7.32/8.59 vs 7.88/8.73 ms), and total p90/p99 (21.05/25.34 vs 23.82/34.87 ms).
+Under thermal throttling, `crow-glass-tail` beat `crow-main` on janky frames (−58%), total p50 (−28%), RenderThread p50 (−0.82 ms), and GPU p50 (−0.52 ms) in every round (3 of 3), and on GPU p99 (−0.84 ms) in 2 of 3 (round 1: 7.87 vs 7.79 ms), and beat `hooshone` on janky frames (504 vs 510), RenderThread p50/p90 (7.32/8.59 vs 7.88/8.73 ms), and total p90/p99 (21.05/25.34 vs 23.82/34.87 ms).
 
 ## Emulator Smoke Data (NOT Performance Claims)
 
