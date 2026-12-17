@@ -844,9 +844,11 @@ internal fun LNode.drawBeneathChild(
                 val cx = sx + c.x
                 val cy = sy + c.y
                 if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+                    // Any glass-containing sibling (replayed or culled) depends on geometry and
+                    // layer visibility, so layer-only updates must still re-record the backdrop.
+                    drewInline = true
                     if (c.intersectsBackdrop(cx, cy, clipL, clipT, clipR, clipB)) {
                         c.drawReplayed(canvas, cx, cy)
-                        drewInline = true
                     }
                 } else {
                     if (c.extOrNull?.layer == null) drewInline = true
@@ -877,9 +879,9 @@ private fun LNode.intersectsBackdrop(
     clipB: Float,
 ): Boolean {
     if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced || isLayerInvisible) return false
-    val x = ox + offsetX + layerTranslationX
-    val y = oy + offsetY + layerTranslationY
     val e = extOrNull
+    val x = ox + offsetX + layerTranslationX + (e?.takeIf { it.hasLayerProps }?.boundsTx ?: 0f)
+    val y = oy + offsetY + layerTranslationY + (e?.takeIf { it.hasLayerProps }?.boundsTy ?: 0f)
     if (e != null) {
         if (
             hasLayerScale ||

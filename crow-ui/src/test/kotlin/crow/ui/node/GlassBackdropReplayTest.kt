@@ -224,4 +224,139 @@ class GlassBackdropReplayTest {
             assertEquals(0, bd.left, "structural change must re-record backdrop")
         }
     }
+
+    @Test
+    fun culledGlassSiblingMovingIntoBackdropViaLayerTranslationTriggersReplay() {
+        headless(widthDp = 300, heightDp = 600, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.TopCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp))) {
+                        Text("top")
+                    }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val topWrapper = app.root.child(0).child(1)
+            val topGlass = topWrapper.child(0).glassSurface!!
+            val bottomGlass = app.root.child(0).child(2).child(0).glassSurface!!
+            topGlass.prepare(1f / 60f, 0f)
+            bottomGlass.prepare(1f / 60f, 0f)
+
+            recordBackdrop(bottomGlass, generation = 1L)
+            app.frame()
+            recordBackdrop(bottomGlass, generation = 2L)
+            assertEquals(null, topWrapper.extOrNull?.replayLayer, "disjoint top bar starts culled")
+
+            // Move the culled sibling into the bottom backdrop via a layer-only translation
+            // (contentGeneration advances while structureGeneration stays unchanged).
+            topWrapper.setLayerProperties(translationY = 550f)
+            GlassSurface.replayGeneration = 3L
+            val err = runCatching { bottomGlass.render(generation = 3L, structGen = 2L) }.exceptionOrNull()
+            assertTrue(
+                err == null || err.message.orEmpty().contains("layout qualifier"),
+                "only the shader compile may fail here: $err",
+            )
+            assertTrue(
+                topWrapper.extOrNull?.replayLayer != null,
+                "culled glass sibling moved into backdrop via layer translation must be replayed",
+            )
+        }
+    }
+
+    @Test
+    fun boundsTranslationMovesDisjointGlassSiblingIntoBackdrop() {
+        headless(widthDp = 300, heightDp = 600, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFF3366AA.toInt()))
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.TopCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp))) {
+                        Text("top")
+                    }
+                }
+                Box(Modifier.fillMaxSize(), contentAlignment = crow.ui.Alignment.BottomCenter) {
+                    Box(Modifier.size(200.dp, 48.dp).glass(style, RoundedCornerShape(24.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val topWrapper = app.root.child(0).child(1)
+            val topBar = topWrapper.child(0)
+            val topGlass = topBar.glassSurface!!
+            val bottomGlass = app.root.child(0).child(2).child(0).glassSurface!!
+            topGlass.prepare(1f / 60f, 0f)
+            bottomGlass.prepare(1f / 60f, 0f)
+
+            topBar.setBoundsTranslation(0f, 550f)
+            recordBackdrop(bottomGlass, generation = 1L)
+            assertTrue(
+                topWrapper.extOrNull?.replayLayer != null,
+                "glass sibling moved into backdrop by boundsTranslation must not be culled",
+            )
+        }
+    }
+
+    @Test
+    fun ancestorWithLayerChangingInlineBackgroundReRecordsBackdrop() {
+        headless(widthDp = 300, heightDp = 300, density = 1f) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxSize().background(0xFFFF0000.toInt())) {
+                    Box(Modifier.size(120.dp, 50.dp).glass(style, RoundedCornerShape(25.dp)))
+                }
+            }
+        }.use { app ->
+            app.settle()
+            val parent = app.root.child(0).child(0)
+            parent.setLayerProperties(alpha = 0.99f)
+            val hw = android.graphics.RenderNode("test-hw")
+            hw.setPosition(0, 0, 300, 300)
+            val c = hw.beginRecording()
+            try {
+                parent.draw(c, 0f, 0f)
+            } finally {
+                hw.endRecording()
+                hw.discardDisplayList()
+            }
+            assertTrue(parent.extOrNull?.layer != null, "parent must own a hardware layer")
+
+            val host = app.root.host as CrowView
+            val surface = parent.child(0).glassSurface!!
+            surface.prepare(1f / 60f, 0f)
+            val structBefore = host.structureGeneration
+            val gen1 = host.contentGeneration
+            GlassSurface.replayGeneration = gen1
+            val err1 = runCatching { surface.render(gen1, structBefore) }.exceptionOrNull()
+            assertTrue(
+                err1 == null || err1.message.orEmpty().contains("layout qualifier"),
+                "only the shader compile may fail here: $err1",
+            )
+
+            val bdField = GlassSurface::class.java.getDeclaredField("backdrop").apply {
+                isAccessible = true
+            }
+            val bd = bdField.get(surface) as android.graphics.RenderNode
+            bd.setPosition(1, 0, bd.width + 1, bd.height)
+
+            parent.applyInt(LNode.SLOT_BACKGROUND, 0xFF0000FF.toInt())
+            assertEquals(structBefore, host.structureGeneration)
+            val gen2 = host.contentGeneration
+            assertTrue(gen2 > gen1)
+
+            GlassSurface.replayGeneration = gen2
+            val err2 = runCatching { surface.render(gen2, host.structureGeneration) }.exceptionOrNull()
+            assertTrue(
+                err2 == null || err2.message.orEmpty().contains("layout qualifier"),
+                "only the shader compile may fail here: $err2",
+            )
+            assertEquals(
+                0,
+                bd.left,
+                "glass backdrop must re-record when an ancestor with a layer changes its inline background",
+            )
+        }
+    }
 }
