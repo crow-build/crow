@@ -235,4 +235,120 @@ class BindingFusionTest {
             )
         assertEquals(listOf("first=0", "caught boom", "first=1"), result.call("AppKt", "run"))
     }
+
+    @Test
+    fun staticLeafWithFusableModifiersUsesInlineVariantAndSkipsModifierAllocation() {
+        val result =
+            compile(
+                "static-leaf-fusion",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui @LeafVariant("InlineLabelLeaf")
+                fun InlineLabel(
+                    @Once name: String,
+                    @BoundTo(0) text: String,
+                    @Once mod: Mod = Mod,
+                    extra: Int = 0,
+                ) {
+                    val rec = currentUiScope() as Rec
+                    val node = Node(rec.log, name)
+                    val live = liveProp(text)
+                    val liveExtra = liveIntProp(extra)
+                    if (live != null) bind(live, node) else rec.log += name + "=" + text
+                    if (liveExtra != null) {
+                        renderEffect({ liveExtra.get() }) { v, _ -> rec.log += name + ":e=" + v }
+                    } else if (extra != 0) {
+                        rec.log += name + ":e=" + extra
+                    }
+                    mod.applyTo(node, Env())
+                }
+
+                inline fun InlineLabelLeaf(
+                    scope: UiScope,
+                    name: String,
+                    text: String,
+                    mod: Mod = Mod,
+                    extra: Int = 0,
+                    @FusedModifiers fused: (Node, Env) -> Unit = { _, _ -> },
+                ): Node {
+                    val rec = scope as Rec
+                    val node = Node(rec.log, name)
+                    rec.log += name + "=" + text
+                    if (extra != 0) rec.log += name + ":e=" + extra
+                    mod.applyTo(node, Env())
+                    fused(node, Env())
+                    return node
+                }
+
+                @Ui fun Screen(dynamicProp: String) {
+                    var flag by signal(false)
+                    var extraSig by signal(10)
+                    // Static text inside a loop with fusable modifier -> fuses via InlineLabelLeaf.
+                    repeat(2) { i ->
+                        InlineLabel("loop" + i, "Line " + i, Mod.tint(7))
+                    }
+                    // Static text with reactive modifier -> still fuses via InlineLabelLeaf.
+                    InlineLabel("reactiveMod", "Static", Mod.tint(if (flag) 1 else 2))
+                    // Dynamic text prop -> must NOT take static leaf fast path.
+                    InlineLabel("dynText", dynamicProp, Mod.tint(3))
+                    // Dynamic other prop (extra) -> must NOT take static leaf fast path.
+                    InlineLabel("dynExtra", "Static", Mod.tint(4), extra = extraSig)
+                    Button("flip") { flag = !flag; extraSig = 20 }
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val rec = Rec(log)
+                    var prop by signal("hello")
+                    root {
+                        invokeUi({ Screen(prop) }, rec)
+                    }
+                    log += "--"
+                    prop = "world"
+                    rec.click("flip")
+                    flush()
+                    return log
+                }
+                """
+                    .trimIndent(),
+            )
+        assertEquals(
+            listOf(
+                "loop0=Line 0",
+                "loop0=#7",
+                "loop1=Line 1",
+                "loop1=#7",
+                "reactiveMod=Static",
+                "reactiveMod=#2",
+                "dynText=hello",
+                "dynText=#3",
+                "dynExtra=Static",
+                "dynExtra:e=10",
+                "dynExtra=#4",
+                "--",
+                "reactiveMod=#1",
+                "dynText=world",
+                "dynExtra:e=20",
+            ),
+            result.call("AppKt", "run"),
+        )
+        // Verify PreludeKt.tint (which allocates TintMod) is NOT called for loop0/loop1/reactiveMod
+        // (only for dynText and dynExtra); static leaves fuse to PreludeKt.fuseTint instead.
+        val screenBytecode =
+            javap(result, "AppKt")
+                .substringAfter("void Screen(")
+                .substringBefore("public static final")
+        val tintFactoryCalls = Regex("PreludeKt\\.tint:").findAll(screenBytecode).count()
+        assertEquals(
+            2,
+            tintFactoryCalls,
+            "Only dynText and dynExtra should call PreludeKt.tint; static leaves must fuse:\n$screenBytecode",
+        )
+        assertTrue(
+            "PreludeKt.fuseTint:" in screenBytecode,
+            "Static leaves must inline fused appliers:\n$screenBytecode",
+        )
+    }
 }
