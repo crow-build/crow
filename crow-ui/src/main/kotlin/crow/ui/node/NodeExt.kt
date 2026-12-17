@@ -18,8 +18,13 @@ internal class NodeExt {
 
     /**
      * Explicit layout direction when [LNode.F_DIR_EXPLICIT] is set (`true` = RTL, `false` = LTR).
+     * Packed alongside [roleByte], [checkedByte], and [expandedByte] in the hub's 4-byte alignment
+     * slot so clickable, checkable, and expandable controls avoid allocating [NodeSemanticsExt].
      */
     var explicitRtl: Boolean = false
+    private var roleByte: Byte = LNode.ROLE_NONE.toByte()
+    private var checkedByte: Byte = LNode.NOT_CHECKABLE.toByte()
+    private var expandedByte: Byte = LNode.NOT_EXPANDABLE.toByte()
 
     private fun layout(): NodeLayoutExt =
         layout ?: NodeLayoutExt().also {
@@ -400,17 +405,15 @@ internal class NodeExt {
         }
 
     var role: Int
-        get() = semantics?.role?.toInt() ?: LNode.ROLE_NONE
+        get() = roleByte.toInt()
         set(value) {
-            if (value == LNode.ROLE_NONE && semantics == null) return
-            semantics().role = value.toByte()
+            roleByte = value.toByte()
         }
 
     var checked: Int
-        get() = semantics?.checked?.toInt() ?: LNode.NOT_CHECKABLE
+        get() = checkedByte.toInt()
         set(value) {
-            if (value == LNode.NOT_CHECKABLE && semantics == null) return
-            semantics().checked = value.toByte()
+            checkedByte = value.toByte()
         }
 
     var selected: Boolean
@@ -463,10 +466,9 @@ internal class NodeExt {
         }
 
     var expanded: Int
-        get() = semantics?.expanded?.toInt() ?: LNode.NOT_EXPANDABLE
+        get() = expandedByte.toInt()
         set(value) {
-            if (value == LNode.NOT_EXPANDABLE && semantics == null) return
-            semantics().expanded = value.toByte()
+            expandedByte = value.toByte()
         }
 
     var hasPopup: Boolean
@@ -1732,9 +1734,6 @@ internal class NodeSemanticsExt {
     var extra: NodeSemanticsExtra? = null
     var accessibilityId: Int = 0
     var minTouchTargetPx: Int = 0
-    var role: Byte = LNode.ROLE_NONE.toByte()
-    var checked: Byte = LNode.NOT_CHECKABLE.toByte()
-    var expanded: Byte = LNode.NOT_EXPANDABLE.toByte()
     private var flags: Byte = 0
 
     fun hasFlag(mask: Int): Boolean = (flags.toInt() and mask) != 0

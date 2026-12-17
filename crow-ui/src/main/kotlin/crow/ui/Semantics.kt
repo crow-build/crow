@@ -406,7 +406,10 @@ public class SemanticsScope internal constructor() {
         longClickAction = action
     }
 
-    internal val actions: ArrayList<SemanticsAction> = ArrayList(0)
+    private var _actions: ArrayList<SemanticsAction>? = null
+
+    private fun ensureActions(): ArrayList<SemanticsAction> =
+        _actions ?: ArrayList<SemanticsAction>(2).also { _actions = it }
 
     /**
      * An action TalkBack offers in its actions menu (and Switch Access in its own), labelled
@@ -415,7 +418,7 @@ public class SemanticsScope internal constructor() {
      * a gesture does on screen (a swipe to archive), an action is the accessible way to it.
      */
     public fun action(label: String, available: (() -> Boolean)? = null, perform: () -> Boolean) {
-        actions += SemanticsAction(SemanticsAction.CUSTOM, label, available, perform)
+        ensureActions().add(SemanticsAction(SemanticsAction.CUSTOM, label, available, perform))
     }
 
     /**
@@ -427,7 +430,7 @@ public class SemanticsScope internal constructor() {
         available: (() -> Boolean)? = null,
         perform: () -> Boolean,
     ) {
-        actions += SemanticsAction(0x00040000, label, available, perform)
+        ensureActions().add(SemanticsAction(0x00040000, label, available, perform))
     }
 
     /** The standard collapse action (a sheet back to half height, a section closed). */
@@ -436,7 +439,7 @@ public class SemanticsScope internal constructor() {
         available: (() -> Boolean)? = null,
         perform: () -> Boolean,
     ) {
-        actions += SemanticsAction(0x00080000, label, available, perform)
+        ensureActions().add(SemanticsAction(0x00080000, label, available, perform))
     }
 
     /** The standard dismiss action (a sheet, a snackbar, a notification card closed). */
@@ -445,7 +448,53 @@ public class SemanticsScope internal constructor() {
         available: (() -> Boolean)? = null,
         perform: () -> Boolean,
     ) {
-        actions += SemanticsAction(0x00100000, label, available, perform)
+        ensureActions().add(SemanticsAction(0x00100000, label, available, perform))
+    }
+
+    internal fun reset() {
+        _contentDescription = null
+        hasContentDescription = false
+        contentDescriptionProvider = null
+        _stateDescription = null
+        hasStateDescription = false
+        stateDescriptionProvider = null
+        isHeadingSet = false
+        _hidden = false
+        hasHidden = false
+        hiddenProvider = null
+        _liveRegion = LiveRegion.None
+        hasLiveRegion = false
+        _role = LNode.ROLE_NONE
+        hasRole = false
+        _checked = null
+        hasChecked = false
+        checkedProvider = null
+        _selected = false
+        hasSelected = false
+        selectedProvider = null
+        hasLongClick = false
+        longClickLabel = null
+        longClickAction = null
+        _expanded = null
+        hasExpanded = false
+        expandedProvider = null
+        _hasPopup = false
+        hasPopupSet = false
+        hasPopupProvider = null
+        _label = null
+        hasLabel = false
+        labelProvider = null
+        labelAnchor = null
+        _error = null
+        hasError = false
+        errorProvider = null
+        errorAnchor = null
+        errorAnchorActive = null
+        agentConfirmReason = null
+        hasAgentConfirm = false
+        isAgentSecretSet = false
+        isAgentHiddenSet = false
+        _actions?.clear()
     }
 
     internal fun applyTo(node: LNode) {
@@ -553,10 +602,11 @@ public class SemanticsScope internal constructor() {
         if (isAgentHiddenSet) {
             node.isAgentHidden = true
         }
-        if (actions.isNotEmpty()) {
-            node.addSemanticsActions(actions)
-            for (a in actions) {
-                val available = a.available ?: continue
+        val acts = _actions
+        if (acts != null && acts.isNotEmpty()) {
+            node.addSemanticsActions(acts)
+            for (i in 0 until acts.size) {
+                val available = acts[i].available ?: continue
                 renderEffect({ available() }) { _, prev ->
                     if (prev != null) node.notifyAccessibilityChange()
                 }
@@ -579,6 +629,24 @@ public class SemanticsScope internal constructor() {
         }
 }
 
+private val scratchSemanticsScope = SemanticsScope()
+private var semanticsScopeInUse = false
+
+private fun applySemanticsBlock(node: LNode, block: SemanticsScope.() -> Unit) {
+    if (!semanticsScopeInUse) {
+        semanticsScopeInUse = true
+        try {
+            scratchSemanticsScope.block()
+            scratchSemanticsScope.applyTo(node)
+        } finally {
+            scratchSemanticsScope.reset()
+            semanticsScopeInUse = false
+        }
+    } else {
+        SemanticsScope().apply(block).applyTo(node)
+    }
+}
+
 internal class SemanticsModifier(
     outer: Modifier,
     private val mergeDescendants: Boolean,
@@ -590,7 +658,7 @@ internal class SemanticsModifier(
     override fun applySelf(node: LNode, env: UiEnv) {
         if (node.clearSemantics) return
         if (mergeDescendants) node.mergeDescendants = true
-        SemanticsScope().apply(block).applyTo(node)
+        applySemanticsBlock(node, block)
     }
 }
 
@@ -624,7 +692,7 @@ internal class ClearAndSetSemanticsModifier(
         node.rangeBoundsInfo = null
         node.onLongClick = null
         node.longClickLabel = null
-        SemanticsScope().apply(block).applyTo(node)
+        applySemanticsBlock(node, block)
     }
 }
 
