@@ -95,7 +95,11 @@ public class ScrollState(initial: Int = 0) {
 
     /** True while an [animateScrollTo] spring is in flight. Tracked. */
     public val isScrollInProgress: Boolean
-        get() = ensureAnim().isRunning
+        // Only the Animatable, so an observer sees a later animation start; the effect that moves
+        // the node is bound by animateScrollTo, never from a getter that may run inside a derived.
+        get() =
+            (anim ?: Animatable(valueState.toFloat(), threshold = 0.5f).also { anim = it })
+                .isRunning
 
     /**
      * Jumps immediately to [px] (clamped to `0..maxValue`), cancelling any active fling or running

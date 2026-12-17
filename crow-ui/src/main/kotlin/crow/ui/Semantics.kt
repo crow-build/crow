@@ -1,5 +1,6 @@
 package crow.ui
 
+import android.os.Looper
 import crow.runtime.Props
 import crow.runtime.liveProp
 import crow.signals.Prop
@@ -629,11 +630,13 @@ public class SemanticsScope internal constructor() {
         }
 }
 
+// One scope reused for every semantics block applied on the main thread (each block used to
+// allocate its own); a nested block, or one on another thread, gets a fresh scope.
 private val scratchSemanticsScope = SemanticsScope()
 private var semanticsScopeInUse = false
 
 private fun applySemanticsBlock(node: LNode, block: SemanticsScope.() -> Unit) {
-    if (!semanticsScopeInUse) {
+    if (!semanticsScopeInUse && Looper.myLooper() === Looper.getMainLooper()) {
         semanticsScopeInUse = true
         try {
             scratchSemanticsScope.block()
