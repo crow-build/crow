@@ -1586,7 +1586,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val lastNl = TextUtils.lastIndexOf(value, '\n', oldLen, newLen - 1)
         if (lastNl >= 0) dyn.lastParaStart = lastNl + 1
-        if (!dyn.hasTabsOrRtl && containsTabOrRtl(value, oldLen, newLen)) dyn.hasTabsOrRtl = true
+        if (!dyn.hasTabsOrRtl && containsTabOrRtl(value, oldLen, newLen)) {
+            dyn.hasTabsOrRtl = true
+            if (Build.VERSION.SDK_INT >= 29) dyn.discardChunks()
+        }
         activeMountProbe?.onTextDynamicLayoutAppended(this)
         return true
     }

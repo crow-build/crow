@@ -1069,4 +1069,115 @@ class DynamicLayoutStreamingTest {
             }
         }
     }
+
+    @Test
+    fun plainLtrDrawMatchesLayoutWithStrikethroughSpacingAndDiscardsChunksOnTabAppend() {
+        val trickyText =
+            "First paragraph with strikethrough and spacing   \n\n" +
+                "Soft wrap line with spaces before break    word word word word word word\n" +
+                "Emoji 👨‍👩‍👧‍👦 🚀 ✨ and accents café\r\n" +
+                "Trailing spaces at end   "
+        val styles =
+            listOf(
+                TextNodeStyle(
+                    sizePx = 28f,
+                    color = 0xFF1A1A1A.toInt(),
+                    lineHeightPx = 44f,
+                    strikethrough = true,
+                    letterSpacingEm = 0.08f,
+                ),
+                TextNodeStyle(sizePx = 28f, color = 0xFF1A1A1A.toInt(), strikethrough = true),
+                TextNodeStyle(
+                    sizePx = 28f,
+                    color = 0xFF1A1A1A.toInt(),
+                    letterSpacingEm = -0.03f,
+                    lineHeightPx = 48f,
+                ),
+            )
+        for ((si, style) in styles.withIndex()) {
+            val node = TextNode("First", style).apply { width = LNode.FILL }
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            node.setText(trickyText)
+            node.measure(maxWidth = 360, maxHeight = LNode.INFINITE)
+            val dyn = assertIs<DynamicLayout>(node.currentLayout)
+
+            val w = 380
+            val h = node.measuredHeight + 20
+            val bmpFast =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            val bmpRef =
+                android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+            try {
+                node.drawContent(android.graphics.Canvas(bmpFast), 0f, 0f)
+                dyn.paint.color = style.color
+                dyn.draw(android.graphics.Canvas(bmpRef))
+                val pFast = IntArray(w * h)
+                val pRef = IntArray(w * h)
+                bmpFast.getPixels(pFast, 0, w, 0, 0, w, h)
+                bmpRef.getPixels(pRef, 0, w, 0, 0, w, h)
+                assertTrue(
+                    pFast.contentEquals(pRef),
+                    "style $si: drawDynamicPlainLtr must match DynamicLayout.draw pixel-for-pixel",
+                )
+            } finally {
+                bmpFast.recycle()
+                bmpRef.recycle()
+            }
+        }
+
+        // Verify RenderNode chunk bounds when line 31 is followed by an empty line, and that
+        // appending a tab discards previously cached chunk RenderNodes immediately.
+        val style = TextNodeStyle(sizePx = 28f, color = 0xFF111111.toInt(), lineHeightPx = 42f)
+        val lines32 = (0 until 32).joinToString("\n") { "Line $it" } + "\n\n"
+        val node = TextNode("Line 0", style).apply { width = LNode.FILL }
+        node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        node.setText(lines32)
+        node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+        val dyn = assertIs<DynamicLayout>(node.currentLayout)
+        val host = android.graphics.RenderNode("test-host-empty")
+        fun drawHw() {
+            host.setPosition(0, 0, 600, node.measuredHeight + 100)
+            val c = host.beginRecording()
+            try {
+                node.drawContent(c, 0f, 0f)
+            } finally {
+                host.endRecording()
+            }
+        }
+        try {
+            drawHw()
+            val expectedTop0 = dyn.getLineTop(0)
+            val expectedBottom31 = dyn.getLineBottom(31)
+            node.setText(lines32 + "After empty line\n" + (34..66).joinToString("\n") { "Line $it" })
+            node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+            drawHw()
+            assertEquals(expectedTop0, dyn.getLineTop(0))
+            assertEquals(expectedBottom31, dyn.getLineBottom(31))
+            assertEquals(dyn.getLineBottom(31), dyn.getLineTop(32))
+
+            val extField = TextNode::class.java.getDeclaredField("textExt").apply { isAccessible = true }
+            val ext = extField.get(node)!!
+            val dynField = ext.javaClass.getDeclaredField("dynamic").apply { isAccessible = true }
+            val dynState = dynField.get(ext)!!
+            val chunksField = dynState.javaClass.getDeclaredField("chunks").apply { isAccessible = true }
+            val chunksBefore = chunksField.get(dynState) as List<*>
+            assertEquals(2, chunksBefore.size)
+            val rn0 = chunksBefore[0] as android.graphics.RenderNode
+            val rn1 = chunksBefore[1] as android.graphics.RenderNode
+            assertEquals(dyn.getLineTop(0), rn0.top)
+            assertEquals(dyn.getLineBottom(31), rn0.bottom)
+            assertEquals(dyn.getLineTop(32), rn1.top)
+            assertEquals(dyn.getLineBottom(63), rn1.bottom)
+
+            node.setText(node.text.toString() + "\tindented")
+            node.measure(maxWidth = 500, maxHeight = LNode.INFINITE)
+            assertEquals(
+                null,
+                chunksField.get(dynState),
+                "Appending a tab/RTL char disables plain-LTR fast draw and must discard cached chunks",
+            )
+        } finally {
+            host.discardDisplayList()
+        }
+    }
 }
