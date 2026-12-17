@@ -806,6 +806,16 @@ public fun <R : Any> navHost(
     val parked = HashSet<NavEntry<R>>()
     // Values kept per entry (retainedInEntry) while it is on the stack or in forward history.
     val retention = EntryRetention(stack, parent)
+    // Provide host-invariant contexts once on a shared parent owner rather than per mounted entry.
+    val outerGate = LocalBackGate.current
+    var entryParent: Owner? = parent
+    runWithOwner(parent) {
+        LocalEntryRetention(retention) {
+            CurrentStack(stack) {
+                entryParent = currentOwner()
+            }
+        }
+    }
     val region = scope.openRegion()
     val mounted = LinkedHashMap<NavEntry<R>, MountedEntry>()
     var held: NavEntry<R>? = null
@@ -838,10 +848,10 @@ public fun <R : Any> navHost(
         parked.remove(entry)
         val r = region.openChild(before)
         entry.launcherCount = 0
-        val depthSignal = externalSignal(0f)
-        val visibilitySignal = signal(RouteVisibility.Hidden)
+        val depthSignal = LazyNavDepth()
+        val visibilitySignal = LazyRouteVisibility()
         lateinit var mountedEntry: MountedEntry
-        runWithOwner(parent) {
+        runWithOwner(entryParent) {
             root { dispose ->
                 val owner = currentOwner()!!
                 // Registered first, so it runs after every cleanup of the screen's UI.
@@ -850,33 +860,26 @@ public fun <R : Any> navHost(
                 // Saved values created on this screen are keyed under its entry id, which a saved
                 // back stack keeps across process death (see savedBackStack).
                 LocalSavedKeyPrefix(stack.savedPrefixOf(entry)) {
-                    LocalEntryRetention(retention) {
-                        CurrentEntry(entry) {
-                            CurrentStack(stack) {
-                                LocalNavDepth(depthSignal) {
-                                    LocalRouteVisibility(visibilitySignal) {
-                                        // Only the screen in focus takes back (and only if the
-                                        // host's own screen does).
-                                        val outerGate = LocalBackGate.current
-                                        val focused = derived {
-                                            visibilitySignal.value == RouteVisibility.Focused &&
-                                                outerGate?.value != false
-                                        }
-                                        LocalBackGate(focused) {
-                                            loadingBoundary { boundary ->
-                                                mountedEntry =
-                                                    MountedEntry(
-                                                        r,
-                                                        owner,
-                                                        dispose,
-                                                        boundary,
-                                                        depthSignal,
-                                                        visibilitySignal,
-                                                    )
-                                                LocalRouteExit(mountedEntry.exitSlot) {
-                                                    mount(entry, r.scope)
-                                                }
-                                            }
+                    CurrentEntry(entry) {
+                        LocalNavDepth(depthSignal) {
+                            LocalRouteVisibility(visibilitySignal) {
+                                // Only the screen in focus takes back (and only if the host's own
+                                // screen does). LazyBackGate observes visibility + outerGate only
+                                // when a screen actually registers an onBack handler.
+                                val focused = LazyBackGate(visibilitySignal, outerGate)
+                                LocalBackGate(focused) {
+                                    loadingBoundary { boundary ->
+                                        mountedEntry =
+                                            MountedEntry(
+                                                r,
+                                                owner,
+                                                dispose,
+                                                boundary,
+                                                depthSignal,
+                                                visibilitySignal,
+                                            )
+                                        LocalRouteExit(mountedEntry.exitSlot) {
+                                            mount(entry, r.scope)
                                         }
                                     }
                                 }
@@ -936,7 +939,7 @@ public fun <R : Any> navHost(
             ) {
                 ghosts += m
                 m.region.setInert(true)
-                m.visibilitySignal.value = RouteVisibility.Visible
+                m.visibilitySignal.set(RouteVisibility.Visible)
                 m.owner.setActive(false)
                 var finished = false
                 customExit {
@@ -951,9 +954,9 @@ public fun <R : Any> navHost(
             } else if (changeTransition != null && entry === old) {
                 ghosts += m
                 m.region.setInert(true)
-                m.visibilitySignal.value = RouteVisibility.Visible
+                m.visibilitySignal.set(RouteVisibility.Visible)
                 m.owner.setActive(false)
-                changeTransition.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                changeTransition.bindDepth(m.region, m.depthSignal)
                 if (depthSpan > 1 && !forward) {
                     changeTransition.animateDepth(
                         m.region,
@@ -1043,7 +1046,7 @@ public fun <R : Any> navHost(
                     val entry = entries[i]
                     val m = mounted[entry] ?: continue
                     val targetDepth = (topIndex - i).toFloat()
-                    changeTransition.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                    changeTransition.bindDepth(m.region, m.depthSignal)
                     val initialDepth =
                         when {
                             isFirstMount -> targetDepth
@@ -1072,7 +1075,7 @@ public fun <R : Any> navHost(
                     if (cm != null) {
                         coverAnimating += covered
                         cm.lastDepth = depthSpan.toFloat()
-                        changeTransition.bindDepth(cm.region) { d -> cm.depthSignal.value = d }
+                        changeTransition.bindDepth(cm.region, cm.depthSignal)
                         changeTransition.animateDepth(
                             cm.region,
                             depthSpan.toFloat(),
@@ -1095,28 +1098,28 @@ public fun <R : Any> navHost(
                 if (oldStillThere && !newModal) {
                     coverAnimating += old
                     mounted[old]?.let { m ->
-                        changeTransition.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                        changeTransition.bindDepth(m.region, m.depthSignal)
                         changeTransition.animate(m.region, ScreenChange.Cover, modal = false) {
                             if (coverAnimating.remove(old)) reconcile()
                         }
                     }
                 }
                 mounted[newShown]?.let { m ->
-                    changeTransition.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                    changeTransition.bindDepth(m.region, m.depthSignal)
                     changeTransition.animate(m.region, ScreenChange.Enter, newModal) {}
                 }
             } else {
                 // Pop: the screen below comes back (it was visible all along under a modal).
                 val poppedModal = old.route is ModalRoute
                 mounted[newShown]?.let { m ->
-                    changeTransition.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                    changeTransition.bindDepth(m.region, m.depthSignal)
                     changeTransition.animate(m.region, ScreenChange.Reveal, poppedModal) {}
                 }
             }
         } else if (changeTransition == null) {
             for ((i, entry) in entries.withIndex()) {
                 val m = mounted[entry] ?: continue
-                m.depthSignal.value = (topIndex - i).coerceAtLeast(0).toFloat()
+                m.depthSignal.set((topIndex - i).coerceAtLeast(0).toFloat())
             }
         }
         // States.
@@ -1126,7 +1129,7 @@ public fun <R : Any> navHost(
                 m.region.setRevealed(false)
                 m.region.setDormant(false)
                 m.region.setInert(false)
-                m.visibilitySignal.value = RouteVisibility.Hidden
+                m.visibilitySignal.set(RouteVisibility.Hidden)
                 m.owner.setActive(true)
                 continue
             }
@@ -1136,12 +1139,13 @@ public fun <R : Any> navHost(
             m.region.setRevealed(true)
             m.region.setDormant(!visible)
             m.region.setInert(inert) // input goes to the top
-            m.visibilitySignal.value =
+            m.visibilitySignal.set(
                 when {
                     !visible -> RouteVisibility.Hidden
                     inert -> RouteVisibility.Visible
                     else -> RouteVisibility.Focused
                 }
+            )
             m.owner.setActive(visible)
         }
     }
@@ -1173,7 +1177,7 @@ public fun <R : Any> navHost(
             val targets = ArrayList<Pair<MountedEntry, Float>>(depthSpan + 1)
             for (i in topIdx downTo lowestIdx) {
                 val m = mounted[entries[i]] ?: continue
-                t.bindDepth(m.region) { d -> m.depthSignal.value = d }
+                t.bindDepth(m.region, m.depthSignal)
                 targets += m to (topIdx - i).toFloat()
             }
             return object : BackPreview {
@@ -1211,8 +1215,8 @@ public fun <R : Any> navHost(
         reconcile() // wakes (or mounts) the screen below, shown and inert
         val topEntry = mounted[top] ?: return null
         val belowEntry = if (modal) null else mounted[below]
-        t.bindDepth(topEntry.region) { d -> topEntry.depthSignal.value = d }
-        belowEntry?.let { be -> t.bindDepth(be.region) { d -> be.depthSignal.value = d } }
+        t.bindDepth(topEntry.region, topEntry.depthSignal)
+        belowEntry?.let { be -> t.bindDepth(be.region, be.depthSignal) }
         val topRegion = topEntry.region
         val belowRegion = belowEntry?.region
         return object : BackPreview {
@@ -1441,13 +1445,58 @@ public fun <T : AutoCloseable> retainedInEntry(key: Any, create: () -> T): T {
     return value
 }
 
+private class LazyNavDepth : Read<Float>, (Float) -> Unit {
+    private var current: Float = 0f
+    private var backing: crow.signals.Signal<Float>? = null
+
+    override val value: Float
+        get() = (backing ?: externalSignal(current).also { backing = it }).value
+
+    override fun peek(): Float = backing?.peek() ?: current
+
+    override fun invoke(next: Float) = set(next)
+
+    fun set(next: Float) {
+        if (current == next && backing == null) return
+        current = next
+        backing?.value = next
+    }
+}
+
+private class LazyRouteVisibility : Read<RouteVisibility> {
+    private var current: RouteVisibility = RouteVisibility.Hidden
+    private var backing: crow.signals.Signal<RouteVisibility>? = null
+
+    override val value: RouteVisibility
+        get() = (backing ?: signal(current).also { backing = it }).value
+
+    override fun peek(): RouteVisibility = backing?.peek() ?: current
+
+    fun set(next: RouteVisibility) {
+        if (current == next && backing == null) return
+        current = next
+        backing?.value = next
+    }
+}
+
+private class LazyBackGate(
+    private val visibility: Read<RouteVisibility>,
+    private val outerGate: Read<Boolean>?,
+) : Read<Boolean> {
+    override val value: Boolean
+        get() = visibility.value == RouteVisibility.Focused && outerGate?.value != false
+
+    override fun peek(): Boolean =
+        visibility.peek() == RouteVisibility.Focused && outerGate?.peek() != false
+}
+
 private class MountedEntry(
     val region: UiRegion,
     val owner: Owner,
     val dispose: () -> Unit,
     val boundary: LoadingBoundary,
-    val depthSignal: crow.signals.Signal<Float>,
-    val visibilitySignal: crow.signals.Signal<RouteVisibility>,
+    val depthSignal: LazyNavDepth,
+    val visibilitySignal: LazyRouteVisibility,
     var hasAnimatedDepth: Boolean = false,
     var lastDepth: Float = 0f,
     val exitSlot: RouteExitSlot = RouteExitSlot(),

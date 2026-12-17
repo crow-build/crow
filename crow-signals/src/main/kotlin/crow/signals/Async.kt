@@ -48,39 +48,76 @@ public fun takeNotReadySource(): Read<*>? {
  * The UI's `Loading { }` component shows its fallback while [isLoading] is true.
  */
 public class LoadingBoundary internal constructor(parent: Owner?) : Owner(parent) {
-    // Immediate lane: a boundary's own state is never held by a transition.
-    private val loading =
-        SignalNode(false, Equality.Structural, ownedWrite = true, immediate = true)
-    private val pending =
-        SignalNode(false, Equality.Structural, ownedWrite = true, immediate = true)
+    // Immediate lane: a boundary's own state is never held by a transition. Signals allocate
+    // lazily on first tracked observation so screens without loading UI pay zero signal setup.
+    private var loadingValue = false
+    private var pendingValue = false
+    private var loadingSignal: SignalNode<Boolean>? = null
+    private var pendingSignal: SignalNode<Boolean>? = null
+    private var loadingRead: Read<Boolean>? = null
+    private var pendingRead: Read<Boolean>? = null
     private var blocked = 0
     private var revealed = false
     private var revealQueued = false
 
     /** `true` until the content first becomes ready. Tracked on the immediate lane. */
     public val isLoading: Read<Boolean>
-        get() = loading
+        get() = loadingRead ?: BoundaryRead(this, pending = false).also { loadingRead = it }
 
     /**
      * `true` after the first reveal while some content is not ready again (the previous output
      * remains visible). Tracked on the immediate lane.
      */
     public val isPending: Read<Boolean>
-        get() = pending
+        get() = pendingRead ?: BoundaryRead(this, pending = true).also { pendingRead = it }
 
     /** Whether the content has been revealed at least once. Untracked; read on the graph thread. */
     public val isRevealed: Boolean
         get() = revealed
 
+    internal fun readLoading(): Boolean {
+        val sig = loadingSignal
+        if (sig != null) return sig.value
+        if (Runtime.observer == null) return loadingValue
+        return SignalNode(loadingValue, Equality.Structural, ownedWrite = true, immediate = true)
+            .also { loadingSignal = it }
+            .value
+    }
+
+    internal fun peekLoading(): Boolean = loadingSignal?.peek() ?: loadingValue
+
+    internal fun readPending(): Boolean {
+        val sig = pendingSignal
+        if (sig != null) return sig.value
+        if (Runtime.observer == null) return pendingValue
+        return SignalNode(pendingValue, Equality.Structural, ownedWrite = true, immediate = true)
+            .also { pendingSignal = it }
+            .value
+    }
+
+    internal fun peekPending(): Boolean = pendingSignal?.peek() ?: pendingValue
+
+    private fun setLoading(next: Boolean) {
+        if (loadingValue == next && loadingSignal == null) return
+        loadingValue = next
+        loadingSignal?.writeCommitted(next)
+    }
+
+    private fun setPending(next: Boolean) {
+        if (pendingValue == next && pendingSignal == null) return
+        pendingValue = next
+        pendingSignal?.writeCommitted(next)
+    }
+
     internal fun block() {
         if (++blocked != 1) return
-        if (revealed) pending.writeCommitted(true) else loading.writeCommitted(true)
+        if (revealed) setPending(true) else setLoading(true)
     }
 
     internal fun unblock() {
         if (--blocked != 0) return
         if (revealed) {
-            pending.writeCommitted(false)
+            setPending(false)
         } else if (!revealQueued) {
             revealQueued = true
             Runtime.revealQueue.add(this)
@@ -96,9 +133,20 @@ public class LoadingBoundary internal constructor(parent: Owner?) : Owner(parent
         revealQueued = false
         if (blocked != 0 || revealed || isDisposed) return
         revealed = true
-        loading.writeCommitted(false)
+        setLoading(false)
         setActive(true)
     }
+}
+
+private class BoundaryRead(
+    private val boundary: LoadingBoundary,
+    private val pending: Boolean,
+) : Read<Boolean> {
+    override val value: Boolean
+        get() = if (pending) boundary.readPending() else boundary.readLoading()
+
+    override fun peek(): Boolean =
+        if (pending) boundary.peekPending() else boundary.peekLoading()
 }
 
 /**

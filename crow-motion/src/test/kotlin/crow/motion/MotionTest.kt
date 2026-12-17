@@ -473,6 +473,53 @@ class MotionTest {
         dispose1()
         dispose2()
     }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun isRunningSignalAllocatesLazilyAndTracksTransitions() {
+        var signalsCreated = 0
+        val inspector =
+            object : crow.signals.SignalInspector {
+                override fun onSignalCreated(
+                    signal: crow.signals.Read<*>,
+                    owner: crow.signals.Owner?,
+                ) {
+                    signalsCreated++
+                }
+            }
+        lateinit var anim: Animatable
+        crow.signals.installSignalInspector(inspector)
+        try {
+            anim = Animatable(0f)
+            anim.animateTo(100f, Spring.Calm)
+            clock.frames(2)
+            assertEquals(1, signalsCreated, "unobserved isRunning must not allocate a 2nd signal")
+        } finally {
+            crow.signals.uninstallSignalInspector()
+        }
+
+        // Subscribe to isRunning mid-flight and verify it observes true -> false on snapTo/settle.
+        val observed = ArrayList<Boolean>()
+        val dispose = root { d ->
+            renderEffect({ anim.isRunning }) { r, _ -> observed += r }
+            d
+        }
+        flush()
+        assertEquals(listOf(true), observed)
+
+        anim.snapTo(100f)
+        flush()
+        assertEquals(listOf(true, false), observed)
+
+        anim.animateTo(0f, Spring.Calm)
+        flush()
+        assertEquals(listOf(true, false, true), observed)
+
+        clock.frames(180)
+        flush()
+        assertEquals(listOf(true, false, true, false), observed)
+        dispose()
+    }
 }
 
 class SpringMotionTest {
