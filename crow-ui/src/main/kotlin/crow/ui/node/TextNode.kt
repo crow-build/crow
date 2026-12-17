@@ -391,6 +391,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val isPlainAppend =
             !neverMeasured && old !is Spanned && value !is Spanned && isPrefixAppend(old, value)
         if (isPlainAppend && tryAppendDynamic(old, value)) {
+            measured = null
             clearWidthCaches()
             invalidateLayout()
             return
@@ -666,8 +667,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 text !is Spanned &&
                 text.indexOf('\n') < 0
         if (fastPath) {
-            if (measuredTextWidth >= 0f) return measuredTextWidth
-            if (measured == null) shape()
+            if (measuredTextWidth >= 0f && shapedInRtlLayout == effectiveRtl()) {
+                return measuredTextWidth
+            }
+            shape()
             return measuredTextWidth
         }
         val cached = textExt?.cachedMaxWidthPx ?: -1f
@@ -752,7 +755,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     measuredTextWidth >= 0f ||
                     text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
         ) {
-            if (measured == null && measuredTextWidth < 0f) shape()
+            if (measuredTextWidth < 0f) shape()
             if (measuredTextWidth <= maxWidth) {
                 singleLine = true
                 clipToBox = false
@@ -974,7 +977,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 !editable &&
                 !keepLayout &&
                 text !is Spanned &&
-                measured == null &&
                 (measuredTextWidth < 0f || shapedInRtlLayout != effectiveRtl()) &&
                 text.isNotEmpty() &&
                 text.indexOf('\n') < 0
@@ -994,7 +996,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             setTextFlag(TF_KEEP_LAYOUT, value)
             clearDynamicLayout()
             measured = null
-            layout = null
+            clearLayout()
             clearWidthCaches()
             if (!neverMeasured) invalidateLayout()
         }
@@ -1010,7 +1012,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             setTextFlag(TF_EDITABLE, value)
             clearDynamicLayout()
             measured = null
-            layout = null
+            clearLayout()
             clearWidthCaches()
             invalidateLayout()
         }
@@ -1022,6 +1024,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val rtl = effectiveRtl()
         return buildPreferredLayout(layoutMaxWidth, rtl).also {
             layout = it
+            setTextFlag(TF_LAYOUT_MEASURED_W, false)
             layoutRtl = rtl
         }
     }
@@ -1831,7 +1834,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     style.align == TextNodeStyle.ALIGN_START &&
                     text is String &&
                     truncateAt() == null &&
-                    !containsTabOrRtl(text, 0, text.length)
+                    !containsTabOrRtl(text, 0, text.length) &&
+                    text.indexOf('\u00AD') < 0
             ) {
                 drawStaticPlainLtr(canvas, l, text as String, color)
             } else {

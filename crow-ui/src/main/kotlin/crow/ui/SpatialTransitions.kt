@@ -236,7 +236,11 @@ internal constructor(
         }
 
         override fun cancel() {
-            prime.cancel()
+            val cancelledHost = prime.cancel()
+            if (cancelledHost != null && activePrimeHost === cancelledHost) {
+                activePrimeHost = null
+            }
+            if (departingMotion === this) departingMotion = null
             pendingLaunch = null
             val end = done
             done = null
@@ -491,7 +495,10 @@ internal constructor(
             (r.motion as CancellableMotion).cancel()
         }
         val motion = existing ?: RegionMotion(r, modal, appearing).also { r.motion = it }
-        motion.prime.cancel()
+        val cancelledHost = motion.prime.cancel()
+        if (cancelledHost != null && activePrimeHost === cancelledHost) {
+            activePrimeHost = null
+        }
         motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
@@ -554,6 +561,7 @@ internal constructor(
             ) {
                 val depLaunch = pairedDeparting.pendingLaunch
                 if (depLaunch != null) {
+                    pairedDeparting.pendingLaunch = null
                     pairedDeparting.depth.snapTo(
                         pairedDeparting.pendingStartDepth,
                         pairedDeparting.pendingStartVel,
@@ -573,13 +581,13 @@ internal constructor(
                 // on the post-mount frame.
                 motion.prime.schedule(pendingHost, launch)
             } else {
-                if (isDeparting) {
+                launch()
+                if (isDeparting && motion.done != null) {
                     motion.pendingStartDepth = startDepth
                     motion.pendingStartVel = startVel
                     motion.pendingLaunch = launch
                     departingMotion = motion
                 }
-                launch()
             }
         }
     }

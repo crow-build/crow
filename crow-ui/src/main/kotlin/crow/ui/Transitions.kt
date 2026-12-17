@@ -183,6 +183,7 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
             ) {
                 val depLaunch = pairedDeparting.pendingLaunch
                 if (depLaunch != null) {
+                    pairedDeparting.pendingLaunch = null
                     pairedDeparting.position.snapTo(
                         pairedDeparting.pendingStartPos,
                         pairedDeparting.pendingStartVel,
@@ -193,13 +194,16 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
             }
             motion.prime.schedule(primeHost, launch)
         } else {
-            if (change == ScreenChange.Cover || change == ScreenChange.Exit) {
+            launch()
+            if (
+                (change == ScreenChange.Cover || change == ScreenChange.Exit) &&
+                    motion.done != null
+            ) {
                 motion.pendingStartPos = startPos
                 motion.pendingStartVel = startVel
                 motion.pendingLaunch = launch
                 departingMotion = motion
             }
-            launch()
         }
     }
 
@@ -924,6 +928,7 @@ private class LayerTransitionEngine(
             ) {
                 val depLaunch = pairedDeparting.pendingLaunch
                 if (depLaunch != null) {
+                    pairedDeparting.pendingLaunch = null
                     pairedDeparting.position.snapTo(
                         pairedDeparting.pendingStartPos,
                         pairedDeparting.pendingStartVel,
@@ -934,13 +939,16 @@ private class LayerTransitionEngine(
             }
             motion.prime.schedule(primeHost, launch)
         } else {
-            if (change == ScreenChange.Cover || change == ScreenChange.Exit) {
+            launch()
+            if (
+                (change == ScreenChange.Cover || change == ScreenChange.Exit) &&
+                    motion.done != null
+            ) {
                 motion.pendingStartPos = startPos
                 motion.pendingStartVel = startVel
                 motion.pendingLaunch = launch
                 departingMotion = motion
             }
-            launch()
         }
     }
 
@@ -1152,10 +1160,12 @@ internal class MountPrimeSlot {
         targetHost.hostAfterDraw += cb
     }
 
-    fun cancel() {
-        val cb = callback ?: return
+    fun cancel(): PlatformHost? {
+        val cb = callback ?: return null
+        val prevHost = host
         callback = null
-        host?.hostAfterDraw?.remove(cb)
+        prevHost?.hostAfterDraw?.remove(cb)
         host = null
+        return prevHost
     }
 }
