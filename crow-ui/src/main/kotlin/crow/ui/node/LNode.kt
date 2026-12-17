@@ -1522,6 +1522,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     internal val isLayoutDirty: Boolean
         get() = has(F_LAYOUT_DIRTY)
 
+    /** True after this node has been drawn at least once. */
+    internal val hasDrawn: Boolean
+        get() = has(F_DRAWN)
+
     /**
      * Dormant nodes stay mounted but are skipped entirely: not measured (no layout work on window
      * resizes or keyboard animations), not drawn, no input, no space. Used for covered screens kept
@@ -1538,18 +1542,29 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                 // the screen above would edit the field nobody can see.
                 releaseFocusIfUnreachable()
             }
-            // Nothing below was measured, shaped or recorded meanwhile, and incremental layout only
-            // revisits children marked dirty: waking lays out the whole subtree again.
-            if (!value) markSubtreeDirty()
+            // Nothing below was measured while dormant, and incremental layout only revisits
+            // children marked dirty: waking lays out the subtree again, while keeping clean
+            // hardware layers whose display lists still match.
+            if (!value) markSubtreeDirty(dirtyAllLayers = false)
             visibilityChanged()
         }
 
-    private fun markSubtreeDirty() {
+    private fun markSubtreeDirty(dirtyAllLayers: Boolean = true) {
         set(F_LAYOUT_DIRTY, true)
         clearIntrinsicCache()
-        if (ext?.layer != null) queueLayerDirty(this)
+        val l = ext?.layer
+        if (l != null) {
+            if (
+                dirtyAllLayers ||
+                    has(F_LAYER_DIRTY) ||
+                    !layerHasDisplayList(l) ||
+                    ext?.shaderCache?.hasActiveTimer == true
+            ) {
+                queueLayerDirty(this)
+            }
+        }
         if (isLinear) set(F_CHILDREN_CLEAN, false)
-        children?.let { for (c in it) c.markSubtreeDirty() }
+        children?.let { for (c in it) c.markSubtreeDirty(dirtyAllLayers) }
     }
 
     private fun markShaderLayersDirty() {
@@ -3224,8 +3239,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             p.clearIntrinsicCache()
             node = p
         }
-        if (!has(F_HIDDEN) && !has(F_DORMANT) && ext?.layer != null) {
-            queueLayerDirty(this)
+        if (!has(F_HIDDEN) && !has(F_DORMANT)) {
+            val l = ext?.layer
+            if (l != null && (has(F_LAYER_DIRTY) || !layerHasDisplayList(l))) {
+                queueLayerDirty(this)
+            }
         }
         markEnclosingDirty(this)?.let {
             val fromOverlay = isInOverlayLayer(it)
@@ -4273,9 +4291,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             // A layer is recorded at its node's size, and a frame may have recorded it after the
             // change that asked for this layout but before the layout ran (a size computed from
             // onSizeChanged): record it again at the new size.
+            val ownLayer = ext?.layer
             if (
-                (measuredWidth != prevWidth || measuredHeight != prevHeight) &&
-                    ext?.layer != null
+                ownLayer != null &&
+                    (measuredWidth != prevWidth || measuredHeight != prevHeight) &&
+                    (!layerMatchesSize(ownLayer, measuredWidth, measuredHeight) ||
+                        !layerHasDisplayList(ownLayer))
             ) {
                 markLayerDirty(this)?.hostInvalidateOnce()
             }

@@ -1,6 +1,7 @@
 package crow.ui
 
 import crow.motion.Animatable
+import crow.motion.Motion
 import crow.motion.Spring
 import crow.runtime.BackEvent
 import crow.runtime.NavTransition
@@ -10,6 +11,9 @@ import crow.signals.detachedRoot
 import crow.signals.renderEffect
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
+import crow.ui.node.PlatformHost
+import crow.ui.node.hostAfterDraw
+import crow.ui.node.hostHasDrawnOnce
 import crow.ui.node.hostInvalidateLayers
 import crow.ui.node.hostOverlays
 import kotlin.math.abs
@@ -32,10 +36,14 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
      * One region's motion. Position: 0 at rest on screen, 1 off past the end edge (entering or
      * leaving), -1 covered (drifted back). Modal screens use 0 shown, 1 hidden.
      */
-    private class RegionMotion(private val region: NodeRegion, val modal: Boolean) :
+    private class RegionMotion(val region: NodeRegion, val modal: Boolean) :
         CancellableMotion {
         val position = Animatable(0f, threshold = 0.0005f)
         var done: (() -> Unit)? = null
+        val prime = MountPrimeSlot()
+        var pendingLaunch: (() -> Unit)? = null
+        var pendingStartPos: Float = 0f
+        var pendingStartVel: Float = 0f
 
         // A back gesture's last sample: the finger's velocity carries into the commit or cancel
         // spring.
@@ -52,6 +60,8 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
         fun applyNow(p: Float) = apply(region, p)
 
         override fun cancel() {
+            prime.cancel()
+            pendingLaunch = null
             val end = done
             done = null
             position.snapTo(position.peek())
@@ -81,21 +91,29 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
 
     /** The screen leaving in the change being animated (announced before the arriving one). */
     private var departing: NodeRegion? = null
+    private var departingMotion: RegionMotion? = null
 
     /** Shared elements in flight, by key. */
     private val flights = HashMap<Any, Flight>()
 
     override fun animate(region: UiRegion, change: ScreenChange, modal: Boolean, done: () -> Unit) {
         val r = region as NodeRegion
+        var pairedFrom: NodeRegion? = null
+        var pairedDeparting: RegionMotion? = null
         when (change) {
             ScreenChange.Cover,
-            ScreenChange.Exit -> departing = r
+            ScreenChange.Exit -> {
+                departing = r
+                departingMotion = null
+            }
             ScreenChange.Enter,
-            ScreenChange.Reveal ->
-                departing?.let { from ->
-                    departing = null
-                    flyShared(from, r)
-                }
+            ScreenChange.Reveal -> {
+                pairedFrom = departing
+                pairedDeparting = departingMotion
+                departing = null
+                departingMotion = null
+                pairedFrom?.let { from -> flyShared(from, r) }
+            }
         }
         if (modal && (change == ScreenChange.Cover || change == ScreenChange.Reveal)) {
             done() // the screen under a modal never moves
@@ -106,6 +124,8 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
             (r.motion as CancellableMotion).cancel()
         }
         val motion = existing ?: RegionMotion(r, modal).also { r.motion = it }
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         // Superseded: the previous animation of this region ends now (its owner gets its callback).
         motion.done?.let {
             motion.done = null
@@ -113,14 +133,15 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
         }
         if (existing == null) {
             // Where a screen with no motion yet starts from.
-            motion.position.snapTo(
+            val start =
                 when (change) {
                     ScreenChange.Enter -> 1f
                     ScreenChange.Reveal -> -1f
                     ScreenChange.Cover,
                     ScreenChange.Exit -> 0f
                 }
-            )
+            motion.position.snapTo(start)
+            motion.applyNow(start)
         }
         val target =
             when (change) {
@@ -132,16 +153,53 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
         motion.done = done
         // Letting go of a back gesture continues at the finger's speed (seek snapped with it).
         motion.seekPos = Float.NaN
-        motion.position.animateTo(target, spring) { finished ->
-            if (!finished) return@animateTo // superseded: handled above
-            val end = motion.done
-            motion.done = null
-            // Settled: apply the final transform and tear down the detached tracking root so
-            // covered screens don't leak it if they are later evicted or disposed.
-            motion.applyNow(target)
-            motion.stopApplying()
-            r.motion = null
-            end?.invoke()
+        val startPos = motion.position.peek()
+        val startVel = motion.position.velocity
+        val launch: () -> Unit = {
+            motion.pendingLaunch = null
+            motion.position.animateTo(target, spring) { finished ->
+                if (!finished) return@animateTo // superseded: handled above
+                val end = motion.done
+                motion.done = null
+                // Settled: apply the final transform and tear down the detached tracking root so
+                // covered screens don't leak it if they are later evicted or disposed.
+                motion.applyNow(target)
+                motion.stopApplying()
+                if (r.motion === motion) r.motion = null
+                end?.invoke()
+            }
+        }
+        val primeHost =
+            if (existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)) {
+                mountPrimeHost(r)
+            } else {
+                null
+            }
+        if (primeHost != null) {
+            if (
+                pairedDeparting != null &&
+                    pairedDeparting.region === pairedFrom &&
+                    pairedDeparting.done != null
+            ) {
+                val depLaunch = pairedDeparting.pendingLaunch
+                if (depLaunch != null) {
+                    pairedDeparting.position.snapTo(
+                        pairedDeparting.pendingStartPos,
+                        pairedDeparting.pendingStartVel,
+                    )
+                    pairedDeparting.applyNow(pairedDeparting.pendingStartPos)
+                    pairedDeparting.prime.schedule(primeHost, depLaunch)
+                }
+            }
+            motion.prime.schedule(primeHost, launch)
+        } else {
+            if (change == ScreenChange.Cover || change == ScreenChange.Exit) {
+                motion.pendingStartPos = startPos
+                motion.pendingStartVel = startVel
+                motion.pendingLaunch = launch
+                departingMotion = motion
+            }
+            launch()
         }
     }
 
@@ -162,6 +220,8 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
                     r.motion = it
                     it.position.snapTo(if (change == ScreenChange.Reveal) -1f else 0f)
                 }
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
             it() // a gesture supersedes whatever this screen was doing
@@ -727,12 +787,16 @@ private class LayerTransitionEngine(
         (region: NodeRegion, p: Float, appearing: Boolean, nodes: ArrayList<LNode>) -> Unit,
 ) {
     private inner class RegionMotion(
-        private val region: NodeRegion,
+        val region: NodeRegion,
         val modal: Boolean,
         val appearing: Boolean,
     ) : CancellableMotion {
         val position = Animatable(0f, threshold = 0.0005f)
         var done: (() -> Unit)? = null
+        val prime = MountPrimeSlot()
+        var pendingLaunch: (() -> Unit)? = null
+        var pendingStartPos: Float = 0f
+        var pendingStartVel: Float = 0f
 
         var seekPos = Float.NaN
         var seekNanos = 0L
@@ -746,6 +810,8 @@ private class LayerTransitionEngine(
         fun applyNow(p: Float) = apply(region, p)
 
         override fun cancel() {
+            prime.cancel()
+            pendingLaunch = null
             val end = done
             done = null
             position.snapTo(position.peek())
@@ -772,19 +838,27 @@ private class LayerTransitionEngine(
     }
 
     private var departing: NodeRegion? = null
+    private var departingMotion: RegionMotion? = null
     private val flights = HashMap<Any, Flight>()
 
     fun animate(region: UiRegion, change: ScreenChange, modal: Boolean, done: () -> Unit) {
         val r = region as NodeRegion
+        var pairedFrom: NodeRegion? = null
+        var pairedDeparting: RegionMotion? = null
         when (change) {
             ScreenChange.Cover,
-            ScreenChange.Exit -> departing = r
+            ScreenChange.Exit -> {
+                departing = r
+                departingMotion = null
+            }
             ScreenChange.Enter,
-            ScreenChange.Reveal ->
-                departing?.let { from ->
-                    departing = null
-                    flyShared(from, r)
-                }
+            ScreenChange.Reveal -> {
+                pairedFrom = departing
+                pairedDeparting = departingMotion
+                departing = null
+                departingMotion = null
+                pairedFrom?.let { from -> flyShared(from, r) }
+            }
         }
         if (modal && (change == ScreenChange.Cover || change == ScreenChange.Reveal)) {
             done() // the screen under a modal never moves
@@ -796,6 +870,8 @@ private class LayerTransitionEngine(
         }
         val appearing = change == ScreenChange.Enter || change == ScreenChange.Reveal
         val motion = existing ?: RegionMotion(r, modal, appearing).also { r.motion = it }
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
             it()
@@ -820,14 +896,51 @@ private class LayerTransitionEngine(
             }
         motion.done = done
         motion.seekPos = Float.NaN
-        motion.position.animateTo(target, spring) { finished ->
-            if (!finished) return@animateTo
-            val end = motion.done
-            motion.done = null
-            motion.applyNow(target)
-            motion.stopApplying()
-            if (r.motion === motion) r.motion = null
-            end?.invoke()
+        val startPos = motion.position.peek()
+        val startVel = motion.position.velocity
+        val launch: () -> Unit = {
+            motion.pendingLaunch = null
+            motion.position.animateTo(target, spring) { finished ->
+                if (!finished) return@animateTo
+                val end = motion.done
+                motion.done = null
+                motion.applyNow(target)
+                motion.stopApplying()
+                if (r.motion === motion) r.motion = null
+                end?.invoke()
+            }
+        }
+        val primeHost =
+            if (existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)) {
+                mountPrimeHost(r)
+            } else {
+                null
+            }
+        if (primeHost != null) {
+            if (
+                pairedDeparting != null &&
+                    pairedDeparting.region === pairedFrom &&
+                    pairedDeparting.done != null
+            ) {
+                val depLaunch = pairedDeparting.pendingLaunch
+                if (depLaunch != null) {
+                    pairedDeparting.position.snapTo(
+                        pairedDeparting.pendingStartPos,
+                        pairedDeparting.pendingStartVel,
+                    )
+                    pairedDeparting.applyNow(pairedDeparting.pendingStartPos)
+                    pairedDeparting.prime.schedule(primeHost, depLaunch)
+                }
+            }
+            motion.prime.schedule(primeHost, launch)
+        } else {
+            if (change == ScreenChange.Cover || change == ScreenChange.Exit) {
+                motion.pendingStartPos = startPos
+                motion.pendingStartVel = startVel
+                motion.pendingLaunch = launch
+                departingMotion = motion
+            }
+            launch()
         }
     }
 
@@ -846,6 +959,8 @@ private class LayerTransitionEngine(
                     r.motion = it
                     it.position.snapTo(if (change == ScreenChange.Reveal) -1f else 0f)
                 }
+        motion.prime.cancel()
+        motion.pendingLaunch = null
         motion.done?.let {
             motion.done = null
             it()
@@ -991,5 +1106,56 @@ private class LayerTransitionEngine(
     private companion object {
         const val MODAL_SHRINK = 0.06f
         const val MODAL_PEEK = 0.5f
+    }
+}
+
+/**
+ * Returns the host when a newly mounted arriving [region] should be primed for one frame (measured,
+ * laid out, and recorded at its off-screen/start pose) before starting the transition spring, so
+ * the first animated frame only moves layers.
+ */
+internal fun mountPrimeHost(region: NodeRegion): PlatformHost? {
+    if (Motion.clock == null || Motion.timeScale <= 0f) return null
+    val host = region.parentNode.hostOf(region.parentNode) ?: return null
+    if (!host.hostHasDrawnOnce) return null
+    val nodes = ArrayList<LNode>(2)
+    region.collectNodes(nodes)
+    if (nodes.isEmpty()) return null
+    for (i in nodes.indices) {
+        if (!nodes[i].hasDrawn) return host
+    }
+    return null
+}
+
+/**
+ * Holds a pending one-shot `afterDraw` callback that launches a transition spring after the
+ * entering screen's mount frame has drawn. Cancelled automatically if superseded, seeked, or
+ * cancelled before the draw completes.
+ */
+internal class MountPrimeSlot {
+    private var host: PlatformHost? = null
+    private var callback: (() -> Unit)? = null
+
+    fun schedule(targetHost: PlatformHost, launch: () -> Unit) {
+        cancel()
+        val cb =
+            object : () -> Unit {
+                override fun invoke() {
+                    if (callback !== this) return
+                    callback = null
+                    host = null
+                    launch()
+                }
+            }
+        host = targetHost
+        callback = cb
+        targetHost.hostAfterDraw += cb
+    }
+
+    fun cancel() {
+        val cb = callback ?: return
+        callback = null
+        host?.hostAfterDraw?.remove(cb)
+        host = null
     }
 }

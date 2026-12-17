@@ -624,6 +624,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         get() =
             drawRequested ||
                 animationInvalidated ||
+                afterDraw.isNotEmpty() ||
                 flingTarget != null ||
                 (splashController?.isAnimating == true)
 
@@ -917,6 +918,31 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     private var hookSnapshot: Array<(() -> Unit)?> = emptyArray()
 
+    /**
+     * One-shot hooks run at the end of the next draw, after layout and layer recording complete.
+     * Used by navigation transitions to start a newly mounted screen's spring on the first frame
+     * after its mount/layout/record work finishes.
+     */
+    internal val afterDraw: ArrayList<() -> Unit> = ArrayList()
+    private var afterDrawSnapshot: Array<(() -> Unit)?> = emptyArray()
+
+    /** True after [onDraw] has run at least once on this host. */
+    internal var hasDrawnOnce: Boolean = false
+        private set
+
+    private fun runAfterDrawHooks() {
+        val count = afterDraw.size
+        if (count == 0) return
+        if (afterDrawSnapshot.size < count) afterDrawSnapshot = arrayOfNulls(count)
+        for (i in 0 until count) afterDrawSnapshot[i] = afterDraw[i]
+        afterDraw.clear()
+        try {
+            for (i in 0 until count) afterDrawSnapshot[i]?.invoke()
+        } finally {
+            afterDrawSnapshot.fill(null, 0, count)
+        }
+    }
+
     private fun recordDirtyLayers() {
         val batch = dirtyLayers
         if (batch.isEmpty()) return
@@ -933,6 +959,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        hasDrawnOnce = true
         val hw = canvas.isHardwareAccelerated
         // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
         if (hw) recordDirtyLayers()
@@ -985,6 +1012,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
         splashController?.draw(canvas)
         semanticWindowInstance?.onPostDrawFrame()
+        runAfterDrawHooks()
     }
 
     // --- Input: clicks, drags and flings ----------------------------------------------------
