@@ -27,7 +27,25 @@ const recordings = [
   },
 ];
 
-export function Showcase({ base }: { base: string }) {
+type ShowcaseLinks = {
+  ui: string;
+  material3: string;
+  lens: string;
+  signals: string;
+  query: string;
+  schema: string;
+  inject: string;
+  packages: string;
+  packagesCount: number;
+};
+
+export function Showcase({
+  base,
+  links,
+}: {
+  base: string;
+  links?: ShowcaseLinks;
+}) {
   const [selected, select] = useState(0);
   const { id, title, description, file } = recordings[selected];
   const player = useRef<HTMLVideoElement>(null);
@@ -56,11 +74,13 @@ export function Showcase({ base }: { base: string }) {
     <section className="showcase" id="showcase">
       <div className="wrap chapter reel">
         <div>
-          <div className="overline">Crow Showcase</div>
-          <h2>See Crow on Android.</h2>
+          <div className="overline">Behaviors &amp; design systems</div>
+          <h2>Composable core. Your visual identity on top.</h2>
           <p className="story">
-            Choose a recording from the Showcase app. Play it here, then open
-            the Kotlin file for that screen.
+            Gestures, focus, overlays, and AGSL Liquid Glass live as unstyled
+            building blocks in Crow UI. Material 3 and Lens sit strictly on top
+            as optional libraries. Play a recording from Showcase, then read its
+            Kotlin source.
           </p>
           <div
             role="group"
@@ -127,6 +147,40 @@ export function Showcase({ base }: { base: string }) {
           <figcaption>Android emulator · Silent recording</figcaption>
         </figure>
       </div>
+
+      {links && (
+        <div className="wrap showcase-layers">
+          <div>
+            <h3>Core behaviors</h3>
+            <p>
+              Unstyled bases in <a href={links.ui}>Crow UI</a> handle drag to
+              reorder, roving focus, overlays, predictive back, and zero-wiring
+              AGSL glass.
+            </p>
+          </div>
+          <div>
+            <h3>Optional design systems</h3>
+            <p>
+              Ship with <a href={links.material3}>Material 3</a>,{" "}
+              <a href={links.lens}>Lens</a> (shadcn × tactile Liquid Glass), or
+              your own system. Core never imports a design system.
+            </p>
+          </div>
+          <div>
+            <h3>Adopt piece by piece</h3>
+            <p>
+              Use <a href={links.signals}>Signals</a>,{" "}
+              <a href={links.query}>Query</a>,{" "}
+              <a href={links.schema}>Schema</a>, or{" "}
+              <a href={links.inject}>Inject</a> in any Kotlin JVM project
+              without Crow UI.{" "}
+              <a href={links.packages}>
+                All {links.packagesCount} packages →
+              </a>
+            </p>
+          </div>
+        </div>
+      )}
     </section>
   );
 }

@@ -148,8 +148,11 @@ try {
   const staticPage = await browser.newPage({ javaScriptEnabled: false });
   for (const [path, selector] of [
     ["/", ".flight img"],
-    ["/", "#from-compose .paired pre"],
+    ["/", "#how-it-works .phase-code pre"],
+    ["/", "#evidence table.bench-table"],
     ["/", "#showcase video[controls]"],
+    ["/", "#agents .agent-trace"],
+    ["/", "#from-compose .paired pre"],
     ["/packages", 'a.package-link[href="/inject"]'],
     ["/inject", "#setup"],
     ["/docs/start/installation", '[id="1-configure-plugin-repositories"]'],
@@ -221,6 +224,12 @@ try {
   await fallback.getByRole("button", { name: "Close" }).click();
   assert(!(await fallback.isVisible()));
   await blocked.close();
+
+  await page.locator("#how-it-works").scrollIntoViewIfNeeded();
+  await page.getByRole("button", { name: "accent = Accent.Ember", exact: true }).click();
+  await page.locator(".phase-status").getByText("Draw only · 0 layouts", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "showBreakdown = true", exact: true }).click();
+  await page.locator(".phase-preview").getByText("Unit price: $24", { exact: true }).waitFor();
 
   await page.locator("#from-compose").scrollIntoViewIfNeeded();
   const pairs = JSON.parse(
