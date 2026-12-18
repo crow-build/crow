@@ -1,6 +1,6 @@
 ---
 title: "State machines"
-description: "Model typed states, guarded transitions, state-scoped timers, orthogonal regions, and undo history with crow-state."
+description: "Model typed states, guarded transitions, state-scoped timers, orthogonal regions, middleware, and undo history with crow-state."
 ---
 
 `crow-state` provides typed state machines, parallel regions, intent middleware, and undo/time-travel controllers on top of `crow-signals`. It is a pure-JVM module with zero `android.*` dependencies. Use plain signals for ordinary screen state; use `crow-state` when events are valid only in specific states or leaving a state must cancel in-flight work.
