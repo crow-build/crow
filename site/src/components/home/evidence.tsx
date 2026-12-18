@@ -7,7 +7,16 @@ const POKEDEX_VIEWS = {
   jankPct: 0.39,
   frameP50Ms: 9,
   frameP99Ms: 17,
-  pssMb: 133.0,
+} as const;
+
+// Memory from the later offline run, where all three apps show the same data and Crow has the
+// node-memory work (docs/benchmarks/pokedex-offline-sd695-2026-12-13/README.md, pokedex-4way.jsonl:
+// median PSS of 9 scroll runs per app, in MiB as the README reports it). Its frame times were skewed
+// by the phone heating up, so only memory is taken from it.
+const POKEDEX_MEMORY_2026_12_13 = {
+  crowMb: 105.0,
+  composeMb: 173.9,
+  viewsMb: 146.9,
 } as const;
 
 type BarRow = {
@@ -80,10 +89,10 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
       views: `${POKEDEX_VIEWS.frameP50Ms} / ${POKEDEX_VIEWS.frameP99Ms} ms`,
     },
     {
-      metric: "Memory (PSS)",
-      crow: `${pokedex.pssMb.crow} MB`,
-      compose: `${pokedex.pssMb.compose} MB`,
-      views: `${POKEDEX_VIEWS.pssMb} MB`,
+      metric: "Memory (PSS), 2026-12-13*",
+      crow: `${POKEDEX_MEMORY_2026_12_13.crowMb.toFixed(1)} MB`,
+      compose: `${POKEDEX_MEMORY_2026_12_13.composeMb} MB`,
+      views: `${POKEDEX_MEMORY_2026_12_13.viewsMb} MB`,
     },
   ];
 
@@ -112,8 +121,10 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
             <p className="panel-note">
               Two-column <code>LazyVerticalGrid</code> ({pokedex.coldStart.runs}{" "}
               cold starts, {pokedex.jankyFramesPerRunMedian.scrollRuns} scroll
-              runs). Views keeps lower median frame time and memory; Crow starts
-              fastest and matches Views’ median scroll jank.
+              runs). Views keeps the lower median frame time; Crow starts fastest
+              and matches Views’ median scroll jank. *Memory is from the
+              2026-12-13 run with the same offline data in all three apps, where
+              Crow uses the least.
             </p>
             <div
               className="bench-table-wrap"
