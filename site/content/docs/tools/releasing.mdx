@@ -1,13 +1,64 @@
 ---
 title: "Releasing"
-description: "Build signed, R8-shrunk release APKs and Android App Bundles from the same crow.jsonc with Gradle."
+description: "Generate Play upload keys, build signed R8-shrunk release APKs and App Bundles from crow.jsonc, and publish with the CLI or Gradle."
 ---
 
-Build signed, R8-shrunk release APKs and Google Play Android App Bundles (`.aab`) from your existing `crow.jsonc` using Gradle's `build.crow.app` plugin — or build signed release APKs directly with `crow build --release --minify`.
+Build signed, R8-shrunk release APKs and Google Play Android App Bundles (`.aab`) directly with the `crow` CLI—or with Gradle's `build.crow.app` plugin from the same `crow.jsonc`. Both paths refuse to sign a release build with the debug keystore.
 
-## Single source of truth (`crow.jsonc` + Gradle)
+## Build and publish with the CLI (no Gradle)
 
-When a Gradle app module applies `id("build.crow.app")` in a directory containing `crow.jsonc` (or `crow.toml`), the plugin reads `crow.jsonc` as the single source of truth and configures Android Gradle Plugin (`namespace`, `applicationId`, SDK versions, `versionCode`, `versionName`, permissions, dependencies, `crow-compiler`, `crow.routes`, and Material Symbols font subsetting) automatically.
+Generate a Play upload keystore, build a signed `.aab`, and run offline release preflight checks from the terminal:
+
+```bash
+# 1. Create a 2048-bit RSA upload keystore (0600 under ~/.crow/keys/) and keystore.properties
+crow keys new
+
+# 2. Export the PEM upload certificate for Google Play App Signing
+crow keys export-cert -o upload_cert.pem
+
+# 3. Build a signed, R8-shrunk App Bundle (.aab) and optional universal sideload .apks
+crow build --release --bundle --apks --locked
+
+# 4. Validate against Google Play Developer API v3 without committing
+export CROW_PLAY_SERVICE_ACCOUNT_FILE=/run/secrets/play-service-account.json
+crow publish --track internal --version-code auto --dry-run
+```
+
+- **R8 shrinking is on by default** for `--release` builds (`--no-minify` disables it). Release bundles also upload the R8 ProGuard mapping file during `crow publish` when minification is enabled.
+- **`crow keys new` never prints secrets** to stdout so credentials stay out of terminal and agent transcripts. It writes `<applicationId>.jks` and `<applicationId>.properties` with `0600` permissions under `~/.crow/keys/`, creates a gitignored `keystore.properties` in the project if none exists, and prints a `fly secrets set` command that reads values from disk. Back up both files off the machine before your first Play upload.
+- **Offline Play-readiness preflight:** `crow publish` checks the signed `.aab` before contacting Google Play: `android:debuggable` is false, a launcher icon is declared, `applicationId` is not `com.example.*`, `targetSdk >= 35`, zero `crow-live-android` classes appear in DEX, the bundle is signed with a non-debug certificate, and 64-bit native `.so` libraries satisfy 16 KB ELF alignment.
+
+<Callout type="warn" title="Google Play publishing status">
+`crow publish` implements Google Play Android Publisher API v3 (`edits`, resumable AAB upload, mapping upload, `--dry-run`, `--draft`, `--rollout`, `--notes`, and `--confirm-production`), verified against local mock API servers, but has not yet been tested against a live Google Play Console account. Run `--dry-run` first and verify your track in Play Console.
+</Callout>
+
+See [Cloud & headless development](/docs/tools/cloud-and-headless) for Play service account setup (`CROW_PLAY_SERVICE_ACCOUNT` or `CROW_PLAY_SERVICE_ACCOUNT_FILE`), `--draft`, `--rollout`, `--notes`, and `--confirm-production`.
+
+## Configure release signing
+
+Both `crow build --release` and Gradle's `build.crow.app` resolve release signing credentials in this order:
+
+1. **Environment variables** (winning per field; prefix defaults to `CROW_RELEASE` or a flavor's `signingEnvPrefix`):
+   - `CROW_RELEASE_STORE_FILE` (or `CROW_RELEASE_STORE_BASE64` for `crow build` / `crow publish`, decoded to a `0600` temp file and wiped on exit)
+   - `CROW_RELEASE_STORE_PASSWORD`
+   - `CROW_RELEASE_KEY_ALIAS`
+   - `CROW_RELEASE_KEY_PASSWORD`
+2. **Gitignored `keystore.properties`** in the project directory (or `keystore.<flavor>.properties` for a product flavor):
+
+```properties title="keystore.properties"
+storeFile=../keys/release.jks
+storePassword=change-me
+keyAlias=upload
+keyPassword=change-me
+```
+
+3. **`android.signing` in `crow.jsonc`** (`storeFile`, `keyAlias`, `storePasswordEnv`, and optional `keyPasswordEnv`).
+
+Missing credentials or a missing keystore file fail the release build with an error naming the missing field. Debug builds, unit tests, and IDE sync succeed without release credentials.
+
+## Build release artifacts with Gradle
+
+When your project includes Gradle files (`crow new --gradle`), `build.crow.app` reads `crow.jsonc` as the single source of truth for `namespace`, `applicationId`, SDK versions, `versionCode`, `versionName`, permissions, dependencies, `crow-compiler`, `crow.routes`, and Material Symbols subsetting.
 
 ```kts title="build.gradle.kts"
 plugins {
@@ -17,15 +68,13 @@ plugins {
 }
 ```
 
-If a manifest-owned setting is duplicated in `build.gradle.kts`, `build.crow.app` fails early naming both files so configuration never drifts between `crow build` and Gradle.
+If a manifest-owned setting is duplicated in `build.gradle.kts`, `build.crow.app` fails early and names both files.
 
-## Release defaults: R8 shrinking and ProGuard rules
-
-For manifest-driven apps, `build.crow.app` enables release optimization by default:
+For manifest-driven apps, `build.crow.app` configures release defaults automatically:
 
 - `isMinifyEnabled = true` (R8 code shrinking and optimization)
 - `isShrinkResources = true` (Android resource shrinking)
-- `proguard-android-optimize.txt`, plus any project-local files listed in `android.proguardFiles` in `crow.jsonc`
+- `proguard-android-optimize.txt`, plus any project-local rules listed in `android.proguardFiles` in `crow.jsonc`
 
 ```jsonc title="crow.jsonc"
 {
@@ -37,56 +86,20 @@ For manifest-driven apps, `build.crow.app` enables release optimization by defau
 }
 ```
 
-You can still override release build-type flags inside `android { buildTypes { release { ... } } }` in `build.gradle.kts` when needed.
-
-## Signing release builds
-
-### Gradle (`bundleRelease` / `assembleRelease`)
-
-For manifest apps, `build.crow.app` resolves release signing credentials in this order:
-
-1. **Environment variables** (winning per field — ideal for CI):
-   - `CROW_RELEASE_STORE_FILE`
-   - `CROW_RELEASE_STORE_PASSWORD`
-   - `CROW_RELEASE_KEY_ALIAS`
-   - `CROW_RELEASE_KEY_PASSWORD`
-2. **A gitignored `keystore.properties`** in the app module directory:
-
-```properties title="keystore.properties"
-storeFile=../keys/release.jks
-storePassword=change-me
-keyAlias=upload
-keyPassword=change-me
-```
-
-Debug builds, Gradle sync, and unit tests succeed without signing credentials. Before packaging or bundling a release (`bundleRelease`, `assembleRelease`, `packageReleaseBundle`, `signReleaseBundle`), `verifyCrowReleaseSigning` checks that all four fields are present and the keystore file exists on disk — Crow never falls back to a debug keystore for a release build. Setting `android.buildTypes.release.signingConfig` directly in `build.gradle.kts` opts out of this convention.
-
-Build the Play Store bundle or release APK:
+Before packaging or bundling (`bundleRelease`, `assembleRelease`, `packageReleaseBundle`, `signReleaseBundle`), `verifyCrowReleaseSigning` checks that all four signing fields are present and the keystore exists on disk. Setting `android.buildTypes.release.signingConfig` directly in `build.gradle.kts` opts out of this convention.
 
 ```bash
 gradle bundleRelease
 gradle assembleRelease
 ```
 
-### Zero-Gradle release APKs, App Bundles (`.aab`), and Google Play (`crow publish`)
-
-Build signed, R8-shrunk release APKs and Google Play App Bundles (`.aab`) directly with the CLI without Gradle. Release builds enable R8 shrinking by default (pass `--no-minify` to disable) and resolve signing credentials from `CROW_RELEASE_*` environment variables (including `CROW_RELEASE_STORE_BASE64`), then `keystore.properties`, then `android.signing` in `crow.jsonc` — never falling back to a debug keystore:
-
-```bash
-crow keys new                                          # 0600 RSA 2048 upload key + keystore.properties
-crow keys export-cert -o upload_cert.pem               # Export PEM cert for Play App Signing
-crow build --release --bundle --apks --locked          # Signed .aab + universal .apks
-crow publish --track internal --version-code auto --dry-run
-```
-
-See [Cloud & headless development](/docs/tools/cloud-and-headless) for Play service account setup (`CROW_PLAY_SERVICE_ACCOUNT` / `CROW_PLAY_SERVICE_ACCOUNT_FILE`), `--draft`, `--rollout`, `--notes`, and `--confirm-production`.
-
 ## Font subsetting and backup exclusions
 
-- **Material Symbols font subsetting (`symbols`):** Enabled by default (`symbols.subsetFonts: true`). Both `crow build` and `build.crow.app` scan your Kotlin sources for referenced symbols and strip unused glyphs from the bundled variable font. If your app selects icon names dynamically at runtime, list them in `symbols.keep` in `crow.jsonc` (unrecognized entries emit a build warning with closest Material Symbol suggestions).
+- **Material Symbols font subsetting (`symbols`):** Enabled by default (`symbols.subsetFonts: true`). Both `crow build` and `build.crow.app` scan Kotlin sources for referenced icons and strip unused glyphs from the bundled variable font. List any dynamically selected icon names in `symbols.keep` in `crow.jsonc` (unrecognized names emit a warning with closest matches).
 - **Backup exclusions (`android.backup`):** `crow-store`'s `SecretStore` and Crow's encrypted saved-state vault live under `noBackupFilesDir` automatically. Exclude large caches or media folders from cloud backup or device-to-device transfer via `android.backup.exclude` and `android.backup.excludeFromCloud` (see [`crow.jsonc`](/docs/reference/crow-jsonc#androidbackup)).
 
 ## Next
 
-- Configure Android Studio, Neovim, VS Code, or Zed in [Android Studio and editors](/docs/tools/editors).
-- Look up every release field in [`crow.jsonc`](/docs/reference/crow-jsonc).
+- Configure Android Studio, VS Code, Neovim, or Zed in [Android Studio and editors](/docs/tools/editors).
+- Run headless builds and Play uploads from cloud VMs in [Cloud & headless development](/docs/tools/cloud-and-headless).
+- Look up every manifest release key in [`crow.jsonc`](/docs/reference/crow-jsonc).

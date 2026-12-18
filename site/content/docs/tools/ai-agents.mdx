@@ -1,47 +1,45 @@
 ---
 title: "AI agents"
-description: "Use Crow's Agent Skills, the crow mcp server, llms.txt, and per-page Markdown endpoints with AI coding agents."
+description: "Equip AI coding agents with Crow's six Agent Skills, twelve crow mcp tools, /llms.txt, and clean per-page Markdown docs."
 ---
 
-Give AI coding agents accurate knowledge of Crow APIs, live build/test/device control via MCP, and clean Markdown documentation via `/llms.txt` and per-page `.md` endpoints.
+Give AI coding agents accurate Crow API knowledge, live build/test/device control over MCP, and clean Markdown documentation via `/llms.txt` and per-page `.md` endpoints.
 
-Crow is built to be written by both people and agents: reactivity and DI mistakes surface as compile-time error codes ([`CR1001`–`CR2007`](/docs/reference/diagnostics)), six progressive-disclosure Agent Skills teach Crow's APIs, and `crow mcp` lets agents build, test, inspect, tap, and screenshot the running app.
+Compile-time diagnostics ([`CR1001`–`CR4005`](/docs/reference/diagnostics)) and architecture lint rules (`CL1001`–`CL1004`) catch reactivity, DI, shader, and layering mistakes before an app runs. Six Agent Skills document Crow's APIs, and `crow mcp` lets agents build, test, preview, hot-reload, inspect, tap, and screenshot a live Android app.
 
 ## Agent Skills
 
-Crow ships six public [Agent Skills](https://agentskills.io) grounded directly in Crow's public ABI dumps and compiler rules:
+Crow ships six public [Agent Skills](https://agentskills.io) derived from Crow's public ABI dumps and compiler rules:
 
-| Skill | What it teaches |
+| Skill | What it covers |
 | --- | --- |
-| `crow-core` | `@Ui`, signals, `CR1001`–`CR1003`, layouts, modifiers, lists, text, images, shaders, motion, `@CrowApp`, `NativeView` |
-| `crow-app` | Feature packages, import boundaries, state lifetime ladder, plain-class logic, testable `@AppGraph`, anti-patterns |
-| `crow-data` | `resource`, `action`, `crow-query`, `crow-store`, `crow-schema`, `crow-inject`, saved state |
-| `crow-navigation` | `build.crow.routes`, `Router`/`RouterHost`, `BackStack`/`NavHost`, overlays, `crow-guide` tips and tours |
-| `crow-design-systems` | `crow-style`, unstyled bases, `crow-material3`, `crow-lens`, `crow-symbols`, `crow-color`, accessibility |
-| `crow-testing` | `crow-ui-test` (`headless { }`), `subscriberCount` leak guards, property tests, emulator visual checks |
+| `crow-core` | `@Ui`, signals, `CR1001`–`CR1005`, layouts, modifiers, lists, text, images, shaders, motion, `@CrowApp`, `NativeView`, `crow-media`, `crow-system`, `crow-markdown` |
+| `crow-app` | Feature packages, import boundaries, state lifetime ladder, plain-class logic, testable `@AppGraph`, `crow lint` (`CL1001`–`CL1004`), flavors and `CrowConfig` |
+| `crow-data` | `resource`, `action`, `crow-query`, `crow-store`, `crow-schema`, `crow-inject`, `crow-state`, saved state |
+| `crow-navigation` | `build.crow.routes`, `Router` / `RouterHost`, `BackStack` / `NavHost`, overlays, `crow-guide` tips and tours |
+| `crow-design-systems` | `crow-style`, unstyled `*Base` controls, `crow-material3`, `crow-lens`, `crow-symbols`, `crow-color`, accessibility |
+| `crow-testing` | `crow-runtime-test`, `crow-ui-test` (`headless { }`), `crow preview --out`, `subscriberCount` leak guards, property tests, emulator checks |
 
-### Installing and updating skills
+### Install and update skills
 
-`crow new <name>` installs all six public skills automatically into `.agents/skills/` (discovered by Antigravity, Codex, Cursor, Gemini CLI, and OpenCode) and `.claude/skills/` (discovered by Claude Code). Pass `--no-skills` to `crow new` to skip installation.
+`crow new <name>` installs all six public skills into `.agents/skills/` (discovered by Antigravity, Codex, Cursor, Gemini CLI, and OpenCode) and `.claude/skills/` (discovered by Claude Code), and writes `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `opencode.json`, `AGENTS.md`, and `CLAUDE.md`. Pass `--no-skills` to skip installing skills.
 
-In an existing project, manage bundled skills natively with the `crow` CLI (no JVM spawn):
+Manage bundled skills in an existing project natively with the `crow` CLI (no JVM startup):
 
 ```bash
-crow skills list                     # Show bundled skills and installed versions
+crow skills list                     # List bundled skills and installed versions
 crow skills add                      # Install all six public skills
 crow skills add crow-core crow-data  # Install specific skills only
-crow skills update                   # Update installed Crow skills to the bundled version
+crow skills update                   # Replace installed Crow skills with the bundled version
 ```
 
-`crow skills update` updates only skills declaring `metadata.framework: crow` and replaces each Crow skill directory in full (non-Crow skills are never touched).
+`crow skills update` updates only skills declaring `metadata.framework: crow` and replaces each Crow skill directory in full. Non-Crow skills are never touched.
 
-You can also install the skills directly from GitHub with the [`skills`](https://github.com/vercel-labs/skills) CLI:
+You can also install the skills from GitHub with the [`skills`](https://github.com/vercel-labs/skills) CLI, or install Crow's plugin in Claude Code:
 
 ```bash
 npx skills add crow-build/crow
 ```
-
-In Claude Code, you can also install Crow's plugin directly from GitHub:
 
 ```text
 /plugin install crow --marketplace crow-build/crow
@@ -49,30 +47,32 @@ In Claude Code, you can also install Crow's plugin directly from GitHub:
 
 ## Model Context Protocol (`crow mcp`)
 
-`crow mcp` starts Crow's stdio JSON-RPC 2.0 MCP server routed through the shared persistent `crow-daemon` (auto-starting it if needed, or pass `--standalone` for a dedicated JVM), so tool calls reuse warm K2, build, and dependency caches alongside `crow dev` and `crow lsp`. It exposes ten tools so an agent can verify code, render previews, and drive a live Android app:
+`crow mcp` runs Crow's stdio JSON-RPC 2.0 MCP server routed through the shared persistent `crow-daemon` (auto-starting it if needed; pass `--standalone` for a dedicated JVM). Tool calls reuse warm K2, build, and classpath caches alongside `crow dev` and `crow lsp`.
+
+`crow mcp` exposes twelve tools:
 
 | Tool | Purpose |
 | --- | --- |
-| `crow_build` | Build a debug or release APK / Android App Bundle (`bundle`, `apks`, `minify`/`noMinify`, `locked`). |
-| `crow_test` | Compile and run plain-JVM and Robolectric headless UI `@Test` suites with optional substring `filter`. |
+| `crow_build` | Build a debug or release APK or Android App Bundle (`release`, `bundle`, `apks`, `minify` / `noMinify`, `locked`). |
+| `crow_test` | Compile and run plain-JVM and Robolectric headless UI `@Test` suites with optional substring `filter` and `locked`. |
 | `crow_preview` | Render `@Preview` / `@PreviewGraph` functions headlessly to PNGs and `previews.json` (`outDir`, `filter`, `density`, `dump`). |
-| `crow_diagnostics` | Fast K2 + `crow-compiler` (`CR1001`–`CR2007`) typecheck without packaging an APK. |
+| `crow_diagnostics` | Fast K2 + `crow-compiler` (`CR1001`–`CR4005`) typecheck and `CrowLinter` (`CL1001`–`CL1004`) checks without packaging an APK. |
 | `crow_session` | Manage a headless Android 15 session (`start`, `status`, `checkpoint`, `restart`, `stop`, `config`, `permissions`, `clock`). |
-| `crow_logs` | Read incremental logcat entries (`cursor`, `level`, `limit`) and uncaught crash reports from a headless session. |
-| `crow_hot_reload` | Hot-reload Kotlin edits (or resource edits via checkpoint-restart on headless), returning the settled snapshot and optional WebP/PNG screenshot. |
-| `crow_snapshot` | Capture a semantic AgentBridge snapshot/query (`text`, `kind`, `within`, `from`) or raw `LNode` tree (`mode='raw'`). |
-| `crow_act` | Execute semantic AgentBridge steps (including `waitFor`) or pointer actions, optionally returning a post-action WebP/PNG screenshot (`screenshot: true`). |
+| `crow_logs` | Read incremental logcat/stdout entries (`cursor`, `level`, `limit`) and uncaught crash reports from a headless session. |
+| `crow_hot_reload` | Hot-reload Kotlin edits (or resource/manifest edits via checkpoint-restart on headless), returning the settled snapshot and optional WebP/PNG screenshot. |
+| `crow_snapshot` | Capture a redacted semantic `AgentBridge` snapshot or query (`text`, `kind`, `within`, `from`) or raw `LNode` tree (`mode='raw'`). |
+| `crow_act` | Run semantic `AgentBridge` steps (including `waitFor`) or pointer actions (`mode='pointer'`), optionally returning a post-action WebP/PNG screenshot (`screenshot: true`). |
 | `crow_inspect_signals` | Inspect active reactive signals and dependencies (`filter` supported). |
-| `crow_trace` | Capture a `.crow-trace` reactive snapshot (`durationMs` 0–10000; durations are omitted on headless sessions). |
-| `crow_screenshot` | Capture a secret-masked WebP or PNG screenshot (optionally cropped to a semantic `node`). |
+| `crow_trace` | Capture a `.crow-trace` reactive snapshot (`durationMs` `0..10000`; timing durations are omitted on headless sessions). |
+| `crow_screenshot` | Capture a secret-masked WebP or PNG screenshot, optionally cropped to a semantic `node`. |
 
-Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial) and auto-route to an active/checkpointed headless session when present, or speak directly to a phone via adb's protocol without `adb forward`. See [Cloud & headless development](/docs/tools/cloud-and-headless) for full details.
+Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial). When omitted, they auto-route to an active or checkpointed headless session if present, or speak directly to a phone over adb without `adb forward`. See [Cloud & headless development](/docs/tools/cloud-and-headless).
 
-### Client setup
+### Configure MCP clients
 
 <Tabs items={["Claude Code", "Cursor", "Codex", "Generic stdio"]}>
   <Tab value="Claude Code">
-    Add the server via the Claude Code CLI or `.mcp.json` in your project root:
+    Register via the Claude Code CLI or `.mcp.json` in your project root:
 
     ```bash
     claude mcp add crow -- crow mcp --project .
@@ -104,7 +104,7 @@ Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial) and a
     ```
   </Tab>
   <Tab value="Codex">
-    Register `crow mcp` in `~/.codex/config.toml`:
+    Register `crow mcp` in `~/.codex/config.toml` (or `.codex/config.toml` per project):
 
     ```toml title="~/.codex/config.toml"
     [mcp_servers.crow]
@@ -113,7 +113,7 @@ Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial) and a
     ```
   </Tab>
   <Tab value="Generic stdio">
-    Any MCP client that supports stdio transport (including Antigravity and T3 Code) runs:
+    Any MCP client supporting stdio transport (including Antigravity, OpenCode, and T3 Code) runs:
 
     ```bash
     crow mcp --project /path/to/your/app --host 127.0.0.1 --port 19876
@@ -123,12 +123,13 @@ Runtime tools accept `target` (`"headless"`, `"device"`, or an adb serial) and a
 
 ## `llms.txt` and per-page Markdown
 
-Every documentation page on `crow.build` is served as clean Markdown alongside a machine-readable index at the site root:
+Every documentation and package page on `crow.build` is served as clean Markdown alongside a site-wide index:
 
-- **Index:** [`/llms.txt`](/llms.txt) lists every documentation page with its title, URL, and description.
-- **Per-page Markdown:** Append `.md` to any documentation URL (for example, [`/docs/tools/ai-agents.md`](/docs/tools/ai-agents.md)) or click **Open → View as Markdown** at the top of any page to fetch clean Markdown directly without HTML navigation chrome.
+- **Index:** [`/llms.txt`](/llms.txt) lists every documentation and package page with its title, URL, and description.
+- **Per-page Markdown:** Append `.md` to any documentation URL (for example, [`/docs/tools/ai-agents.md`](/docs/tools/ai-agents.md)) or use **Open → View as Markdown** at the top of a page to fetch clean Markdown without HTML navigation chrome.
 
 ## Next
 
+- Run headless Android 15 sessions and small-machine cloud VMs in [Cloud & headless development](/docs/tools/cloud-and-headless).
 - Look up every CLI command and flag in [CLI commands](/docs/reference/cli-commands).
-- Review all compiler error codes in [Compiler diagnostics](/docs/reference/diagnostics).
+- Review all compiler error codes and lint rules in [Compiler diagnostics](/docs/reference/diagnostics).
