@@ -12,7 +12,7 @@ When your project has a Gradle wrapper and `build.gradle.kts` applying `id("buil
 During IDE sync, `build.crow.app` automatically configures `.idea/` (non-destructively, skipped on headless CI):
 
 - Disables Kotlin's built-in `FunctionName` inspection in `.idea/inspectionProfiles/Project_Default.xml` so PascalCase `@Ui` component names are not underlined as warnings (respecting any explicit `FunctionName` setting you already configured).
-- Creates a `.editorconfig` (only if one does not already exist) matching Crow's 2-space Kotlin style and `ktlint_function_naming_ignore_when_annotated_with = Ui`.
+- Creates a `.editorconfig` (only if one does not already exist) matching `crow format` (ktfmt's Kotlin style: 4-space indent, 100 columns) and `ktlint_function_naming_ignore_when_annotated_with = Ui`.
 
 Because `crow.jsonc` includes `"$schema": "https://crow.build/schemas/crow.v1.schema.json"`, Android Studio and other JSON-aware editors provide autocomplete and validation for every manifest key automatically.
 
@@ -22,9 +22,11 @@ Because `crow.jsonc` includes `"$schema": "https://crow.build/schemas/crow.v1.sc
 
 Capabilities provided by `crow lsp`:
 
-- **Live diagnostics (`textDocument/publishDiagnostics`):** Real-time Kotlin K2 errors plus Crow's `CR1001`–`CR2007` diagnostics on unsaved buffers (`didOpen`, `didChange`, `didSave`).
+- **Live diagnostics (`textDocument/publishDiagnostics`):** Real-time Kotlin K2 errors plus Crow's `CR1001`–`CR2007` diagnostics on unsaved buffers (`didOpen`, `didChange`, `didSave`), and live validation on `crow.jsonc` / `crow.toml`.
 - **Quick-fix code actions (`textDocument/codeAction`):** One-click fixes for `CR1001` (convert to `val x by { ... }` or `untrack { ... }`) and `CR1002`.
-- **Navigation and intelligence:** `textDocument/hover`, `textDocument/completion`, and `textDocument/definition`, including `@Ui` components, `@Page` file-based routes, and `@Inject` / `@Provides` bindings.
+- **Completion, hover, and go to definition:** Crow modifiers and annotations, `@Page` routes, and your project's `@Ui` components and `@Inject` / `@Provides` bindings. Completion is not type-aware yet (`counter.` doesn't list members), so keep a Kotlin plugin for general Kotlin completion.
+
+If every library import shows as unresolved, the server couldn't load `crow.jsonc` or resolve its dependencies; the reason is in the editor's log for the server.
 
 ### Neovim (`nvim-lspconfig` / built-in `vim.lsp.config`)
 
@@ -61,7 +63,15 @@ Configure a custom language server in your Zed settings pointing Kotlin files at
 
 ### VS Code
 
-Any generic LSP client extension can launch `crow lsp --project ${workspaceFolder}` for `kotlin` files in workspaces containing `crow.jsonc` or `crow.toml`. Pair it with `crow format` on save (or in CI with `crow format --check`).
+The Crow extension in [`editors/vscode`](https://github.com/crow-build/crow/tree/main/editors/vscode) starts `crow lsp` for every Crow project in the workspace, validates `crow.jsonc` offline, and adds commands for `crow dev`, `crow test`, and `crow doctor`. It isn't on the Marketplace yet; build it from the repository:
+
+```bash
+cd editors/vscode
+npm install && npm run package
+code --install-extension crow-0.1.0.vsix
+```
+
+Pair it with `crow format` on save (or in CI with `crow format --check`).
 
 ## Next
 

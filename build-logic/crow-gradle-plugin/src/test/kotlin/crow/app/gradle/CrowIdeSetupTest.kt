@@ -33,7 +33,14 @@ class CrowIdeSetupTest {
             assertTrue(editorConfig.isFile)
             assertTrue("""class="FunctionName" enabled="false"""" in profile.readText())
             assertTrue("""name="USE_PROJECT_PROFILE" value="true"""" in settings.readText())
-            assertTrue("indent_size = 2" in editorConfig.readText())
+            // Kotlin must match `crow format` (ktfmt --kotlinlang-style), or the IDE's reformat
+            // fails `crow format --check`.
+            val kotlin =
+                editorConfig.readText().substringAfter("[*.{kt,kts}]").substringBefore("\n[")
+            val expected = listOf("indent_size = 4", "ij_continuation_indent_size = 4")
+            for (line in expected + "max_line_length = 100") {
+                assertTrue(line in kotlin.lines(), "missing '$line' in:\n$kotlin")
+            }
             assertTrue(
                 "ktlint_function_naming_ignore_when_annotated_with = Ui" in editorConfig.readText()
             )

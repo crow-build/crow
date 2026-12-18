@@ -135,6 +135,126 @@ class CrowLspServerTest {
         assertEquals(1, ungracefulCode)
     }
 
+    private data class OpenLogs(val stderr: String, val logMessages: List<String>)
+
+    /**
+     * Opens one Kotlin file in [projectDir] and returns both stderr output and any LSP
+     * `window/logMessage` notifications sent to the client.
+     */
+    private fun logsOfOpening(
+        projectDir: File,
+        configure: (CrowLspServer) -> Unit = {},
+    ): OpenLogs {
+        val file = File(projectDir, "src/Screen.kt").apply {
+            parentFile.mkdirs()
+            writeText("package demo\n\nfun screen() = 1\n")
+        }
+        val input =
+            buildInput(
+                obj(
+                    "id" to ConfigNode.IntNode(1L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("initialize"),
+                    "params" to
+                        obj("rootUri" to ConfigNode.StringNode(projectDir.toURI().toString())),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("textDocument/didOpen"),
+                    "params" to
+                        obj(
+                            "textDocument" to
+                                obj(
+                                    "languageId" to ConfigNode.StringNode("kotlin"),
+                                    "text" to ConfigNode.StringNode(file.readText()),
+                                    "uri" to
+                                        ConfigNode.StringNode(
+                                            file.canonicalFile.toURI().toString()
+                                        ),
+                                    "version" to ConfigNode.IntNode(1L),
+                                )
+                        ),
+                ),
+                obj(
+                    "id" to ConfigNode.IntNode(2L),
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("shutdown"),
+                ),
+                obj(
+                    "jsonrpc" to ConfigNode.StringNode("2.0"),
+                    "method" to ConfigNode.StringNode("exit"),
+                ),
+            )
+        val out = ByteArrayOutputStream()
+        val stderr = ByteArrayOutputStream()
+        val previousErr = System.err
+        System.setErr(java.io.PrintStream(stderr, true, StandardCharsets.UTF_8))
+        try {
+            CrowLspServer(defaultWorkspaceDir = projectDir, asyncDiagnostics = false).use {
+                configure(it)
+                it.serve(ByteArrayInputStream(input), out)
+            }
+        } finally {
+            System.setErr(previousErr)
+        }
+        val logMessages =
+            parseFrames(out.toByteArray())
+                .filter {
+                    (it.entries["method"] as? ConfigNode.StringNode)?.value == "window/logMessage"
+                }
+                .mapNotNull { frame ->
+                    ((frame.entries["params"] as? ConfigNode.ObjectNode)?.entries?.get("message")
+                            as? ConfigNode.StringNode)
+                        ?.value
+                }
+        return OpenLogs(stderr.toString(StandardCharsets.UTF_8), logMessages)
+    }
+
+    // Without the manifest or its dependencies there is no library classpath, so every library
+    // import shows as unresolved: both stderr and the LSP client's log must say why.
+
+    @Test
+    fun anInvalidManifestIsReportedOnStderrInsteadOfSilentlyDroppingDependencies() {
+        val projectDir = tmp.newFolder("lsp-bad-manifest")
+        File(projectDir, "crow.jsonc")
+            .writeText("""{ "schemaVersion": 1, "name": "x", "package": "demo", "crow": "0" }""")
+        val logs = logsOfOpening(projectDir)
+        assertTrue("crow lsp: couldn't load the manifest in" in logs.stderr, logs.stderr)
+        assertTrue("Package must be lowercase dot-separated segments" in logs.stderr, logs.stderr)
+        assertTrue(
+            logs.logMessages.any {
+                "crow lsp: couldn't load the manifest in" in it &&
+                    "Package must be lowercase dot-separated segments" in it
+            },
+            "expected window/logMessage for invalid manifest, got: ${logs.logMessages}",
+        )
+    }
+
+    @Test
+    fun aFailedDependencyResolutionIsReportedOnStderr() {
+        val projectDir = tmp.newFolder("lsp-offline")
+        File(projectDir, "crow.jsonc")
+            .writeText(
+                """{ "schemaVersion": 1, "name": "x", "package": "com.example.x", "crow": "0.1.0",
+                |  "android": { "applicationId": "com.example.x", "minSdk": 26, "compileSdk": 36,
+                |    "targetSdk": 36 } }"""
+                    .trimMargin()
+            )
+        val logs =
+            logsOfOpening(projectDir) { server ->
+                server.dependencyResolver = { _, _, _ -> error("repository unreachable") }
+            }
+        assertTrue("crow lsp: couldn't resolve the dependencies of" in logs.stderr, logs.stderr)
+        assertTrue("repository unreachable" in logs.stderr, logs.stderr)
+        assertTrue(
+            logs.logMessages.any {
+                "crow lsp: couldn't resolve the dependencies of" in it &&
+                    "repository unreachable" in it
+            },
+            "expected window/logMessage for failed dependency resolution, got: ${logs.logMessages}",
+        )
+    }
+
     @Test
     fun liveDiagnosticsDetectCR1001AndCodeActionFixesItWithoutMutatingDisk() {
         val projectDir = tmp.newFolder("lsp-diag-project")
