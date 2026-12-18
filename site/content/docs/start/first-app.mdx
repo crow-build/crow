@@ -1,76 +1,45 @@
 ---
 title: "Your first app"
-description: "Build a runnable two-screen Android app with crow new, signals, a list, navigation, and a JVM test."
+description: "Build a two-screen Android task app with crow new, signals, LazyColumn, NavHost, a JVM test, and hot reload."
 ---
 
-By the end of this tutorial, you will have a runnable two-screen Android app (`tasks`) with reactive state in a plain Kotlin class, a scrolling `LazyColumn`, navigation between a list screen and a detail screen, a passing plain-JVM test, and a built debug APK.
+Build a two-screen Android app (`tasks`) with reactive state in a plain Kotlin class, a scrolling `LazyColumn`, navigation between a list and a detail screen, a JVM unit test, and a debug APK.
 
-This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/start/installation)).
+This guide assumes the `crow` CLI is installed ([Installation](/docs/start/installation)).
 
 <Steps>
   <Step>
     ### Create the project
 
-    Scaffold a new app with Material 3 (without `--design-system`, the starter uses only core components):
+    Create a project with Material 3 (omitting `--design-system` uses core `crow-ui` components only):
 
     ```bash
     crow new tasks --design-system material3
     cd tasks
     ```
 
-    `crow new` creates `crow.jsonc`, an app entry point, a starter `home/` feature package, a plain-JVM test, and Crow's Agent Skills (timings left out here):
+    `crow new` generates 16 files: `crow.jsonc`, `App.kt`, a starter `home/` feature (`Counter.kt`, `HomeScreen.kt`), a plain-JVM test (`CounterTest.kt`), a headless UI test (`HomeScreenTest.kt`), adaptive launcher icon XMLs under `src/main/res/`, and agent configuration files (`AGENTS.md`, `CLAUDE.md`, `.mcp.json`, and editor configs), plus 6 Crow Agent Skills under `.agents/skills/` and `.claude/skills/`.
 
-    ```text
-    Creating tasks (com.example.tasks)
-      Material 3 · skills
-
-      ✓ Created 6 files
-      ✓ Installed 6 Crow skills
-
-      tasks/
-      ├── .agents/skills/  (6 Crow skills)
-      ├── .claude/skills/  (6 Crow skills)
-      ├── .gitignore
-      ├── crow.jsonc
-      └── src/
-          ├── main/kotlin/com/example/tasks/
-          │   ├── App.kt
-          │   └── home/
-          │       ├── Counter.kt
-          │       └── HomeScreen.kt
-          └── test/kotlin/com/example/tasks/home/
-              └── CounterTest.kt
-    ```
-
-    Run the starter test once to confirm your toolchain works:
+    Run the starter tests to confirm your toolchain works:
 
     ```bash
     crow test
     ```
 
-    ```text
-      ✓ Loaded crow.jsonc
-      ✓ Resolved 16 dependencies
-      ✓ Compiled 4 main Kotlin files
-      ✓ Compiled 1 test Kotlin file
-      ✓ Ran 1 test
-      ✓ CounterTest › eachTapCountsOnce
-
-      ✓ 1 passed
-    ```
+    `crow test` compiles the project, runs `CounterTest` on the plain JVM, and runs `HomeScreenTest` headlessly with Robolectric.
   </Step>
 
   <Step>
     ### Add the state class
 
-    Remove the starter `home/` feature files so we can build a `tasks/` feature in its place:
+    Remove the starter `home/` feature and create a `tasks/` feature package:
 
     ```bash
     rm -rf src/main/kotlin/com/example/tasks/home src/test/kotlin/com/example/tasks/home
     mkdir -p src/main/kotlin/com/example/tasks/tasks src/test/kotlin/com/example/tasks/tasks
     ```
 
-    Create `TaskStore.kt`. State and business logic live in a plain Kotlin class with no `android.*` or `crow.ui` imports, so `crow test` runs it directly on the JVM without an emulator.
+    Create `TaskStore.kt`. Keeping state in a plain Kotlin class with no `android.*` or `crow.ui` imports lets `crow test` run unit tests directly on the JVM.
 
     ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskStore.kt"
     package com.example.tasks.tasks
@@ -116,13 +85,13 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     }
     ```
 
-    `items` is a [signal](/docs/concepts/signals), and `remainingCount` is a derived value (`val by { }`). Whenever `items` changes, `remainingCount` recomputes on demand and notifies only the UI properties that read it.
+    `items` is a [signal](/docs/concepts/signals). `remainingCount` is a derived value (`val by { }`): it recomputes when `items` changes and notifies only the bindings that read it.
   </Step>
 
   <Step>
     ### Define the routes
 
-    Crow includes typed navigation (`BackStack` and `NavHost`) in `crow-runtime`, which `crow-ui` already provides. Define two routes in `TaskRoutes.kt`:
+    Typed navigation (`BackStack` and `NavHost`) lives in `crow-runtime`, which `crow-ui` re-exports. Create `TaskRoutes.kt`:
 
     ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskRoutes.kt"
     package com.example.tasks.tasks
@@ -137,11 +106,7 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
   <Step>
     ### Build the list screen
 
-    Create `TaskListScreen.kt`. It has a top bar showing `store.remainingCount`, an input row with `OutlinedTextField` and `Button`, and a `LazyColumn` of tasks.
-
-    Notice two Crow rules at work here:
-    - `@Once` on `store` tells the compiler that the `TaskStore` reference itself is constant for this screen's lifetime; reads of `store.items` and `store.remainingCount` are still reactive.
-    - `navigator<TaskRoute>()` is captured at the top of the `@Ui` function (at mount time), then called inside the click handler.
+    Create `TaskListScreen.kt` with a top bar showing `store.remainingCount`, a row to add tasks, and a `LazyColumn`:
 
     ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskListScreen.kt"
     package com.example.tasks.tasks
@@ -228,13 +193,17 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     }
     ```
 
-    `LazyColumn` requires a bounded height on its main axis; `Modifier.weight(1f)` gives it the remaining height inside the `Column` ([Lists, grids and pagers](/docs/ui/lists-and-pagers)).
+    Three details to note:
+
+    - **`@Once store`** marks the `TaskStore` reference as constant while the screen is mounted. Reads of `store.items` and `store.remainingCount` remain reactive.
+    - **`navigator<TaskRoute>()`** is captured at mount time at the top of the `@Ui` function, then called inside `clickable`.
+    - **`Modifier.weight(1f)`** gives `LazyColumn` a bounded height inside the `Column` ([Lists, grids and pagers](/docs/ui/lists-and-pagers)).
   </Step>
 
   <Step>
     ### Build the detail screen
 
-    Create `TaskDetailScreen.kt`. Each field of the task is derived with `val by { }` so toggling the task updates only the status label and button text in place:
+    Create `TaskDetailScreen.kt`. Each displayed field is a derived value (`val by { }`), so toggling a task updates only the status label and button text:
 
     ```kotlin title="src/main/kotlin/com/example/tasks/tasks/TaskDetailScreen.kt"
     package com.example.tasks.tasks
@@ -297,7 +266,7 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
   <Step>
     ### Wire navigation in `App.kt`
 
-    Update `App.kt` to create a `BackStack` starting on `TaskRoute.List` and render both screens inside `NavHost`:
+    Replace `App.kt` to create a `BackStack` starting at `TaskRoute.List` and render both screens inside `NavHost`:
 
     ```kotlin title="src/main/kotlin/com/example/tasks/App.kt"
     package com.example.tasks
@@ -338,14 +307,14 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     ```
 
     <Callout type="info" title="State lifetime">
-      In this tutorial, `TaskStore()` lives in `App()`. For production apps whose state must outlive activity recreation, move stores into a `@CrowApplication` process host or `@AppGraph` ([State that survives](/docs/concepts/saved-state), [App structure](/docs/app/structure)).
+      `TaskStore()` is created inside `App()` here to keep the tutorial short. In production apps, create shared stores in `@CrowApplication` or an `@AppGraph` so they survive activity recreation ([State that survives](/docs/concepts/saved-state), [App structure](/docs/app/structure)).
     </Callout>
   </Step>
 
   <Step>
     ### Write and run a unit test
 
-    Create `TaskStoreTest.kt` to verify adding tasks, ignoring blank titles, and updating `remainingCount`:
+    Create `TaskStoreTest.kt` to test adding tasks, ignoring blank titles, and updating `remainingCount`:
 
     ```kotlin title="src/test/kotlin/com/example/tasks/tasks/TaskStoreTest.kt"
     package com.example.tasks.tasks
@@ -380,18 +349,13 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
     }
     ```
 
-    Run the test suite with `crow test`:
+    Run the suite:
 
     ```bash
     crow test
     ```
 
     ```text
-      ✓ Loaded crow.jsonc
-      ✓ Resolved 16 dependencies
-      ✓ Compiled 6 main Kotlin files
-      ✓ Compiled 1 test Kotlin file
-      ✓ Ran 2 tests
       ✓ TaskStoreTest › addsTasksAndIgnoresBlankTitles
       ✓ TaskStoreTest › togglingUpdatesRemainingCount
 
@@ -402,33 +366,27 @@ This tutorial assumes you have installed the `crow` CLI ([Installation](/docs/st
   <Step>
     ### Build and run on a device
 
-    Compile and package the debug APK without Gradle:
+    Assemble the debug APK:
 
     ```bash
     crow build
     ```
 
-    ```text
-      ✓ Loaded crow.jsonc
-      ✓ Resolved 13 dependencies
-      ✓ Linked resources
-      ✓ Compiled 6 Kotlin files
-      ✓ Dexed 1 dex file
-      ✓ Packaged and signed APK
-      ✓ Built tasks-debug.apk   .crow/build/android/debug/tasks-debug.apk
-    ```
+    `crow build` outputs `.crow/build/android/debug/tasks-debug.apk`.
 
-    To install on a connected Android phone or emulator and hot-reload edits as you save:
+    Connect an Android device or start an emulator, then launch a live session:
 
     ```bash
     crow dev
     ```
 
-    Edit a string in `TaskListScreen.kt` and save. `crow dev` compiles a delta DEX and pushes it to the running app while keeping your task list intact ([Hot reload](/docs/tools/hot-reload)).
+    Edit a label in `TaskListScreen.kt` and save. `crow dev` compiles a delta DEX and pushes it to the running app without losing your task list ([Hot reload](/docs/tools/hot-reload)).
+
+    No phone or emulator attached? Run `crow dev --headless` to start an in-process headless Android session you or a coding agent can inspect with `crow inspect` and drive with `crow act`.
   </Step>
 </Steps>
 
 ## Next
 
-- [Project layout and `crow.jsonc`](/docs/start/project-layout) — understand every file in your project and how `crow.jsonc` drives both the CLI and Gradle.
-- [Components run once](/docs/concepts/components) — learn how `@Ui` functions execute and why they never re-run.
+- [Project layout and `crow.jsonc`](/docs/start/project-layout) — see what every generated file does and how `crow.jsonc` drives both the CLI and Gradle.
+- [Components run once](/docs/concepts/components) — understand how `@Ui` functions mount and update without recomposition.
