@@ -1,16 +1,15 @@
 ---
 title: "Agent chat UI"
-description: "Build an AI agent conversation (messages, streaming Markdown answers, reasoning, tool calls, approvals and task progress) from crow-agent-ui behaviors or the ready-made Lens components in crow-lens-agent."
+description: "Build AI agent chat screens with messages, streaming Markdown, reasoning traces, approvals, task cards, and declarative crow-genui cards."
 ---
 
-Build the screen of an AI agent: chat messages with delivery status, answers that stream in as Markdown, collapsible reasoning, tool calls with their arguments and results, approval requests before risky actions, and progress cards for long tasks.
+Build AI agent chat interfaces — messages with delivery status, streaming Markdown answers, collapsible reasoning and tool traces, approval cards, task progress cards, and model-generated interactive cards — from three composable libraries:
 
-Two modules split the work the way Crow's design systems do:
+- **`crow-agent-ui`** — unstyled behaviors (`MessageBase`, `MessageStatusBadgeBase`, `ReasoningBlockBase`, `ToolCallRowBase`, `TraceRowBase`, `ApprovalCardBase`, `TaskCardBase`) and shared state (`TraceState`, `MessageRole`, `MessageStatus`, `TraceStatus`, `ApprovalDecision`, `TaskStatus`). Use it to style agent controls in your own design system.
+- **`crow-genui`** — design-system-independent runtime for streaming declarative model-generated cards (`GenUiSpec`, `GenUiStreamParser`, `GenUiStreamState`, `GenUiStateRegistry`, `GenUiSurface`, `BasicGenUiComponent`, `GenUiChart`, and the 18 standard v1 components in `GenUiStandard`).
+- **`crow-lens-agent`** — [Lens](/docs/design-systems/lens)-styled components (`AgentMessage`, `AgentMarkdown`, `ReasoningBlock`, `ToolCallRow`, `TraceRow`, `ApprovalCard`, `TaskCard`, `MessageStatusIndicator`, `LensGenUiCards`, `LensGenUiFence`, and `LensGenUiComponent`).
 
-- **`crow-agent-ui`** holds the unstyled behaviors (`MessageBase`, `ReasoningBlockBase`, `ToolCallRowBase`, `TraceRowBase`, `ApprovalCardBase`, `TaskCardBase`) and their state: roles, statuses, expand and collapse, TalkBack labels, elapsed-time titles. Use it to build the components in your own design system.
-- **`crow-lens-agent`** styles them with [Lens](/docs/design-systems/lens): `AgentMessage`, `AgentMarkdown`, `ReasoningBlock`, `ToolCallRow`, `TraceRow`, `ApprovalCard`, `TaskCard` and `MessageStatusIndicator`.
-
-Both work with the event types of `crow-agent`, the on-device agent harness, but don't require it.
+All three interoperate with `crow-agent` event types without requiring the `crow-agent` runner.
 
 ```jsonc title="crow.jsonc"
 {
@@ -21,9 +20,9 @@ Both work with the event types of `crow-agent`, the on-device agent harness, but
 }
 ```
 
-## Messages and streaming answers
+## Render messages and streaming answers
 
-`AgentMessage` lays out a turn by role: user turns as bubbles, assistant turns full width with a footer for copy and retry. Put the answer in `AgentMarkdown`, which streams Markdown with [`crow-markdown`](/docs/ui/markdown) in Lens type and colors:
+`AgentMessage` aligns user turns as bubbles and assistant turns full width with footer actions (copy, edit, retry). Render the body with `AgentMarkdown`, which streams [`crow-markdown`](/docs/ui/markdown) in Lens typography and colors:
 
 ```kotlin
 import crow.agent.ui.MessageRole
@@ -68,15 +67,19 @@ fun Turn(
 }
 ```
 
-`MessageStatus` follows a message through an offline-first inbox: `Sending`, `Sent`, `WaitingForNetwork`, `Seen` (the model has read it), `Working`, `Failed` and `Stopped`. `MessageStatusIndicator` shows it, and TalkBack reads it with the message.
+`MessageStatus` tracks an offline-first turn lifecycle: `Sending`, `Sent`, `WaitingForNetwork`, `Seen` (read by the model), `Working`, `Failed`, and `Stopped`. `MessageStatusIndicator` displays the status and exposes it to TalkBack.
 
-## Reasoning, tool calls and traces
+## Show reasoning, tool calls, and traces
 
-`ReasoningBlock` is titled "Thinking" while the model reasons and "Thought for 12s" once it's done (pass the measured `durationSeconds`); tapping expands the reasoning text. `ToolCallRow` shows a tool's name and status (`Running`, `Completed`, `Error`) and expands to its arguments and result. `TraceRow` is the general form for any step, with your own `details` content. Each keeps its expanded state in a `TraceState` you can hold to expand or collapse it from code.
+- `ReasoningBlock` displays `"Thinking"` while `isStreaming` is `true` and `"Thought for 12s"` once finished (pass `durationSeconds`). Tapping toggles the reasoning body; auto-expand/collapse respects manual user toggles via `TraceState`.
+- `ToolCallRow` displays the tool name and `TraceStatus` (`Running`, `Completed`, `Error`) and expands to show arguments and result.
+- `TraceRow` renders any custom step with your own `details` slot.
 
-## Approvals
+Hold a `TraceState` explicitly when you want to expand, collapse, or inspect `isUserOverridden` from code.
 
-Before an agent does something with consequences (sends a message, spends money, deletes a file), show an `ApprovalCard`:
+## Gate risky actions with `ApprovalCard`
+
+Show an `ApprovalCard` before an agent performs an action with side effects (sending a message, spending money, deleting files):
 
 ```kotlin
 import crow.agent.Provenance
@@ -102,14 +105,57 @@ fun ConfirmSend(
 }
 ```
 
-When the request was influenced by untrusted content (a web page, an email the agent read), pass `Provenance.Untrusted` and the card carries an untrusted badge, so the person approving knows the action may have been injected. With `crow-agent`, `event.provenance()` maps an `ApprovalRequested` event for you. After a decision, the card shows the outcome and its buttons are disabled.
+Pass `Provenance.Untrusted` whenever untrusted input (web pages, incoming mail, or tainted cards) influenced the request so the card shows an untrusted badge. With `crow-agent`, call `event.provenance()` on an `AgentEvent.ApprovalRequested`. Once resolved (`Approved` or `Denied`), the card shows the outcome and disables its action buttons.
 
-## Long-running tasks
+## Track long-running work with `TaskCard`
 
-`TaskCard` shows a background task's title, status, a progress bar and a checklist of `TaskStep`s, and expands to `details`. Use it for work that outlives a single answer, such as a research run or a batch of edits.
+Use `TaskCard` for background work that outlives a single assistant turn (such as multi-step research or batch edits). It renders a title, `TaskStatus` (`Pending`, `Running`, `Paused`, `Completed`, `Failed`, `Cancelled`), an optional progress fraction, a checklist of `TaskStep`s, and expandable `details`.
+
+## Stream generative UI cards (`crow-genui`)
+
+`crow-genui` parses and renders declarative JSONL UI cards streamed inside ```` ```crow-ui ```` Markdown fences (`GenUiSpec.FENCE_LANGUAGE`). The model emits a closed catalog of 18 standard v1 components (`GenUiStandard`: `Card`, `Column`, `Row`, `Flow`, `Text`, `Badge`, `Metric`, `Divider`, `KeyValueList`, `StepList`, `Accordion`, `Tabs`, `Chart`, `Button`, `Toggle`, `ChoiceGroup`, `Slider`, `TextInput`) and a closed set of four actions (`GenUiAction.SetState`, `SendMessage`, `OpenUrl` restricted to safe `https://` URLs, and `CallTool`).
+
+Pass `LensGenUiCards` to `AgentMarkdown(genUi = ...)` to render ```` ```crow-ui ```` fences inline as live Lens cards while keeping normal code fences unchanged:
+
+```kotlin
+import crow.genui.GenUiActionHandler
+import crow.genui.GenUiSecurityPolicy
+import crow.genui.GenUiStandard
+import crow.genui.GenUiStateRegistry
+import crow.lens.agent.AgentMarkdown
+import crow.lens.agent.LensGenUiCards
+import crow.runtime.Once
+import crow.runtime.Ui
+
+@Ui
+fun AnswerWithCards(
+    markdown: String,
+    isStreaming: Boolean,
+    @Once registry: GenUiStateRegistry,
+    @Once handler: GenUiActionHandler,
+    @Once tainted: Boolean,
+) {
+    val cards = LensGenUiCards(
+        registry = registry,
+        handler = handler,
+        security = GenUiSecurityPolicy(tainted = tainted),
+    )
+
+    AgentMarkdown(
+        text = markdown,
+        isStreaming = isStreaming,
+        genUi = cards,
+    )
+}
+```
+
+- **State across scrolls and streaming:** Keep one `GenUiStateRegistry(GenUiStandard.catalog())` per message so user edits inside a card survive list recycling and the streaming-to-committed Markdown transition (keyed by `LocalMarkdownBlockId`).
+- **Prompt generation and bounds:** Include `GenUiPromptBuilder.build(catalog)` in your system prompt (or via `AgentPrompt.compose(extraSections = ...)` in `crow-agent`). `GenUiStreamParser` enforces `GenUiSpec.MAX_BYTES` (32 KiB) and `GenUiSpec.MAX_NODES` (80) and falls back to the card's `fallback` text if the spec version is unsupported or incomplete.
+- **Security and tool calls:** `GenUiAction.SetState` updates card-local `GenUiStateStore` signals directly. External actions (`SendMessage`, `OpenUrl`, `CallTool`) route through your `GenUiActionHandler` with the card's `GenUiSecurityPolicy`. In `crow-agent`, forward `onCallTool` as `InboxEvent.UiToolRequest` so card tool buttons pass through the same approval and taint gates (`TaintSources.GENUI_CARD`) as model-initiated tool calls.
+- **Custom design systems:** Render a `GenUiStreamState` directly with `GenUiSurface(state, actionHandler, component = { ctx, child -> ... }, fallbackContent = { ... })`, or start from the unstyled `BasicGenUiComponent` and `GenUiChart`.
 
 ## Next
 
-- [Markdown](/docs/ui/markdown): everything `AgentMarkdown` renders, and streaming without Lens.
-- [Agent bridge](/docs/app/agent-bridge): let an agent see and operate your app's UI.
-- [Lens](/docs/design-systems/lens): the design system these components use.
+- [Markdown](/docs/ui/markdown) — configure `Markdown`, `StreamingMarkdown`, and custom code blocks outside Lens.
+- [Agent bridge](/docs/app/agent-bridge) — let an agent inspect and operate your app's UI safely.
+- [Lens](/docs/design-systems/lens) — theme and customize the Lens components used by `crow-lens-agent`.
