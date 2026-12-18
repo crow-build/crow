@@ -1,19 +1,30 @@
 ---
 title: "System services"
-description: "Schedule background work, alarms, notifications, foreground tasks, and runtime permissions with crow-system."
+description: "Use Android notifications, JobScheduler work, alarms, foreground tasks, shortcuts, share targets, dictation, recording, and permissions."
 ---
 
-Post notifications with inline replies, schedule background `JobScheduler` work, set exact or inexact alarms, run typed foreground tasks, and observe runtime permissions on `ProcessHost` using `crow-system`.
+`crow-system` attaches Android platform services to `ProcessHost` with reactive signals and deterministic in-memory fakes for tests: notifications, `JobScheduler` work, alarms, foreground tasks, app shortcuts, incoming share targets, on-device dictation, voice recording, biometrics, power state, process exit diagnostics, notification listener, assistant role, and permissions.
 
-Every capability in `crow-system` is attached to `ProcessHost` (`process.notifications`, `process.work`, `process.alarms`, `process.foreground`, `process.permissions`) and ships a deterministic in-memory fake (`FakeNotifications`, `FakeWork`, `FakeAlarms`, `FakeForeground`, `FakePermissions`) so background logic runs in unit tests.
+## Declare capabilities in `crow.jsonc`
 
-## Manifest setup (`crow.jsonc`)
-
-Add `crow-system` to `dependencies`. For exact alarms or foreground services, declare them under `android.system` in `crow.jsonc` so Crow generates the required permissions and `crow.system.CrowForegroundService` manifest entry:
+Add `crow-system` to `dependencies` and declare any manifest-gated capabilities under `android.system`, `android.shortcuts`, and `android.shares`:
 
 ```jsonc title="crow.jsonc"
 {
   "android": {
+    "permissions": ["android.permission.RECORD_AUDIO"],
+    "shortcuts": [
+      {
+        "id": "new_note",
+        "shortLabel": "New note",
+        "route": "/notes/new"
+      }
+    ],
+    "shares": {
+      "mimeTypes": ["text/plain", "image/*"],
+      "multipleMimeTypes": ["image/*"],
+      "directShare": ["crow.system.category.TEXT_SHARE_TARGET"]
+    },
     "system": {
       "exactAlarms": true,
       "foreground": {
@@ -28,11 +39,13 @@ Add `crow-system` to `dependencies`. For exact alarms or foreground services, de
 }
 ```
 
-Supported foreground types in `crow-system` are `"dataSync"`, `"mediaProcessing"`, and `"specialUse"` (which requires a non-blank `specialUseReason` for Play review). Starting an undeclared `ForegroundType` throws `IllegalStateException` immediately.
+- Supported `android.system.foreground.types` are `"dataSync"`, `"mediaProcessing"`, and `"specialUse"` (which requires a non-blank `specialUseReason`). Starting an undeclared `ForegroundType` throws `IllegalStateException`.
+- `android.system` also supports `notificationListener: true` and `assistant: true` to register `CrowNotificationListenerService` and `CrowVoiceInteractionService`.
+- Declare `android.permission.RECORD_AUDIO` in `android.permissions` only if your app uses `Dictation` or `VoiceRecorder`; `crow-system` does not add it automatically.
 
-## Notifications and action handlers
+## Post notifications and handle actions
 
-Register channels and named action handlers once at process start (inside `@CrowApplication`), because Android can kill and recreate your process before the user taps a notification button or sends an inline reply. Action payloads are capped at 8 KB UTF-8.
+Register channels and named action handlers once at process start (inside `@CrowApplication`), because Android can restart your process before the user taps a notification action or sends an inline reply. Action payloads are capped at 8,192 bytes UTF-8.
 
 ```kotlin
 import crow.runtime.ProcessHost // hide
@@ -78,11 +91,11 @@ fun postMessageNotification(process: ProcessHost, threadId: String, body: String
 }
 ```
 
-Observe `notifications.enabled: Read<Boolean>` and `notifications.channelEnabled(id): Read<Boolean>` reactively to adapt UI when the user disables notifications in Android Settings.
+Observe `notifications.enabled: Read<Boolean>`, `notifications.isDoNotDisturb: Read<Boolean>`, and `notifications.channelEnabled(id): Read<Boolean>` reactively. Swap in `FakeNotifications` in tests.
 
-## Background work (`JobScheduler`)
+## Schedule background work (`JobScheduler`)
 
-Register named handlers on `process.work` at process start, then enqueue `Work` with `WorkSchedule.Once(delay, expedited)` or `WorkSchedule.Periodic(every)` (minimum 15 minutes, enforced by Android `JobScheduler`). Handlers return `WorkResult.Success` or `WorkResult.Retry`.
+Register named handlers on `process.work` at process start, then enqueue `Work` with `WorkSchedule.Once(delay, expedited)` or `WorkSchedule.Periodic(every)` (minimum 15 minutes, enforced by Android `JobScheduler`). Handlers return `WorkResult.Success` or `WorkResult.Retry`:
 
 ```kotlin
 import crow.runtime.ProcessHost // hide
@@ -111,11 +124,11 @@ fun setupSyncWork(process: ProcessHost) {
 }
 ```
 
-Read `process.work.status("periodic-sync"): Read<WorkStatus>` (`Idle`, `Scheduled`, `Running`) in UI or repositories, and call `process.work.cancel("periodic-sync")` to cancel. Note that expedited one-shot jobs (`expedited = true`) cannot specify a non-zero `delay` or `charging`/`batteryNotLow` constraints.
+Read `process.work.status("periodic-sync"): Read<WorkStatus>` (`Idle`, `Scheduled`, `Running`) anywhere, and cancel jobs with `process.work.cancel("periodic-sync")`. Expedited one-shot jobs (`expedited = true`) cannot set a non-zero `delay` or `charging`/`batteryNotLow` constraints. Use `FakeWork` with `TestSystemClock` in tests.
 
-## Alarms
+## Schedule alarms
 
-Register alarm handlers on `process.alarms` at process start and schedule them by `java.time.Instant`. `crow-system` persists alarms in `noBackupFilesDir` and reconciles them across process start, `BOOT_COMPLETED`, and app updates.
+Register alarm handlers on `process.alarms` at process start and schedule alarms by `java.time.Instant`. `crow-system` persists pending alarms in `noBackupFilesDir` and reconciles them across process starts, `BOOT_COMPLETED`, and app updates:
 
 ```kotlin
 import crow.runtime.ProcessHost // hide
@@ -124,7 +137,7 @@ import crow.system.alarms // hide
 import java.time.Instant // hide
 fun setupAlarms(process: ProcessHost) {
     process.alarms.register("reminder") { payload ->
-        // Handler runs on Dispatchers.Crow; inspect canStartForeground before starting FGS
+        // Handler runs on Dispatchers.Crow; check canStartForeground before starting FGS
     }
 
     process.alarms.set(
@@ -138,11 +151,11 @@ fun setupAlarms(process: ProcessHost) {
 }
 ```
 
-Check `process.alarms.exactAllowed.value` to see whether Android currently allows exact alarms. Inside an alarm handler, `AlarmScope.canStartForeground` is `true` only when a live exact alarm fired (not for inexact alarms or missed alarms replayed after reboot).
+Read `process.alarms.exactAllowed.value` to check whether Android currently permits exact alarms. Inside an alarm handler, `AlarmScope.canStartForeground` is `true` only when a live exact alarm fired (not for inexact alarms or missed alarms replayed after reboot). Test alarm timing and restarts with `FakeAlarms`.
 
-## Foreground tasks
+## Run foreground tasks
 
-Use `process.foreground.run(...)` (suspending) or `process.foreground.start(...)` (handle-based) for user-visible long-running work. Starting a foreground service from the background without an OS exemption returns `ForegroundResult.NotAllowed` / `ForegroundStart.NotAllowed` as a normal value instead of throwing, so you can fall back cleanly to `process.work.enqueue(Work(..., schedule = WorkSchedule.Once(expedited = true)))`.
+Call `process.foreground.run(...)` (suspending) or `process.foreground.start(...)` (handle-based) for user-visible long-running tasks. Starting from the background without an OS exemption returns `ForegroundResult.NotAllowed` or `ForegroundStart.NotAllowed` instead of throwing, so you can fall back to expedited background work:
 
 ```kotlin
 import crow.runtime.ProcessHost // hide
@@ -165,15 +178,113 @@ suspend fun exportLibrary(process: ProcessHost): ForegroundResult =
     }
 ```
 
-On Android 15+, `DataSync` and `MediaProcessing` foreground services have daily quotas; if Android invokes `Service.onTimeout`, `crow-system` cancels the coroutine and returns `ForegroundResult.TimedOut`.
+On Android 15+, `DataSync` and `MediaProcessing` foreground services have daily quotas; when Android invokes `Service.onTimeout`, `crow-system` cancels the task and returns `ForegroundResult.TimedOut`. Use `FakeForeground` in tests.
 
-## Runtime permissions and special access
+## Publish app shortcuts and receive incoming shares
 
-Read permission states anywhere on `ProcessHost` via `process.permissions.status("android.permission.CAMERA"): Read<PermissionStatus>` (`Granted`, `Denied`, `PermanentlyDenied`) and special access states via `process.permissions.special(SpecialAccess.*)` (`Notifications`, `ExactAlarms`, `IgnoreBatteryOptimizations`). Call `process.permissions.openSettings(SpecialAccess.ExactAlarms)` to open the matching Android system settings screen.
+### App shortcuts (`process.shortcuts` and `AppShortcuts`)
 
-To display an Android runtime permission prompt from a screen, use `rememberPermissionState(permission)` from `crow.runtime` inside a `@Ui` component (which delegates to `AppHost.requestPermission` and broadcasts results back to `ProcessHost.permissions`).
+Declare static shortcuts in `crow.jsonc` under `android.shortcuts` (emitted to `res/xml/crow_shortcuts.xml`). For reactive dynamic or conversation shortcuts, call `AppShortcuts(process) { ... }` (or `process.shortcuts.sync(owner) { ... }`), or push/pin shortcuts with `pushDynamic`, `setDynamic`, and `requestPin`:
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.AppShortcuts // hide
+import crow.system.ShortcutCategories // hide
+import crow.system.ShortcutIcon // hide
+import crow.system.ShortcutTarget // hide
+fun bindShortcuts(process: ProcessHost) {
+    AppShortcuts(process) {
+        shortcut(
+            id = "compose",
+            shortLabel = "New note",
+            uri = "notes://compose",
+            icon = ShortcutIcon.Monogram("N", backgroundColor = 0xFF4F46E5.toInt()),
+        )
+        conversation(
+            id = "chat:primary",
+            name = "Assistant",
+            target = ShortcutTarget.Uri("notes://chat/primary"),
+            icon = ShortcutIcon.Monogram("A", backgroundColor = 0xFF2563EB.toInt()),
+            isBot = true,
+            categories = setOf(ShortcutCategories.TEXT_SHARE_TARGET),
+        )
+    }
+}
+```
+
+- `ShortcutTarget.Route(route)` targets a `crow-router` page (which must opt in with `routeConfig { deepLink = true }`); `ShortcutTarget.Uri(uri)` delivers an explicit deep-link URI.
+- `ShortcutIcon` supports `Resource`, `Symbol` (`VectorSymbol` from `crow-symbols`), `AdaptiveImage`, `AdaptiveFile`, and `Monogram` (drawn off the main thread onto Android's 108 dp adaptive canvas).
+- Test shortcut publishing, pinning, and taps with `FakeShortcuts`.
+
+### Incoming share targets (`process.shares`)
+
+Declare accepted MIME types under `android.shares` in `crow.jsonc`. Builds emit `crow.system.CrowShareActivity`, which copies incoming `content://` streams into app-owned cache storage on `Dispatchers.IO` before handing an `IncomingShare` to `process.shares.onShare`:
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.shares // hide
+fun observeShares(process: ProcessHost, onText: (String) -> Unit): () -> Unit =
+    process.shares.onShare { share ->
+        try {
+            share.text?.let(onText)
+            // Prefer stream.sniffedMimeType over untrusted stream.declaredMimeType
+        } finally {
+            share.release()
+        }
+    }
+```
+
+`IncomingShare` enforces capture-time safety caps (`MAX_TEXT_LENGTH` = 64 KiB chars, `MAX_STREAMS` = 8, `MAX_STREAM_BYTES` = 25 MiB per stream). Call `share.release()` once you have moved or read the copied files; unreleased files are swept after 24 hours (`IncomingShare.RETENTION_MILLIS`). Test share delivery with `FakeShares`.
+
+## Dictate speech and record voice audio
+
+`crow-system` provides two separate microphone services so you can choose between on-device speech-to-text and audio capture for external transcription:
+
+```kotlin
+import crow.runtime.ProcessHost // hide
+import crow.system.DictationAvailability // hide
+import crow.system.DictationRequest // hide
+import crow.system.DictationSession // hide
+import crow.system.VoiceRecording // hide
+import crow.system.dictation // hide
+import crow.system.voiceRecorder // hide
+import java.io.File // hide
+fun startVoiceInput(process: ProcessHost, cacheDir: File): Pair<DictationSession?, VoiceRecording?> {
+    val dictation = process.dictation
+    val session = if (dictation.availability.value == DictationAvailability.OnDevice) {
+        dictation.start(DictationRequest(languageTag = "en-US"))
+    } else {
+        null
+    }
+
+    val recording = if (session == null) {
+        process.voiceRecorder.start(File(cacheDir, "voice-note.m4a"))
+    } else {
+        null
+    }
+    return session to recording
+}
+```
+
+- **`process.dictation` (`Dictation`):** Uses Android's on-device `SpeechRecognizer` (API 31+) with no silent fallback to network recognizers. Observe `availability: Read<DictationAvailability>` (`OnDevice`, `Unavailable`), and on a `DictationSession` read `text: Read<String>`, `level: Read<Float>` (`0f..1f`), and `state: Read<DictationState>` (`Listening`, `Finishing`, `Done(text)`, `Failed(error)`, `Cancelled`). Call `stop()` to finalize or `cancel()` to discard.
+- **`process.voiceRecorder` (`VoiceRecorder`):** Records mono 16 kHz AAC in MP4 (`.m4a`) via `MediaRecorder` to a `File` you own. On a `VoiceRecording`, read `level: Read<Float>` and `state: Read<VoiceRecordingState>` (`Recording`, `Done(file, durationMillis)`, `Failed(error)`, `Cancelled`). Calling `cancel()` or failing deletes the file; once `Done`, your app deletes the file after use.
+- **Permission and tests:** Both services require `android.permission.RECORD_AUDIO` in `crow.jsonc` and a runtime grant from the screen (`rememberPermissionState`); without it they transition to `Failed(DictationError.NoPermission)`. On non-Android hosts (`TestProcessHost`) they default to `FakeDictation` and `FakeVoiceRecorder` (which you can also pre-install under `DictationProcessKey` / `VoiceRecorderProcessKey` to drive `partial(...)`, `level(...)`, `finish(...)`, or `fail(...)` in tests).
+
+## Permissions, biometrics, power, and OS hooks
+
+| Capability | Accessor on `ProcessHost` | Test fake | Purpose |
+| --- | --- | --- | --- |
+| Permissions | `process.permissions` | `FakePermissions` | Read `status(permission): Read<PermissionStatus>` and `special(SpecialAccess.*)` (`Notifications`, `ExactAlarms`, `IgnoreBatteryOptimizations`, `NotificationListener`, `AssistantRole`), or open Android Settings (`openSettings`, `openAppSettings`). |
+| Biometrics | `process.biometrics` | `FakeBiometrics` | Check `availability` (`StrongBiometric`, `DeviceCredentialOnly`, `NoDeviceLock`, `Unavailable`) and suspend on `authenticate(BiometricRequest(...))` (supports `Cipher` `CryptoObject` with `BiometricSecretStore`). |
+| Power & thermals | `process.power` | `FakePower` | Observe `thermalStatus: Read<ThermalStatus>`, `isCharging: Read<Boolean>`, and `isPowerSaveMode: Read<Boolean>`. |
+| Process exit | `process.lastExit` | `FakeProcessExit` | Inspect the previous process exit reason (`Crash`, `Anr`, `LowMemory`, `UserRequested`, and more) on API 30+. |
+| Notification listener | `process.notificationListener` | `FakeNotificationListener` | Observe active shade notifications (`active()`, `onPosted`, `onRemoved`) and send inline replies (`reply(key, text)`) when `android.system.notificationListener` is enabled. |
+| Assistant role | `process.assistant` | `FakeAssistant` | Observe `isDefaultAssistant` and handle `onAssist { invocation -> ... }` with extracted `ScreenSnapshot` when `android.system.assistant` is enabled. |
+
+To show an Android runtime permission prompt from a screen, call `rememberPermissionState(permission)` (`crow.runtime`) or `permissionState(permission)` (`crow.ui`) inside a `@Ui` component; granted/denied results automatically sync back to `process.permissions`.
 
 ## Next
 
-- Guide users through features with [Tips and guided tours](/docs/app/tips-and-tours).
-- Organize growing apps in [App structure](/docs/app/structure).
+- [Agent bridge](/docs/app/agent-bridge) — expose a redacted semantic view of your UI to tests and agents.
+- [Tips and guided tours](/docs/app/tips-and-tours) — guide users through onboarding and feature discovery.
+- [Storage and secrets](/docs/app/storage-and-secrets) — pair `process.biometrics` with `BiometricSecretStore`.
