@@ -1,15 +1,13 @@
 ---
 title: "Color and contrast"
-description: "Generate perceptual OKLab/OKLCH palettes, extract colors from images, and guarantee WCAG and APCA contrast with crow-color."
+description: "Blend colors in OKLab and OKLCH, verify WCAG and APCA contrast, generate tonal palettes, and extract colors from images with crow-color."
 ---
 
-By the end of this guide, you will be able to manipulate and blend colors in OKLab and OKLCH, check and automatically fix WCAG 2.1 and APCA contrast with `ColorContrast`, generate tonal and semantic palettes with `TonalPalette`, `ColorHarmonies`, and `DynamicPalette`, and extract contrast-verified palettes from artwork with `ImagePaletteExtractor`.
+`crow-color` is a pure-JVM library with zero Android dependencies for perceptual OKLab/OKLCH color math, WCAG 2.1 and APCA contrast checking, tonal palettes, and artwork palette extraction. All packed colors use Crow's 32-bit ARGB `Int` (`0xAARRGGBB`).
 
-## Perceptual color math in OKLab and OKLCH
+## Manipulate and blend colors in OKLab and OKLCH
 
-`crow-color` is a pure-JVM library with zero Android dependencies, usable in app code, shared logic, and plain JVM unit tests. All packed colors use Crow's standard 32-bit ARGB `Int` (`0xAARRGGBB`).
-
-Working in Björn Ottosson's **OKLab** ([`OklabColor`](/api/crow-color/crow.color/-oklab-color/index.html)) and cylindrical **OKLCH** ([`OklchColor`](/api/crow-color/crow.color/-oklch-color/index.html): perceived lightness `l`, chroma `c`, hue angle `h` in degrees) keeps perceived brightness steady across hues and avoids sRGB's muddy gray midpoints when blending. Out-of-gamut colors project back into sRGB at constant lightness and hue rather than clipping channels independently.
+[`OklabColor`](/api/crow-color/crow.color/-oklab-color/index.html) and cylindrical [`OklchColor`](/api/crow-color/crow.color/-oklch-color/index.html) (perceived lightness `l`, chroma `c`, hue angle `h` in degrees) keep perceived brightness steady across hues and avoid gray sRGB midpoints when blending. Out-of-gamut colors project back into sRGB at constant lightness and hue instead of clipping channels independently.
 
 ```kotlin title="PerceptualColorMath.kt"
 import crow.color.*
@@ -24,17 +22,11 @@ fun buildAccentScale(brandArgb: Int): List<Int> {
 }
 ```
 
-Use [`color.withAlpha(alpha)`](/api/crow-color/crow.color/with-alpha.html) to adjust an ARGB `Int`'s opacity (`0f..1f`), [`blendOklab`](/api/crow-color/crow.color/blend-oklab.html) for smooth premultiplied interpolation, [`blendOklch`](/api/crow-color/crow.color/blend-oklch.html) for hue-arc interpolation, and [`ColorRamp`](/api/crow-color/crow.color/-color-ramp/index.html) for multi-stop sampling.
+Use [`color.withAlpha(alpha)`](/api/crow-color/crow.color/with-alpha.html) to set opacity (`0f..1f`), [`blendOklab`](/api/crow-color/crow.color/blend-oklab.html) for premultiplied interpolation, [`blendOklch`](/api/crow-color/crow.color/blend-oklch.html) for hue-arc interpolation, and [`ColorRamp`](/api/crow-color/crow.color/-color-ramp/index.html) for multi-stop sampling.
 
-## Checking and solving contrast with `ColorContrast`
+## Check and solve contrast with `ColorContrast`
 
-[`ColorContrast`](/api/crow-color/crow.color/-color-contrast/index.html) implements both **WCAG 2.1** contrast ratios and **APCA** (WCAG 3 candidate) perceptual lightness contrast (`Lc`), automatically compositing translucent foregrounds over opaque backgrounds first:
-
-- `wcagRatio(fg, bg)` — returns `1f..21f`. Threshold constants: `WCAG_AA` (`4.5f`), `WCAG_AA_LARGE` (`3.0f`), `WCAG_AAA` (`7.0f`).
-- `meetsWcag(fg, bg, minRatio = WCAG_AA)` — boolean check.
-- `apcaContrast(text, bg)` — returns signed `Lc` (positive for dark text on light background, negative for light text on dark background; `abs(Lc) >= 60` for body text, `>= 45` for large headings).
-- `bestOnColor(bg, lightCandidate, darkCandidate)` — picks whichever ink achieves higher APCA contrast against `bg`.
-- `ensureContrast(fg, bg, minRatio = WCAG_AA)` — adjusts `fg`'s OKLCH lightness while preserving exact hue and in-gamut chroma until `fg` on `bg` reaches `minRatio`.
+[`ColorContrast`](/api/crow-color/crow.color/-color-contrast/index.html) implements **WCAG 2.1** ratios and **APCA** perceptual lightness contrast (`Lc`), compositing translucent foregrounds over opaque backgrounds before measuring.
 
 ```kotlin title="ReadableChipColors.kt"
 import crow.color.ColorContrast
@@ -73,11 +65,19 @@ fun ReadableTag(label: String, surfaceColor: Int, rawAccent: Int) {
 }
 ```
 
-## Palettes and color harmonies
+| Function | Behavior |
+|---|---|
+| `wcagRatio(fg, bg)` | Returns `1f..21f` (`WCAG_AA = 4.5f`, `WCAG_AA_LARGE = 3.0f`, `WCAG_AAA = 7.0f`) |
+| `meetsWcag(fg, bg, minRatio = WCAG_AA)` | Returns `true` if the pair meets `minRatio` |
+| `apcaContrast(text, bg)` | Signed `Lc` (positive for dark on light, negative for light on dark; `abs(Lc) >= 60` for body text, `>= 45` for large headings) |
+| `bestOnColor(bg, lightCandidate, darkCandidate)` | Returns whichever ink has higher APCA contrast against `bg` |
+| `ensureContrast(fg, bg, minRatio = WCAG_AA)` | Adjusts `fg` lightness in OKLCH while preserving hue and in-gamut chroma until `minRatio` is met |
+
+## Generate tonal palettes and harmonies
 
 - **[`TonalPalette`](/api/crow-color/crow.color/-tonal-palette/index.html):** Builds a 0..100 OKLCH tonal ramp (`TonalPalette.fromArgb(seed).tone(40)`).
 - **[`ColorHarmonies`](/api/crow-color/crow.color/-color-harmonies/index.html):** Computes `complementary`, `analogous`, `triadic`, `splitComplementary`, and `tetradic` hues at balanced perceived lightness.
-- **[`DynamicPalette.fromSeed`](/api/crow-color/crow.color/-dynamic-palette/index.html):** Generates a design-system-agnostic semantic palette (`primary`, `onPrimary`, `primaryContainer`, `secondary`, `tertiary`, `surface`, `onSurface`, `onSurfaceVariant`, …) in five styles ([`PaletteStyle`](/api/crow-color/crow.color/-palette-style/index.html): `Tonal`, `Vibrant`, `Expressive`, `Neutral`, `Monochrome`) where every foreground/background pair is contrast-verified to at least WCAG AA.
+- **[`DynamicPalette.fromSeed`](/api/crow-color/crow.color/-dynamic-palette/index.html):** Generates a design-system-agnostic semantic palette (`primary`, `onPrimary`, `primaryContainer`, `secondary`, `tertiary`, `surface`, `onSurface`, `onSurfaceVariant`, …) in five [`PaletteStyle`](/api/crow-color/crow.color/-palette-style/index.html) modes (`Tonal`, `Vibrant`, `Expressive`, `Neutral`, `Monochrome`) with every foreground/background pair verified to at least WCAG AA.
 
 ```kotlin title="SeedPaletteExample.kt"
 import crow.color.DynamicPalette
@@ -91,11 +91,9 @@ fun createBrandPalette(seedArgb: Int, dark: Boolean): DynamicPalette =
     )
 ```
 
-## Extracting palettes from artwork with `ImagePaletteExtractor`
+## Extract palettes from artwork with `ImagePaletteExtractor`
 
-[`ImagePaletteExtractor.extract`](/api/crow-color/crow.color/-image-palette-extractor/index.html) clusters an `IntArray` of `0xAARRGGBB` pixels in OKLab/OKLCH space using deterministic strided sampling (capped at 4,096 samples by default). Every returned [`ColorSwatch`](/api/crow-color/crow.color/-color-swatch/index.html) includes pre-solved WCAG AA `onTextArgb` and `onSubtitleArgb` colors, and [`ExtractedPalette.toDynamicPalette`](/api/crow-color/crow.color/-extracted-palette/index.html) turns the artwork's `seedColor` directly into a complete light or dark palette.
-
-Run pixel extraction off the main thread. When loading a remote image for pixel reading, set `allowHardware = false` on `ImageRequest` or `imageResource` (see [Images](/docs/ui/images)) so `Bitmap.getPixels` can read CPU memory.
+[`ImagePaletteExtractor.extract`](/api/crow-color/crow.color/-image-palette-extractor/index.html) clusters an `IntArray` of `0xAARRGGBB` pixels in OKLab/OKLCH space using deterministic strided sampling (`maxSamples = 4096` by default). Each returned [`ColorSwatch`](/api/crow-color/crow.color/-color-swatch/index.html) includes pre-solved WCAG AA `onTextArgb` and `onSubtitleArgb` colors, and [`ExtractedPalette.toDynamicPalette`](/api/crow-color/crow.color/-extracted-palette/index.html) turns `seedColor` into a light or dark `DynamicPalette`.
 
 ```kotlin title="ArtworkPalette.kt"
 import android.graphics.Bitmap // hide
@@ -110,7 +108,9 @@ fun extractPaletteFromBitmap(bitmap: Bitmap, dark: Boolean): DynamicPalette {
 }
 ```
 
+Run pixel extraction off the main thread. When loading a remote image for pixel reading, set `allowHardware = false` on `ImageRequest` or `imageResource` (see [Images](/docs/ui/images)) so `Bitmap.getPixels` can read CPU memory.
+
 ## Next
 
-- Apply your palettes to custom components in [Unstyled building blocks](/docs/design-systems/unstyled).
-- Feed extracted colors into [Material 3](/docs/design-systems/material3) or [Lens](/docs/design-systems/lens) (`LensColors.fromSeed`).
+- Apply palettes to custom controls in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Feed extracted seeds into [Material 3](/docs/design-systems/material3) or [Lens](/docs/design-systems/lens) (`LensColors.fromSeed`).
