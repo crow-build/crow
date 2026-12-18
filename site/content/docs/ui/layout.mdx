@@ -1,18 +1,13 @@
 ---
 title: "Layout"
-description: "Arrange UI with Box, Row, Column, FlowRow, custom Layout, ScaffoldBase, and Modifier chains."
+description: "Arrange Crow UI with Box, Row, Column, FlowRow, custom Layout measure policies, ScaffoldBase, and Modifier chains."
 ---
 
-By the end of this guide, you will be able to arrange components with `Box`, `Row`, `Column`, `FlowRow`, and `FlowColumn`, size and align them with order-dependent `Modifier` chains, build custom measure policies with `Layout`, frame a screen with `ScaffoldBase`, and handle right-to-left layouts.
+Arrange views in Crow with `Box`, `Row`, `Column`, `FlowRow`, and `FlowColumn`, size them with `Modifier` chains, or write a custom measure policy with `Layout`.
 
-## Core containers
+## Stack and linear containers
 
-Crow uses Compose-aligned container and arrangement names (`Box`, `Row`, `Column`, `Spacer`, `FlowRow`, `FlowColumn`), without `ColumnScope` or `RowScope` receiver wrappers. Each container runs its content once at mount (see [Components run once](/docs/concepts/components)).
-
-- [`Box`](/api/crow-ui/crow.ui/-box.html) stacks children and aligns them with `contentAlignment` (`Alignment.TopStart` by default).
-- [`Row`](/api/crow-ui/crow.ui/-row.html) places children horizontally with `horizontalArrangement` (`Arrangement.Start`) and `verticalAlignment` (`Alignment.Top`).
-- [`Column`](/api/crow-ui/crow.ui/-column.html) places children vertically with `verticalArrangement` (`Arrangement.Top`) and `horizontalAlignment` (`Alignment.Start`).
-- [`Spacer`](/api/crow-ui/crow.ui/-spacer.html) occupies empty space using `Modifier.width`, `Modifier.height`, `Modifier.weight`, or a square `Spacer(12.dp)` shorthand.
+Crow uses Compose-aligned container names (`Box`, `Row`, `Column`, `Spacer`, `FlowRow`, `FlowColumn`) without `RowScope` or `ColumnScope` receiver wrappers. Each container runs its content once at mount (see [Components run once](/docs/concepts/components)).
 
 ```kotlin title="ProfileHeader.kt"
 import crow.runtime.Ui // hide
@@ -44,11 +39,16 @@ fun ProfileHeader(name: String, role: String) {
 }
 ```
 
-Use [`Arrangement`](/api/crow-ui/crow.ui/index.html) constants (`Start`, `Top`, `Center`, `End`, `Bottom`, `SpaceBetween`, `SpaceEvenly`, `SpaceAround`) or `Arrangement.spacedBy(8.dp)` to space siblings without manual spacers.
+- [`Box`](/api/crow-ui/crow.ui/-box.html) stacks children using `contentAlignment` (`Alignment.TopStart` by default).
+- [`Row`](/api/crow-ui/crow.ui/-row.html) lays children out horizontally using `horizontalArrangement` (`Arrangement.Start`) and `verticalAlignment` (`Alignment.Top`).
+- [`Column`](/api/crow-ui/crow.ui/-column.html) lays children out vertically using `verticalArrangement` (`Arrangement.Top`) and `horizontalAlignment` (`Alignment.Start`).
+- [`Spacer`](/api/crow-ui/crow.ui/-spacer.html) reserves empty space with `Modifier.width`, `Modifier.height`, `Modifier.weight`, or `Spacer(12.dp)`.
 
-## Wrapping layouts with `FlowRow` and `FlowColumn`
+Pass [`Arrangement`](/api/crow-ui/crow.ui/index.html) constants (`Start`, `Top`, `Center`, `End`, `Bottom`, `SpaceBetween`, `SpaceEvenly`, `SpaceAround`) or `Arrangement.spacedBy(8.dp)` to space siblings without extra spacer nodes.
 
-[`FlowRow`](/api/crow-ui/crow.ui/-flow-row.html) places items horizontally and wraps to a new line when available width or `maxItemsInEachRow` is reached. [`FlowColumn`](/api/crow-ui/crow.ui/-flow-column.html) does the same vertically. Hidden or dormant children take no space and add no gaps.
+## Wrap children with `FlowRow` and `FlowColumn`
+
+[`FlowRow`](/api/crow-ui/crow.ui/-flow-row.html) lays items out horizontally and starts a new row when width runs out or `maxItemsInEachRow` is reached. [`FlowColumn`](/api/crow-ui/crow.ui/-flow-column.html) wraps vertically. Hidden and dormant children take no space and add no gaps.
 
 ```kotlin title="TagCloud.kt"
 import crow.runtime.For // hide
@@ -76,29 +76,29 @@ fun TagCloud(tags: List<String>) {
 }
 ```
 
-## Modifier chains and sizing
+## Size and decorate with `Modifier`
 
-[`Modifier`](/api/crow-ui/crow.ui/-modifier/index.html) chains evaluate from outside in, matching Jetpack Compose semantics:
+[`Modifier`](/api/crow-ui/crow.ui/-modifier/index.html) chains run from outside in, matching Jetpack Compose:
 
-- `padding` **before** `background` acts as outer margin.
-- `padding` **after** `background` acts as inner padding.
-- Built-in modifiers on `Box`, `Row`, `Column`, `Spacer`, `FlowRow`, and `FlowColumn` fuse at compile time so common chains allocate no `Modifier` chain nodes.
+- `padding` **before** `background` adds outer margin.
+- `padding` **after** `background` adds inner padding.
+- Built-in modifiers on `Box`, `Row`, `Column`, `Spacer`, `FlowRow`, and `FlowColumn` fuse at compile time so common chains allocate no `Modifier` wrapper objects.
 
 | Category | Modifiers |
 |---|---|
 | **Padding** | `padding(all)`, `padding(horizontal, vertical)`, `padding(start, top, end, bottom)`, `padding(PaddingValues)` |
 | **Sizing** | `fillMaxWidth()`, `fillMaxWidth(fraction)`, `fillMaxHeight()`, `fillMaxSize()`, `size(dp)`, `size(w, h)`, `width(dp)`, `height(dp)`, `widthIn(min, max)`, `heightIn(min, max)`, `sizeIn(...)`, `defaultMinSize(...)`, `requiredSize(...)`, `wrapContentSize(...)`, `aspectRatio(ratio)`, `weight(1f, fill = true)` |
-| **Live sizing** | `width { dp }`, `height { dp }`, `size({ w }, { h })` — re-measure only this node when read signals change |
+| **Live sizing** | `width { dp }`, `height { dp }`, `size({ w }, { h })` — re-measures only this node when read signals change |
 | **Intrinsic sizing** | `width(IntrinsicSize.Min \| Max)`, `height(IntrinsicSize.Min \| Max)` |
 | **Child alignment** | `align(Alignment)` in `Box`, `align(Alignment.Vertical)` in `Row`, `align(Alignment.Horizontal)` in `Column` |
-| **Surface & clip** | `background(color, shape)`, `background(brush, shape)`, `border(width, color, shape)`, `clip(shape)`, `shadow(elevation, shape)` |
-| **Position & size callbacks** | `onSizeChanged { w, h -> }`, `onPlaced { x, y, w, h -> }`, `onGloballyPositioned { rootX, rootY, w, h -> }` |
+| **Surface and clip** | `background(color, shape)`, `background(brush, shape)`, `border(width, color, shape)`, `clip(shape)`, `shadow(elevation, shape)` |
+| **Position and size callbacks** | `onSizeChanged { w, h -> }`, `onPlaced { x, y, w, h -> }`, `onGloballyPositioned { rootX, rootY, w, h -> }` |
 
-Inside a bounded `Column`, an unweighted child with `Modifier.fillMaxSize()` or `Modifier.fillMaxHeight()` acts as an implicit `Modifier.weight(1f)`: fixed-height siblings (including a trailing footer) are measured first, and filling children share the remaining height. Inside an unbounded `Column` (for example inside a `VerticalScroll`), `fillMaxHeight()` has no finite bound and wraps its content. Columns without weighted or filling children stay on the O(k) incremental relayout fast path.
+Inside a bounded `Column`, an unweighted child with `Modifier.fillMaxSize()` or `Modifier.fillMaxHeight()` acts as an implicit `Modifier.weight(1f)`. Fixed-height siblings measure first, and filling children split the remaining height. Inside an unbounded `Column` (such as a `VerticalScroll`), `fillMaxHeight()` has no finite bound and wraps its content. Columns without weighted or filling children stay on the incremental relayout fast path.
 
-### Scrollable containers
+## Make a container scroll
 
-Add [`Modifier.verticalScroll`](/api/crow-ui/crow.ui/vertical-scroll.html) to a `Column` or [`Modifier.horizontalScroll`](/api/crow-ui/crow.ui/horizontal-scroll.html) to a `Row` to make it scroll directly without adding a wrapper node. Always bind the scroll axis with a finite constraint (`fillMaxSize()`, `weight(1f)`, or an explicit height/width).
+Attach [`Modifier.verticalScroll`](/api/crow-ui/crow.ui/vertical-scroll.html) to a `Column` or [`Modifier.horizontalScroll`](/api/crow-ui/crow.ui/horizontal-scroll.html) to a `Row` to scroll it directly without a wrapper node. Give the scroll axis a finite constraint (`fillMaxSize()`, `weight(1f)`, or an explicit size).
 
 ```kotlin title="ScrollableForm.kt"
 import crow.runtime.Ui // hide
@@ -120,13 +120,11 @@ fun ScrollableForm() {
 }
 ```
 
-[`ScrollState`](/api/crow-ui/crow.ui/-scroll-state/index.html) exposes immediate-lane tracked `value`, `maxValue`, and `isScrollInProgress`, plus `scrollTo(px)` and `animateScrollTo(px)`. Attach `Modifier.bringIntoViewRequester(requester)` to a descendant to scroll enclosing `verticalScroll` / `horizontalScroll` containers until it is visible. For long collections, use [Lists, grids and pagers](/docs/ui/lists-and-pagers) instead.
+[`ScrollState`](/api/crow-ui/crow.ui/-scroll-state/index.html) exposes immediate-lane tracked `value` and `maxValue`, `isScrollInProgress` (`true` while an `animateScrollTo` spring is running), plus `scrollTo(px)` and `animateScrollTo(px, spring = Spring.Default)`. Attach `Modifier.bringIntoViewRequester(requester)` to a descendant to scroll enclosing scroll containers until it is visible. For long collections, use [Lists, grids and pagers](/docs/ui/lists-and-pagers).
 
-## Custom measure policies with `Layout`
+## Write a custom `Layout`
 
-When built-in containers cannot express a rule—such as placing a timestamp beside a message when it fits and wrapping it below when it does not—use [`Layout`](/api/crow-ui/crow.ui/-layout.html).
-
-Crow's `measurePolicy` receives `(measurables, maxWidth, maxHeight)` in pixels (`UnboundedSize` on an unbounded scroll axis). Hidden, dormant, and region-anchor children are excluded from `measurables`. Tag slots with `Modifier.layoutId(id)` when child order should not matter.
+Use [`Layout`](/api/crow-ui/crow.ui/-layout.html) when built-in containers cannot express a rule, such as placing a timestamp beside a message when it fits and below it when it wraps.
 
 ```kotlin title="MessageWithTimestamp.kt"
 import crow.runtime.Ui // hide
@@ -156,17 +154,15 @@ fun MessageWithTimestamp(body: String, time: String) {
 }
 ```
 
+`measurePolicy` receives `(measurables, maxWidth, maxHeight)` in pixels (`UnboundedSize` on an unbounded scroll axis). Hidden, dormant, and region-anchor children are omitted from `measurables`. Tag slots with `Modifier.layoutId(id)` when you want to find children by ID instead of index.
+
 <Callout type="info">
-Both `measurePolicy` and the `layout { ... }` placement block run inside read-only tracked scopes. Reading a signal re-runs layout when it changes; writing a normal `signal` inside them throws `ReactiveWriteInOwnedScopeException`. Any child not placed during a pass is omitted from drawing, hit-testing, focus, and accessibility for that pass.
+`measurePolicy` and the `layout { ... }` placement block run in read-only tracked scopes. Reading a signal re-runs layout when it changes; writing a normal `signal` throws `ReactiveWriteInOwnedScopeException`. Any child left unplaced during a pass is omitted from drawing, hit-testing, focus, and accessibility for that pass.
 </Callout>
 
-## Screen framing with `ScaffoldBase`
+## Frame a screen with `ScaffoldBase`
 
-[`ScaffoldBase`](/api/crow-ui/crow.ui/-scaffold-base.html) arranges `topBar`, `bottomBar`, `floatingActionButton`, and `snackbarHost` around your screen content without imposing visual styling.
-
-- Bars are measured before `content` in the same layout pass, producing a reactive [`PaddingValues`](/api/crow-ui/crow.ui/-padding-values/index.html) that accounts for the bars' full heights (or system bars and display cutouts where no bar is present).
-- `ScaffoldBase` provides [`LocalScrollCoordinator`](/api/crow-ui/crow.ui/-local-scroll-coordinator.html), so bars using `Modifier.collapsible` collapse in the layer phase while `innerPadding` stays constant (no per-frame relayout of the content).
-- The FAB and snackbar host float above the bottom bar, navigation bar, and keyboard.
+[`ScaffoldBase`](/api/crow-ui/crow.ui/-scaffold-base.html) places `topBar`, `bottomBar`, `floatingActionButton`, and `snackbarHost` around your screen content without visual styling.
 
 ```kotlin title="BasicScreen.kt"
 import crow.runtime.Ui // hide
@@ -201,14 +197,17 @@ fun BasicScreen(items: List<String>) {
 }
 ```
 
-When using a design system, prefer `crow.material3.Scaffold` ([Material 3](/docs/design-systems/material3)) or `crow.lens.LensScaffold` ([Lens](/docs/design-systems/lens)), which wrap `ScaffoldBase` with themed surfaces.
+- Bars measure before `content` in the same layout pass. The reactive [`PaddingValues`](/api/crow-ui/crow.ui/-padding-values/index.html) passed to `content` reflect the bars' full heights, or system bars and display cutouts where no bar is present.
+- `ScaffoldBase` provides [`LocalScrollCoordinator`](/api/crow-ui/crow.ui/-local-scroll-coordinator.html). Bars with `Modifier.collapsible` collapse in the layer phase while `innerPadding` stays fixed, avoiding per-frame content relayout.
+- The FAB and snackbar host float above the bottom bar, navigation bar, and keyboard.
 
-## Right-to-left (RTL) layouts
+With a design system, use `crow.material3.Scaffold` ([Material 3](/docs/design-systems/material3)) or `crow.lens.LensScaffold` ([Lens](/docs/design-systems/lens)), which wrap `ScaffoldBase` with themed surfaces.
 
-Layout direction comes from the Android host locale (including Developer Options' Force RTL) and updates live. `Row`, `FlowRow`, `Alignment.Start`/`End`, `padding(start, end)`, `PaddingValues`, `RoundedCornerShape(topStart, ...)`, `placeRelative`, and `TextAlign.Start`/`End` mirror automatically.
+## Handle right-to-left (RTL) layouts
 
-- Override direction for a subtree (such as a phone number or code block) with [`WithLayoutDirection`](/api/crow-ui/crow.ui/-with-layout-direction.html) — it adds no wrapper node and overlays opened inside inherit the override.
-- Read the active direction reactively with `val dir = layoutDirection()` at mount, then read `dir.value` inside `Modifier.offset { }`, `Modifier.graphicsLayer { }`, or drag handlers. Offsets and drag deltas are always physical pixels, so flip the sign when `dir.value == LayoutDirection.Rtl`.
+Layout direction comes from the Android host locale (including Developer Options' Force RTL) and updates live. `Row`, `FlowRow`, `Alignment.Start` and `End`, `padding(start, end)`, `PaddingValues`, `RoundedCornerShape(topStart, ...)`, `placeRelative`, and `TextAlign.Start` and `End` mirror automatically.
+
+Override direction for a subtree (such as a phone number or code block) with [`WithLayoutDirection`](/api/crow-ui/crow.ui/-with-layout-direction.html). It adds no wrapper node, and overlays opened inside inherit the override.
 
 ```kotlin title="PhoneNumberBadge.kt"
 import crow.runtime.LayoutDirection // hide
@@ -223,7 +222,9 @@ fun PhoneNumberBadge(number: String) {
 }
 ```
 
+To read the active direction reactively, capture `val dir = layoutDirection()` at mount and read `dir.value` inside `Modifier.offset { }`, `Modifier.graphicsLayer { }`, or drag handlers. Offsets and drag deltas are always physical pixels, so flip the sign when `dir.value == LayoutDirection.Rtl`.
+
 ## Next
 
-- Keep layouts clear of status bars, cutouts, and the software keyboard in [Window insets and the keyboard](/docs/ui/insets-and-keyboard).
-- Learn how layout, draw, and layer updates avoid wasted work in [How rendering works](/docs/concepts/rendering).
+- Pad layouts for status bars, cutouts, and the keyboard in [Window insets and the keyboard](/docs/ui/insets-and-keyboard).
+- See how layout, draw, and layer phases avoid extra work in [How rendering works](/docs/concepts/rendering).
