@@ -79,7 +79,7 @@ Crow Doctor
 
 ## Gradle
 
-Crow publishes its libraries and Gradle plugins to `https://maven.crow.build` (milestone releases are also mirrored to Maven Central) under group `build.crow`, version `0.1.3`. The Gradle plugin bundles Kotlin `2.5.0` (matching `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+Crow publishes its libraries and Gradle plugins to `https://maven.crow.build` (milestone releases are also mirrored to Maven Central) under group `build.crow`, version `0.1.4`. The Gradle plugin bundles Kotlin `2.5.0` (matching `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
 
 ### 1. Configure plugin repositories
 
@@ -119,7 +119,7 @@ Put `crow.jsonc` in your app module directory (`app/crow.jsonc`). Declare AGP an
 ```kts title="build.gradle.kts"
 plugins {
     id("com.android.application") version "9.5.3" apply false
-    id("build.crow.app") version "0.1.3" apply false
+    id("build.crow.app") version "0.1.4" apply false
 }
 ```
 
@@ -135,19 +135,19 @@ When `crow.jsonc` (or `crow.toml`) is present, `build.crow.app`:
 
 - Applies `com.android.application`.
 - Reads `applicationId`, `namespace`, SDK levels, version info, permissions, flavors, `config`, `proguardFiles`, and symbol font subsetting from `crow.jsonc`.
-- Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.3` and wires `build.crow:crow-compiler:0.1.3`.
+- Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.4` and wires `build.crow:crow-compiler:0.1.4`.
 - Applies `build.crow.routes` when `routes.enabled` is `true`.
 - Enables `android.testOptions.unitTests.isIncludeAndroidResources = true` for `crow-ui-test` and enables R8 code and resource shrinking on `release`.
 - Fails the build if a manifest-owned setting is also configured in `build.gradle.kts`.
 
 #### Without `crow.jsonc` (pure Gradle)
 
-If you manage Android settings directly in Gradle, configure `android { }` and import `build.crow:crow-bom:0.1.3`. `build.crow.app` still wires `build.crow:crow-compiler` at its own version and enables Android resources for unit tests:
+If you manage Android settings directly in Gradle, configure `android { }` and import `build.crow:crow-bom:0.1.4`. `build.crow.app` still wires `build.crow:crow-compiler` at its own version and enables Android resources for unit tests:
 
 ```kts title="app/build.gradle.kts"
 plugins {
     id("com.android.application") version "9.5.3"
-    id("build.crow.app") version "0.1.3"
+    id("build.crow.app") version "0.1.4"
 }
 
 android {
@@ -169,7 +169,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("build.crow:crow-bom:0.1.3"))
+    implementation(platform("build.crow:crow-bom:0.1.4"))
     implementation("build.crow:crow-ui")
     implementation("build.crow:crow-material3") // or build.crow:crow-lens
 
@@ -178,9 +178,9 @@ dependencies {
 }
 ```
 
-## Available Maven coordinates (`0.1.3`)
+## Available Maven coordinates (`0.1.4`)
 
-The following published libraries share version `0.1.3` and are aligned by `build.crow:crow-bom:0.1.3`:
+The following published libraries share version `0.1.4` and are aligned by `build.crow:crow-bom:0.1.4`:
 
 | Coordinate | Role |
 |---|---|
