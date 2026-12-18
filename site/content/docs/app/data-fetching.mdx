@@ -1,15 +1,13 @@
 ---
 title: "Fetching data"
-description: "Cache, revalidate, paginate, prefetch, and invalidate server state with crow-query."
+description: "Cache, revalidate, paginate, prefetch, and optimistically mutate server state with crow-query."
 ---
 
-Cache, deduplicate, retry, paginate, prefetch, and optimistically mutate server data on top of Crow's async signals with `crow-query`.
-
-`crow-query` builds directly on `resource`, `action`, `Loading`, and `Errored` from `crow-signals` and `crow-runtime` (see [Async: resources, loading and errors](/docs/concepts/async)). Its caching and invalidation API draws from TanStack Query (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+`crow-query` caches, deduplicates, retries, paginates, and revalidates remote data on top of `resource`, `action`, `Loading`, and `Errored` ([Async: resources, loading and errors](/docs/concepts/async)). It is a pure-JVM module with no `android.*` dependencies; its caching and invalidation model draws from TanStack Query ([Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
 
 ## Provide a `QueryClient`
 
-Create one `QueryClient` at the process scope (in `@CrowApplication` or an `@AppGraph` singleton) — or per user session if caches must clear on sign-out — and provide it through `LocalQueryClient`. Wire `ProcessHost.isForeground` and `isNetworkConnected()` so stale queries revalidate automatically on resume and reconnect.
+Create one `QueryClient` at the process scope (in `@CrowApplication` or an `@AppGraph` singleton) — or per user session if caches must clear on sign-out — and provide it through `LocalQueryClient`. Wire `ProcessHost.isForeground` (and `isNetworkConnected()` for reconnects) so stale entries revalidate automatically:
 
 ```kotlin
 import crow.query.LocalQueryClient // hide
@@ -38,11 +36,13 @@ fun createQueryClient(process: ProcessHost): QueryClient {
 }
 ```
 
-On logout, call `client.clear()` to drop evictable entries and reset active observers. Under memory pressure (`ProcessHost.onMemoryPressure`), call `client.trim()` to evict unobserved entries.
+- `maxEntries` defaults to `256`.
+- Call `client.clear()` on sign-out to drop evictable entries and reset active observers.
+- Call `client.trim()` from `ProcessHost.onMemoryPressure` to evict unobserved entries.
 
 ## Define and observe a `query`
 
-Define a `Query<K, T>` as a stateless top-level `val` (never a field on a `StateHolder`), parameterized by a `QueryPolicy` and a suspending fetcher. Observe it inside a `@Ui` component under `Errored` and `Loading` boundaries.
+Declare each `Query<K, T>` as a stateless top-level `val` (not a field on a `StateHolder`) with a `QueryPolicy` and suspending fetcher. Observe it inside `@Ui` under `Errored` and `Loading` boundaries:
 
 ```kotlin
 import crow.query.QueryPolicy // hide
@@ -79,17 +79,24 @@ val ShowDetails = query<ShowKey, Show>(
 }
 ```
 
-Key properties on `QueryResource<T>` (which extends `Resource<T>`):
+`QueryResource<T>` extends `Resource<T>` with three reactive reads:
 
-- `value` — suspends `Loading` on initial load or an uncached key switch; returns cached data immediately when warm.
-- `isFetching` — `true` during any active request, including silent background revalidation (which never re-shows the `Loading` fallback).
-- `refreshError` — non-null if a background revalidation fails while stale data remains on screen.
+- `value` — suspends `Loading` on initial fetch or an uncached key change; returns cached data immediately when warm.
+- `isFetching` — `true` during any in-flight request, including silent background revalidation (which keeps stale data on screen without re-showing `Loading`).
+- `refreshError` — non-null when a background revalidation fails while stale data remains visible.
 
-`QueryPolicy` defaults: `staleTime = Duration.ZERO`, `gcTime = 5.minutes`, `retries = 3`, `retryDelay = ::exponentialBackoff` (1 s, 2 s, 4 s, capped at 30 s), `revalidateOnForeground = true`, `revalidateOnReconnect = true`.
+| `QueryPolicy` parameter | Default | Behavior |
+| --- | --- | --- |
+| `staleTime` | `Duration.ZERO` | How long loaded data counts as fresh before a new observer triggers background revalidation. |
+| `gcTime` | `5.minutes` | How long an unobserved entry stays in cache before eviction. |
+| `retries` | `3` | Retry count before surfacing an error to `Errored`. |
+| `retryDelay` | `::exponentialBackoff` | Delay before retry `attempt` (1 s, 2 s, 4 s, capped at 30 s). |
+| `revalidateOnForeground` | `true` | Revalidates stale observed entries on `onForeground()` or owner reactivation. |
+| `revalidateOnReconnect` | `true` | Revalidates stale observed entries on `onReconnect()`. |
 
-## Optimistic mutations, invalidation, and prefetch
+## Run optimistic mutations, invalidation, and prefetch
 
-Always capture `val client = LocalQueryClient.current` at mount time (or inject `QueryClient` directly) before passing it into click handlers or `action { }` blocks — never read `LocalQueryClient.current` inside `onClick`.
+Capture `val client = LocalQueryClient.current` (or `currentQueryClient()`) at mount time — or inject `QueryClient` directly — before calling cache methods from click handlers or `action { }`:
 
 ```kotlin
 import crow.query.LocalQueryClient // hide
@@ -127,17 +134,17 @@ val ItemQuery = query<ItemKey, Item>(QueryPolicy(staleTime = 5.minutes)) { it.ap
 }
 ```
 
-How `Query` cache operations interact:
+Cache operations on `Query<K, T>`:
 
-- `optimistic(key, client) { old -> next }` — overlays the cached value immediately in the current frame; rolls back automatically if the enclosing `action` throws or cancels, and lifts atomically when `invalidate(...).await()` finishes. Calling `optimistic` outside `action { }` throws `IllegalStateException`.
-- `invalidate(key, client)` / `invalidateAll(client)` / `invalidateWhere(client) { predicate }` — marks entries stale, bumps the mutation epoch (so older in-flight responses cannot overwrite newer mutations), and refetches active observers.
-- `prefetch(key, client)` — warms the cache ahead of navigation (for example on tap or scroll near an item).
-- `set(key, value, client)` — writes a new value directly into the cache and cancels any older in-flight fetch.
-- `peek(key, client)` — untracked read of the current cached value without starting a fetch.
+- `optimistic(key, client) { old -> next }` — overlays the cached value immediately in the current frame, rolls back if the enclosing `action` throws or cancels, and lifts atomically when `invalidate(...).await()` finishes. Calling it outside `action { }` throws `IllegalStateException`.
+- `invalidate(key, client)`, `invalidateAll(client)`, and `invalidateWhere(client) { predicate }` — mark entries stale, advance the mutation epoch so older responses cannot overwrite newer writes, and refetch active observers.
+- `prefetch(key, client)` — warms an entry ahead of navigation.
+- `set(key, value, client)` — writes a value directly into the cache and cancels older in-flight fetches.
+- `peek(key, client)` — reads the current cached value without subscribing or fetching.
 
-## Pagination with `infiniteQuery`
+## Paginate with `infiniteQuery`
 
-Use `infiniteQuery` for cursor- or page-based lists. `pages.value` is a `List<P>` of loaded pages; `loadMore()` fetches the next page while preserving existing pages.
+Use `infiniteQuery` for cursor- or page-based lists. `pages.value` is a `List<P>` of loaded pages; `loadMore()` fetches the next page while keeping existing pages in place, and `hasMore` / `isLoadingMore` track pagination state:
 
 ```kotlin
 import crow.query.QueryPolicy // hide
@@ -175,17 +182,11 @@ val FeedQuery = infiniteQuery<FeedApi, Int, List<String>>(
 }
 ```
 
-Calling `FeedQuery.invalidate(api, client)` refetches the currently displayed pages sequentially from `initialCursor` using `nextCursor`, preventing duplicates or skipped items when server ordering shifts.
+Calling `FeedQuery.invalidate(api, client)` refetches the currently loaded pages sequentially from `initialCursor` via `nextCursor` so shifting server ordering does not duplicate or skip items.
 
-## Next
+## Use and test `QueryClient` on the JVM
 
-- Persist local reactive records and encrypted secrets in [Storage and secrets](/docs/app/storage-and-secrets).
-- Validate user inputs and forms in [Forms and validation](/docs/app/forms-and-validation).
-
-## A cache outside Android
-
-A JVM service can pass a client explicitly on the graph thread. Close it when
-the service stops. Reading with `peek` leaves the caller unsubscribed.
+You can pass a `QueryClient` explicitly outside Android UI, and substitute `TestQueryClock` (`advanceBy`, `advanceTo`) in unit tests to control staleness, garbage collection, and retry delays deterministically:
 
 ```kotlin
 import crow.query.QueryClient
@@ -202,3 +203,9 @@ fun checkLocalCache() {
     }
 }
 ```
+
+## Next
+
+- [Storage and secrets](/docs/app/storage-and-secrets) — persist local reactive records, append-only logs, and encrypted secrets.
+- [Forms and validation](/docs/app/forms-and-validation) — validate payloads and bind multi-field forms.
+- [Async: resources, loading and errors](/docs/concepts/async) — review the underlying `resource` and `action` primitives.
