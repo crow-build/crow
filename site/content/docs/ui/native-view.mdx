@@ -1,18 +1,13 @@
 ---
 title: "Android Views inside Crow"
-description: "Embed existing Android View widgets cleanly inside a Crow @Ui tree using NativeView."
+description: "Embed platform Android Views such as WebView, MapView, or ComposeView inside a Crow @Ui tree using NativeView."
 ---
 
-By the end of this guide, you will be able to embed any platform Android `View` (such as `WebView`, `SurfaceView`, `MapView`, or custom legacy widgets) inside a Crow `@Ui` tree using `NativeView`, update it reactively from signals, and clean up platform resources on unmount.
+Use [`NativeView`](/api/crow-ui/crow.ui/-native-view.html) to embed any `android.view.View`—such as `WebView`, `SurfaceView`, `MapView`, `ComposeView`, or a custom widget—inside a Crow `@Ui` tree and drive it from signals.
 
-## Embedding a platform `View` with `NativeView`
+## Embed a platform `View`
 
-[`NativeView`](/api/crow-ui/crow.ui/-native-view.html) hosts an Android `android.view.View` inside the enclosing `CrowView` while participating in Crow's layout, modifier chain, and ownership tree:
-
-- **`factory: (Context) -> V`** runs once at mount on the UI thread with the host's `Context` (the `Activity` context when hosted inside an Activity) and attaches the returned `View` to the host.
-- **`update: (V) -> Unit`** runs inside a tracked `renderEffect` at mount and re-runs on the UI thread whenever any signal it reads changes.
-- **Automatic detach:** When the enclosing owner disposes (such as navigating away or toggling an `if` branch), `NativeView` detaches the `View` from the host automatically.
-- **Overlay layering:** Crow [Overlays](/docs/ui/overlays) (dialogs, modal sheets, popups, tooltips) paint above embedded `NativeView`s and intercept touches over them while open.
+`NativeView` hosts an `android.view.View` inside the enclosing `CrowView` while participating in Crow's layout, modifier chain, and ownership tree.
 
 ```kotlin title="EmbeddedWebPage.kt"
 import android.webkit.WebView // hide
@@ -41,11 +36,14 @@ fun EmbeddedWebPage(url: Read<String>) {
 }
 ```
 
-## Cleaning up view-owned resources
+- **`factory: (Context) -> V`** runs once at mount on the UI thread with the host's `Context` (the `Activity` context when hosted in an Activity) and attaches the returned `View` to the host.
+- **`update: (V) -> Unit`** runs in a tracked `renderEffect` at mount and re-runs on the UI thread whenever a signal it reads changes.
+- **Detach on unmount:** When the enclosing owner disposes (such as leaving a route or toggling an `if` branch), `NativeView` detaches the `View` from `CrowView`.
+- **Overlay layering:** Crow [Overlays](/docs/ui/overlays) (dialogs, sheets, popups, tooltips) draw above embedded `NativeView`s and intercept touches over them while open.
 
-`NativeView` removes the `View` from its parent `CrowView` automatically on owner disposal, but views that allocate extra native resources (such as `WebView.destroy()`, `MapView` lifecycle callbacks, or listeners attached to external objects) should register an `onCleanup` callback inside the component (see [Effects and ownership](/docs/concepts/effects)).
+## Release view-owned resources
 
-Capture the view reference created in `factory`—or store it in a local `var` initialized in `factory`—and tear it down in `onCleanup`:
+`NativeView` detaches the `View` automatically on disposal, but views that hold external native resources (`WebView.destroy()`, `MapView` lifecycle hooks, or external listeners) need an `onCleanup` callback inside the component (see [Effects and ownership](/docs/concepts/effects)).
 
 ```kotlin title="ManagedWebView.kt"
 import android.webkit.WebView // hide
@@ -82,15 +80,15 @@ fun ManagedWebView(url: Read<String>) {
 }
 ```
 
-## Guarding `update` against redundant work
+## Avoid redundant work in `update`
 
-Because `update` runs at mount and whenever any signal it reads changes, avoid repeating expensive `View` operations when a property is already equal to the target value (as with `if (webView.url != target)` above). Keep `factory` limited to one-time widget construction and wire reactive state inside `update`.
+Because `update` runs at mount and whenever any signal it reads changes, guard expensive `View` methods by checking whether the current value already matches (such as `if (webView.url != target)`). Keep `factory` to one-time construction and read reactive state inside `update`.
 
 <Callout type="info">
-`factory`, `modifier`, and `update` are `@Once` parameters captured at mount. Read reactive values (signals, derived values, or live component props) inside `update`, not inside `factory`.
+`factory`, `modifier`, and `update` are `@Once` parameters captured at mount. Read signals, derived values, and live component props inside `update`, not inside `factory`.
 </Callout>
 
 ## Next
 
-- Build reusable custom components on Crow's accessible primitives in [Unstyled building blocks](/docs/design-systems/unstyled).
-- Wire application entry points, `ProcessHost`, and platform window APIs in [The app entry and process](/docs/app/entry-and-process).
+- Build custom components on Crow's accessible behaviors and `*Base` components in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Wire `@CrowApp`, `ProcessHost`, and platform window APIs in [The app entry and process](/docs/app/entry-and-process).

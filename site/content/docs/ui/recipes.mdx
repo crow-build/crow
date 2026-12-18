@@ -1,13 +1,13 @@
 ---
 title: "UI recipes"
-description: "Copy-pasteable core Crow UI patterns for tabs, check rows, progress indicators, empty states, and a keyboard-aware composer."
+description: "Copy-pasteable core Crow UI patterns for tabs, check rows, progress indicators, empty states, and a keyboard-aware chat composer."
 ---
 
-Every recipe on this page uses only core Crow primitives (`crow-ui`, `crow-motion`, and `crow-style`) with no design-system dependency, so you can drop them straight into a custom UI or adapt them to your own tokens. Each section also points to the ready-made `crow-lens` and `crow-material3` equivalents.
+Every recipe below uses only core Crow libraries (`crow-ui`—including `crow.style`—and `crow-motion`) with no design-system dependency. Copy them into a custom UI or use the equivalent `crow-lens` and `crow-material3` components noted under each example.
 
-## 1. Tabs
+## Tabs
 
-Pair [`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) with [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html) (`role = Role.Tab`) inside a container marked with `Modifier.semanticsRole(Role.TabList)`. TalkBack announces the row as a single-selection tab bar with item positions (`1 of 3`), and `style { selected { … } }` animates selection colors in the draw phase without relayout.
+Pair [`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) with [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html) (`role = Role.Tab`) inside a container marked with `Modifier.semanticsRole(Role.TabList)`. TalkBack announces a single-selection tab bar with item positions (`1 of 3`), and `style { selected { … } }` animates colors in the draw phase without relayout.
 
 ```kotlin title="FilterTabs.kt"
 import crow.runtime.Ui // hide
@@ -72,12 +72,12 @@ fun FilterTabs() {
 ```
 
 <Callout type="info">
-Using a design system? `crow-lens` ships `Tabs` / `TabList` / `TabTrigger` / `TabContent` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `PrimaryTabRow` / `Tab` ([Material 3](/docs/design-systems/material3)).
+With a design system: `crow-lens` provides `Tabs` / `TabList` / `TabTrigger` / `TabContent` ([Lens](/docs/design-systems/lens)), and `crow-material3` provides `PrimaryTabRow` / `Tab` ([Material 3](/docs/design-systems/material3)).
 </Callout>
 
-## 2. Check rows
+## Check rows
 
-Wrap the entire row in [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html) so the label, subtitle, and checkbox share a single merged TalkBack target and minimum touch target. Share an [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) with the visual indicator box so pressing anywhere on the row animates the box, and switch the title's `TextStyle(strikethrough = true)` reactively when `checked` flips.
+Wrap the entire row in [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html) so the title, subtitle, and indicator share one merged TalkBack target and minimum touch target. Share an [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) with the visual box so pressing anywhere on the row animates the box, and switch the title's `TextStyle(strikethrough = true)` reactively when `checked` flips.
 
 ```kotlin title="CheckRow.kt"
 import crow.motion.Spring // hide
@@ -175,12 +175,12 @@ fun CheckRow(
 ```
 
 <Callout type="info">
-Using a design system? `crow-lens` ships `Checkbox(label = …)` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `Checkbox` ([Material 3](/docs/design-systems/material3)).
+With a design system: `crow-lens` provides `Checkbox(label = …)` ([Lens](/docs/design-systems/lens)), and `crow-material3` provides `Checkbox` ([Material 3](/docs/design-systems/material3)).
 </Callout>
 
-## 3. Progress bar
+## Progress bar
 
-Drive determinate progress in the hardware layer phase using [`Modifier.graphicsLayer`](/api/crow-ui/crow.ui/graphics-layer.html) (`scaleX` anchored to the reading start edge via `layoutDirection()`) so spring updates trigger zero relayout and zero display-list re-recording. Attach `Modifier.rangeSemantics` so TalkBack announces the live percentage.
+Animate determinate progress in the hardware layer phase with [`Modifier.graphicsLayer`](/api/crow-ui/crow.ui/graphics-layer.html) (`scaleX` anchored to the reading start edge via `layoutDirection()`) so spring updates cause no relayout and no display-list re-recording. Attach `Modifier.rangeSemantics` so TalkBack announces the live percentage.
 
 ```kotlin title="LinearProgress.kt"
 import crow.motion.Spring // hide
@@ -222,12 +222,12 @@ fun LinearProgress(
 ```
 
 <Callout type="info">
-Using a design system? `crow-lens` ships `ProgressBar` and `ActivityIndicator` ([Lens](/docs/design-systems/lens)), and `crow-material3` ships `LinearProgressIndicator` and `CircularProgressIndicator` ([Material 3](/docs/design-systems/material3)).
+With a design system: `crow-lens` provides `ProgressBar` and `ActivityIndicator` ([Lens](/docs/design-systems/lens)), and `crow-material3` provides `LinearProgressIndicator` and `CircularProgressIndicator` ([Material 3](/docs/design-systems/material3)).
 </Callout>
 
-## 4. Empty states
+## Empty states
 
-[`LazyColumn`](/api/crow-ui/crow.ui/-lazy-column.html) includes an `empty { … }` slot that mounts only while the list has zero items. Inside a bounded `Column(Modifier.fillMaxSize())`, giving `LazyColumn` `Modifier.fillMaxSize()` fills the remaining space below a header (acting as an implicit `weight(1f)`), so the empty state centers cleanly in the viewport.
+[`LazyColumn`](/api/crow-ui/crow.ui/-lazy-column.html) includes an `empty { … }` slot that mounts only when the list has zero scrollable items. Inside a bounded `Column(Modifier.fillMaxSize())`, giving `LazyColumn` `Modifier.fillMaxSize()` fills the remaining space below a header (implicit `weight(1f)`), centering the empty state in the viewport.
 
 ```kotlin title="EmptyTaskList.kt"
 import crow.runtime.Once // hide
@@ -289,12 +289,12 @@ fun EmptyTaskList(
 ```
 
 <Callout type="info">
-Using a design system? `crow-lens` ships `Empty(icon, title, description, actions)` ([Lens](/docs/design-systems/lens)).
+With a design system: `crow-lens` provides `Empty(icon, title, description, actions)` ([Lens](/docs/design-systems/lens)).
 </Callout>
 
-## 5. Composer above the keyboard
+## Composer above the keyboard
 
-Combine a bounded `Column`, a `LazyColumn(Modifier.fillMaxSize(), reverseLayout = true)` (whose implicit `weight(1f)` keeps the trailing composer row at its measured height), `navigationBarsPadding().imePadding()` on the composer, [`TextState.clear()`](/api/crow-runtime/crow.runtime/-text-state/clear.html), and `focusController()` captured at mount to dismiss the keyboard on send.
+Combine a bounded `Column`, a `LazyColumn(Modifier.fillMaxSize(), reverseLayout = true)` (whose implicit `weight(1f)` keeps the composer row at its measured height), `navigationBarsPadding().imePadding()` on the composer, [`TextState.clear()`](/api/crow-runtime/crow.runtime/-text-state/clear.html), and `focusController()` captured at mount to dismiss the keyboard on send.
 
 ```kotlin title="MessageComposer.kt"
 import crow.runtime.Once // hide
@@ -390,5 +390,5 @@ For a floating Liquid Glass composer paired with `Modifier.stickToBottom`, see `
 
 ## Next
 
-- Explore every unstyled behavior and `*Base` component in [Unstyled building blocks](/docs/design-systems/unstyled).
-- Dive into reactive state styling in [Styling](/docs/ui/styling).
+- Explore every core behavior, primitive, and `*Base` component in [Unstyled building blocks](/docs/design-systems/unstyled).
+- Dive into reactive state styling in [Styling and interaction states](/docs/ui/styling).
