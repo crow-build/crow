@@ -39,9 +39,10 @@ insert_final_newline = true
 ij_continuation_indent_size = 2
 
 [*.{kt,kts}]
-indent_size = 2
-continuation_indent_size = 2
-ij_continuation_indent_size = 2
+indent_size = 4
+continuation_indent_size = 4
+ij_continuation_indent_size = 4
+max_line_length = 100
 ij_kotlin_code_style_defaults = KOTLIN_OFFICIAL
 ktlint_function_naming_ignore_when_annotated_with = Ui
 
@@ -51,8 +52,9 @@ ij_continuation_indent_size = 2
 """
 
 /**
- * Ensures IntelliJ / Android Studio recognizes Crow's PascalCase `@Ui` component naming and 2-space
- * code style automatically — even after `.idea/` is deleted and re-synced.
+ * Ensures IntelliJ / Android Studio recognizes Crow's PascalCase `@Ui` component naming and the
+ * Kotlin layout `crow format` writes (ktfmt's Kotlin style: 4-space indent, 100 columns)
+ * automatically — even after `.idea/` is deleted and re-synced.
  *
  * - No-op on headless CI builds where neither `.idea/` exists nor `idea.sync.active=true` is set.
  * - Non-destructive: merges `FunctionName` into an existing `Project_Default.xml` without touching

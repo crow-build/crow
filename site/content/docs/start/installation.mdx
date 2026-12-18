@@ -1,81 +1,89 @@
 ---
 title: "Installation"
-description: "Install the crow CLI for zero-Gradle development or configure Gradle with crow-bom and build.crow.app."
+description: "Install the crow CLI for Android development and hot reload, or configure Gradle with build.crow.app and crow-bom."
 ---
 
-For a new Android app, [install the CLI](#crow-cli) to create a project, run tests and hot reload on a device. Use [Gradle](#gradle) for Android Studio and release bundles. Both paths can read the same [`crow.jsonc` manifest](/docs/start/project-layout).
+Install the [Crow CLI](#crow-cli) to create projects, run tests, build debug or release artifacts, and hot reload on a device. Use [Gradle](#gradle) when you want Android Studio sync, multi-module builds, or custom Gradle tasks. Both read the same [`crow.jsonc`](/docs/start/project-layout) manifest.
 
-Adding a library to an existing project? Check the [package directory](/packages) for platform requirements and the dependency to copy. A JVM library such as [Signals](/signals) only needs a JVM project and the Maven repository. [Inject](/inject) also needs the matching Kotlin compiler plugin.
+Adding a standalone library to an existing Kotlin project? Open the [package directory](/packages) for platform requirements and Gradle coordinates. Pure-JVM libraries such as [Signals](/signals) need only the Maven repository; [Inject](/inject) also needs `crow-compiler`.
 
 ## Prerequisites
 
-- **macOS or Linux** (`arm64` or `x64`) for the `crow` CLI installer.
-- **JDK 17 or newer** (JDK 21 is tested in CI) and **Android SDK** (platform tools, build tools, Android API 36). You do not need Homebrew or Android Studio — `crow setup` (or `crow doctor --fix`) downloads and installs any missing JDK 21, Google's official `android` CLI, Android SDK packages, and an optional Pixel emulator automatically.
+- **macOS or Linux** (`arm64` or `x64`) for the `crow` CLI.
+- **JDK 17 or newer** (JDK 21 is tested in CI) and the **Android SDK** (`platform-tools`, `build-tools`, Android API 36).
+
+You do not need Homebrew or Android Studio before starting. `crow setup` installs missing JDK 21, Google's `android` CLI, Android SDK packages, and an optional emulator automatically.
 
 ## Crow CLI
 
 ### Install the CLI and daemon
 
-Run the installer script on macOS or Linux. It downloads the release archive for your OS and architecture, verifies its SHA-256 checksum, installs `bin/crow`, `lib/` (`crow-daemon`), and `skills/` into `~/.crow`, and adds `~/.crow/bin` to your shell `PATH` automatically.
+Run the installer on macOS or Linux. It downloads the release archive for your OS and CPU, checks its SHA-256 hash, installs `bin/crow`, `lib/` (`crow-daemon`), and `skills/` into `~/.crow`, and adds `~/.crow/bin` to your shell `PATH`.
 
 ```bash
 curl -fsSL https://crow.build/install.sh | sh
 ```
 
-Optional environment variables:
+Environment variables accepted by `install.sh`:
 
 | Variable | Purpose | Default |
 |---|---|---|
-| `CROW_HOME` | Install directory | `$HOME/.crow` |
-| `CROW_VERSION` | Pin a specific version (for example `0.1.3`) | Latest GitHub release |
+| `CROW_HOME` | Install directory | `$HOME/.crow` (`$HOME/.crow-preview` for preview) |
+| `CROW_CHANNEL` | `stable`, or `preview` for the newest release including RCs | `stable` |
+| `CROW_VERSION` | Pin a specific version, such as `0.1.3` | Latest for the selected channel |
 | `CROW_RELEASE_BASE_URL` | Mirror or offline archive URL (requires `CROW_VERSION`) | GitHub releases |
 | `CROW_NO_MODIFY_PATH` | Set to `1` to skip editing your shell profile | `0` |
-| `CROW_CHANNEL` | `stable`, or `preview` for the newest release including release candidates | `stable` |
 
-To try release candidates without touching your stable install, install the preview channel next to it. It goes to `~/.crow-preview` and adds a `crow-preview` command; `crow +preview <command>` runs it too, and `crow` stays on stable:
+To test release candidates beside your stable install, install the `preview` channel. It lives in `~/.crow-preview` and adds a `crow-preview` launcher (you can also invoke it with `crow +preview <command>`):
 
 ```bash
 curl -fsSL https://crow.build/install.sh | CROW_CHANNEL=preview sh
 crow-preview doctor
 ```
 
-Open a new terminal (or `source` the shell profile printed by the installer), then set up or verify your environment:
+Open a new terminal (or `source` the shell profile printed by the installer) before continuing.
 
 ### Set up and verify your environment
 
-Run `crow setup` to install any missing JDK 21 (into `~/.crow/jdk`), Google's official `android` CLI, Android SDK tools (`platform-tools`, `build-tools`, Android API 36), and an optional Pixel emulator — or run `crow doctor` to inspect your environment first:
+Install any missing JDK or Android SDK packages, then verify your toolchain:
 
 ```bash
 crow setup
 crow doctor
 ```
 
-Pass `crow setup --yes` for non-interactive CI/scripted setup, `crow setup --emulator` to also create an emulator, or `crow doctor --fix` whenever `crow doctor` reports a missing tool.
+Useful setup flags:
 
-Example output:
+- `crow setup --yes` — non-interactive setup for CI or scripts.
+- `crow setup --emulator` — also create a default Android emulator AVD.
+- `crow setup --headless` — cloud/VM setup: skips the emulator and pre-fetches Robolectric, R8, and `bundletool` caches.
+- `crow doctor --fix` — runs setup when `crow doctor` reports a missing tool.
+
+`crow doctor` checks your local toolchain in milliseconds without starting the daemon:
 
 ```text
-crow 0.1.3
 Crow Doctor
------------
-[OK]   java         Java 21.0.2 (major=21) at /path/to/jdk
-[OK]   Android SDK  /path/to/Android/sdk
-[OK]   aapt2        /path/to/Android/sdk/build-tools/37.0.0/aapt2
-[OK]   d8.jar       /path/to/Android/sdk/build-tools/37.0.0/lib/d8.jar
-[OK]   apksigner    /path/to/Android/sdk/build-tools/37.0.0/apksigner
-[OK]   adb          /path/to/Android/sdk/platform-tools/adb
-[OK]   crow-daemon  stopped (auto-starts on demand)
+  ✓ java          Java 21.0.2 (major=21) at /path/to/jdk
+  ✓ Android SDK   /path/to/Android/sdk
+  ✓ aapt2         /path/to/Android/sdk/build-tools/36.0.0/aapt2
+  ✓ d8.jar        /path/to/Android/sdk/build-tools/36.0.0/lib/d8.jar
+  ✓ apksigner     /path/to/Android/sdk/build-tools/36.0.0/apksigner
+  ✓ android.jar   API 36 (new projects' compileSdk)
+  ✓ adb           /path/to/Android/sdk/platform-tools/adb
+  ✓ daemon jars   ~/.crow/lib
+  ✓ headless      ready
+  ✓ crow-daemon   stopped (auto-starts on demand)
 ```
 
 `crow-daemon` starts automatically on your first `crow new`, `crow build`, `crow test`, or `crow dev` call and stays warm between commands.
 
 ## Gradle
 
-Crow publishes all libraries and Gradle plugins to Crow's Maven repository (`https://maven.crow.build`, with milestone releases also mirrored to Maven Central) under group `build.crow`, version `0.1.3`. The Gradle plugin bundles Kotlin `2.5.0` (which matches `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
+Crow publishes its libraries and Gradle plugins to `https://maven.crow.build` (milestone releases are also mirrored to Maven Central) under group `build.crow`, version `0.1.4`. The Gradle plugin bundles Kotlin `2.5.0` (matching `crow-compiler`) and targets Android Gradle Plugin `9.5.3`.
 
 ### 1. Configure plugin repositories
 
-Add Crow's Maven repository alongside Google's Maven repository and Maven Central in `settings.gradle.kts`. The `content` filter keeps Gradle from asking Crow's repository for anything but Crow's own artifacts:
+Add Crow's Maven repository alongside Google's Maven repository and Maven Central in `settings.gradle.kts`. The `content` filter limits Crow's repository to `build.crow` artifacts so Gradle never queries it for other dependencies.
 
 ```kts title="settings.gradle.kts"
 pluginManagement {
@@ -102,20 +110,20 @@ include(":app")
 
 ### 2. Apply `build.crow.app`
 
-You can drive Gradle from `crow.jsonc` (recommended when you also use the `crow` CLI) or configure everything in `build.gradle.kts`.
+You can drive Gradle from `crow.jsonc` (recommended when you also use the `crow` CLI) or declare everything in `build.gradle.kts`.
 
 #### With `crow.jsonc` (single source of truth)
 
-Place a `crow.jsonc` file in your app module directory (`app/crow.jsonc`). Declare the Android Gradle Plugin and `build.crow.app` once in the root build file, since `build.crow.app` applies AGP but doesn't bring its own copy:
+Put `crow.jsonc` in your app module directory (`app/crow.jsonc`). Declare AGP and `build.crow.app` once in the root build file—`build.crow.app` applies AGP without bundling its own copy:
 
 ```kts title="build.gradle.kts"
 plugins {
     id("com.android.application") version "9.5.3" apply false
-    id("build.crow.app") version "0.1.3" apply false
+    id("build.crow.app") version "0.1.4" apply false
 }
 ```
 
-Then `app/build.gradle.kts` needs only the plugin:
+Then `app/build.gradle.kts` needs only one plugin:
 
 ```kts title="app/build.gradle.kts"
 plugins {
@@ -123,23 +131,23 @@ plugins {
 }
 ```
 
-When `crow.jsonc` is present, `build.crow.app`:
+When `crow.jsonc` (or `crow.toml`) is present, `build.crow.app`:
 
-- Applies `com.android.application` automatically.
-- Reads `applicationId`, `namespace`, SDK levels, version info, permissions, and ProGuard files from `crow.jsonc`.
-- Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.3` and wires `build.crow:crow-compiler:0.1.3`.
-- Applies `build.crow.routes` if `routes.enabled` is `true` in `crow.jsonc`.
-- Enables `android.testOptions.unitTests.isIncludeAndroidResources = true` for Robolectric UI tests and R8 minification/resource shrinking on `release`.
-- Fails the build if a setting owned by `crow.jsonc` is also set in `build.gradle.kts`.
+- Applies `com.android.application`.
+- Reads `applicationId`, `namespace`, SDK levels, version info, permissions, flavors, `config`, `proguardFiles`, and symbol font subsetting from `crow.jsonc`.
+- Resolves `"bom"` dependencies through `build.crow:crow-bom:0.1.4` and wires `build.crow:crow-compiler:0.1.4`.
+- Applies `build.crow.routes` when `routes.enabled` is `true`.
+- Enables `android.testOptions.unitTests.isIncludeAndroidResources = true` for `crow-ui-test` and enables R8 code and resource shrinking on `release`.
+- Fails the build if a manifest-owned setting is also configured in `build.gradle.kts`.
 
 #### Without `crow.jsonc` (pure Gradle)
 
-If you prefer to manage all Android settings in Gradle, declare the Android settings yourself and add `build.crow:crow-bom:0.1.3` and your Crow modules. `build.crow.app` still wires Crow's compiler plugin (`build.crow:crow-compiler` at its own version) and enables Android resources for `crow-ui-test` unit tests:
+If you manage Android settings directly in Gradle, configure `android { }` and import `build.crow:crow-bom:0.1.4`. `build.crow.app` still wires `build.crow:crow-compiler` at its own version and enables Android resources for unit tests:
 
 ```kts title="app/build.gradle.kts"
 plugins {
     id("com.android.application") version "9.5.3"
-    id("build.crow.app") version "0.1.3"
+    id("build.crow.app") version "0.1.4"
 }
 
 android {
@@ -161,7 +169,7 @@ android {
 }
 
 dependencies {
-    implementation(platform("build.crow:crow-bom:0.1.3"))
+    implementation(platform("build.crow:crow-bom:0.1.4"))
     implementation("build.crow:crow-ui")
     implementation("build.crow:crow-material3") // or build.crow:crow-lens
 
@@ -170,37 +178,42 @@ dependencies {
 }
 ```
 
-## Available Maven coordinates (`0.1.3`)
+## Available Maven coordinates (`0.1.4`)
 
-The following published libraries share version `0.1.3` and are aligned by `build.crow:crow-bom:0.1.3`:
+The following published libraries share version `0.1.4` and are aligned by `build.crow:crow-bom:0.1.4`:
 
 | Coordinate | Role |
 |---|---|
-| `build.crow:crow-bom` | Bill of Materials aligning all Crow artifacts |
-| `build.crow:crow-compiler` | K2 compiler plugin (wired automatically from `crow.jsonc`) |
-| `build.crow:crow-ui` | RenderNode UI engine, layouts, modifiers, lists, gestures, overlays, styling (pulls in `crow-signals`, `crow-runtime`, `crow-motion`, `crow-color`) |
+| `build.crow:crow-bom` | Bill of Materials aligning Crow library versions |
+| `build.crow:crow-compiler` | K2 compiler plugin (wired automatically by `crow` CLI and `build.crow.app`) |
+| `build.crow:crow-signals` | Pure-JVM reactive signals, derived values, effects, resources, and actions |
+| `build.crow:crow-runtime` | Pure-JVM owner lifetimes, `@CrowApp`, saved state, and navigation primitives |
+| `build.crow:crow-motion` | Pure-JVM interruptible analytic springs and `Animatable` |
+| `build.crow:crow-color` | Pure-JVM OKLCH perceptual color palettes and contrast helpers |
+| `build.crow:crow-ui` | Android RenderNode UI engine, layouts, modifiers, lists, gestures, overlays, and styling (re-exports `crow-signals`, `crow-runtime`, `crow-motion`, `crow-color`) |
 | `build.crow:crow-material3` | Material 3 design system |
-| `build.crow:crow-lens` | Lens design system (tactile surfaces and Liquid Glass) |
-| `build.crow:crow-symbols` | Variable-font Material Symbols icons |
-| `build.crow:crow-router` | File-based and typed routing |
-| `build.crow:crow-query` | Server data caching, pagination, and optimistic mutations |
+| `build.crow:crow-lens` | Lens design system (layered surfaces and Liquid Glass) |
+| `build.crow:crow-symbols` | Typed Material Symbols icons with build-time font subsetting |
+| `build.crow:crow-router` | Typed and file-based routing |
+| `build.crow:crow-query` | Server data cache, pagination, and optimistic mutations |
 | `build.crow:crow-store` | Local reactive persistence and encrypted `SecretStore` |
-| `build.crow:crow-schema` | Schema validation, JSON Schema export, and reactive forms |
+| `build.crow:crow-schema` | Runtime validation, JSON Schema export, and reactive forms |
 | `build.crow:crow-inject` | Compile-time dependency injection |
-| `build.crow:crow-state` | State machines, undo history, and time-travel debugging |
-| `build.crow:crow-image` | Image loading and caching |
-| `build.crow:crow-media` | Media3 playback wrapped in signals |
+| `build.crow:crow-state` | Typed state machines, undo history, and time-travel debugging |
+| `build.crow:crow-image` | Image request coordination, decoding, and caching |
+| `build.crow:crow-media` | Android Media3 playback exposed as signals |
 | `build.crow:crow-system` | Notifications, background work, alarms, and permissions |
 | `build.crow:crow-guide` | Contextual tips, balloons, and guided tours |
-| `build.crow:crow-agent-bridge` | In-process semantic agent bridge with policy gating, secret redaction, and animation settling |
-| `build.crow:crow-agent` | Pure-JVM durable agent harness (event log, inbox, schema-typed tools, OpenRouter, replay, archives) |
-| `build.crow:crow-agent-ui` | Unstyled agent chat behaviors: messages, reasoning, tool calls, approvals, task cards |
+| `build.crow:crow-markdown` | CommonMark + GFM Markdown with math, Mermaid, highlighted code, and streaming |
+| `build.crow:crow-agent` | Pure-JVM durable agent runtime (event log, tools, approvals, replay) |
+| `build.crow:crow-agent-android` | Android hosting and device-gated confirmations for `crow-agent` |
+| `build.crow:crow-agent-bridge` | In-process semantic tree snapshot and policy-gated actions |
+| `build.crow:crow-agent-ui` | Unstyled agent chat behaviors (messages, reasoning, tool calls, approvals) |
 | `build.crow:crow-lens-agent` | Lens-styled agent chat components and streaming `AgentMarkdown` |
-| `build.crow:crow-markdown` | CommonMark + GFM Markdown with math, Mermaid, highlighted code and token-by-token streaming |
-| `build.crow:crow-runtime-test` | Pure-JVM test harnesses (`TestProcessHost`, `TestAppHost`, `TestNavRuntime`) for `crow test` |
-| `build.crow:crow-ui-test` | Headless Android UI testing on the JVM (Robolectric; re-exports `crow-runtime-test`) |
+| `build.crow:crow-runtime-test` | Pure-JVM host fakes (`TestProcessHost`, `TestAppHost`, `TestNavRuntime`) |
+| `build.crow:crow-ui-test` | Headless Android UI tests via Robolectric (re-exports `crow-runtime-test`) |
 
 ## Next
 
-- [Your first app](/docs/start/first-app) — create a project with `crow new` and build a two-screen app with state, a list, navigation, and a test.
-- [Project layout and `crow.jsonc`](/docs/start/project-layout) — see how the generated files and manifest fit together.
+- [Your first app](/docs/start/first-app) — build a two-screen task app with signals, navigation, and tests.
+- [Project layout and `crow.jsonc`](/docs/start/project-layout) — inspect every generated file and how `crow.jsonc` configures both build paths.

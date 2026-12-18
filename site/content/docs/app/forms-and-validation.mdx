@@ -1,15 +1,13 @@
 ---
 title: "Forms and validation"
-description: "Validate inputs with Zod-style Kotlin schemas and bind fields reactively with FormState and FieldState."
+description: "Validate Kotlin payloads and untrusted JSON with Schemas, export JSON Schema, and bind multi-field forms with FormState and FieldState."
 ---
 
-Validate structured Kotlin payloads, export Draft 2020-12 JSON Schema, and wire multi-field reactive forms with `crow-schema`.
+`crow-schema` validates Kotlin objects and untrusted JSON, exports Draft 2020-12 JSON Schema, and drives multi-field reactive forms. It is a pure-JVM module with zero `android.*` dependencies, so schemas and form state run in plain-JVM `crow test` suites. Its builder API draws from Zod ([Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
 
-`crow-schema` is a pure-JVM module with zero `android.*` dependencies, so schemas and form state run in plain-JVM tests via `crow test`. Its schema-first builder API draws from Zod (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+## Define schemas
 
-## Defining schemas
-
-Use `Schemas` to compose type-safe validators for strings, numbers, booleans, enums, lists, maps, objects, coerced string inputs, and discriminated unions. Every `Schema<T>` exposes `safeParse(input): ParseResult<T>`, `parse(input): T`, `refine(...)`, `nullable()`, `describe(...)`, and `toJsonSchema(): String`.
+Compose validators with `Schemas` for primitives, enums, literals, lists, maps, objects, coerced text inputs, and discriminated unions. Every `Schema<T>` provides `safeParse`, `parse`, `safeParseJson`, `parseJson`, `refine`, `transform`, `default`, `nullable`, `describe`, and `toJsonSchema`:
 
 ```kotlin
 import crow.schema.ParseResult // hide
@@ -33,28 +31,28 @@ fun validateSignUp(payload: SignUpPayload): String =
     }
 ```
 
-Available builders on `Schemas`:
-
 | Builder | Common chainable rules |
 | --- | --- |
 | `Schemas.string()` | `trim()`, `lowercase()`, `nonBlank()`, `min()`, `max()`, `length()`, `email()`, `url()`, `uuid()`, `matches(regex)`, `oneOf(...)` |
-| `Schemas.int()`, `long()`, `double()` | `min()`, `max()`, `positive()`; `int()` also has `inRange()`, `nonNegative()` (`double()` rejects `NaN`/`Infinity`) |
+| `Schemas.int()`, `long()`, `double()` | `min()`, `max()`, `positive()`; `int()` adds `inRange()`, `nonNegative()`; `double()` rejects `NaN` and `Infinity` |
 | `Schemas.boolean()` | `mustBeTrue(message)` |
+| `Schemas.literal(...)` | Exact `String`, `Int`, `Long`, or `Boolean` match |
 | `Schemas.enumOf(entries)` | `parseName(name, ignoreCase = false)` |
 | `Schemas.list(elem)` | `min()`, `max()`, `nonEmpty()`, `unique(message, keyOf)` |
 | `Schemas.map(key, value)` | `minProperties()`, `maxProperties()`, `nonEmpty()` |
-| `Schemas.coerceInt()` / `coerceDouble()` | Parse text inputs into numbers and chain `.then { it.min(1) }` |
+| `Schemas.coerceInt()` / `coerceDouble()` | Parse string inputs into numbers and chain `.then { it.min(1) }` |
 | `Schemas.discriminatedUnion(...)` | Validate sealed hierarchies by discriminator field |
+| `Schemas.json()` | Accept any RFC 8259 `JsonValue` |
 
-Call `SignUpSchema.toJsonSchema()` to emit a Draft 2020-12 JSON Schema string, or `schema.toSaver()` to adapt a schema into a `crow.runtime.Saver` for process-death persistence.
+Call `schema.safeParseJson(rawJson, options)` to parse and validate raw JSON with `JsonParseOptions` (`maxDepth`, `allowDuplicateKeys`, `allowUnknownFields`). Call `schema.toJsonSchema()` to emit a Draft 2020-12 JSON Schema string, or `schema.toSaver()` to create a `crow.runtime.Saver` for process-death saved state.
 
 <Callout type="info">
-`ObjectSchema.safeParse(input)` validates each field and returns `Success(input)` as passed; field-level transforms such as `trim()` apply during validation without reconstructing the data class unless you specify a `construct { ... }` block.
+`ObjectSchema.safeParse(input)` validates each field and returns `Success(input)` as passed. Field transforms like `trim()` apply during validation without reconstructing the data class unless you add a `construct { ... }` block (which is also required when decoding objects via `safeParseJson`).
 </Callout>
 
-## Reactive forms with `FormState` and `FieldState`
+## Build reactive forms with `FormState` and `FieldState`
 
-For single-field inputs, a plain `signal("")` is enough. For multi-field forms with validation modes, touched/dirty tracking, cross-field rules, or async checks, create a `FormState` and register `onCleanup { form.dispose() }` so in-flight async validators cancel when the screen unmounts.
+For a single input, a plain `signal("")` is enough. For multi-field forms with validation modes, touched/dirty state, cross-field rules, or async checks, create a `FormState` and call `onCleanup { form.dispose() }` so in-flight async validators cancel when the screen unmounts:
 
 ```kotlin
 import crow.runtime.Ui // hide
@@ -100,15 +98,16 @@ import crow.ui.clickable // hide
 }
 ```
 
-### Updating fields, async validators, and server errors
+### Update fields, run async validators, and surface server errors
 
-- **Always call `field.setValue(next)`**, not `field.value.value = next`. Direct signal writes bypass clearing `externalError` and triggering `asyncValidator`. Call `field.onBlur()` when a field loses focus.
-- **Validation modes (`ValidationMode`):** `OnChange`, `OnBlur`, `OnSubmit`, or `OnTouched` (validates on blur first, then on every subsequent edit).
-- **Async validation:** Pass an `AsyncFieldValidator { value, onResult -> ... }` to `form.field(...)` returning a `Disposable` that cancels the request. `FormState` runs async validators only after synchronous schema checks pass and drops stale responses automatically.
-- **Server errors:** Call `field.setExternalError("Already registered")` to surface a server error immediately regardless of `ValidationMode`; the next `setValue(...)` clears it.
-- **Submission:** `form.submit { ... }` validates all fields and returns `false` if `isSubmitting` is already `true`, any field is invalid, or an async validator is still running.
+- **Write through `field.setValue(next)`**, not `field.value.value = next`. Direct writes skip clearing `externalError` and scheduling `asyncValidator`. Call `field.onBlur()` when a field loses focus.
+- **Validation modes (`ValidationMode`):** `OnTouched` (default — validates on first blur, then on every edit), `OnChange`, `OnBlur`, or `OnSubmit`.
+- **Async validation:** Pass an `AsyncFieldValidator { value, onResult -> ... }` to `form.field(...)` that returns a `Disposable` to cancel the check. `FormState` runs async validators only after synchronous schema checks pass and drops stale responses.
+- **Server errors:** Call `field.setExternalError("Already registered")` to show an error immediately regardless of `ValidationMode`; the next `setValue(...)` clears it.
+- **Submission and reset:** `form.submit { ... }` increments `submitCount`, runs `validateAll()`, and returns `false` if `isSubmitting` is already `true`, any field is invalid, or an async validator is running. Toggle `form.setSubmitting(true/false)` around async submits and call `form.reset()` to restore initial values.
 
 ## Next
 
-- Wire app-wide singletons and screen-scoped holders in [Dependency injection](/docs/app/dependency-injection).
-- Pair `FormState` with `TextField` in [Text and input](/docs/ui/text-and-input).
+- [Dependency injection](/docs/app/dependency-injection) — wire app-wide singletons and screen-scoped holders.
+- [Text and input](/docs/ui/text-and-input) — pair `FormState` with `TextField` and keyboard actions.
+- [Storage and secrets](/docs/app/storage-and-secrets) — persist validated records locally.

@@ -513,7 +513,7 @@ public class CrowLspServer(
     ) {
         val task = Runnable {
             if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
-            val diags = analyzeDocumentDiagnostics(doc)
+            val diags = analyzeDocumentDiagnostics(doc) { msg -> reportWarning(emitMessage, msg) }
             synchronized(publishLock) {
                 if (shutdownRequested || openDocuments[doc.uri] !== doc) return@Runnable
                 latestDiagnostics[doc.uri] = diags
@@ -637,7 +637,10 @@ public class CrowLspServer(
         }
     }
 
-    private fun analyzeDocumentDiagnostics(doc: OpenDocument): List<CompileDiagnostic> {
+    private fun analyzeDocumentDiagnostics(
+        doc: OpenDocument,
+        onWarning: (String) -> Unit = { System.err.println(it) },
+    ): List<CompileDiagnostic> {
         val targetFile = doc.file?.canonicalFile
         // A file outside the workspace has no project: no manifest, no dependency resolution, no
         // compile.
@@ -665,6 +668,14 @@ public class CrowLspServer(
                     null
                 }
             }
+                .onFailure { e ->
+                    // Without the manifest there is no dependency classpath, so every library
+                    // import would show as unresolved: log why to stderr and to the LSP client.
+                    onWarning(
+                        "crow lsp: couldn't load the manifest in $projectRoot: " +
+                            (e.message ?: e.toString())
+                    )
+                }
                 .getOrNull()
 
             // Collect project Kotlin sources, replacing any currently open document with its
@@ -814,7 +825,8 @@ public class CrowLspServer(
                 }
             }
 
-            val classpath = resolveAnalysisClasspath(projectRoot, manifest, analyzingTest)
+            val classpath =
+                resolveAnalysisClasspath(projectRoot, manifest, analyzingTest, onWarning)
             val moduleName =
                 manifest?.kotlinModuleName
                     ?: projectRoot.name.replace(Regex("[^A-Za-z0-9_]"), "_").ifBlank { "crow_lsp" }
@@ -864,6 +876,7 @@ public class CrowLspServer(
         projectRoot: File,
         manifest: crow.codegen.manifest.CrowManifest?,
         forTests: Boolean,
+        onWarning: (String) -> Unit = { System.err.println(it) },
     ): List<File> {
         val cp = ArrayList<File>()
         if (manifest != null) {
@@ -912,6 +925,12 @@ public class CrowLspServer(
                         // Only a successful resolution is cached: a failure (offline, a repository
                         // hiccup) must be retried on the next edit, not pinned until the manifest
                         // changes.
+                        resolved.exceptionOrNull()?.let { e ->
+                            onWarning(
+                                "crow lsp: couldn't resolve the dependencies of $canonicalRoot: " +
+                                    (e.message ?: e.toString())
+                            )
+                        }
                         CachedClasspath(cacheKey, androidJar, resolved.getOrDefault(emptyList()))
                             .also {
                                 if (resolved.isSuccess) classpathCache[cacheSlot] = it
@@ -964,6 +983,35 @@ public class CrowLspServer(
             column = 1,
             message = match?.groupValues?.get(3) ?: error,
         )
+    }
+
+    /**
+     * Reports a server-side warning both to stderr (for `--standalone` and `daemon.log`) and as an
+     * LSP `window/logMessage` notification so editors proxying `crow lsp` through `crow-daemon`
+     * still show the reason in their language-server output channel.
+     */
+    private fun reportWarning(
+        emitMessage: (ConfigNode.ObjectNode) -> Unit,
+        message: String,
+    ) {
+        System.err.println(message)
+        if (!shutdownRequested) {
+            try {
+                emitMessage(
+                    obj(
+                        "jsonrpc" to ConfigNode.StringNode("2.0"),
+                        "method" to ConfigNode.StringNode("window/logMessage"),
+                        "params" to
+                            obj(
+                                "message" to ConfigNode.StringNode(message),
+                                "type" to ConfigNode.IntNode(2L),
+                            ),
+                    )
+                )
+            } catch (_: Exception) {
+                // Output stream already closed; stderr still captured the warning.
+            }
+        }
     }
 
     private fun publishDiagnostics(

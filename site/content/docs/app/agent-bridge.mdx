@@ -1,13 +1,13 @@
 ---
 title: "Agent bridge"
-description: "Let in-app assistants and tests inspect and operate your Crow UI through the same semantics tree TalkBack reads, with policy gating, secret redaction, and animation settling."
+description: "Let in-app assistants and headless tests inspect and operate Crow UI through the TalkBack semantics tree with policy gating, redaction, and animation settling."
 ---
 
-`crow-agent-bridge` lets an in-app assistant (or headless test) read your live screen and operate controls through Crow's own semantics tree—the exact same tree TalkBack reads—without screen-scraping, pixel coordinates, or separate tool wrappers per screen.
+`crow-agent-bridge` lets an in-app assistant or headless test read the live screen and operate controls through Crow's semantics tree — the same tree TalkBack reads — without pixel scraping or per-screen tool wrappers.
 
 ## Install once per window
 
-Install the bridge at the root of your window with `installAgentBridge`. Installation is scoped to the enclosing `Owner` (so hot reload and remounts clean up automatically), and installing a second live bridge on the same window throws `IllegalStateException` so no child subtree can silently weaken your policy.
+Install the bridge at your window root with `installAgentBridge`. Installation is scoped to the enclosing `Owner` (so hot reload and remounts clean it up automatically). Installing a second live bridge on the same window throws `IllegalStateException` so a child subtree cannot weaken your policy:
 
 ```kotlin
 import crow.agent.bridge.AgentPolicy
@@ -34,30 +34,38 @@ private val auditLog = mutableListOf<AgentStepRecord>() // hide
 }
 ```
 
-## Safety marks & secrets
+`AgentBridge` exposes `snapshot()`, `query(...)`, `act(steps)`, `resolveBounds(target)`, `subscribe { ... }`, and LLM tool definitions via `bridge.tools` (`AgentTool.SNAPSHOT` = `"agent_snapshot"`, `AgentTool.QUERY` = `"agent_query"`, `AgentTool.ACT` = `"agent_act"`) dispatched through `bridge.call(name, jsonArgs)`. Observe `bridge.activeComponent` and `bridge.activeStep` to highlight the control an agent is currently operating.
 
-Mark sensitive or destructive controls with `Modifier.semantics { ... }`. All three marks inherit across subtrees and are completely invisible to TalkBack:
+## Mark sensitive and destructive controls
 
-- **`agentConfirm("Deletes the project and its files")`** — requires confirmation before any mutating step runs. Without an `AgentPolicy.allow` hook, marked steps fail with `Needs a person: "..."`. Put it on the final action button (not the button that opens a confirmation dialog), using static app wording rather than untrusted screen data.
-- **`agentSecret()`** — an agent may fill the field, never read it. Password fields are automatically secret. Inside a secret subtree, values, child text, errors, and state descriptions read `"[redacted]"` in snapshots, queries, diffs, audit records, and errors. `expect` refuses secret keys, and `setText` reports `"set"` or `"refused"` without value comparisons so secrets cannot be probed through side channels.
-- **`agentHidden()`** — omits the subtree completely from snapshots, queries, and diffs (ideal for recovery codes or third-party private data).
+Annotate controls with `Modifier.semantics { ... }`. All three marks inherit down subtrees and stay invisible to TalkBack:
 
-## Distinguishing person vs agent input
+- **`agentConfirm("Deletes the project and its files")`** — blocks any mutating step until `AgentPolicy.allow` approves it. Without an `allow` hook, marked steps fail with `Needs a person: "..."`. Attach it to the final destructive button using static app wording rather than untrusted data.
+- **`agentSecret()`** — lets an agent fill a field without reading it. Password fields are automatically secret. Inside a secret subtree, values, child text, errors, and state descriptions read `"[redacted]"` in snapshots, queries, diffs, audit records, and errors. `AgentAction.Expect` refuses secret keys, and `AgentAction.SetText` reports `"set"` or `"refused"` without echoing or comparing values.
+- **`agentHidden()`** — omits the subtree from snapshots, queries, and diffs (for recovery codes or private third-party data).
 
-Inside any synchronous click, toggle, slider, or text callback, call `changeOrigin()` from `crow.ui` to check whether the change came from `ChangeOrigin.Person`, `ChangeOrigin.Agent`, or `ChangeOrigin.App`.
+To mask sensitive regions in screenshots (as `crow-live-android` and headless sessions do), call `SemanticWindow.secretAndHiddenRects()` (`crow.ui`) to retrieve pixel bounding boxes (`List<IntArray>`) for every `agentSecret()` and `agentHidden()` subtree.
 
-## Target resolution & read-back
+## Distinguish person vs agent input
 
-Targets resolve over the redacted view in four tiers:
+Inside any synchronous click, toggle, slider, or text callback, call `changeOrigin()` (`crow.ui`) to check whether the mutation came from `ChangeOrigin.Person`, `ChangeOrigin.Agent`, or `ChangeOrigin.App`.
 
-1. Volatile ref (`"c12"`), with departed-ref tombstone messages if the node unmounted.
+## Resolve targets, wait, and settle animations
+
+Targets resolve over the redacted semantic view in four tiers:
+
+1. Volatile ref (`"c12"`), returning a departed-ref tombstone message if the node unmounted.
 2. Prefixed component kind (`"kind:slider"`, `"kind:dialog"`, `"kind:menu"`), succeeding only when unambiguous.
 3. Whole-word match on label or row (Unicode NFKC, case- and diacritic-folded, Arabic/Persian folded, CJK/Thai substring).
 4. Component item (`TabList`, `RadioGroup`, `Pager`, open `Menu`).
 
-Place syntax narrows any segment (`"Notifications > Weekly digest"`, `"kind:dialog > Name"`). Ambiguity in any tier always fails and lists candidates. Every mutating action settles finite animations started during the step via `crow-motion` before verifying read-back, and a person touching the screen or performing a back gesture always takes priority.
+Place syntax narrows any segment (`"Notifications > Weekly digest"`, `"kind:dialog > Name"`). Ambiguity in any tier fails and lists matching candidates.
 
-## Testing agent readiness
+- **Leading waits:** Place `AgentAction.WaitFor(text, kind, absent)` or `AgentAction.WaitUntil(key, op, value)` at the start of an `act(...)` step list to wait for controls to appear, disappear, or reach a condition before executing mutations.
+- **Bounds lookup:** Call `bridge.resolveBounds(target)` to get `AgentResolveResult.Found(component, boundsLeft, boundsTop, boundsRight, boundsBottom)` for a visible on-screen target (or `AgentResolveResult.Failed` if missing or off-screen).
+- **Settling and priority:** Every mutating step settles finite `crow-motion` animations started during the step before verifying read-back. A person touching the screen or triggering back always takes priority over an active agent run.
+
+## Test agent readiness
 
 In `crow-ui-test`, verify your screens with `assertAgentReady()` and drive them with `agent()`:
 
@@ -84,4 +92,10 @@ import kotlin.test.assertTrue // hide
 }
 ```
 
-When testing a suspending `AgentPolicy.allow` hook that opens an approval dialog or sheet, use `val handle = app.agent().start(steps)`, tap your approval button with `app.tap("Approve")`, and finish with `handle.result()`.
+When testing a suspending `AgentPolicy.allow` hook that opens an approval dialog or sheet, start the run with `val handle = app.agent().start(steps)`, tap your approval button with `app.tap("Approve")`, and await `handle.result()`.
+
+## Next
+
+- [Agent chat UI](/docs/app/agent-ui) — build chat turns, reasoning traces, approval cards, and generative UI cards.
+- [UI tests](/docs/tools/ui-tests) — write headless Robolectric tests with `crow-ui-test`.
+- [Accessibility](/docs/ui/accessibility) — configure `Modifier.semantics` for both TalkBack and `AgentBridge`.

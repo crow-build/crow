@@ -1,15 +1,13 @@
 ---
 title: "Tips and guided tours"
-description: "Guide users with contextual inline tips, anchored balloons, and multi-step onboarding tours using crow-guide."
+description: "Display rule-driven inline tips, anchored balloons, and multi-step cross-route spotlight tours using TipCenter and crow-guide."
 ---
 
-Show rule-driven contextual tips inline or in anchored balloons, and run multi-step cross-screen spotlight tours with `crow-guide`.
+`crow-guide` renders rule-driven contextual tips inline or in anchored balloons, and coordinates multi-step spotlight tours across routes on top of Crow's overlay system (`AnchorRef`, `BalloonBase`, `SpotlightScrim`; [Overlays](/docs/ui/overlays)). Its rule and balloon design draws from Apple's TipKit and skydoves/Balloon ([Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
 
-`crow-guide` sits on top of Crow's signal engine and overlay system (`AnchorRef`, `BalloonBase`, `SpotlightScrim`; see [Overlays](/docs/ui/overlays)). Its tip-rule and balloon model draws from Apple's TipKit and skydoves/Balloon (see [Acknowledgments](https://github.com/crow-build/crow/blob/main/ACKNOWLEDGMENTS.md)).
+## Define tips, events, and `TipCenter`
 
-## Defining tips, events, and `TipCenter`
-
-Declare `TipEvent`s and `Tip`s with priority and reactive rules (`tipRules`), then create one `TipCenter` (persisted via `FileTipStore` on Android or `InMemoryTipStore` in tests) and provide it through `LocalTipCenter`.
+Declare `TipEvent`s and `Tip`s with priority and reactive rules (`tipRules`), then create one `TipCenter` (backed by `FileTipStore` on Android or `InMemoryTipStore` in tests) and provide it through `LocalTipCenter`:
 
 ```kotlin
 import crow.guide.InMemoryTipStore // hide
@@ -51,11 +49,11 @@ object AppTips {
 }
 ```
 
-When the user completes the taught action, call `center.invalidate(AppTips.PinNoteTip, InvalidationReason.ActionPerformed)` so the tip never appears again. Record user events with `center.record(AppTips.NoteCreated)`.
+Record user actions with `center.record(AppTips.NoteCreated)`. Once the user performs the action a tip teaches, call `center.invalidate(AppTips.PinNoteTip, InvalidationReason.ActionPerformed)` so the tip stops showing.
 
-## Inline tips and anchored tip balloons
+## Render inline tips and anchored balloons
 
-Render a tip either inline in your layout with `InlineTip`, or anchored to a button with `TipBalloon` (which waits for `anchor.isAttached` and `quietWindowMs` before rendering on `OverlayTier.BalloonOrTooltip`):
+Display a tip inside your layout with `InlineTip`, or attach it to a control with `TipBalloon` (which waits for `anchor.isAttached` and `quietWindowMs` before presenting on `OverlayTier.BalloonOrTooltip`):
 
 ```kotlin
 import crow.guide.InlineTip // hide
@@ -88,11 +86,11 @@ import crow.ui.clickable // hide
 }
 ```
 
-Remember: attach each `AnchorRef` to at most one live node at a time (allocating one `AnchorRef()` per item in a list).
+Attach each `AnchorRef` to at most one live node at a time. In lists, allocate one `AnchorRef()` per item.
 
-## Multi-step guided tours (`tour`, `TourController`, `TourHost`)
+## Run multi-step tours with `TourController` and `TourHost`
 
-Define a tour with `tour(id) { step(...) }`, create a `TourController` connected to your `TipCenter` (and optionally a `Router` for cross-screen steps), tag target nodes with `Modifier.tourTarget(controller, stepId)`, and mount one `TourHost` near the root of your app:
+Define steps with `tour(id) { step(...) }`, create a `TourController` wired to your `TipCenter` (and an optional `Router` for cross-screen steps), tag targets with `Modifier.tourTarget(controller, stepId)`, and mount one `TourHost` near your app root:
 
 ```kotlin
 import crow.guide.TipCenter // hide
@@ -150,11 +148,14 @@ val WelcomeTour = tour(id = "welcome_v1") {
 }
 ```
 
-`TourController` navigates to each step's optional `route` via `Router`, runs its optional suspending `prepare` block, waits for `anchor.isAttached` (pausing its timeout while a route is loading or transitioning), calls `anchor.bringIntoView()`, and auto-skips targets that do not appear within `targetTimeoutMs` so users are never stuck.
+For each step, `TourController` navigates to the step's optional `route`, runs its optional suspending `prepare` block, waits for `anchor.isAttached` (pausing `targetTimeoutMs` while a route is loading or transitioning), calls `anchor.bringIntoView()`, and skips the step automatically if the target never appears.
 
-In unit tests, remember that `TipCenter` defaults to `maxTipsPerSession = 1` and `quietWindowMs = 600L` — pass `quietWindowMs = 0L` (or `TipOverride.ShowAll` / `TipOverride.HideAll`) and a test `CoroutineDispatcher` to `TourController`.
+<Callout type="info" title="Testing tips and tours">
+  `TipCenter` defaults to `maxTipsPerSession = 1` and `quietWindowMs = 600L`. In tests, pass `quietWindowMs = 0L` (or `initialOverride = TipOverride.ShowAll` / `TipOverride.HideAll`) and a test `CoroutineDispatcher` to `TourController`.
+</Callout>
 
 ## Next
 
-- Put all of Crow's pieces together cleanly in [App structure](/docs/app/structure).
-- Learn about the underlying overlay tiers and `SpotlightScrim` in [Overlays](/docs/ui/overlays).
+- [App structure](/docs/app/structure) — organize state, features, and import boundaries as your app grows.
+- [Overlays](/docs/ui/overlays) — customize `BalloonBase`, `SpotlightScrim`, and overlay tiers directly.
+- [UI tests](/docs/tools/ui-tests) — test tip rules and spotlight tours headlessly.

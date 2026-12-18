@@ -1,11 +1,15 @@
 ---
 title: "Compiler diagnostics"
-description: "Every Crow K2 compiler diagnostic (CR1001–CR1005, CR2001–CR2007, CR3001–CR3005, CR4001–CR4005) and crow lint rule (CL1001–CL1004): what triggers it, why it exists, and how to fix it."
+description: "Reference for every Crow K2 compiler diagnostic (CR1001–CR4005) and crow lint rule (CL1001–CL1004) with causes and fixes."
 ---
 
-Look up every compile-time error and warning emitted by the Crow K2 compiler plugin, why the check exists, and how to fix the code. Reactivity checks (`CR1001`–`CR1005`) guard Crow's run-once UI model; dependency injection checks (`CR2001`–`CR2007`) validate `crow-inject` graphs before your app ever runs; correctness warnings (`CR3001`–`CR3005`) flag common Crow pitfalls without failing compilation; AGSL shader checks (`CR4001`–`CR4005`) validate constant `ShaderBrush` and `Modifier.contentShader` sources and uniform bindings at compile time. The `crow lint` rules (`CL1001`–`CL1004`) at the end check how the app is layered.
+Look up every compile-time error, compiler warning, and architecture lint rule emitted by Crow, why it triggers, and how to fix it.
 
-For the mental model behind reactivity checks, see [The compiler and its diagnostics](/docs/concepts/compiler). For wiring DI graphs, see [Dependency injection](/docs/app/dependency-injection).
+- **Reactivity and UI (`CR1001`–`CR1005`):** errors guarding Crow's run-once UI model ([The compiler and its diagnostics](/docs/concepts/compiler)).
+- **Dependency injection (`CR2001`–`CR2007`):** errors validating `crow-inject` graphs at compile time ([Dependency injection](/docs/app/dependency-injection)).
+- **Correctness warnings (`CR3001`–`CR3005`):** compiler warnings catching common runtime pitfalls without failing normal builds (fail under `crow lint --strict`).
+- **AGSL shaders (`CR4001`–`CR4005`):** compile-time validation of constant `ShaderBrush` and `Modifier.contentShader` sources and uniform bindings.
+- **Lint rules (`CL1001`–`CL1004`):** import-boundary and file-size checks run by `crow lint`, `crowLint`, and `crow_diagnostics`.
 
 ## Reactivity and UI (`CR1001`–`CR1005`)
 
@@ -13,9 +17,9 @@ For the mental model behind reactivity checks, see [The compiler and its diagnos
 
 **Reactive read in a one-time `val`.**
 
-- **What triggers it:** Reading a signal, derived value, `Read<T>` implementation (`Resource`, `Animatable`), primitive signal property (`.intValue`, `.booleanValue`, etc.), or live `@Ui` function parameter directly in a local `val` initializer inside a `@Ui` body or `@Ui` lambda.
-- **Why it exists:** A `@Ui` function runs once when the component mounts. A plain `val` captures the value at mount time and freezes it, so the UI silently stops updating.
-- **How to fix it:** Use a derived delegate (`val x by { ... }`) to keep the value live, inline the expression into a `@Ui` call argument or `@Props` modifier, or wrap an intentional one-time snapshot in `untrack { ... }`.
+- **Trigger:** Reading a signal, derived value, `Read<T>` (`Resource`, `Animatable`), primitive signal property (`.intValue`, `.booleanValue`, etc.), or live `@Ui` parameter inside a plain local `val` initializer in a `@Ui` body or `@Ui` lambda.
+- **Why:** `@Ui` functions run once at mount. A plain `val` freezes the initial value and never updates.
+- **Fix:** Use a derived delegate (`val x by { ... }`), inline the read into a `@Ui` argument or live `@Props` modifier, or wrap an intentional mount snapshot in `untrack { ... }`.
 
 ```kotlin expect-error=CR1001
 import crow.runtime.Ui // hide
@@ -45,9 +49,9 @@ import crow.ui.Text // hide
 
 **Signal written while building UI.**
 
-- **What triggers it:** Assigning to a signal-delegated local (`count = 1`) or to `.value` / `.intValue` / `.longValue` / `.floatValue` / `.doubleValue` / `.booleanValue` on a signal directly inside a `@Ui` function body or `@Ui` lambda.
-- **Why it exists:** Mounting builds the node tree; mutating reactive state during mount creates hidden side effects and feedback loops.
-- **How to fix it:** Move state writes into event handlers (such as `onClick`), an `effect { ... }`, an `action { ... }`, or replace the write with a derived value (`val x by { ... }`).
+- **Trigger:** Assigning to a signal-delegated local (`count = 1`) or to `.value` / `.intValue` / `.longValue` / `.floatValue` / `.doubleValue` / `.booleanValue` directly inside a `@Ui` body or `@Ui` lambda.
+- **Why:** Mounting constructs the node tree; mutating state during mount causes hidden side effects and feedback loops.
+- **Fix:** Move writes into event handlers (`onClick`), `effect { ... }`, `action { ... }`, or replace the mutation with a derived value (`val x by { ... }`).
 
 ```kotlin expect-error=CR1002
 import crow.runtime.Ui // hide
@@ -60,7 +64,7 @@ import crow.ui.Text // hide
 }
 ```
 
-Fix by writing from an event handler:
+Fix by writing in an event handler:
 
 ```kotlin
 import crow.runtime.Ui // hide
@@ -78,9 +82,9 @@ import crow.ui.clickable // hide
 
 **`@Ui` function type stored in a property or constructor parameter.**
 
-- **What triggers it:** Declaring a class property or constructor parameter whose type (directly, nullable, nested in a type argument, or expanded through a `typealias`) is a `@Ui`-annotated function type such as `@Ui () -> Unit`.
-- **Why it exists:** The Crow compiler lowers `@Ui` function parameters by threading the runtime scope through their IR signatures. Class fields and constructor parameters cannot be retyped safely across compilation boundaries.
-- **How to fix it:** Pass `@Ui` lambdas as parameters to `@Ui` functions directly, or store a plain non-`@Ui` model/callback in the class and render it inside a `@Ui` function.
+- **Trigger:** Declaring a class property or constructor parameter whose type (directly, nullable, in a type argument, or via a `typealias`) contains a `@Ui`-annotated function type such as `@Ui () -> Unit`.
+- **Why:** The compiler threads the runtime scope through `@Ui` function signatures during IR lowering; class fields cannot be retyped safely across compilation boundaries.
+- **Fix:** Pass `@Ui` lambdas directly as parameters to `@Ui` functions, or store plain data/callbacks in the class and render inside `@Ui`.
 
 ```kotlin expect-error=CR1003
 import crow.runtime.Ui // hide
@@ -89,7 +93,7 @@ class CardSlot(
 )
 ```
 
-Fix by passing the `@Ui` lambda directly to a `@Ui` function:
+Fix by passing the `@Ui` lambda to a `@Ui` function:
 
 ```kotlin
 import crow.runtime.Ui // hide
@@ -102,9 +106,9 @@ import crow.runtime.Ui // hide
 
 **`return` in the middle of a reactive branch.**
 
-- **What triggers it:** A `return` from a `@Ui` function (or `return@label` from a `@Ui` lambda) inside a branch whose condition is reactive, where the return isn't the last step of its path: inside a `for` loop, or before more code in the same branch.
-- **Why it exists:** A reactive branch mounts and unmounts on its own, so its body is compiled into a lambda. Guard clauses (`if (cond) { ...; return }`, also nested ones) are rewritten into `if`/`else` with the rest of the body in the other branch, but a return from the middle of a branch has no equivalent: it would only leave that branch's lambda.
-- **How to fix it:** Move the code after the return into an `else`, or compute what to show first and branch on that.
+- **Trigger:** A `return` from a `@Ui` function (or `return@label` from a `@Ui` lambda) inside a branch with a reactive condition where the return is not the final step of its path (for example inside a `for` loop or before more statements in the same branch).
+- **Why:** Reactive branches compile into mount/unmount lambdas. Top-level guard clauses (`if (cond) { ...; return }`) rewrite into `if`/`else`, but a mid-branch `return` has no equivalent and would only exit the branch lambda.
+- **Fix:** Move trailing code into an `else` branch, or compute the filtered items first and branch on that value.
 
 ```kotlin expect-error=CR1004
 import crow.runtime.Ui // hide
@@ -121,7 +125,7 @@ fun Messages(showAll: Boolean, messages: List<String>) {
 }
 ```
 
-Fix by deciding what to show first:
+Fix by computing the visible items first:
 
 ```kotlin
 import crow.runtime.For // hide
@@ -143,9 +147,9 @@ fun Messages(showAll: Boolean, messages: List<String>) {
 
 **Reactive read passed to an `@Once` parameter.**
 
-- **What triggers it:** Passing a bare reactive read (a local signal or derived value, `Read.value`, or a live `@Ui` parameter) directly to an `@Once` parameter — or a `@Props`-carrier parameter such as `Modifier` — of a `@Ui` or `@Props` call (outside live `@Props` arguments like `Modifier.background(...)`, non-inline lambdas like `style { background { ... } }`, `@Ui` lambdas, and `untrack { ... }`).
-- **Why it exists:** `@Once` parameters and `Modifier` chains are evaluated once when the component mounts, so a conditional `Style`, `Modifier`, `ButtonVariant`, or `Modifier.border(width = ...)` reading reactive state would silently freeze at its initial value.
-- **How to fix it:** Move the reactive value into a live block (`style { background { ... } }` or a live `@Props` modifier such as `Modifier.background(...)`), branch outside the component (`if (selected) SelectedButton() else IdleButton()`), or wrap an intentional mount-time snapshot in `untrack { ... }`. When the reactive value is a parameter of your own function that never changes, such as a state or scope object you forward (`@Ui fun MainTabs(@Once tabs: TabsScope) { SelectedTab(tabs) }`), mark that parameter `@Once`.
+- **Trigger:** Passing a bare reactive read directly to an `@Once` parameter—or a `@Props`-carrier parameter such as `Modifier`—of a `@Ui` or `@Props` call (outside live `@Props` arguments like `Modifier.background(...)`, non-inline lambdas like `style { background { ... } }`, `@Ui` lambdas, and `untrack { ... }`).
+- **Why:** `@Once` parameters and `Modifier` chains evaluate once at mount, so a conditional `Style`, `Modifier`, or variant reading reactive state would freeze at its initial value.
+- **Fix:** Move the read into a live modifier (`Modifier.background(...)`) or `style { ... }` block, branch outside the call (`if (selected) SelectedButton() else IdleButton()`), wrap an intentional snapshot in `untrack { ... }`, or annotate an unchanging forwarded parameter on your own `@Ui` function with `@Once`.
 
 ```kotlin expect-error=CR1005
 import crow.runtime.Ui // hide
@@ -159,7 +163,7 @@ import crow.ui.* // hide
 }
 ```
 
-Fix by using a live `@Props` modifier or branching outside the component:
+Fix with a live `@Props` modifier:
 
 ```kotlin
 import crow.runtime.Ui // hide
@@ -179,10 +183,10 @@ import crow.ui.* // hide
 
 **Missing binding.**
 
-- **What triggers it:** An `@AppGraph` entry point, `@Inject` class, `@Provides` function, `@Inject @Ui` screen, or `createGraph` call requires a type that has no matching binding in scope. The message prints the full dependency chain (`Repo -> MissingApi`).
-- **Why it exists:** Missing dependencies are caught at compile time instead of failing at runtime when a screen opens.
-- **How to fix it:** Annotate the implementation with `@Inject`, bind an interface with `@ContributesBinding` or `@Provides`, or pass the external object as an `@AppGraph(inputs = [...])` input to `createGraph`.
-- **Screen holders:** an unbound dependency of a `@Scoped(Screen::class)` binding is taken as the screen's route only when its type implements `crow.router.Route`, matches an `@Inject @Ui` screen's route, or the parameter is named `route`; otherwise it's `CR2001`. A holder takes at most one route.
+- **Trigger:** An `@AppGraph` entry point, `@Inject` class, `@Provides` function, `@Inject @Ui` screen, or `createGraph` call requires a type with no binding in scope. The diagnostic prints the dependency chain (`Repo -> MissingApi`).
+- **Why:** Catches missing dependencies at compile time instead of failing when a screen opens.
+- **Fix:** Annotate the implementation with `@Inject`, bind an interface with `@ContributesBinding` or `@Provides`, or pass an external dependency via `@AppGraph(inputs = [...])`.
+- **Screen holders:** An unbound parameter of a `@Scoped(Screen::class)` binding is treated as the screen's route only if its type implements `crow.router.Route`, matches an `@Inject @Ui` screen's route, or is named `route` (at most one route per holder); otherwise it reports `CR2001`.
 
 ```kotlin expect-error=CR2001
 import crow.inject.AppGraph // hide
@@ -215,9 +219,9 @@ interface Api
 
 **Duplicate binding.**
 
-- **What triggers it:** Two bindings register the same `(Type, Qualifier)` key in the same graph, or two `@Inject @Ui` screens register the same route type.
-- **Why it exists:** The compiler cannot choose between two providers for one dependency key.
-- **How to fix it:** Remove one of the bindings, or annotate them with distinct `@Qualifier` annotations.
+- **Trigger:** Two bindings register the same `(Type, Qualifier)` key in one graph, or two `@Inject @Ui` screens register the same route type.
+- **Why:** The compiler cannot choose between two providers for one key.
+- **Fix:** Remove one binding or distinguish them with `@Qualifier` annotations.
 
 ```kotlin expect-error=CR2002
 import crow.inject.App // hide
@@ -233,7 +237,7 @@ interface Api
 }
 ```
 
-Fix by distinguishing bindings with a `@Qualifier`:
+Fix with a `@Qualifier`:
 
 ```kotlin
 import crow.inject.App // hide
@@ -257,9 +261,9 @@ interface Api
 
 **Dependency cycle.**
 
-- **What triggers it:** Two or more bindings form a circular dependency chain (`A -> B -> A`) without a lazy break.
-- **Why it exists:** Constructing both objects eagerly causes infinite recursion.
-- **How to fix it:** Break the cycle on at least one edge by injecting `Lazy<T>` or a provider lambda `() -> T`.
+- **Trigger:** Two or more bindings form a circular chain (`A -> B -> A`) without a lazy break.
+- **Why:** Eager construction of a cycle causes infinite recursion.
+- **Fix:** Break at least one edge by injecting `Lazy<T>` or `() -> T`.
 
 ```kotlin expect-error=CR2003
 import crow.inject.AppGraph // hide
@@ -291,9 +295,9 @@ import crow.inject.Scoped // hide
 
 **Scope violation.**
 
-- **What triggers it:** A longer-lived scope (such as `App`) depends on a shorter-lived scope (such as `Screen` or a `@KeyedScope`), or a screen/holder injects a `@KeyedScope` binding without declaring `@InScope(...)`.
-- **Why it exists:** Holding a reference to a shorter-lived object leaks its state past disposal or crashes when that scope does not exist.
-- **How to fix it:** Narrow the consumer's scope, widen the dependency's scope, or annotate screens and `Screen`-scoped holders that live inside a `ScopeHost` with `@InScope(YourScope::class)`.
+- **Trigger:** A longer-lived scope (`App`) depends on a shorter-lived scope (`Screen` or a `@KeyedScope`), or a screen/holder injects a `@KeyedScope` binding without declaring `@InScope(...)`.
+- **Why:** Retaining a shorter-lived instance leaks disposed state or crashes outside that scope.
+- **Fix:** Narrow the consumer's scope, widen the dependency's scope, or annotate screens and `Screen`-scoped holders inside a `ScopeHost` with `@InScope(YourScope::class)`.
 
 ```kotlin expect-error=CR2004
 import crow.inject.App // hide
@@ -329,9 +333,9 @@ import crow.inject.Screen // hide
 
 **Invalid `@ContributesBinding` declaration.**
 
-- **What triggers it:** A class annotated with `@ContributesBinding` implements zero or multiple direct supertypes without specifying `boundType`, specifies a `boundType` that the class does not implement, or uses an invalid scope.
-- **Why it exists:** The compiler needs one unambiguous supertype to register the binding under.
-- **How to fix it:** Pass `boundType = TargetInterface::class` explicitly when a class has multiple supertypes, and ensure the class actually implements `boundType`.
+- **Trigger:** A `@ContributesBinding` class implements zero or multiple direct supertypes without specifying `boundType`, specifies a `boundType` it does not implement, or names an invalid scope.
+- **Why:** The compiler requires one unambiguous supertype for the binding key.
+- **Fix:** Pass `boundType = TargetInterface::class` explicitly and ensure the class implements it.
 
 ```kotlin expect-error=CR2005
 import crow.inject.App // hide
@@ -344,7 +348,7 @@ interface Writer
 @Inject class Storage : Reader, Writer
 ```
 
-Fix by specifying `boundType`:
+Fix by setting `boundType`:
 
 ```kotlin
 import crow.inject.App // hide
@@ -361,9 +365,9 @@ interface Writer
 
 **Invalid `Overrides` target.**
 
-- **What triggers it:** Calling `replace<T>(...)` inside a subtree `Overrides { ... }` block for a binding scoped at or above the override boundary (such as an `App`-scoped singleton or a `Screen`-scoped holder inside an injected screen or a file-route `@Page`).
-- **Why it exists:** Ancestor-scoped bindings are already created and shared above the `Overrides` subtree; overriding them locally would split identity and confuse readers.
-- **How to fix it:** Replace `App`-scoped singletons in `createGraph<G>(...) { replace<T>(fake) }` at the root, or leave bindings unscoped when they are meant to be overridden in a UI subtree.
+- **Trigger:** Calling `replace<T>(...)` inside a subtree `Overrides { ... }` block for a binding scoped at or above the override boundary (such as an `App`-scoped singleton or a `Screen`-scoped holder inside an injected screen or `@Page`).
+- **Why:** Ancestor-scoped bindings already exist above the subtree; overriding them locally splits identity.
+- **Fix:** Replace `App`-scoped singletons in `createGraph<G>(...) { replace<T>(fake) }` at the root, or leave subtree-overridable bindings unscoped.
 
 ```kotlin expect-error=CR2006
 import crow.inject.App // hide
@@ -378,7 +382,7 @@ import crow.runtime.Ui // hide
 }
 ```
 
-Fix by overriding `App`-scoped bindings in `createGraph`:
+Fix by overriding in `createGraph`:
 
 ```kotlin
 import crow.inject.App // hide
@@ -400,13 +404,9 @@ fun testGraph(): RootGraph = createGraph<RootGraph> {
 
 **Invalid `@Inject`, `@AppGraph`, `@KeyedScope`, or `@ScopeKey` declaration.**
 
-- **What triggers it:** Malformed DI declarations, including:
-  - Marking multiple constructors on one class with `@Inject`.
-  - Applying `@AppGraph` to a class instead of an `interface`.
-  - Annotating a non-`@Ui` function with `@Inject`.
-  - Misconfigured `@KeyedScope` or `@ScopeKey` declarations (for example, missing parent scope or non-object scope marker).
-- **Why it exists:** Each annotation has a strict structural contract that the compiler relies on to generate graph code.
-- **How to fix it:** Make `@AppGraph` an `interface`, annotate at most one constructor per class with `@Inject`, and use `@Inject` on functions only alongside `@Ui` (or use `@Provides` for factory functions).
+- **Trigger:** Multiple `@Inject` constructors on one class, `@AppGraph` on a class instead of an `interface`, `@Inject` on a non-`@Ui` function, or a malformed `@KeyedScope` / `@ScopeKey` declaration (for example, a missing parent scope or non-object scope marker).
+- **Why:** Graph code generation relies on each annotation's structural contract.
+- **Fix:** Declare `@AppGraph` on an `interface`, mark at most one constructor per class with `@Inject`, and pair `@Inject` on functions only with `@Ui` (use `@Provides` for factory functions).
 
 ```kotlin expect-error=CR2007
 import crow.inject.AppGraph // hide
@@ -422,59 +422,59 @@ import crow.inject.AppGraph // hide
 
 ## Correctness warnings (`CR3001`–`CR3005`)
 
-These diagnostics are emitted as compiler **warnings** so they surface in `crow build`, `crow lint`, `crow lsp`, and `crow mcp` without breaking compilation. Suppress intentionally with `@Suppress("CR3001")` (or the full diagnostic name).
+These diagnostics emit as compiler **warnings** in `crow build`, `crow lint`, `crow lsp`, and `crow mcp`, and fail the build under `crow lint --strict`. Suppress intentionally with `@Suppress("CR3001")`.
 
 ### CR3001
 
-**Reactive read inside a `for` loop or `.forEach` in `@Ui`.**
+**Reactive read inside a loop in `@Ui`.**
 
-- **What triggers it:** Reading a signal, derived value, or live `@Ui` parameter inside a Kotlin `for` loop iterator or `.forEach`/`.forEachIndexed` call inside a `@Ui` body.
-- **Why it exists:** A `@Ui` function runs once at mount, so iterating over reactive state with `for` or `.forEach` freezes the mounted children and never adds or removes items when the signal updates.
-- **How to fix it:** Use `For(...)` or `LazyColumn` for dynamic lists, or wrap an intentional mount-time snapshot in `untrack { ... }`.
+- **Trigger:** Reading a signal, derived value, or live `@Ui` parameter inside a Kotlin `for` / `while` loop or `.forEach`, `.forEachIndexed`, `repeat`, `.map`, `.mapIndexed`, `.onEach`, or `.onEachIndexed` call inside `@Ui`.
+- **Why:** `@Ui` runs once at mount, so plain loops freeze the mounted children and never add or remove items on updates.
+- **Fix:** Use `For(...)` or `LazyColumn`, or wrap an intentional mount snapshot in `untrack { ... }`.
 
 ### CR3002
 
-**Context lookup inside a callback lambda that is not guaranteed to restore a UI owner.**
+**Context lookup inside an unowned callback lambda.**
 
-- **What triggers it:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` callback lambda nested in a `@Ui` function — such as a coroutine `launch { ... }`, a third-party callback, or an arbitrary `@Ui` component callback (for example `Button(onClick = { ... })`). Core owner-restoring APIs (`Modifier.drawBehind`, `Modifier.drawWithContent`, `Canvas`, `Modifier.clickable`, `Modifier.combinedClickable`, `Modifier.onKeyEvent`, `Modifier.onSizeChanged`, `Modifier.onPlaced`, `Modifier.onGloballyPositioned`, and `onBack`'s `handle`/`preview` lambdas) are exempt because they restore their captured UI owner automatically.
-- **Why it exists:** Unowned callbacks and coroutines run after mount when no UI owner is active, so context lookups either throw or fall back to defaults.
-- **How to fix it:** Capture the context value once in the enclosing `@Ui` body (for example `val r = router()`) and use that captured reference inside the callback.
+- **Trigger:** Calling `router()`, `windowInsets()`, `appContext()`, `processHost()`, `hapticFeedback()`, `focusController()`, `layoutDirection()`, or reading `Local*.current` (`Context.current`) inside a non-`@Ui` callback lambda in `@Ui` (such as `launch { ... }` or `Button(onClick = { ... })`). Owner-restoring core callbacks (`Modifier.drawBehind`, `Modifier.drawWithContent`, `Canvas`, `Modifier.clickable`, `Modifier.combinedClickable`, `Modifier.onKeyEvent`, `Modifier.onSizeChanged`, `Modifier.onPlaced`, `Modifier.onGloballyPositioned`, and `onBack`'s `handle` / `preview`) are exempt.
+- **Why:** Callbacks and coroutines run after mount without an active UI owner, so context lookups throw or fall back to defaults.
+- **Fix:** Capture the context value at mount time (`val r = router()`) and reference that variable inside the callback.
 
 ### CR3003
 
 **Signal written inside a reactive derivation.**
 
-- **What triggers it:** Writing to a signal (`.value = ...`, delegated assignment, `.set(...)`, or `.update { ... }`) inside `val x by { ... }` or `derived { ... }`.
-- **Why it exists:** Derivations are pure tracked computations; mutating signals inside them throws `ReactiveWriteInOwnedScopeException` at runtime or creates hidden feedback loops.
-- **How to fix it:** Keep derivations pure and move state writes into event handlers, `action { ... }`, or an `effect`'s `run` block.
+- **Trigger:** Assigning to a signal (`.value = ...`, delegated assignment) or calling `.set(...)` / `.update { ... }` inside `val x by { ... }` or `derived { ... }`.
+- **Why:** Derivations are pure tracked computations; mutating state inside them throws `ReactiveWriteInOwnedScopeException` or creates loops.
+- **Fix:** Keep derivations pure and move state writes into event handlers, `action { ... }`, or an `effect`'s `run` block.
 
 ### CR3004
 
 **`createGraph(...)` called inside a `@Ui` function.**
 
-- **What triggers it:** Calling `crow.inject.createGraph(...)` inside a `@Ui` function or `@Ui` lambda.
-- **Why it exists:** Activity recreation re-runs `@Ui fun App()`, which would rebuild the entire `@AppGraph` and drop process-scoped state.
-- **How to fix it:** Create the graph in a `@CrowApplication` function (or a test host) and pass it into your root `@Ui` function as an `@Once` parameter.
+- **Trigger:** Calling `crow.inject.createGraph(...)` inside a non-`@Preview` `@Ui` function or `@Ui` lambda.
+- **Why:** Activity recreation re-runs `@Ui fun App()`, rebuilding the graph and discarding process-scoped state.
+- **Fix:** Create the graph in `@CrowApplication` (or a test host) and pass it into your root `@Ui` function as an `@Once` parameter.
 
 ### CR3005
 
-**Unowned `postDelayed(...)` or listener/subscription registered in `@Ui`.**
+**Unowned timer or listener registered in `@Ui`.**
 
-- **What triggers it:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function that has no `onCleanup` or `currentCoroutineScope()` call.
-- **Why it exists:** Unowned timers and listeners outlive the mounted component, leak references, and can fire into a disposed UI.
-- **How to fix it:** Cancel or unregister the timer/listener in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
+- **Trigger:** Calling `postDelayed(...)`, `addListener(...)`, `add*Listener(...)`, `registerReceiver(...)`, `registerCallback(...)`, `registerListener(...)`, `registerNetworkCallback(...)`, `registerContentObserver(...)`, or `subscribe(...)` inside a `@Ui` function without a matching `onCleanup` or `currentCoroutineScope()`.
+- **Why:** Unowned timers and listeners outlive the component, leak references, and can fire into disposed UI.
+- **Fix:** Cancel or unregister in `onCleanup { ... }`, or run delayed work on `currentCoroutineScope()`.
 
 ## AGSL shaders (`CR4001`–`CR4005`)
 
-These checks run during K2 frontend analysis whenever the `agsl` argument to `ShaderBrush(...)` or `Modifier.contentShader(...)` is a compile-time constant string (a literal, `const val`, same-module final `val`, constant concatenation, or `.trimIndent()`/`.trimMargin()`). Non-constant sources are skipped silently.
+These checks run during K2 analysis whenever the `agsl` argument to `ShaderBrush(...)` or `Modifier.contentShader(...)` is a compile-time constant string (literal, `const val`, same-module final `val`, constant concatenation, or `.trimIndent()` / `.trimMargin()`). Dynamic shader strings are skipped.
 
 ### CR4001
 
 **Invalid AGSL shader syntax or structure (error).**
 
-- **What triggers it:** Unbalanced braces/parentheses/brackets, an unclosed `/*` block comment, a missing or invalid `half4 main(float2 coord)` (or `vec4 main(vec2 coord)`) entry point, a malformed top-level `uniform` declaration (missing name or `;`, unsupported uniform type, initializer on a uniform, or duplicate uniform name), GLSL-only syntax rejected by Android AGSL (`#version`, top-level `precision`/`varying`/`attribute`, `sampler2D`, `texture2D`, `gl_FragColor`, `gl_FragCoord`, `void main()`), or a `Modifier.contentShader(...)` shader that does not declare `uniform shader <contentUniform>;`.
-- **Why it exists:** Headless tests run on software canvases and skip `RuntimeShader`, so AGSL syntax mistakes otherwise crash mid-draw only on API 33+ hardware.
-- **How to fix it:** Fix the reported AGSL line and column inside the shader source.
+- **Trigger:** Unbalanced delimiters, unclosed `/*` comment, missing or invalid `half4 main(float2 coord)` (or `vec4 main(vec2 coord)`), malformed `uniform` declaration, GLSL-only syntax rejected by Android AGSL (`#version`, top-level `precision`/`varying`/`attribute`, `sampler2D`, `texture2D`, `gl_FragColor`, `gl_FragCoord`, `void main()`), or a `Modifier.contentShader` shader missing `uniform shader <contentUniform>;`.
+- **Why:** Software-canvas headless tests skip `RuntimeShader`, so AGSL syntax bugs otherwise crash only on API 33+ hardware.
+- **Fix:** Correct the syntax at the reported AGSL line and column.
 
 ```kotlin expect-error=CR4001
 import crow.ui.* // hide
@@ -490,9 +490,9 @@ val bad = ShaderBrush(
 
 **Unknown AGSL uniform name (error).**
 
-- **What triggers it:** Calling a `ShaderUniforms` setter (`float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, `color`) with a compile-time constant uniform name that is not declared in the shader's `agsl` source.
-- **Why it exists:** `RuntimeShader` throws `IllegalArgumentException` at draw time when setting an undeclared uniform.
-- **How to fix it:** Fix the uniform name typo or declare the matching `uniform` in the AGSL source.
+- **Trigger:** Calling a `ShaderUniforms` setter (`float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, `color`) with a constant uniform name not declared in `agsl`.
+- **Why:** `RuntimeShader` throws `IllegalArgumentException` at draw time for undeclared uniforms.
+- **Fix:** Fix the uniform name or declare the matching `uniform` in the AGSL source.
 
 ```kotlin expect-error=CR4002
 import crow.ui.* // hide
@@ -508,9 +508,9 @@ val bad = ShaderBrush(
 
 **AGSL uniform type mismatch (error).**
 
-- **What triggers it:** Calling a `ShaderUniforms` setter whose type does not match the uniform's AGSL declaration (for example, `float` on a `uniform float2`, `color` on a `uniform half3`, `int` on a `uniform float`, or a scalar/vector setter on an array uniform).
-- **Why it exists:** `RuntimeShader` throws `IllegalArgumentException` at draw time when a uniform setter's component count or scalar kind disagrees with the shader declaration.
-- **How to fix it:** Use the matching `ShaderUniforms` setter (`float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, or `color`) or update the AGSL uniform type.
+- **Trigger:** Calling a `ShaderUniforms` setter whose component count or scalar kind does not match the AGSL uniform declaration (for example `float` on `uniform float2`, `color` on `uniform half3`, or `int` on `uniform float`).
+- **Why:** `RuntimeShader` throws `IllegalArgumentException` at draw time on mismatched types.
+- **Fix:** Match the `ShaderUniforms` setter to the AGSL uniform declaration.
 
 ```kotlin expect-error=CR4003
 import crow.ui.* // hide
@@ -526,57 +526,57 @@ val bad = ShaderBrush(
 
 **`color(...)` uniform missing `layout(color)` qualifier (warning).**
 
-- **What triggers it:** Calling `color(name, argb)` on a `uniform half4`, `uniform float4`, or `uniform vec4` that does not carry `layout(color)`.
-- **Why it exists:** Without `layout(color)`, `RuntimeShader.setColorUniform` throws `IllegalArgumentException` on API 33+ hardware; Crow catches it and falls back to `setFloatUniform(r, g, b, a)`, which pays an exception every frame and skips Android's working color-space conversion.
-- **How to fix it:** Declare the uniform as `layout(color) uniform half4 <name>;`, switch to `float4(...)` if passing raw non-color components, or suppress intentionally with `@Suppress("CR4004")` (for example in Robolectric SkSL tests).
+- **Trigger:** Calling `color(name, argb)` on a `uniform half4`, `uniform float4`, or `uniform vec4` that omits `layout(color)`.
+- **Why:** Without `layout(color)`, `RuntimeShader.setColorUniform` throws on API 33+; Crow catches and falls back to `setFloatUniform`, paying an exception per frame and skipping color-space conversion.
+- **Fix:** Declare `layout(color) uniform half4 <name>;`, switch to `float4(...)` for raw values, or suppress with `@Suppress("CR4004")`.
 
 ### CR4005
 
-**Declared AGSL uniform is never set in the `uniforms` block (warning).**
+**Declared AGSL uniform is never set (warning).**
 
-- **What triggers it:** Declaring a `uniform` in `agsl` that is never bound inside the `uniforms { ... }` lambda (excluding `uTime` on `ShaderBrush`, which Crow feeds automatically, and `<contentUniform>` on `Modifier.contentShader`, which Android feeds automatically).
-- **Why it exists:** Unset uniforms default to zero on the GPU, which often produces silent black or broken shader output when a uniform binding is forgotten.
-- **How to fix it:** Bind the uniform inside `uniforms { ... }`, remove the unused declaration from the AGSL source, or suppress intentionally with `@Suppress("CR4005")`. Automatically skipped when `uniforms` is a variable reference, uses dynamic uniform names, or delegates to a helper function.
+- **Trigger:** A `uniform` in `agsl` is never bound inside `uniforms { ... }` (excluding `uTime` on `ShaderBrush` and `<contentUniform>` on `Modifier.contentShader`, which Crow and Android supply automatically).
+- **Why:** Unset uniforms default to zero on the GPU, often causing blank or dark output.
+- **Fix:** Bind the uniform in `uniforms { ... }`, remove the unused declaration, or suppress with `@Suppress("CR4005")`. Automatically skipped when `uniforms` is a variable, uses dynamic names, or delegates to a helper.
 
 ## Lint rules (`CL1001`–`CL1004`)
 
-`crow lint` (and the `crowLint` Gradle task) checks how an app is put together, following the layering in [App structure](/docs/app/structure). These rules read imports and file sizes, not types, so they run in milliseconds without compiling. Errors fail `crow lint`; `CL1004` is a warning and fails only under `--strict`.
+`crow lint` (and Gradle's `crowLint` task) enforces the layering in [App structure](/docs/app/structure) by scanning imports and file sizes without compiling. `CL1001`–`CL1003` are errors; `CL1004` is a warning (fails only under `--strict`).
 
-Suppress a finding on purpose with a comment on the same line or the line above (`// crow-lint:disable CL1001`, several rules separated by commas or spaces, or `ALL`), or for a whole file with `// crow-lint:disable-file CL1004` at the top.
+Suppress a finding with `// crow-lint:disable CL1001` on the same line or line above (comma/space-separated rules or `ALL`), or file-wide with `// crow-lint:disable-file CL1004`.
 
 ### CL1001
 
 **Cross-feature internal import (error).**
 
-- **What triggers it:** A file in one feature package imports from another feature's `internal` package (`com.example.app.chat` importing `com.example.app.settings.internal.Prefs`). Only your app's own packages count; a library's `.internal.` package is left alone.
-- **Why it exists:** `<feature>.internal` is the part of a feature nobody else may depend on. Reaching into it couples features so neither can change alone.
-- **How to fix it:** Import the feature's public surface instead, or move the shared code to `data/` or `chrome/`.
+- **Trigger:** A file in one feature package imports another app feature's `internal` package (`com.example.app.chat` importing `com.example.app.settings.internal.Prefs`). Library `.internal.` packages are ignored.
+- **Why:** `<feature>.internal` isolates implementation details so features can change independently.
+- **Fix:** Import the feature's public API or move shared types to `data/` or `chrome/`.
 
 ### CL1002
 
 **UI file imports a network or storage backend (error).**
 
-- **What triggers it:** A file with `@Ui` functions imports `java.net.HttpURLConnection`, `javax.net.ssl.HttpsURLConnection`, `okhttp3.*`, `java.sql.*`, or `android.database.sqlite.*`.
-- **Why it exists:** UI that talks to the network or a database directly can't be previewed or tested with fakes.
-- **How to fix it:** Put the I/O behind a repository or interface and pass it in (or inject it with `crow-inject`).
+- **Trigger:** A file containing `@Ui` imports `java.net.HttpURLConnection`, `javax.net.ssl.HttpsURLConnection`, `okhttp3.*`, `java.sql.*`, or `android.database.sqlite.*`.
+- **Why:** UI talking directly to sockets or SQLite cannot be previewed or tested with fakes.
+- **Fix:** Place I/O behind a repository or interface and pass or inject it.
 
 ### CL1003
 
 **State or data file imports Android or UI (error).**
 
-- **What triggers it:** A file under a `data`, `state`, or `model` package with no `@Ui` functions imports `android.*`, `crow.ui.*`, `crow.lens.*`, or `crow.material3.*`.
-- **Why it exists:** State and data stay plain JVM so they run in fast unit tests and outlive any one screen or design system.
-- **How to fix it:** Keep Android and UI types at the edges: convert them in the UI layer or behind an interface.
+- **Trigger:** A file under a `data`, `state`, or `model` package (without `@Ui`) imports `android.*`, `crow.ui.*`, `crow.lens.*`, or `crow.material3.*`.
+- **Why:** Keeping state and data plain JVM lets business-logic tests run in-process under `crow test`.
+- **Fix:** Move Android and UI conversions to the UI layer or behind an interface.
 
 ### CL1004
 
 **File too long (warning).**
 
-- **What triggers it:** A Kotlin file longer than 600 lines (change it with `--max-lines`).
-- **Why it exists:** Very long files are usually a god object or several screens in one, which slows people and agents down alike.
-- **How to fix it:** Split it along feature or responsibility lines, or suppress the rule for a file that is long on purpose (generated tables, test corpora).
+- **Trigger:** A Kotlin file exceeds 600 lines (override with `--max-lines`).
+- **Why:** Oversized files usually combine unrelated screens or responsibilities.
+- **Fix:** Split by feature or responsibility, or suppress for intentionally large tables or test corpora.
 
 ## Next
 
+- See how Crow lowers `@Ui` functions and checks reactivity in [The compiler and its diagnostics](/docs/concepts/compiler).
 - Read [Benchmarks and methodology](/docs/reference/benchmarks) for measured release performance on Android hardware.
-- Read [The compiler and its diagnostics](/docs/concepts/compiler) to understand how Crow lowers `@Ui` functions.

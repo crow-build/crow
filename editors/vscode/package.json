@@ -1,0 +1,83 @@
+{
+  "name": "crow",
+  "displayName": "Crow",
+  "description": "Crow's language server (live K2 and Crow diagnostics, quick fixes) and crow.jsonc validation, with commands for crow dev and crow test.",
+  "version": "0.1.0",
+  "private": true,
+  "publisher": "crow-build",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/crow-build/crow",
+    "directory": "editors/vscode"
+  },
+  "engines": {
+    "vscode": "^1.100.0"
+  },
+  "categories": ["Programming Languages", "Linters"],
+  "main": "./dist/extension.js",
+  "activationEvents": [
+    "workspaceContains:**/crow.jsonc",
+    "workspaceContains:**/crow.toml"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "kotlin",
+        "aliases": ["Kotlin"],
+        "extensions": [".kt", ".kts"]
+      }
+    ],
+    "jsonValidation": [
+      {
+        "fileMatch": "crow.jsonc",
+        "url": "./schemas/crow.v1.schema.json"
+      }
+    ],
+    "commands": [
+      { "command": "crow.dev", "title": "Run with hot reload (crow dev)", "category": "Crow" },
+      { "command": "crow.test", "title": "Run tests (crow test)", "category": "Crow" },
+      { "command": "crow.doctor", "title": "Check setup (crow doctor)", "category": "Crow" },
+      { "command": "crow.restartServer", "title": "Restart language server", "category": "Crow" }
+    ],
+    "configuration": {
+      "title": "Crow",
+      "properties": {
+        "crow.path": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Path to the `crow` CLI. Empty: `$CROW_HOME/bin/crow`, then `~/.crow/bin/crow`, then `crow` on `PATH`."
+        },
+        "crow.languageServer.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Run crow lsp for Kotlin files in Crow projects."
+        },
+        "crow.trace.server": {
+          "type": "string",
+          "enum": ["off", "messages", "verbose"],
+          "default": "off",
+          "description": "Log the messages between VS Code and crow lsp to the Crow output channel."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "schema": "node -e \"require('fs').mkdirSync('schemas',{recursive:true});require('fs').copyFileSync('../../site/public/schemas/crow.v1.schema.json','schemas/crow.v1.schema.json')\"",
+    "build": "npm run schema && esbuild src/extension.ts --bundle --platform=node --format=cjs --external:vscode --minify --outfile=dist/extension.js",
+    "typecheck": "tsc --noEmit",
+    "test:unit": "esbuild src/project.ts --platform=node --format=cjs --outfile=out/project.js && esbuild src/test/project.test.ts --platform=node --format=cjs --outfile=out/test/project.test.js && node --test out/test/project.test.js",
+    "test:vscode": "npm run build && esbuild src/test/run.ts --bundle --platform=node --format=cjs --outfile=out/test/run.js --external:@vscode/test-electron && esbuild src/test/suite.ts --bundle --platform=node --format=cjs --outfile=out/test/suite.js --external:vscode && node out/test/run.js",
+    "package": "npm run build && npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
+  },
+  "dependencies": {
+    "vscode-languageclient": "11.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.1",
+    "@types/vscode": "1.100.0",
+    "@vscode/test-electron": "3.1.0",
+    "esbuild": "0.28.2",
+    "typescript": "7.0.2"
+  }
+}

@@ -250,6 +250,10 @@ class K2IncrementalCompilerTest {
                     cacheDir = cacheDir,
                     crowCompilerPluginJar = null,
                     keystoreFile = keystoreFile,
+                    // A hot-reload build adds crow-live-android at this checkout's Crow version,
+                    // which isn't published until its release: the test would then pass only
+                    // between a release and the next version bump.
+                    hotReload = false,
                 )
 
             val r1 = pipeline.build(proj, opts)

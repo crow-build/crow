@@ -1,6 +1,6 @@
 # Maintaining crow.build
 
-The homepage helps Android developers decide whether to try Crow. They can compare Kotlin components with Jetpack Compose, watch the repository’s Showcase app, check what can be reused and create a first app. Every package has a stable address, platform and setup, a use case, an example with its source, an adoption question and paths to related code.
+The homepage takes Android developers and their coding agents from architecture to evidence to first code: an opening manifesto with the flight print, installer, agent setup prompt and measured proof strip; an interactive signal-to-phase trace showing how K2-compiled updates touch one render phase; real-phone benchmarks against Jetpack Compose and Views; Showcase Android recordings paired with Crow's composable core and optional design systems; the AI-agent workflow (`AgentBridge`, `crow mcp`, headless Android 15); a side-by-side Jetpack Compose comparison; and a three-command launch block. Every package has a stable address, platform and setup, a use case, an example with its source, an adoption question and paths to related code.
 
 ## Design and architecture
 

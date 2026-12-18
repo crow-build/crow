@@ -1,15 +1,13 @@
 ---
 title: "Navigation and file routing"
-description: "Navigate screens, tabs, sheets, and deep links with file-based routing (build.crow.routes) or imperative BackStack and NavHost."
+description: "Navigate screens, tabs, modal sheets, and deep links with imperative BackStack and NavHost or file-based routing in crow-router."
 ---
 
-Navigate between screens, tabs, sheets, and deep links using either imperative typed stacks (`BackStack` + `NavHost`) or file-based routing (`build.crow.routes` + `RouterHost`), with built-in transitions, shared elements, and predictive back.
+Crow gives you two navigation layers over the same `BackStack` and `NavHost` engine: imperative typed stacks in `crow-runtime` (re-exported by `crow-ui`) and optional file-based routing in `crow-router`. Use `BackStack` for custom transitions, `ResultRoute<T>` return values, or `InjectedNavHost` screen scopes; add `crow-router` when your app is a URL-addressable tree with tabs and deep links.
 
-Both approaches share the same `BackStack` and `NavHost` engine. Neither is mandatory: use file-based routing when your app is a URL-addressable tree with deep links and tabs, or use typed `BackStack` routes when you want custom transitions, `ResultRoute<T>` return values, or `InjectedNavHost` screen scopes (see [Dependency injection](/docs/app/dependency-injection)).
+## Navigate with `BackStack` and `NavHost`
 
-## Imperative navigation with `BackStack` and `NavHost`
-
-Define your routes as a `sealed interface`, create a `BackStack` (or `savedBackStack` to survive process death), and render it with `NavHost`:
+Model destinations as a `sealed interface`, create a `BackStack` (or `savedBackStack` to survive process death), and render it with `NavHost`:
 
 ```kotlin
 import crow.runtime.BackStack // hide
@@ -56,17 +54,18 @@ sealed interface AppRoute {
 }
 ```
 
-Key behaviors of `BackStack` and `NavHost`:
+How `BackStack` and `NavHost` behave:
 
-- **Verbs:** `push(route)`, `pop()`, `replace(route)`, `popTo(inclusive, predicate)`, `set(routes)`, and `retain(keep)`. `entries`, `top`, and `canPop` are tracked properties.
-- **Process-death persistence:** Use `savedBackStack("app_nav", AppRoute.Home, RouteSaver)` to save the stack as a priority key in `SavedStateRegistry` (see [State that survives](/docs/concepts/saved-state)).
-- **Dormancy (`keepAlive`):** Covered entries up to `keepAlive` stay mounted and dormant (`owner.isActive == false`). Entries deeper than `keepAlive` unmount and remount with their saved state when revealed.
-- **Transition hold (`hold`):** When a pushed screen suspends inside `Loading`, `NavHost` keeps the previous screen visible (inert) for up to `hold` (default `150.milliseconds`) before revealing the new screen.
-- **Returning results:** Implement `ResultRoute<T>` on a route. Register a durable `stack.resultLauncher<T> { ... }` (survives remounts) or call `stack.pushForResult(route)` inside a coroutine. Inside the destination, capture `val entry = currentEntry()` at mount and call `entry.finish(result)` or `entry.finish(null)`.
+- **Stack operations:** Mutate from event handlers with `push`, `pop`, `replace`, `popTo`, `set`, `retain`, `bringToFront`, and `insertBelow`. Read tracked properties `entries`, `top`, and `canPop` (plus `canGoForward` / `goForward()` when `maxForwardHistory > 0`).
+- **Process-death persistence:** Create the stack with `savedBackStack("app_nav", AppRoute.Home, RouteSaver)` to store entries and their IDs as a priority key in `SavedStateRegistry` ([State that survives](/docs/concepts/saved-state)).
+- **Dormancy (`keepAlive`):** Covered entries up to `keepAlive` (default `2`) stay mounted and dormant (`owner.isActive == false`). Deeper entries unmount and remount with their saved state when revealed.
+- **Transition hold (`hold`):** If a pushed screen suspends inside `Loading`, `NavHost` keeps the previous screen visible and inert for up to `hold` (default `150.milliseconds`) before showing the new screen.
+- **Returning results:** Implement `ResultRoute<T>` on a route. Register `stack.resultLauncher<T> { ... }` (survives remounts) or suspend on `stack.pushForResult(route)` in a coroutine. Inside the destination, capture `val entry = currentEntry()` at mount and call `entry.finish(result)` or `entry.finish(null)`.
+- **Route visibility:** Read `routeVisibility()` (`Focused`, `Visible`, `Hidden`) or `navDepth()` inside a destination to react to coverage or transition progress.
 
-## File-based routing (`crow-router`)
+## Set up file-based routing (`crow-router`)
 
-Enable file-based routing in `crow.jsonc`:
+Enable route generation in `crow.jsonc`:
 
 ```jsonc title="crow.jsonc"
 {
@@ -77,7 +76,7 @@ Enable file-based routing in `crow.jsonc`:
 }
 ```
 
-For Gradle projects without `crow.jsonc`, apply `id("build.crow.routes")` and add `crow-router`. Place lowercase route files under `src/main/kotlin/<namespace>/routes/` (files starting with an uppercase letter are ignored as helpers):
+In a Gradle module without `crow.jsonc`, apply `id("build.crow.routes")` and add `build.crow:crow-router`. Place lowercase route files under `src/main/kotlin/<package>/routes/` (Crow also checks `src/main/routes/` and `src/routes/`, or a custom `routes.dir` in `crow.jsonc`). Files starting with an uppercase letter are ignored as helpers.
 
 | File or folder | Generated URL | Generated `Routes` type | Role |
 | --- | --- | --- | --- |
@@ -89,11 +88,11 @@ For Gradle projects without `crow.jsonc`, apply `id("build.crow.routes")` and ad
 | `_error.kt` | — | Ancestor `Errored` boundary | `@Ui fun(error: Throwable, retry: () -> Unit)` |
 | `_not_found.kt` | — | Unmatched URL fallback | `@Ui fun(url: String)` or `@Ui fun()` |
 
-Path parameters define route identity (`String`, `Int`, `Long`, `Boolean`, or `enum`; no `Float`/`Double`). Query parameters must have a default value (or be nullable defaulting to `null`) and update in place without remounting via `router.updateQuery<Routes.X> { it.copy(...) }`.
+Path parameters define screen identity (`String`, `Int`, `Long`, `Boolean`, or `enum`; no `Float`/`Double`). Query parameters must have defaults (or be nullable defaulting to `null`) and update the mounted page in place via `router.updateQuery<Routes.X> { it.copy(...) }`.
 
-### Configuring pages, tabs, and guards
+### Configure pages, tabs, and guards
 
-Export one non-private `routeConfig` per route file to configure presentation, stack placement, deep links, guards, or tab metadata:
+Export one non-private `routeConfig` per route file to configure presentation, stack placement, deep links, guards, transitions, or tab metadata:
 
 ```kotlin
 import crow.router.Presentation // hide
@@ -116,13 +115,13 @@ val brewDetailConfig = routeConfig<BrewDetail> {
 }
 ```
 
-- `deepLink` defaults to `false`. Opt in per route so external links via `Router.open(url)` only reach intended destinations; `parent` builds a synthetic parent stack on cold deep links (up to 16 hops).
-- `guard` is tracked reactively: when a guard flips to `false`, the router prunes matching entries and redirects to `onDenied`.
-- Use `@TabsLayout("brews", "settings")` with `SelectedTab(tabs)` to lazily mount each tab on first visit and keep dormant tabs alive.
+- `deepLink` defaults to `false`. Opt in per page so external URLs passed to `Router.open(url)` reach only intended screens. `parent` builds a synthetic parent stack on cold deep links (up to 16 hops).
+- `guard` is tracked reactively: when a guard flips to `false`, `RouterHost` prunes matching entries from every stack and redirects to `Router(onDenied)`.
+- Use `@TabsLayout("brews", "settings")` with `SelectedTab(tabs)` to mount each tab lazily on first visit and keep dormant tabs alive. Read `isRouteFocused()` inside a page to pause a camera or video when another tab or modal covers it.
 
-### Mounting `RouterHost` and `Link`
+### Mount `RouterHost` and `Link`
 
-Construct a `Router` from the generated `Routes.table`, mount it with `RouterHost`, and capture `val router = router()` at mount time in screens (never call `router()` inside `onClick`). Use `Link(route)` from `crow.ui` for accessible link navigation (`Role.Link` semantics).
+Construct a `Router` from the generated `Routes.table` and mount it with `RouterHost`. Capture `val router = router()` at mount time when you need the router inside coroutines or unowned callbacks. Use `Link(route)` from `crow.ui` for accessible link navigation (`Role.Link` semantics):
 
 ```kotlin
 import crow.router.NavDecision // hide
@@ -155,6 +154,8 @@ import crow.ui.Text // hide
 }
 ```
 
+Pass `present` to render `Presentation.Sheet`, `Presentation.Dialog`, or `Presentation.FullScreen` routes with your design system's modal chrome:
+
 ```kotlin
 import crow.lens.LensSheetPresenter // hide
 import crow.router.Presentation // hide
@@ -176,16 +177,16 @@ import crow.runtime.Ui // hide
 ```
 
 <Callout type="info">
-Use `LensSheetPresenter` (`crow.lens`) or `ModalBottomSheetPresenter` (`crow.material3`) for `Presentation.Sheet` routes—or build a custom presenter on `routeSheetState()` (`crow.ui`) + `SheetBase`. Both directions stay in sync: dragging, tapping the scrim, or pressing back pops only that sheet entry, while `router.back()`, `router.dismiss()`, and reactive guards animate the sheet down before disposing it. See [Overlays](/docs/ui/overlays).
+Use `LensSheetPresenter` (`crow.lens`) or `ModalBottomSheetPresenter` (`crow.material3`) for `Presentation.Sheet` routes, or build a custom presenter with `routeSheetState()` (`crow.ui`) and `SheetBase`. Dragging, tapping the scrim, or pressing back pops that sheet entry, while `router.back()`, `router.dismiss()`, and reactive guards animate the sheet out before disposing it ([Overlays](/docs/ui/overlays)).
 </Callout>
 
-## Transitions, shared elements, and predictive back
+## Add transitions, shared elements, and predictive back
 
-All three navigation hosts (`NavHost`, `InjectedNavHost`, and `RouterHost`) accept a default `transition` and a per-change `transitionFor = { below, above -> ... }` callback. Returning `null` falls back to the route's configured transition or the host default.
+`NavHost`, `InjectedNavHost`, and `RouterHost` all accept a default `transition` and a `transitionFor` callback (`(from, to) -> NavTransition?`). Returning `null` falls back to the route's `routeConfig { transition }` (in `RouterHost`) and then the host default.
 
 - **Built-in transitions (`crow.ui`):** `SlideNavTransition`, `SlideOverTransition`, `SharedAxisTransition` (`X`, `Y`, `Z`), `FadeThroughTransition`, `FadeTransition`, `ScaleTransition`, `CupertinoSlideTransition`, `MaterialPredictiveTransition`, `StackedCardsTransition`, `Cube3DTransition`, `DepthZoomTransition`, and `ContainerTransformNavTransition`.
-- **Shared elements:** Apply `Modifier.sharedElement(key)` to matching nodes across two screens, or `Modifier.sharedContainer(key)` with `ContainerTransformNavTransition` to morph a card or FAB into a destination screen. See [Motion and shared elements](/docs/ui/motion).
-- **Predictive back:** Register custom back handlers in `@Ui` code with `onBack(enabled = { ... }, preview = { ... }) { ... }`. Handlers unregister automatically on owner disposal and pause when a screen is dormant.
+- **Shared elements:** Add `Modifier.sharedElement(key)` to matching nodes across two screens, or `Modifier.sharedContainer(key)` with `ContainerTransformNavTransition` to morph a card or button into the destination ([Motion and shared elements](/docs/ui/motion)).
+- **Predictive back:** Register back handlers inside `@Ui` with `onBack(enabled = { ... }, preview = { ... }) { ... }`. Handlers unregister on owner disposal and pause while a screen is dormant.
 
 ```kotlin
 import crow.runtime.BackEvent // hide
@@ -214,5 +215,6 @@ import crow.signals.* // hide
 
 ## Next
 
-- Fetch and cache server data in [Fetching data](/docs/app/data-fetching).
-- Wire per-screen `StateHolder`s with `InjectedNavHost` in [Dependency injection](/docs/app/dependency-injection).
+- [Fetching data](/docs/app/data-fetching) — cache server requests, paginate feeds, and run optimistic mutations.
+- [Dependency injection](/docs/app/dependency-injection) — scope `StateHolder` instances to routes with `InjectedNavHost`.
+- [Overlays](/docs/ui/overlays) — build dialogs, popups, and sheets on Crow's overlay primitives.

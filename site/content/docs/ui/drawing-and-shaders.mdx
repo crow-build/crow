@@ -1,21 +1,13 @@
 ---
 title: "Drawing and shaders"
-description: "Draw custom vector graphics with Canvas and drawBehind, and run GPU effects with AGSL ShaderBrush, blur, and contentShader."
+description: "Paint custom vector graphics with Canvas and drawBehind, and run GPU effects with AGSL ShaderBrush, blur, and contentShader."
 ---
 
-By the end of this guide, you will be able to draw custom shapes and paths with `Canvas`, `Modifier.drawBehind`, and `Modifier.drawWithContent`, fill surfaces with gradients and AGSL `ShaderBrush`, and apply hardware GPU effects with `Modifier.blur` and `Modifier.contentShader`.
+Draw custom shapes and paths with `Canvas`, `Modifier.drawBehind`, and `Modifier.drawWithContent`, fill surfaces with gradients or AGSL `ShaderBrush`, and apply `RenderEffect` layer shaders with `Modifier.blur` and `Modifier.contentShader`.
 
-## Custom drawing with `Canvas`, `drawBehind`, and `drawWithContent`
+## Draw with `Canvas`, `drawBehind`, and `drawWithContent`
 
-Every draw lambda in Crow runs inside a tracked `reaction()`. When a signal or `Animatable` read inside the block changes, Crow re-records **only that node's drawing** with zero relayout and no parent re-execution (see [How rendering works](/docs/concepts/rendering)).
-
-- [`Canvas`](/api/crow-ui/crow.ui/-canvas.html) is a leaf drawing box. Always give its `Modifier` an explicit size or fill constraint.
-- [`Modifier.drawBehind`](/api/crow-ui/crow.ui/draw-behind.html) paints behind a node's content at its position in the modifier chain. Order matters: placed before `background`, the background paints over it; placed after `background`, it paints over the background.
-- [`Modifier.drawWithContent`](/api/crow-ui/crow.ui/draw-with-content.html) wraps a node's text, image, and children. Call `drawContent()` where the content should appear, then draw overlays on top (at most one `drawWithContent` per node).
-
-Inside [`DrawScope`](/api/crow-ui/crow.ui/-draw-scope/index.html), you have `width`, `height`, `centerX`, `centerY`, `density`, `isRtl`, `Dp.toPx()`, shape primitives (`drawRect`, `strokeRect`, `drawRoundRect`, `drawCircle`, `drawOval`, `drawLine`, `drawArc`, `drawPath`), transform scopes (`translate`, `rotate`, `scale`, `clipRect`), and the underlying Android `canvas`.
-
-Use [`Fill`](/api/crow-ui/crow.ui/-draw-style/index.html) or `Stroke(width, cap, join)` as the `DrawStyle`. Reuse a single `Stroke` instance across frames rather than allocating one on every animated redraw.
+Every draw lambda runs inside a tracked `reaction()`. When a signal or `Animatable` read inside it changes, Crow re-records only that node's display list without relayout or parent re-execution (see [How rendering works](/docs/concepts/rendering)).
 
 ```kotlin title="ProgressRing.kt"
 import crow.motion.Spring // hide
@@ -47,13 +39,20 @@ fun ProgressRing(fraction: Float, trackColor: Int, activeColor: Int) {
 }
 ```
 
-Use [`DrawPath`](/api/crow-ui/crow.ui/-draw-path/index.html) (`moveTo`, `lineTo`, `quadTo`, `cubicTo`, `arcTo`, `addRoundRect`, `close`) when drawing custom curves or polygons; allocate one `DrawPath()` outside the draw lambda and call `reset()` before rebuilding it.
+- **[`Canvas`](/api/crow-ui/crow.ui/-canvas.html):** A leaf drawing node. Give its `Modifier` an explicit size or fill constraint.
+- **[`Modifier.drawBehind`](/api/crow-ui/crow.ui/draw-behind.html):** Paints behind a node's content at its position in the modifier chain. Placed before `background`, the background draws over it; placed after `background`, it draws on top of the background.
+- **[`Modifier.drawWithContent`](/api/crow-ui/crow.ui/draw-with-content.html):** Wraps a node's text, image, and children. Call `drawContent()` where the node's content belongs, then paint overlays after it (at most one `drawWithContent` per node).
 
-## Gradient brushes
+Inside [`DrawScope`](/api/crow-ui/crow.ui/-draw-scope/index.html), use `width`, `height`, `centerX`, `centerY`, `density`, `isRtl`, `Dp.toPx()`, shape calls (`drawRect`, `strokeRect`, `drawRoundRect`, `drawCircle`, `drawOval`, `drawLine`, `drawArc`, `drawPath`), transform scopes (`translate`, `rotate`, `scale`, `clipRect`), and the underlying Android `canvas`.
 
-[`Brush`](/api/crow-ui/crow.ui/-brush/index.html) is a lightweight description—each node caches its own platform shader on first draw so sharing one `Brush` across nodes never races. Pass brushes to `Modifier.background(brush, shape)`, `TextStyle(brush = ...)`, or any `DrawScope` primitive.
+Pass [`Fill`](/api/crow-ui/crow.ui/-draw-style/index.html) or `Stroke(width, cap, join)` as the `DrawStyle`. Reuse a single `Stroke` or [`DrawPath`](/api/crow-ui/crow.ui/-draw-path/index.html) instance outside the draw lambda (calling `path.reset()` before rebuilding) rather than allocating per frame.
+
+## Fill surfaces with gradient brushes
+
+[`Brush`](/api/crow-ui/crow.ui/-brush/index.html) is a lightweight description—each node caches its own platform shader on first draw, so sharing one `Brush` across nodes is safe. Pass brushes to `Modifier.background(brush, shape)`, `TextStyle(brush = ...)`, or any `DrawScope` primitive.
 
 Available factories on `Brush`:
+
 - `Brush.solid(color)`
 - `Brush.linearGradient(colors, stops, startX, startY, endX, endY, tileMode)`
 - `Brush.verticalGradient(colors, stops, startY, endY, tileMode)`
@@ -61,14 +60,9 @@ Available factories on `Brush`:
 - `Brush.radialGradient(colors, stops, centerX, centerY, radius, tileMode)`
 - `Brush.sweepGradient(colors, stops, centerX, centerY)`
 
-## AGSL shaders with `ShaderBrush`
+## Run AGSL shaders with `ShaderBrush`
 
-On Android 13 (API 33) and later with hardware acceleration, [`ShaderBrush`](/api/crow-ui/crow.ui/-shader-brush/index.html) compiles an Android Graphics Shading Language (AGSL) `RuntimeShader` and caches it per node. Every `ShaderBrush` requires a `fallback` brush (`SolidColor` or gradient) used automatically on API 26–32 or on software canvases (including headless tests).
-
-- **Allocate once:** Create the `ShaderBrush` outside draw blocks so the compiled shader is reused across frames.
-- **Typed reactive uniforms:** Inside the `uniforms` lambda ([`ShaderUniforms`](/api/crow-ui/crow.ui/-shader-uniforms/index.html)), call `float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, and `color`. Any signal read there re-records only that node.
-- **Compile-time AGSL validation (`CR4001`–`CR4005`):** When `agsl` is a compile-time constant string (literal, `const val`, final `val`, concatenation, or `.trimIndent()`/`.trimMargin()`), Crow's K2 compiler validates AGSL syntax/entry point (`CR4001`), unknown uniform names (`CR4002`), uniform type mismatches (`CR4003`), `color(...)` uniforms missing `layout(color)` (`CR4004` warning), and unused declared uniforms (`CR4005` warning) before the code ever reaches a device. Non-constant sources are skipped silently.
-- **Automatic `uTime` clock:** Declaring `uniform float uTime;` (or `uniform half uTime;`) in AGSL automatically feeds elapsed seconds from `Motion.clock` and pauses while the node's owner is dormant or off screen.
+On Android 13 (API 33) and later with hardware acceleration, [`ShaderBrush`](/api/crow-ui/crow.ui/-shader-brush/index.html) compiles an AGSL `RuntimeShader` and caches it per node. Every `ShaderBrush` takes a `fallback` brush (`SolidColor` or gradient) used on API 26–32 and on software canvases (including headless tests).
 
 ```kotlin title="WaveBanner.kt"
 import crow.runtime.Ui // hide
@@ -109,16 +103,18 @@ fun WaveBanner(accentColor: Read<Int>) {
 }
 ```
 
+- **Allocate once:** Create `ShaderBrush` outside draw blocks so the compiled shader is reused across frames.
+- **Reactive uniforms:** Inside the `uniforms` lambda ([`ShaderUniforms`](/api/crow-ui/crow.ui/-shader-uniforms/index.html)), call `float`, `float2`, `float3`, `float4`, `floatArray`, `int`, `int2`, `int3`, `int4`, `intArray`, and `color`. Signal reads re-record only that node.
+- **Automatic `uTime` clock:** Declaring `uniform float uTime;` (or `uniform half uTime;`) feeds elapsed seconds from `Motion.clock` and pauses while the node's owner is dormant or off screen.
+- **Compile-time AGSL validation (`CR4001`–`CR4005`):** For compile-time constant `agsl` strings (literals, `const val`, final `val`, concatenations, or `.trimIndent()`/`.trimMargin()`), Crow's K2 compiler checks AGSL syntax and entry point (`CR4001`), unknown uniform names (`CR4002`), uniform type mismatches (`CR4003`), `color(...)` uniforms missing `layout(color)` (`CR4004` warning), and unused declared uniforms (`CR4005` warning). Dynamic strings skip static validation.
+
 <Callout type="info">
-In headless UI tests (`crow-ui-test`), an active `uTime` shader requests every frame, so `HeadlessApp.settle()` will time out. Step a fixed number of frames with `app.frames(n)` instead, or set `Motion.timeScale = 0f` in the test. See [UI tests](/docs/tools/ui-tests).
+In headless UI tests (`crow-ui-test`), an active `uTime` shader requests every frame, so `HeadlessApp.settle()` will time out. Advance a fixed count with `app.frames(n)` or set `Motion.timeScale = 0f` in the test. See [UI tests](/docs/tools/ui-tests).
 </Callout>
 
-## Hardware GPU layer effects: `blur` and `contentShader`
+## Apply GPU layer effects with `blur` and `contentShader`
 
-Both [`Modifier.blur`](/api/crow-ui/crow.ui/blur.html) and [`Modifier.contentShader`](/api/crow-ui/crow.ui/content-shader.html) apply Android `RenderEffect`s in the layer phase—animating their parameters never re-measures or re-records children.
-
-- **`Modifier.blur(radius: Dp)`** and **`Modifier.blur { radiusDp }`** apply a Gaussian blur via `RenderEffect.createBlurEffect` on API 31+ (safe no-op on API 26–30).
-- **`Modifier.contentShader(agsl, contentUniform = "content") { ... }`** runs an AGSL post-processing shader over the node's rendered subtree on API 33+ (safe no-op on API < 33). Your AGSL source must declare `uniform shader content;` (or the name passed to `contentUniform`).
+[`Modifier.blur`](/api/crow-ui/crow.ui/blur.html) and [`Modifier.contentShader`](/api/crow-ui/crow.ui/content-shader.html) attach Android `RenderEffect`s in the layer phase. Animating their parameters never re-measures or re-records children.
 
 ```kotlin title="BlurredPreview.kt"
 import crow.motion.Spring // hide
@@ -138,6 +134,9 @@ fun BlurredPreview(spoilerHidden: Boolean, content: @Ui () -> Unit) {
     }
 }
 ```
+
+- **`Modifier.blur(radius: Dp)`** and **`Modifier.blur { radiusDp }`** apply a Gaussian blur via `RenderEffect.createBlurEffect` on API 31+ (no-op on API 26–30).
+- **`Modifier.contentShader(agsl, contentUniform = "content") { ... }`** runs an AGSL post-processing shader over the node's rendered subtree on API 33+ (no-op on API < 33). Your AGSL source must declare `uniform shader content;` (or the name passed to `contentUniform`).
 
 ## Next
 

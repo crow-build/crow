@@ -1,76 +1,107 @@
 ---
 title: "Inspecting and debugging"
-description: "Inspect live UI trees, diagnose environment issues, manage the daemon, and format code with crow inspect, doctor, daemon, and format."
+description: "Inspect live UI trees, drive apps with crow act, diagnose toolchains with crow doctor, and manage crow-daemon and formatting."
 ---
 
-Inspect the live layout tree, reactive signal graph, hit-test coordinates, screenshots, and frame traces of a running debug app, check your local Android toolchain, manage `crow-daemon`, and format Kotlin sources.
+Inspect semantic snapshots, layout trees, reactive signal graphs, hit-test targets, screenshots, and frame traces on a running debug app or headless session, drive interactions with `crow act`, check your environment with `crow doctor`, and manage `crow-daemon`.
 
-## Inspecting a running app with `crow inspect`
+## Inspect a running app with `crow inspect`
 
-While your debug app is running under `crow dev` (with `CrowDevAgent` forwarded on `127.0.0.1:19876`), query live runtime state from another terminal:
+While your app is running under `crow dev` (on a phone, emulator, or `--headless` session), query live runtime state from another terminal:
 
 ```bash
-# Dump the live LNode layout and semantics tree
-crow inspect tree
+# Capture the redacted semantic AgentBridge snapshot or filter by text/kind
+crow inspect snapshot
+crow inspect snapshot --text "Checkout" --kind button
+
+# Dump the low-level LNode layout and semantics tree
 crow inspect tree --filter "Checkout"
 
 # Inspect active signals and derived dependencies (alias: graph)
-crow inspect signals
 crow inspect signals --filter "count"
 
-# Capture a live PNG screenshot (alias: png)
+# Capture a secret-masked PNG or WebP screenshot (alias: png), optionally cropped to a node
 crow inspect screenshot --out /tmp/screen.png
+crow inspect screenshot --out /tmp/btn.webp --node "Increment" --format webp --quality 85
 
-# Capture a frame and signal trace (.crow-trace JSON) over a 2-second window
+# Capture a reactive and frame trace (.crow-trace JSON) over a 2-second window
 crow inspect trace --duration 2000 --out /tmp/trace.crow-trace
 
 # Hit-test pixel coordinates (x, y) to see which nodes receive touch input
 crow inspect hit-test --x 540 --y 1200
 ```
 
-`crow inspect screenshot` copies the app window as the screen shows it, system bars included (a window marked secure can't be captured). `crow inspect signals` sees every owner and signal created since the app started: `crow dev` builds turn tracking on at process start.
+`crow inspect` automatically routes to an active or checkpointed headless session when present, or connects directly to a phone over adb. Pass `--target headless`, `--target device`, or `--target <adb-serial>` to select a target explicitly, or `--host` / `--port` (loopback only, default `127.0.0.1:19876`) for forwarded loopback sessions.
 
-All `crow inspect` subcommands accept `--host <host>` (loopback only, default `127.0.0.1`), `--port <port>` (default `19876`), and `--json` for raw JSON output.
+`crow inspect screenshot` masks secret and hidden semantic nodes before writing the image (on a phone, windows marked `FLAG_SECURE` cannot be captured). `crow inspect signals` tracks every owner and signal created since launch because `crow dev` enables tracking at process start.
 
-## Diagnosing your environment with `crow doctor`
+## Drive a running app with `crow act`
 
-`crow doctor` runs natively in Rust (zero JVM startup) and checks every prerequisite Crow needs:
+Send semantic `AgentBridge` actions to a running headless session or connected phone from the terminal:
 
-- Java 17+ executable lookup
-- `ANDROID_HOME` / `ANDROID_SDK_ROOT`
-- `aapt2`, `d8.jar`, `apksigner`, and `adb`
-- Connected Android devices and emulators
-- `crow-daemon` status and project manifest validity (`--project <dir>`)
+```bash
+crow act tap "Increment"
+crow act type "Email" "alice@example.com"
+crow act scroll --direction down
+crow act wait --text "Saved"
+crow act wait --text "Loading" --absent
+crow act back
+```
+
+To run multiple steps atomically, pass a JSON array with `--steps`:
+
+```bash
+crow act --steps '[{"action":"press","target":"Increment"},{"action":"waitFor","text":"1"}]'
+```
+
+Like `crow inspect`, `crow act` accepts `--target <headless|device|serial>`, `--host`, `--port`, and `--json`.
+
+## Diagnose your toolchain with `crow doctor`
+
+`crow doctor` runs natively in Rust (no JVM startup) and verifies your local or cloud environment:
+
+- JDK 17+ (`JAVA_HOME`, `PATH`, `$CROW_HOME/jdk`, or macOS JVM bundles)
+- Android SDK (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, `local.properties`, or default SDK paths) and accepted licenses
+- `aapt2`, `d8.jar`, `apksigner`, `android.jar` for the project's `compileSdk`, and `adb`
+- ADB route (local vs `ADB_SERVER_SOCKET`, protocol skew, and round-trip latency) and connected devices
+- Daemon JARs, cached Android 15 headless runtime (`~/.crow/cache/robolectric/sdk-35`), host architecture, free disk space, host RAM / memory profile, and `crow-daemon` liveness
 
 ```bash
 crow doctor
+crow doctor --fix      # Download and install missing JDK or Android SDK tools
 crow doctor --json
 ```
 
-## Managing `crow-daemon`
+## Manage `crow-daemon`
 
-`crow-daemon` stays alive in the background to cache the K2 compiler and D8/R8 instances. Its discovery file and logs live in `~/.crow/` (override with `CROW_HOME`):
+`crow-daemon` stays running in the background to keep K2, `crow-compiler`, classpaths, and D8/R8 warm. Its state and logs live in `~/.crow/` (override with `CROW_HOME`):
 
 ```bash
-crow daemon status                  # Fast PID + RPC ping check (never spawns a JVM)
-crow daemon start                   # Ensure daemon is running and print PID/endpoint
-crow daemon stop                    # Shut down cleanly
-crow daemon restart                 # Stop and start fresh
-crow daemon logs --lines 100        # Current project's [<project>] lines + global lines
-crow daemon logs -C path/to/app     # Filter logs to a specific project
+crow daemon status              # Fast PID + RPC ping check (exits 3 when stopped)
+crow daemon start               # Start daemon and print PID/endpoint
+crow daemon stop                # Shut down cleanly
+crow daemon restart             # Stop and start fresh
+crow daemon sessions            # List active crow dev watcher sessions
+crow daemon sessions --stop     # Stop active watcher sessions (optionally --port <port>)
+crow daemon logs -n 100         # Trailing log lines for the current project + global lines
+crow daemon logs -C path/to/app # Filter logs to a specific project
 ```
 
-## Formatting code with `crow format`
+## Format and lint code
 
-Format all Kotlin sources in the project with `ktfmt` (kotlinlang style), or pass explicit file/directory paths:
+Format Kotlin sources with `ktfmt` (kotlinlang style) or run Crow's architecture and correctness linter:
 
 ```bash
 crow format
 crow format src/main/kotlin/com/example/app/App.kt
-crow format --check         # Exits non-zero if any file needs formatting
+crow format --check             # Exits non-zero if any file needs formatting
+
+crow lint                       # Runs CL1001–CL1004 and CR3001–CR3005
+crow lint --strict              # Fails on warnings too
 ```
 
 ## Next
 
 - Write fast plain-JVM tests with `crow test` in [Unit tests](/docs/tools/unit-tests).
-- Test full UI trees and gestures headlessly in [UI tests](/docs/tools/ui-tests).
+- Test rendered UI trees, gestures, and PNG snapshots headlessly in [UI tests](/docs/tools/ui-tests).
+- Look up every flag for `crow inspect` and `crow act` in [CLI commands](/docs/reference/cli-commands).

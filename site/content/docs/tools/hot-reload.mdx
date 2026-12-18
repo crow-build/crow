@@ -1,62 +1,75 @@
 ---
 title: "Hot reload"
-description: "Edit Kotlin and see updates on a real Android phone in under a second while keeping app state with crow dev."
+description: "Push Kotlin edits to a running Android phone, emulator, or headless session while keeping component state with crow dev."
 ---
 
-Run `crow dev` to build and launch your app once, then push incremental Kotlin edits to your running Android phone or emulator in under a second while preserving component state.
+Run `crow dev` to build and launch your app once, then push incremental Kotlin edits to a connected Android phone, emulator, or headless Android 15 session while preserving UI state.
 
-On the measured Snapdragon 695 reference phone (`apps/showcase`, 20 runs), `crow dev` updated the running UI in a median of **616 ms** (range 558–764 ms) with state preserved in **20 of 20** runs. See [Benchmarks and methodology](/docs/reference/benchmarks#crow-dev-hot-reload) for the stage breakdown and raw data.
+On the Snapdragon 695 reference phone (`apps/showcase`, 20 runs), `crow dev` updated the running UI in a median of **616 ms** (range 558–764 ms) with state preserved in **20 of 20** runs. See [Benchmarks and methodology](/docs/reference/benchmarks#crow-dev-hot-reload) for the stage breakdown and raw data.
 
-## Starting a `crow dev` session
+## Start a `crow dev` session
 
-Connect an Android phone over USB (with USB debugging enabled) or boot an emulator, then run:
+Connect a phone with USB debugging enabled or boot an emulator, then start the watcher:
 
 ```bash
 crow dev
 ```
 
-Pass `-s <serial>` when multiple devices are connected, or `--port <port>` to change the loopback TCP port (default `19876`):
+Pass `-s <serial>` when more than one device is attached, or `--flavor <name>` to run a product flavor:
 
 ```bash
-crow dev -s emulator-5554 --port 19876
+crow dev -s emulator-5554
 ```
 
-`crow dev` performs these steps:
+No phone or emulator attached? Start an in-process headless Android 15 session instead:
 
-1. Builds a debug APK with `crow-live-android` included and `CrowDevAgentStarter` wired automatically.
-2. Installs and launches the app on the target device and sets up `adb forward` on the loopback port.
-3. Watches your Kotlin source roots (30 ms settle) plus `crow.jsonc`, `crow.toml`, and `crow.lock` (250 ms settle). On a Kotlin save, `crow-daemon` runs an incremental K2 compile, diffs normalized bytecode via ASM, dexes only changed classes with in-process D8, and pushes the delta `classes.dex` over a keep-alive TCP connection to `CrowDevAgent` on the device. On a runtime-affecting manifest or lock change, `crow dev` automatically rebuilds, reinstalls, restarts the app, and re-forwards `adb` if `android.applicationId` changed.
-4. Keeps running until you press `Ctrl-C`.
+```bash
+crow dev --headless --device phone --density 1.5
+```
 
-## What preserves state vs what requires a restart
+Pass `--detach` to leave a headless session running in `crow-daemon` so you or a coding agent can inspect and drive it with `crow inspect` and `crow act` (see [Cloud & headless development](/docs/tools/cloud-and-headless)).
 
-In debug builds with hot reload enabled (`android.hotReload: true`, the default in [`crow.jsonc`](/docs/reference/crow-jsonc#android)), Crow's compiler lowers top-level `@Ui` functions into stable shells backed by `HotRegistry` and rewrites local state hooks so state survives across classloader generations. Release builds (`hotReload = false`) omit all hot-reload hooks completely.
+## How a reload runs
 
-**Preserved across reloads:**
+When targeting a phone or emulator, `crow dev`:
 
-- Local `var x by signal(...)` values inside `@Ui` functions (matched by key, static `KClass`, nullability, and generic signature).
+1. Builds a debug APK with `crow-live-android` included and `CrowDevAgentStarter` wired in.
+2. Installs and launches the app, then connects directly through adb's protocol (`host:transport:<serial>` → `localabstract:crow-dev:<applicationId>`) with no `adb forward` port setup. This works for both local USB devices and remote phones over `ADB_SERVER_SOCKET`.
+3. Watches your Kotlin source roots (30 ms settle) plus `crow.jsonc`, `crow.toml`, and `crow.lock` (250 ms settle).
+4. On each Kotlin save, runs incremental K2 compilation in `crow-daemon`, diffs normalized bytecode with ASM, dexes only changed classes with in-process D8, and sends the delta `classes.dex` over a keep-alive connection to `CrowDevAgent`.
+5. Keeps watching until you press `Ctrl-C`.
+
+Runtime-affecting changes to `crow.jsonc`, `crow.toml`, or `crow.lock` (dependencies, Android permissions, `symbols.keep`, `routes.*`, `sourceRoots.main`, or `android.applicationId`) trigger an automatic rebuild, reinstall, and restart without exiting `crow dev`. Comments, `$schema`, `testDependencies`, release-only fields, and `android-test` lock variants are ignored so running `crow test` does not disturb a live session.
+
+## What preserves state vs what restarts
+
+In debug builds with `android.hotReload: true` (the default in [`crow.jsonc`](/docs/reference/crow-jsonc#android)), `crow-compiler` lowers top-level `@Ui` functions into stable shells backed by `HotRegistry` and rewrites local state hooks so values survive across classloader generations. Release builds (`hotReload = false`) omit all hot-reload hooks.
+
+### Preserved across reloads
+
+- Local `var x by signal(...)` values inside `@Ui` functions, matched by key, static `KClass`, nullability, and generic signature.
 - Stateful UI controllers created inside `@Ui` functions: `TextState`, `BackStack`, `ScrollState`, `LazyListState`, `LazyGridState`, and `PagerState`.
 - Top-level `contextOf(...)` `Context` identities and `@CrowApplication` process-scoped singletons (`ProcessHost`, stores, DI graphs).
-- Component body changes inside top-level `@Ui` functions (including `@Inject @Ui` screens).
+- Body edits inside top-level `@Ui` functions, including `@Inject @Ui` screens.
 
-**Edits outside `@Ui` functions** (a rule like the starter's `Counter`, a helper, a model):
+### Edits outside `@Ui` functions
 
-- When what you changed holds no state (a rule, a helper, an `object` of functions) and only UI code uses it, it applies in place: `crow dev` reloads the edited classes with the components that use them, and their state is kept.
-- When it holds state (a model, a state holder, a top-level `var`), or other code uses it too (a repository calling an edited rule, the DI graph building an edited holder), the running objects can't switch to the new class, so `crow dev` rebuilds, reinstalls and restarts the app, and says why. It does the same when you change a public `const val` or an `inline` function that other files use, since they hold copies compiled in. State is lost; the code that runs is always the code you saved.
-- One case isn't caught yet: a plain helper function declared in a file that also has `@Ui` functions, and called from code outside the UI, keeps its old version until `crow run`.
+- **Stateless helpers used only by UI** (rules, pure functions, stateless `object` helpers) reload in place alongside the `@Ui` components that call them, keeping state.
+- **Stateful classes or shared code** (models, state holders, top-level `var`s, or helpers called from repositories or the DI graph) cannot swap live instances in place. `crow dev` rebuilds, reinstalls, and restarts the app and prints the reason. The same applies to public `const val`s and `inline` functions referenced by other files.
+- **Known limitation:** a plain helper function declared in a file that also contains `@Ui` functions, and called from non-UI code, keeps its old bytecode until you run `crow run`.
 
-**Requires a fresh `crow run` / restart (or resets state):**
+### Resets or requires a rebuild
 
-- Changing a `signal(...)` type or narrowing its nullability resets that signal to its new initial value rather than throwing `ClassCastException` or `NullPointerException`.
-- Changing `crow.jsonc` dependencies, Android permissions, `symbols.keep`, `routes.*`, `sourceRoots.main`, or `android.applicationId` triggers an automatic rebuild, reinstall, and restart inside `crow dev` (comments, `$schema`, `testDependencies`, release-only fields, and `crow.lock` `android-test` variants are ignored so running `crow test` never disturbs a live session). Changing XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries still requires rebuilding and reinstalling the APK.
-- Inline, generic, or non-`Unit`-returning `@Ui` functions are not split into reload shells; editing them reloads their enclosing top-level `@Ui` caller.
-- Objects you build in a `@Ui` body (`val x = Foo()`) are built again on each reload. Keep state that should survive a reload in a `signal` or `saved`, or in a `StateHolder`, as in [Where state lives](/docs/app/structure).
+- Changing a `signal(...)` type or narrowing its nullability resets that signal to its new initial value instead of throwing `ClassCastException` or `NullPointerException`.
+- Inline, generic, or non-`Unit`-returning `@Ui` functions do not get their own reload shells; editing them reloads their enclosing top-level `@Ui` caller.
+- Plain objects constructed in a `@Ui` body (`val x = Foo()`) are recreated on each reload. Keep state that must survive reloads in a `signal`, `saved`, or `StateHolder` ([App structure](/docs/app/structure)).
+- Editing XML resources, `@CrowApp` / `@CrowApplication` signatures, or native libraries requires rebuilding and reinstalling on a phone (headless sessions handle resource and manifest edits via automatic checkpoint-restart).
 
 If a reload throws while remounting a component, `HotRegistry` rolls back the affected keys and reports the error without crashing the process.
 
-## Disabling hot reload in a debug build
+## Disable hot reload in a debug build
 
-To inspect a debug APK without hot-reload shells (for example, to compare bytecode against a Gradle debug build), set `"hotReload": false` under `"android"` in `crow.jsonc`:
+To inspect a debug APK without hot-reload shells (for example, to compare bytecode against a Gradle debug build), set `android.hotReload` to `false`:
 
 ```jsonc title="crow.jsonc"
 {
@@ -66,13 +79,15 @@ To inspect a debug APK without hot-reload shells (for example, to compare byteco
 }
 ```
 
-## Troubleshooting
+## Troubleshoot reloads
 
-- **Device not detected or `adb forward` fails:** Run `crow doctor` to verify `adb` and attached devices, and pass `-s <serial>` if both a phone and an emulator are connected.
-- **Connection refused on `127.0.0.1:19876`:** Confirm the app built by `crow dev` is running in the foreground and that `android.hotReload` is not `false`.
-- **Stale daemon after upgrading `crow`:** Run `crow daemon restart` and inspect `crow daemon logs` if reloads still fail.
+- **Device not detected:** Run `crow doctor` to verify `adb` and attached devices, and pass `-s <serial>` when multiple devices or emulators are connected.
+- **Agent connection refused:** Confirm the app launched by `crow dev` is running in the foreground and `android.hotReload` is not `false`.
+- **Stale daemon after upgrading `crow`:** Run `crow daemon restart` and inspect `crow daemon logs`.
+- **Orphaned watcher sessions:** List or stop running sessions with `crow daemon sessions` and `crow daemon sessions --stop`.
 
 ## Next
 
-- Inspect the live UI tree, signals, and traces while `crow dev` is running in [Inspecting and debugging](/docs/tools/inspecting-and-debugging).
-- Connect AI agents to live hot reload and inspection in [AI agents](/docs/tools/ai-agents).
+- Query the live tree, semantic snapshot, signals, and traces in [Inspecting and debugging](/docs/tools/inspecting-and-debugging).
+- Run a headless Android 15 device or connect a remote phone in [Cloud & headless development](/docs/tools/cloud-and-headless).
+- Connect coding agents to live hot reload in [AI agents](/docs/tools/ai-agents).

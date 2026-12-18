@@ -72,7 +72,7 @@ Edit a label and save the file to see it change. Next, [build a two-screen task 
 | Check behavior and performance | [Headless UI tests](crow-ui-test) · [Device measurements](https://crow.build/docs/reference/benchmarks) · [Raw data](docs/benchmarks/) |
 | Understand Crow’s design | [Vision](docs/VISION.md) · [Core RFC](docs/proposal/CROW.md) · [Build engine](docs/proposal/BUILD.md) |
 
-Signals, Query, Schema and Inject can run without Crow UI. Inject also needs the matching Kotlin compiler plugin. Libraries and Gradle plugins publish to Crow’s Maven repository (`https://maven.crow.build`) under group `build.crow`, version `0.1.3`. Align dependencies with `build.crow:crow-bom:0.1.3`.
+Signals, Query, Schema and Inject can run without Crow UI. Inject also needs the matching Kotlin compiler plugin. Libraries and Gradle plugins publish to Crow’s Maven repository (`https://maven.crow.build`) under group `build.crow`, version `0.1.4`. Align dependencies with `build.crow:crow-bom:0.1.4`.
 
 ## Contribute
 
