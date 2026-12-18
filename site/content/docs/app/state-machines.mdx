@@ -1,15 +1,13 @@
 ---
 title: "State machines"
-description: "Model explicit states, guarded transitions, and async side effects with crow-state."
+description: "Model typed states, guarded transitions, state-scoped timers, orthogonal regions, and undo history with crow-state."
 ---
 
-Model complex multi-step flows (auth handshakes, uploads, wizards, media states) with explicit typed states, guarded transitions, state-scoped timers, and auto-cancelled async services using `crow-state`.
+`crow-state` provides typed state machines, parallel regions, intent middleware, and undo/time-travel controllers on top of `crow-signals`. It is a pure-JVM module with zero `android.*` dependencies. Use plain signals for ordinary screen state; use `crow-state` when events are valid only in specific states or leaving a state must cancel in-flight work.
 
-`crow-state` is a pure-JVM module with zero `android.*` dependencies, so every machine can be tested deterministically with `TestMachineClock` under `crow test`. For ordinary screen state, plain signals on a component or `StateHolder` are simpler; reach for `crow-state` when invalid state combinations or cancellation races are a real bug risk.
+## Define a `stateMachine`
 
-## Defining a `stateMachine`
-
-Model states and events as `sealed interface`s, then declare transitions, guards, `onEntry` / `onExit`, `after(...)` timers, and `invoke(...)` coroutines inside `stateMachine`. A `StateMachine<S, E>` implements `Read<S>`, so UI components observe `machine.value` directly as a Crow signal.
+Model states and events as `sealed interface`s, then declare transitions, guards, `onEntry` / `onExit`, `after(...)` timers, and `invoke(...)` coroutines inside `stateMachine`. A `StateMachine<S, E>` implements `Read<S>`, so UI bindings observe `machine.value` directly:
 
 ```kotlin
 import crow.state.StateMachine // hide
@@ -60,16 +58,17 @@ fun createUploadMachine(
 }
 ```
 
-How transitions and ownership work:
+How transitions and state ownership behave:
 
-- **Automatic cancellation:** Each entered state gets a fresh child `Owner`. Leaving a state cancels every `invoke(...)` coroutine and `after(...)` timer started in that state, and discards any stale `onDone`/`onError` callbacks.
-- **External vs internal transitions:** `transitionTo(next)` runs `onExit`, updates the state signal, and runs `onEntry` (re-entering on self-transitions). `stay(next)` updates the state payload in place without restarting `invoke(...)` services or `after(...)` timers.
-- **Dormancy-aware timers:** Pass `pauseWhenInactive = true` to `after(duration)` to pause the timer while the enclosing screen owner is dormant on a back stack and resume with the exact remaining duration.
-- **Hierarchy and diagrams:** Nest compound states with `registerSubstate` (or nested `state<Sub>` blocks) to share parent transitions, and call `machine.toMermaid()` to generate a Mermaid state diagram directly from the live machine definition.
+- **Automatic cancellation:** Entering a state opens a child `Owner`. Leaving that state cancels every `invoke(...)` coroutine and `after(...)` timer started in it and drops late `onDone`/`onError` callbacks.
+- **External vs internal transitions:** `transitionTo(next)` runs `onExit`, writes the new state, and runs `onEntry` (including on self-transitions). `stay(next)` updates the state payload in place without restarting `invoke(...)` services or `after(...)` timers.
+- **Dormancy-aware timers:** Pass `pauseWhenInactive = true` to `after(duration)` to pause the timer while the enclosing screen owner is dormant on a back stack and resume with the remaining time.
+- **Process-death persistence:** Pass `saver` and `savedKey` to `stateMachine(...)` to persist and restore the machine's current state via `SavedStateRegistry`.
+- **Compound states and diagrams:** Nest substates with `registerSubstate` (or nested `state<Sub>` blocks) to inherit parent handlers, and call `machine.toMermaid()` to export a Mermaid state diagram.
 
-## Orthogonal regions with `parallelStateMachine`
+## Run orthogonal regions with `parallelStateMachine`
 
-When two state axes evolve independently (for example, network connectivity and playback state), combine them with `parallelStateMachine` and project derived signals across regions:
+When two state axes evolve independently (such as connectivity and sync status), combine them in a `parallelStateMachine` and project derived signals across regions:
 
 ```kotlin
 import crow.state.RegionKey // hide
@@ -97,9 +96,9 @@ fun createParallelMachine() {
 }
 ```
 
-## Testing deterministically with `TestMachineClock`
+## Test timers with `TestMachineClock`
 
-Pass a `TestMachineClock` to `stateMachine(initial, clock = clock)` so `after(...)` timeouts advance instantaneously in plain-JVM unit tests without sleeping:
+Pass a `TestMachineClock` to `stateMachine(initial, clock = clock)` so `after(...)` delays advance deterministically in plain-JVM tests without sleeping:
 
 ```kotlin
 import crow.state.TestMachineClock // hide
@@ -125,15 +124,16 @@ fun verifyTimeout(): Boolean {
 }
 ```
 
-## `StateStore`, `UndoHistory`, and `TimeTravelController`
+## Use `StateStore`, `UndoHistory`, and `TimeTravelController`
 
-For apps that want unidirectional intent dispatch with middleware, undo/redo stacks, or snapshot time-travel, `crow-state` also provides:
+For unidirectional intent dispatch, undo/redo stacks, or snapshot debugging, `crow-state` also ships:
 
-- `StateStore<Intent>` — abstract `AutoCloseable` store with `dispatch(intent)`, `handle(intent)`, and composable `StoreMiddleware<Intent>` via `use(...)`.
-- `UndoHistory` (`undoHistory(capacity, capture, restore)`) — reactive `canUndo`, `canRedo`, `undo()`, and `redo()`.
-- `TimeTravelController<Snapshot>` — records timestamped snapshots (with optional `recordingMiddleware`) and supports `stepBack()`, `stepForward()`, and `jumpTo(index)`.
+- **`StateStore<Intent>`:** Abstract `AutoCloseable` / `Disposable` store with `dispatch(intent)`, `protected abstract fun handle(intent)`, `onCleared()`, and composable `StoreMiddleware<Intent>` registered via `use(...)`.
+- **`UndoHistory`:** Bounded reactive undo/redo stack (`undoHistory(capacity, capture, restore)`) exposing `canUndo`, `canRedo`, `undoCount`, `redoCount`, `lastUndoLabel`, `lastRedoLabel`, `record(label)`, `undo()`, and `redo()`.
+- **`TimeTravelController<Snapshot>`:** Captures timestamped snapshots (with optional `recordingMiddleware`) and supports `stepBack()`, `stepForward()`, and `jumpTo(index)`.
 
 ## Next
 
-- Add audio and video playback on Crow signals in [Media playback](/docs/app/media).
-- Learn how to test pure state machines with `crow test` in [Unit tests](/docs/tools/unit-tests).
+- [Media playback](/docs/app/media) — control audio and video playback through Crow signals.
+- [Unit tests](/docs/tools/unit-tests) — test state machines on the JVM with `crow test`.
+- [Signals and derived values](/docs/concepts/signals) — review the signal primitives backing `StateMachine`.
