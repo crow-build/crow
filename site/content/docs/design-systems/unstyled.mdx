@@ -1,32 +1,28 @@
 ---
 title: "Unstyled building blocks"
-description: "Build custom components on Crow's accessible, unstyled *Base behaviors without taking on a design system."
+description: "Build custom controls on Crow's accessible behaviors, state primitives, and unstyled *Base components without a design system."
 ---
 
-By the end of this guide, you will be able to choose the right layer in Crow's component architecture and build accessible custom controls using `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectionGroupState`, and `DisclosureBase`.
+Crow puts interaction logic, focus, and TalkBack semantics in `crow-ui` so you can build custom controls without adopting a design system. Design systems (`crow-material3`, `crow-lens`, or your own library) sit on top as independent libraries built strictly on core's public API.
 
-## Crow's four component layers
+## Four component layers
 
-Crow separates behavior from visual design following [ui-sdk.dev](https://ui-sdk.dev) conventions. Core (`crow-ui`) never depends on a design system. There are no interchangeable "skins", no component registry, and no copy-in code generators.
+Crow follows [ui-sdk.dev](https://ui-sdk.dev) naming and layering. Core (`crow-ui`) never depends on a design system—there are no interchangeable skins, no component registry, and no copy-in source generator.
 
 | Layer | Role | Examples |
 |---|---|---|
-| **Behaviors** | Input, focus, scroll, and placement logic with no node | `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `.rovingFocus`, `.rovingItem`, `Indication`, `NestedScrollConnection`, `AnchorRef` |
+| **Behaviors** | Input, focus, scroll, and placement logic with no node of its own | `Interaction`, `Modifier.interaction`, `.clickable`, `.draggable`, `.transformable`, `.rovingFocus`, `.rovingItem`, `Indication`, `NestedScrollConnection`, `AnchorRef` |
 | **Primitives** | Reactive state holders and their actions | `SelectionGroupState`, `RovingFocusState`, `TypeaheadState`, `DisclosureState`, `SwipeToDismissState`, `PullToRefreshState`, `SheetState`, `OverlayQueueState`, `BalloonState`, `TooltipState` |
-| **Unstyled components** | `*Base` functions that emit a node with role, focus, states, and TalkBack semantics—no visual chrome | `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `RangeSliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectableItemBase`, `DisclosureBase`, `DialogBase`, `PopupBase`, `SheetBase`, `BalloonBase`, `TooltipBase` |
+| **Unstyled components** | `*Base` functions emitting a node with role, focus, states, and TalkBack semantics—no visual styling | `ButtonBase`, `ToggleBase`, `SwitchBase`, `CheckboxBase`, `RadioButtonBase`, `SliderBase`, `RangeSliderBase`, `PullToRefreshBase`, `SwipeToDismissBase`, `SelectableItemBase`, `DisclosureBase`, `DialogBase`, `PopupBase`, `SheetBase`, `BalloonBase`, `TooltipBase` |
 | **Design systems** | Independent optional libraries built strictly on core's public API | [`crow-material3`](/docs/design-systems/material3), [`crow-lens`](/docs/design-systems/lens), or your own brand library |
 
 <Callout type="info">
-In Crow, **unstyled** refers to visual-free UI components (`*Base`), while **headless** refers to running UI tests without an Android device (`crow-ui-test`).
+In Crow, **unstyled** means visual-free UI components (`*Base`). **Headless** means running UI tests without an Android device (`crow-ui-test`).
 </Callout>
 
-## Buttons and toggles
+## Build buttons and toggles
 
-- **[`ButtonBase`](/api/crow-ui/crow.ui/-button-base.html):** Wires click handling, keyboard focus, TalkBack `Role.Button`, `LocalIndication`, and cascades `Style.contentColor` and `Style.textStyle` via `LocalContentColor` and `LocalTextStyle`. Disabling (`enabled = false`) clears any active press or hover state.
-- **[`ToggleBase`](/api/crow-ui/crow.ui/-toggle-base.html):** Wires checked/selected state onto `Interaction.SELECTED`, sets TalkBack `checked` (or `selected` when `role = Role.Tab`), and calls `onCheckedChange(!checked)` on tap.
-- **[`SwitchBase`](/api/crow-ui/crow.ui/-switch-base.html), [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html), [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html), [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html):** Pre-configured `ToggleBase` wrappers with the standard accessibility role.
-
-Share one [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) between a toggle and its child node (such as a switch track and thumb) so pressing or toggling animates both together. For RTL-aware horizontal motion, read `val dir = layoutDirection()` at mount and flip the offset sign when `dir.value == LayoutDirection.Rtl`.
+Share one [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) between a toggle and its child node (such as a switch track and thumb) so pressing or toggling animates both together. For RTL-aware horizontal motion, capture `val dir = layoutDirection()` at mount and flip the offset sign when `dir.value == LayoutDirection.Rtl`.
 
 ```kotlin title="BrandSwitch.kt"
 import crow.runtime.LayoutDirection // hide
@@ -80,11 +76,13 @@ fun BrandSwitch(
 }
 ```
 
-## Sliders with `SliderBase` and `RangeSliderBase`
+- **[`ButtonBase`](/api/crow-ui/crow.ui/-button-base.html):** Wires click handling, keyboard focus, TalkBack `Role.Button`, `LocalIndication`, and cascades `Style.contentColor` and `Style.textStyle` via `LocalContentColor` and `LocalTextStyle`. Setting `enabled = false` clears active press and hover states. Use `CircleShape` for icon-only buttons and rounded corners for text buttons.
+- **[`ToggleBase`](/api/crow-ui/crow.ui/-toggle-base.html):** Syncs checked/selected state to `Interaction.SELECTED`, sets TalkBack `checked` (or `selected` when `role = Role.Tab`), and calls `onCheckedChange(!checked)` on tap.
+- **[`SwitchBase`](/api/crow-ui/crow.ui/-switch-base.html), [`CheckboxBase`](/api/crow-ui/crow.ui/-checkbox-base.html), [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html), [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html):** `ToggleBase` wrappers pre-configured with standard accessibility roles (and roving focus inside `RadioGroup`).
 
-[`SliderBase`](/api/crow-ui/crow.ui/-slider-base.html) (and [`RangeSliderBase`](/api/crow-ui/crow.ui/-range-slider-base.html)) handle drag-to-seek (`startDragImmediately` while still cooperating with vertical scrollers), optional discrete `steps`, keyboard arrows / Page Up / Page Down / Home / End, RTL mirroring, and `Modifier.rangeSemantics` for TalkBack vertical swipes and Switch Access.
+## Build sliders with `SliderBase` and `RangeSliderBase`
 
-The `track` slot receives a tracked `fraction: () -> Float` so progress fills redraw in the draw phase without re-measuring, and `thumb` moves in the layer phase via `Modifier.offset`.
+[`SliderBase`](/api/crow-ui/crow.ui/-slider-base.html) and [`RangeSliderBase`](/api/crow-ui/crow.ui/-range-slider-base.html) handle drag-to-seek (`startDragImmediately` while cooperating with vertical scrollers), optional discrete `steps`, keyboard arrows/Page Up/Page Down/Home/End, RTL mirroring, and `Modifier.rangeSemantics` for TalkBack adjustments.
 
 ```kotlin title="BrandSlider.kt"
 import crow.runtime.Ui // hide
@@ -119,10 +117,12 @@ fun BrandSlider(value: Float, onValueChange: (Float) -> Unit) {
 }
 ```
 
-## Selection groups and disclosures
+The `track` slot receives a tracked `fraction: () -> Float` so fills repaint in the draw phase without re-measuring, and `thumb` moves via `Modifier.offset`.
 
-- **[`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) + [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html):** Single-select (`SelectionGroupState.single(initial)`) or multi-select (`multiSelect = true`) controller for tabs, segmented controls, filter chips, and selectable lists. Toggling an item updates only the affected items.
-- **[`DisclosureState`](/api/crow-ui/crow.ui/-disclosure-state/index.html) + [`DisclosureBase`](/api/crow-ui/crow.ui/-disclosure-base.html):** Collapsible section or accordion wiring `Interaction.SELECTED`, `AnimatedVisibility`, TalkBack `"Expanded"` / `"Collapsed"` state descriptions, and standard `expand` / `collapse` actions.
+## Build selection groups and disclosures
+
+- **[`SelectionGroupState`](/api/crow-ui/crow.ui/-selection-group-state/index.html) + [`SelectableItemBase`](/api/crow-ui/crow.ui/-selectable-item-base.html):** Single-select (`SelectionGroupState.single(initial)`) or multi-select (`multiSelect = true`) state for tabs, segmented controls, filter chips, and selectable lists. Toggling an item updates only the affected items.
+- **[`DisclosureState`](/api/crow-ui/crow.ui/-disclosure-state/index.html) + [`DisclosureBase`](/api/crow-ui/crow.ui/-disclosure-base.html):** Collapsible section or accordion wiring `Interaction.SELECTED`, `AnimatedVisibility`, TalkBack `"Expanded"` / `"Collapsed"` state descriptions, and `expand` / `collapse` actions.
 
 ```kotlin title="FaqAccordion.kt"
 import crow.runtime.Ui // hide
@@ -159,15 +159,14 @@ fun FaqItem(question: String, answer: String) {
 }
 ```
 
-## Pull-to-refresh and swipe-to-dismiss
+## Build pull-to-refresh and swipe-to-dismiss
 
-- **[`PullToRefreshBase`](/api/crow-ui/crow.ui/-pull-to-refresh-base.html) + [`PullToRefreshState`](/api/crow-ui/crow.ui/-pull-to-refresh-state/index.html):** Wraps any vertically scrollable child (`LazyColumn`, `VerticalScroll`) with nested-scroll pull resistance, catchable mid-flight settle springs, and a tracked `distanceFraction` for your custom `indicator`.
+- **[`PullToRefreshBase`](/api/crow-ui/crow.ui/-pull-to-refresh-base.html) + [`PullToRefreshState`](/api/crow-ui/crow.ui/-pull-to-refresh-state/index.html):** Wraps any vertically scrollable child (`LazyColumn`, `VerticalScroll`) with nested-scroll pull resistance, interruptible settle springs, and a tracked `distanceFraction` for your custom `indicator`.
 - **[`SwipeToDismissBase`](/api/crow-ui/crow.ui/-swipe-to-dismiss-base.html) + [`SwipeToDismissState`](/api/crow-ui/crow.ui/-swipe-to-dismiss-state/index.html):** Layer-phase horizontal swipe row built on `Modifier.anchoredDraggable`, with RTL-aware `StartToEnd` and `EndToStart` anchors, `backgroundContent(state)` receiving live `progress`, and an automatic TalkBack custom action (`dismissLabel`).
 
-## Roving focus and typeahead
+## Wire roving focus and typeahead
 
-- **[`RovingFocusState`](/api/crow-ui/crow.ui/-roving-focus-state/index.html) + [`Modifier.rovingFocus`](/api/crow-ui/crow.ui/roving-focus.html) / [`Modifier.rovingItem`](/api/crow-ui/crow.ui/roving-item.html):** Collapses a composite widget (tabs, segmented controls, radio groups, menus, toolbars, listboxes) to a single Tab stop while keeping every enabled item focusable and reachable by TalkBack swipe exploration. Supports `Horizontal`, `Vertical`, and `Both` arrow/D-pad axes, automatic RTL horizontal mirroring, `Home`/`End`, optional `loop`, disabled skipping with focus recovery, `remember` vs `preferredKey` Tab re-entry, `selectionFollowsFocus`, and a `LazyListState` overload that scrolls uncomposed `LazyColumn`/`LazyRow` items into view and focuses them on the same frame. Core [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html) + [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html) wire this automatically.
-- **[`TypeaheadState`](/api/crow-ui/crow.ui/-typeahead-state/index.html):** Pairs with `RovingFocusState` so printable keys jump to the next enabled item whose label starts with the accumulated buffer (500 ms lazy timeout on an injectable clock, repeated-character cycling, Space continuing an active query vs clicking when idle, and Unicode/accent/Arabic/Persian/CJK/Kana/Hangul normalization).
+Composite widgets (tabs, segmented controls, radio groups, menus, toolbars, listboxes) should use one Tab stop while letting arrow keys and D-pad navigate items. Pair [`RovingFocusState`](/api/crow-ui/crow.ui/-roving-focus-state/index.html) with [`Modifier.rovingFocus`](/api/crow-ui/crow.ui/roving-focus.html), [`Modifier.rovingItem`](/api/crow-ui/crow.ui/roving-item.html), and optional [`TypeaheadState`](/api/crow-ui/crow.ui/-typeahead-state/index.html):
 
 ```kotlin title="RovingTabs.kt"
 import crow.runtime.Ui // hide
@@ -199,8 +198,11 @@ fun RovingTabs(tabs: List<String>) {
 }
 ```
 
+- **`RovingFocusState`:** Supports `RovingOrientation.Horizontal`, `Vertical` (default), and `Both`, RTL horizontal mirroring, `Home`/`End`, optional `loop`, disabled skipping with focus recovery, `remember` vs `preferredKey` Tab re-entry, `selectionFollowsFocus`, and a `LazyListState` overload that scrolls unmounted `LazyColumn` or `LazyRow` items into view and focuses them on the same frame. Core [`RadioGroup`](/api/crow-ui/crow.ui/-radio-group.html) and [`RadioButtonBase`](/api/crow-ui/crow.ui/-radio-button-base.html) wire this automatically.
+- **`TypeaheadState`:** Printable keys jump to the next enabled item whose label matches the buffer (500 ms default reset timeout on an injectable clock, repeated-character cycling, Space continuing an active query vs clicking when idle, and Unicode/accent/Arabic/Persian/CJK/Kana/Hangul normalization).
+
 ## Next
 
 - Use Material Design 3 components built on these bases in [Material 3](/docs/design-systems/material3).
-- Use restrained shadcn-inspired components with Liquid Glass surfaces in [Lens](/docs/design-systems/lens).
-- Deep-dive into `Style`, `+` merging, and `Indication` in [Styling and interaction states](/docs/ui/styling).
+- Use neutral Zinc surfaces and Liquid Glass chrome in [Lens](/docs/design-systems/lens).
+- Read more on `Style`, `+` merging, and `Indication` in [Styling and interaction states](/docs/ui/styling).

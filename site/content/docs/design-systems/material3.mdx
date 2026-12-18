@@ -1,13 +1,13 @@
 ---
 title: "Material 3"
-description: "Use Material Design 3 components, 48-role color schemes, adaptive navigation, and dynamic wallpaper color with crow-material3."
+description: "Build Android screens with Material Design 3 components, live 48-role color schemes, Material You dynamic color, and adaptive navigation."
 ---
 
-By the end of this guide, you will be able to add `crow-material3`, wire `MaterialTheme` with a live 48-role `ColorScheme` and Android 12+ dynamic wallpaper colors, build screens with `Scaffold` and adaptive `NavigationSuiteScaffold`, and customize any component's style without replacing its behavior.
+`crow-material3` is an optional Material Design 3 library built strictly on `crow-ui`'s public behaviors, primitives, and unstyled `*Base` components. It is independent from `crow-lens` and owns its own component APIs and tokens.
 
-## Setup
+## Add `crow-material3`
 
-Add `crow-material3` to your `crow.jsonc`:
+Add the dependency in `crow.jsonc`:
 
 ```jsonc title="crow.jsonc"
 {
@@ -19,23 +19,9 @@ Add `crow-material3` to your `crow.jsonc`:
 }
 ```
 
-`crow-material3` is an optional library built entirely on `crow-ui`'s public unstyled components and style engine.
+## Wrap your app in `MaterialTheme`
 
-
-## Theming with `MaterialTheme` and live 48-role `ColorScheme`
-
-[`MaterialTheme`](/api/crow-material3/crow.material3/-material-theme.html) provides four token sets to its subtree:
-
-- **[`ColorScheme`](/api/crow-material3/crow.material3/-color-scheme/index.html):** All 48 Material 3 color roles (`primary`, `onPrimary`, `primaryContainer`, `surface`, `surfaceContainerLowest`..`Highest`, `primaryFixed`, `outline`, `error`, `scrim`, …), each backed by a reactive signal. Call `scheme.applyFrom(other)`—or use [`rememberSystemColorScheme`](/api/crow-material3/crow.material3/remember-system-color-scheme.html)—to switch between light, dark, or dynamic palettes **in place with zero remounts**.
-- **[`Typography`](/api/crow-material3/crow.material3/-typography/index.html):** All 15 signal-backed Material 3 type roles (`display`, `headline`, `title`, `body`, `label` × `Large`, `Medium`, `Small`).
-- **[`Shapes`](/api/crow-material3/crow.material3/-shapes/index.html):** `@Once` corner scale (`extraSmall = 4.dp`, `small = 8.dp`, `medium = 12.dp`, `large = 16.dp`, `extraLarge = 28.dp`, `full = 1000.dp`).
-- **`MotionScheme`:** `@Once` spring scheme (defaults to `MotionScheme.Bouncy`).
-
-`MaterialTheme` also installs [`ripple()`](/api/crow-material3/crow.material3/ripple.html) as `LocalIndication`, `onSurface` as `LocalContentColor`, and primary-tinted `LocalTextSelectionColors`.
-
-### Dynamic wallpaper color (Material You)
-
-Use [`dynamicLightColorScheme`](/api/crow-material3/crow.material3/dynamic-light-color-scheme.html) and [`dynamicDarkColorScheme`](/api/crow-material3/crow.material3/dynamic-dark-color-scheme.html) with `rememberSystemColorScheme` to read Android's wallpaper palette (semantic roles on API 34+, Monet tonal palettes on API 31–33, baseline Material 3 fallback on API 26–30).
+Use [`MaterialTheme`](/api/crow-material3/crow.material3/-material-theme.html) with [`rememberSystemColorScheme`](/api/crow-material3/crow.material3/remember-system-color-scheme.html) and Android 12+ dynamic wallpaper color ([`dynamicLightColorScheme`](/api/crow-material3/crow.material3/dynamic-light-color-scheme.html) and [`dynamicDarkColorScheme`](/api/crow-material3/crow.material3/dynamic-dark-color-scheme.html)):
 
 ```kotlin title="AppTheme.kt"
 import crow.material3.* // hide
@@ -55,21 +41,24 @@ fun AppTheme(content: @Ui () -> Unit) {
 }
 ```
 
-Read active tokens anywhere inside the theme via `MaterialTheme.colorScheme`, `MaterialTheme.typography`, and `MaterialTheme.shapes`. Use `scheme.contentColorFor(bg)` and `scheme.surfaceColorAtElevation(dp)` when building custom surfaces.
+Dynamic schemes read semantic system roles on API 34+, Monet tonal palettes on API 31–33, and fall back to the baseline Material 3 palette on API 26–30.
 
-## Screen layout and adaptive navigation
+`MaterialTheme` provides four token sets plus [`ripple()`](/api/crow-material3/crow.material3/ripple.html) (`LocalIndication`), `onSurface` (`LocalContentColor`), and primary-tinted `LocalTextSelectionColors`:
 
-### `Scaffold`
+- **[`ColorScheme`](/api/crow-material3/crow.material3/-color-scheme/index.html):** All 48 Material 3 color roles (`primary`, `onPrimary`, `primaryContainer`, `surface`, `surfaceContainerLowest`..`Highest`, `primaryFixed`, `outline`, `error`, `scrim`, …), each backed by a signal. Calling `scheme.applyFrom(other)` (which `rememberSystemColorScheme` calls automatically) switches light, dark, or dynamic palettes in place without remounting.
+- **[`Typography`](/api/crow-material3/crow.material3/-typography/index.html):** All 15 signal-backed Material 3 type roles (`display`, `headline`, `title`, `body`, `label` × `Large`, `Medium`, `Small`).
+- **[`Shapes`](/api/crow-material3/crow.material3/-shapes/index.html):** `@Once` corner scale (`extraSmall = 4.dp`, `small = 8.dp`, `medium = 12.dp`, `large = 16.dp`, `extraLarge = 28.dp`, `full = 1000.dp`).
+- **`MotionScheme`:** `@Once` spring scheme (defaults to `MotionScheme.Bouncy`).
 
-[`Scaffold`](/api/crow-material3/crow.material3/-scaffold.html) wraps `ScaffoldBase` with Material 3's background surface and integrates directly with `TopAppBar` / `MediumTopAppBar` / `LargeTopAppBar`, `NavigationBar`, `FloatingActionButton`, and `SnackbarHost`.
+Read tokens inside the theme through `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and `MaterialTheme.motionScheme`. Use `scheme.contentColorFor(bg)` and `scheme.surfaceColorAtElevation(dp)` for custom surfaces.
 
-### `NavigationSuiteScaffold`
+## Frame screens with `Scaffold` and `NavigationSuiteScaffold`
 
-[`NavigationSuiteScaffold`](/api/crow-material3/crow.material3/-navigation-suite-scaffold.html) reads `windowSize().width` reactively and switches navigation chrome automatically across Material 3's canonical width classes without manual breakpoint listeners:
-
-- `Compact` (`< 600.dp`) → bottom `NavigationBar`
-- `Medium` (`600.dp ..< 840.dp`) → side `NavigationRail`
-- `Expanded` (`>= 840.dp`) → permanent `PermanentDrawerSheet`
+- **[`Scaffold`](/api/crow-material3/crow.material3/-scaffold.html):** Wraps `ScaffoldBase` with Material 3's background surface and works with `TopAppBar`, `MediumTopAppBar`, `LargeTopAppBar`, `NavigationBar`, `FloatingActionButton`, and `SnackbarHost`.
+- **[`NavigationSuiteScaffold`](/api/crow-material3/crow.material3/-navigation-suite-scaffold.html):** Reads `windowSize().width` reactively and switches chrome across Material 3's width classes:
+  - `< 600.dp` → bottom `NavigationBar`
+  - `600.dp ..< 840.dp` → side `NavigationRail`
+  - `>= 840.dp` → permanent `PermanentDrawerSheet`
 
 ```kotlin title="AdaptiveHome.kt"
 import crow.material3.* // hide
@@ -113,9 +102,9 @@ fun AdaptiveHome() {
 }
 ```
 
-## Customizing components with `Defaults` styles
+## Customize components with `*Defaults` styles
 
-Every `crow-material3` component exposes its `Style` tokens on a `*Defaults` object (such as `ButtonDefaults.Filled`, `CardDefaults.Outlined`, `ChipDefaults.Filter`). Merge your adjustments with `+ style { ... }` rather than duplicating the component. Always use lambda color overloads (`background { ... }`) when reading `MaterialTheme.colorScheme` so live theme switches stay reactive.
+Each `crow-material3` component exposes its `Style` on a `*Defaults` object (`ButtonDefaults.Filled`, `CardDefaults.Outlined`, `ChipDefaults.Filter`). Merge overrides with `+ style { ... }` instead of duplicating the component. Read `MaterialTheme.colorScheme` inside lambda overloads (`background { ... }`) so live theme switches stay reactive.
 
 ```kotlin title="DangerButton.kt"
 import crow.material3.* // hide
@@ -140,20 +129,20 @@ fun DeleteAccountButton(onDelete: () -> Unit) {
 
 | Category | Components (`crow.material3`) |
 |---|---|
-| **Surfaces & dividers** | `Surface`, `HorizontalDivider` |
-| **Buttons & FABs** | `Button`, `FilledTonalButton`, `OutlinedButton`, `TextButton`, `FloatingActionButton`, `SmallFloatingActionButton`, `LargeFloatingActionButton`, `ExtendedFloatingActionButton` |
+| **Surfaces and dividers** | `Surface`, `HorizontalDivider` |
+| **Buttons and FABs** | `Button`, `FilledTonalButton`, `OutlinedButton`, `TextButton`, `FloatingActionButton`, `SmallFloatingActionButton`, `LargeFloatingActionButton`, `ExtendedFloatingActionButton` |
 | **Icon buttons** | `IconButton`, `FilledIconButton`, `FilledTonalIconButton`, `OutlinedIconButton`, `IconToggleButton`, `FilledIconToggleButton`, `FilledTonalIconToggleButton`, `OutlinedIconToggleButton` |
-| **Segmented & chips** | `SingleChoiceSegmentedButtonRow`, `MultiChoiceSegmentedButtonRow`, `SegmentedButton`, `AssistChip`, `FilterChip`, `InputChip` |
-| **Selection & sliders** | `Switch`, `Checkbox`, `RadioButton`, `Slider` |
+| **Segmented and chips** | `SingleChoiceSegmentedButtonRow`, `MultiChoiceSegmentedButtonRow`, `SegmentedButton`, `AssistChip`, `FilterChip`, `InputChip` |
+| **Selection and sliders** | `Switch`, `Checkbox`, `RadioButton`, `Slider`, `RangeSlider` |
 | **Text fields** | `TextField`, `OutlinedTextField` (`TextState` and `Signal<String>` overloads) |
-| **Cards & lists** | `Card`, `ElevatedCard`, `OutlinedCard`, `ListItem` |
-| **Progress & refresh** | `CircularProgressIndicator`, `LinearProgressIndicator`, `Badge`, `BadgedBox`, `PullToRefreshBox` |
-| **App bars & tabs** | `TopAppBar`, `CenterAlignedTopAppBar`, `MediumTopAppBar`, `LargeTopAppBar`, `PrimaryTabRow`, `SecondaryTabRow`, `ScrollableTabRow`, `Tab` |
-| **Navigation & chrome** | `Scaffold`, `NavigationBar`, `NavigationRail`, `ModalNavigationDrawer`, `PermanentNavigationDrawer`, `NavigationSuiteScaffold` |
-| **Dialogs, sheets & menus** | `AlertDialog`, `BasicAlertDialog`, `ModalBottomSheet`, `DropdownMenu`, `DropdownMenuItem` |
-| **Tooltips & feedback** | `PlainTooltip`, `RichTooltip`, `Snackbar`, `SnackbarHost`, `NotificationBanner`, `NotificationBannerHost` |
+| **Cards and lists** | `Card`, `ElevatedCard`, `OutlinedCard`, `ListItem` |
+| **Progress and refresh** | `CircularProgressIndicator`, `LinearProgressIndicator`, `Badge`, `BadgedBox`, `PullToRefreshBox` |
+| **App bars and tabs** | `TopAppBar`, `CenterAlignedTopAppBar`, `MediumTopAppBar`, `LargeTopAppBar`, `PrimaryTabRow`, `SecondaryTabRow`, `ScrollableTabRow`, `Tab` |
+| **Navigation and chrome** | `Scaffold`, `NavigationBar`, `NavigationRail`, `ModalNavigationDrawer`, `ModalDrawerSheet`, `PermanentNavigationDrawer`, `PermanentDrawerSheet`, `NavigationDrawerItem`, `NavigationSuiteScaffold` |
+| **Dialogs, sheets, and menus** | `AlertDialog`, `BasicAlertDialog`, `ModalBottomSheet`, `DropdownMenu`, `DropdownMenuItem` |
+| **Tooltips and feedback** | `PlainTooltip`, `RichTooltip`, `Snackbar`, `SnackbarHost`, `NotificationBanner`, `NotificationBannerHost` |
 
 ## Next
 
-- Explore Crow's restrained shadcn-inspired Liquid Glass design system in [Lens](/docs/design-systems/lens).
-- Use variable-font Material Symbols with automatic subsetting in [Icons](/docs/design-systems/icons).
+- Explore Crow's neutral Zinc and Liquid Glass design system in [Lens](/docs/design-systems/lens).
+- Use variable-font Material Symbols with build-time subsetting in [Icons](/docs/design-systems/icons).
