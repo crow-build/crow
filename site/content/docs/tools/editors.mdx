@@ -12,7 +12,7 @@ When your project has a Gradle wrapper and `build.gradle.kts` applying `id("buil
 During IDE sync, `build.crow.app` automatically configures `.idea/` (non-destructively, skipped on headless CI):
 
 - Disables Kotlin's built-in `FunctionName` inspection in `.idea/inspectionProfiles/Project_Default.xml` so PascalCase `@Ui` component names are not underlined as warnings (respecting any explicit `FunctionName` setting you already configured).
-- Creates a `.editorconfig` (only if one does not already exist) matching Crow's 2-space Kotlin style and `ktlint_function_naming_ignore_when_annotated_with = Ui`.
+- Creates a `.editorconfig` (only if one does not already exist) matching `crow format` (ktfmt's Kotlin style: 4-space indent, 100 columns) and `ktlint_function_naming_ignore_when_annotated_with = Ui`.
 
 Because `crow.jsonc` includes `"$schema": "https://crow.build/schemas/crow.v1.schema.json"`, Android Studio and other JSON-aware editors provide autocomplete and validation for every manifest key automatically.
 
