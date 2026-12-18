@@ -1,6 +1,6 @@
 # Type-aware completion in `crow lsp`
 
-Status: maintainer proposal, 2026-12-02, revised the same day after Gemini's review (see "Changes after review"). Nothing is built from it yet.
+Status: maintainer proposal, 2026-12-02, revised the same day after Gemini's review (see "Changes after review"). Rechecked 2026-12-17: completion in `crow lsp` is unchanged (`CrowLspServer.handleCompletion`), so the proposal stands. Nothing is built from it yet.
 
 ## Where completion stands
 
@@ -10,7 +10,7 @@ Status: maintainer proposal, 2026-12-02, revised the same day after Gemini's rev
 - **No types:** `user.` offers nothing that belongs to `user`; `Text(` offers no parameters; a library's API (crow-material3, Coil-style image loaders, kotlinx) never appears; imports are never added.
 - **Routes are the exception:** `navigate("` offers the project's `@Page` routes, which no generic Kotlin server can.
 
-An app without Gradle (every `crow new` app today) has no other source of completion, so the editor experience ends at diagnostics. Android Studio works only through the `build.crow.app` Gradle path ([editors.mdx](../../site/content/docs/tools/editors.mdx)).
+An app without Gradle (what `crow new` makes unless given `--gradle`) has no other source of completion, so the editor experience ends at diagnostics. Android Studio works only through the `build.crow.app` Gradle path ([editors.mdx](../../site/content/docs/tools/editors.mdx)).
 
 ## Goals
 
