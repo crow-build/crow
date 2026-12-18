@@ -1,30 +1,30 @@
 ---
 title: "UI tests"
-description: "Test real Crow UI trees headlessly on the JVM with deterministic frame stepping, gestures, semantics dumps, and PNG snapshots."
+description: "Test Crow UI trees headlessly on Android 15 with deterministic frame stepping, gestures, semantics dumps, and PNG snapshots."
 ---
 
-Test real Crow UI trees, layouts, focus, gestures, overlays, theme switches, and PNG snapshots deterministically on the JVM with `crow-ui-test` — no emulator required for behavioral checks.
+Test Crow UI trees, layouts, focus, gestures, overlays, theme switches, and PNG snapshots deterministically on the JVM with `crow-ui-test`—no emulator or physical phone required for behavioral checks.
 
 <Callout type="info">
-**Zero-Gradle headless runner:** `crow test` runs both **plain-JVM `@Test` suites** (in-process, ~0.5 s) and **Robolectric `crow-ui-test` UI tests** (in an isolated forked headless worker JVM with Android 14 resources and Skia/Minikin `NATIVE` graphics) — no Gradle or emulator required. Projects that only run plain-JVM tests never spawn the worker or download the headless runtime. Both suites also run identically under Gradle (`gradle testDebugUnitTest` / `testReleaseUnitTest`).
+`crow test` runs plain-JVM `@Test` suites in-process and `@RunWith(RobolectricTestRunner::class)` UI tests in a forked headless worker JVM with Android 15 (SDK 35) resources and Skia/Minikin `NATIVE` graphics. Projects that run only plain-JVM tests never spawn the worker or download the headless runtime. Both suites run the same way under Gradle (`gradle testDebugUnitTest` or `testReleaseUnitTest`).
 </Callout>
 
-## Setup
+## Set up headless UI tests
 
-`crow new` adds `"build.crow:crow-ui-test": "bom"` to `testDependencies` and generates a starter `HomeScreenTest.kt` ready for `crow test`. On your first headless test or preview run, Crow downloads and SHA-256-verifies the Android 14 headless runtime (~307 MB total) once into `~/.crow/cache/` (`crow doctor` reports its cache path).
+`crow new` adds `"build.crow:crow-ui-test": "bom"` to `testDependencies` and generates a starter `HomeScreenTest.kt`. On your first headless test or preview run, Crow downloads and SHA-256-verifies the Android 15 (SDK 35) headless runtime (~360 MB total, including Robolectric native Skia libraries) once into `~/.crow/cache/robolectric/sdk-35/` (`crow doctor` reports its status).
 
-By default, `crow test` provides a fallback `robolectric.properties` with `sdk=34` and `graphicsMode=NATIVE`. To customize Robolectric settings (or when running via Gradle with `build.crow.app`), add `src/test/resources/robolectric.properties`:
+By default, `crow test` supplies a fallback `robolectric.properties` with `sdk=35` and `graphicsMode=NATIVE`. To customize Robolectric settings—or when running under Gradle with `build.crow.app`—add `src/test/resources/robolectric.properties`:
 
 ```properties title="src/test/resources/robolectric.properties"
-sdk=34
+sdk=35
 graphicsMode=NATIVE
 ```
 
 Annotate UI test classes with `@RunWith(RobolectricTestRunner::class)` and run them with `crow test` (or `gradle testDebugUnitTest`).
 
-## Writing a headless UI test
+## Write a headless UI test
 
-Wrap every test session in `headless { ... }.use { app -> ... }`. Closing `HeadlessApp` via `.use` resets `Owner`, `Reactivity.scheduler`, `Motion.clock`, and `Motion.timeScale` so state never leaks between tests.
+Wrap each test session in `headless { ... }.use { app -> ... }`. Closing `HeadlessApp` resets `Owner`, `Reactivity.scheduler`, `Motion.clock`, and `Motion.timeScale` so state never leaks between tests.
 
 ```kotlin
 import crow.material3.Button // hide
@@ -61,11 +61,11 @@ fun runCounterUiCheck(outPng: File? = null) {
 }
 ```
 
-In a real Robolectric test class, put this inside `@Test fun tappingIncrements()` on a class annotated with `@RunWith(RobolectricTestRunner::class)` and run `crow test` (or `gradle testDebugUnitTest`). Pass `darkTheme = true` to `headless(darkTheme = true) { ... }` to mount dark from frame 0 without animating from light.
+In a test class annotated with `@RunWith(RobolectricTestRunner::class)`, place the check inside a `@Test` method and run `crow test`. Pass `darkTheme = true` to `headless(darkTheme = true) { ... }` to mount in dark mode from frame 0 without animating from light.
 
-## Rendering `@Preview` snapshots (`crow preview --out`)
+## Render `@Preview` snapshots with `crow preview`
 
-Annotate top-level `@Ui` functions with `@Preview` (repeatable) and optionally `@PreviewGraph(FakeGraph::class)` to render PNG snapshots directly from the CLI without Gradle or an emulator:
+Annotate top-level `@Ui` functions with `@Preview` (repeatable) and optionally `@PreviewGraph(FakeGraph::class)`, then render PNG snapshots from the terminal:
 
 ```bash
 # Render all @Preview functions to PNGs + previews.json
@@ -74,30 +74,31 @@ crow preview --out build/previews
 # Render matching previews and write .tree.txt layout/semantics dumps
 crow preview --out build/previews --filter Dark --dump
 
-# Emit machine-readable JSON on stdout (same schema as previews.json)
+# Emit the previews.json envelope on stdout
 crow preview --out build/previews --json
 ```
 
-`crow preview --out` renders every matched preview sequentially in one warm Robolectric sandbox (~25 ms per additional preview after worker startup), mounts each preview with a fresh `TestProcessHost`, applies `darkTheme` from frame 0, and writes deterministic files (`<FunctionName>__<slug>.png`, optional `<FunctionName>__<slug>.tree.txt`, and `previews.json`). AI agents can invoke the exact same renderer through the `crow_preview` MCP tool.
+`crow preview --out` compiles main sources, scans `@Preview` and `@PreviewGraph` declarations, and renders every matched preview sequentially inside one warm Robolectric sandbox. Each preview mounts with a fresh `TestProcessHost`, applies `darkTheme` from frame 0, and writes `<FunctionName>__<slug>.png` (omitting `__<slug>` for a single unnamed preview), optional `<FunctionName>__<slug>.tree.txt`, and `previews.json`. Coding agents invoke the same renderer through the `crow_preview` MCP tool.
 
 ## `HeadlessApp` API reference
 
 | Category | Key methods |
 | --- | --- |
 | **Frame loop** | `frame(dtMillis = 16L)`, `frames(count)`, `settle(maxFrames = 600)`, `hasPendingWork()` |
-| **Finding & inspecting** | `find(text)`, `findOrNull(text, onScreenOnly = false)`, `findAll(predicate)`, `isOnScreen(bounds)`, `dump(includeAnchors = false)`, `png(file)` |
-| **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(triggers `OverScroller` momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `back()` |
-| **Host & config events** | `resize(widthDp, heightDp)`, `windowInsets(statusBars, navigationBars, ime)` (in dp; a headless window has none until you set them), `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
+| **Finding & inspecting** | `find(text)`, `findOrNull(text, onScreenOnly = false)`, `findAll(predicate)`, `isOnScreen(bounds)`, `dump(includeAnchors = false)`, `png(file)`, `agent()` (`HeadlessAgent` for semantic `AgentBridge` assertions) |
+| **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(triggers `OverScroller` momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `keyChar(text)`, `back()` |
+| **Host & config events** | `resize(widthDp, heightDp)`, `windowInsets(statusBars, navigationBars, ime)` *(in dp; zero until set)*, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setInPictureInPicture(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
 
-### Important rules and gotchas
+## Rules and limits
 
-- **Continuous animations and `settle()`:** `settle()` throws `AssertionError` if an indeterminate spinner, pulsing `SymbolEffect`, or continuous shader keeps scheduling frames. Step explicitly with `app.frames(20)` (or set `Motion.timeScale = 0f`) instead.
-- **Typing requires focus first:** `app.type("hello")` throws `IllegalStateException` unless a `TextFieldNode` is tapped and focused first.
-- **Warm activity recreation with `TestProcessHost`:** `crow-ui-test` re-exports `crow-runtime-test` (`crow.runtime.TestProcessHost`, `TestAppHost`, `TestNavRuntime`). Pass the same `TestProcessHost()` into two sequential `headless(processHost = process)` calls to verify that process-scoped state survives activity recreation. For tests that do not need rendered UI, depend on `build.crow:crow-runtime-test` directly and run them with `crow test`.
-- **Assert zero subscriber leaks:** After popping a route, dismissing an overlay, or removing a list item, run `app.settle()` and assert `subscriberCount(signal) == 0`.
-- **Software Canvas limits:** `app.png(file)` uses Skia/Minikin software rendering, which draws real text layout, shapes, gradients, and clips accurately, but renders `Modifier.glass` and `ShaderBrush` fallbacks and omits HWUI elevation shadows. Verify glass, AGSL shaders, and GPU shadows on an Android emulator or device.
+- **Continuous animations and `settle()`:** `settle()` throws `AssertionError` if an indeterminate spinner, pulsing `SymbolEffect`, or `uTime` shader keeps scheduling frames. Step a fixed count with `app.frames(20)` or set `Motion.timeScale = 0f`.
+- **Focus before typing:** `app.type("hello")` throws `IllegalStateException` unless a `TextField` is tapped and focused first.
+- **Activity recreation with `TestProcessHost`:** `crow-ui-test` re-exports `crow-runtime-test` (`TestProcessHost`, `TestAppHost`, `TestNavRuntime`). Pass the same `TestProcessHost` instance into two sequential `headless(processHost = process)` calls to verify process-scoped state survives recreation.
+- **Zero subscriber leaks:** After popping a route, dismissing an overlay, or removing a list item, call `app.settle()` and assert `subscriberCount(signal) == 0`.
+- **Software Canvas limits:** `app.png(file)` renders via Skia/Minikin software Canvas, which matches real text layout, shapes, gradients, and clips, but draws `Modifier.glass` and `ShaderBrush` fallbacks and omits HWUI elevation shadows. Verify glass, AGSL shaders, and hardware shadows on an Android device or emulator.
 
 ## Next
 
-- Package signed, R8-shrunk release APKs and AABs in [Releasing](/docs/tools/releasing).
-- Run plain-JVM unit tests without Gradle in [Unit tests](/docs/tools/unit-tests).
+- Run fast plain-JVM unit tests without Robolectric in [Unit tests](/docs/tools/unit-tests).
+- Run a long-lived interactive Android 15 headless session in [Cloud & headless development](/docs/tools/cloud-and-headless).
+- Package signed release APKs and App Bundles in [Releasing](/docs/tools/releasing).
