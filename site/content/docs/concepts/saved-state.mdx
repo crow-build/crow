@@ -1,37 +1,37 @@
 ---
 title: "State that survives"
-description: "Preserve state across configuration changes and Android process death with zero-key saved() and ProcessHost."
+description: "Keep state alive across configuration changes and Android process death with saved(), Saver, savedKey(), @CrowApplication, and ProcessHost."
 ---
 
-By the end of this page, you will know how Crow keeps state alive across Android configuration changes and process death using `saved()`, `Saver`, `savedKey()`, and process-scoped state via `@CrowApplication` and `ProcessHost`.
+Crow separates state by lifetime: configuration changes update `SystemConfig` signals without tearing down the UI, `saved()` restores UI state after process death, `@CrowApplication` holds process-wide objects across activity recreations, and `crow-store` persists durable data on disk.
 
-## The state lifetime ladder
+## State lifetime ladder
 
 Put every piece of state on the lowest rung that outlives what it needs to:
 
 | Survives | Primitive | Example |
 |---|---|---|
-| Component mount | `var x by signal(...)` | Pressed state, a short input draft |
+| Component mount | `var x by signal(...)` | Pressed state, short input draft |
 | Activity recreation and process death | `var x by saved(...)` | Search query, selected tab, filter |
-| Back-stack entry (shared across its subtree) | `@Scoped(Screen::class) class XState : StateHolder()` with `saved(...)` inside, or `retainedInEntry(key) { ... }` | An active conversation |
-| Signed-in user session | `@KeyedScope` + `@ScopeKey` + `ScopeHost` (`crow-inject`) | Account-specific caches |
+| Back-stack entry (shared across subtree) | `@Scoped(Screen::class) class XState : StateHolder()` with `saved(...)`, or `retainedInEntry(key) { ... }` | Active conversation state |
+| Signed-in user session | `@KeyedScope` + `@ScopeKey` + `ScopeHost` (`crow-inject`) | Account-scoped caches |
 | OS process | `@CrowApplication` + `ProcessHost` / `@Scoped(App::class)` | Repositories, `QueryClient`, stores |
 | App restarts and device reboots | `ReactiveStore` / `SecretStore` (`crow-store`) | User data, settings, tokens |
 
-For full guidance on structuring state across a larger app, see [App structure](/docs/app/structure).
+See [App structure](/docs/app/structure) for placement rules in larger apps.
 
 ## Configuration changes without `ViewModel`
 
-`CrowActivity` receives Android configuration changes (dark mode, rotation, font scale, locale, foldable resize) and updates `AppHost.config` (`SystemConfig`) signals in place rather than tearing down your UI tree.
+`CrowActivity` receives Android configuration changes (dark mode, rotation, font scale, locale, foldable resize) and updates `AppHost.config` (`SystemConfig`) signals in place without tearing down your UI tree.
 
-When Android **does** recreate an `Activity` or kills the background process to reclaim memory, two mechanisms preserve state:
+When Android recreates an `Activity` or kills a background process, two mechanisms restore or retain state:
 
-1. **`saved()`** restores UI and navigation state from `SavedStateRegistry`.
-2. **`ProcessHost`** and **`@CrowApplication`** keep process-wide objects alive across Activity recreations while the OS process lives.
+1. **`saved()`** persists and restores UI and navigation state through `SavedStateRegistry`.
+2. **`@CrowApplication`** and **`ProcessHost`** keep process-wide objects alive across activity recreations while the OS process lives.
 
 ## Zero-key `saved()`
 
-`saved(initial)` creates a `Signal<T>` that works like `signal(initial)` while the process is running and restores its value after Android recreates the process:
+`saved(initial)` creates a `Signal<T>` that behaves like `signal(initial)` while the process runs and restores its value after activity recreation or process death:
 
 ```kotlin title="FilterBar.kt"
 import crow.runtime.Ui // hide
@@ -51,23 +51,23 @@ fun FilterBar() {
 }
 ```
 
-### How compiler-generated keys work
+### Compiler-generated keys
 
 When you omit an explicit key, [the Crow compiler](/docs/concepts/compiler) (`SavedKeyLowering`) injects a deterministic, declaration-scoped key at compile time:
 
+- Class property (such as in a `StateHolder`): `"<classFqName>.<propertyName>"`
 - Local variable or delegated local: `"<enclosingFqName>#<varName>"`
-- Class property (for example inside a `StateHolder`): `"<classFqName>.<propertyName>"`
 - Anonymous expression: `"<enclosingFqName>#<ordinal>"`
 
-If the same name appears twice in one enclosing declaration (for example two `if`/`else` branches each declaring `var x by saved(0)`), subsequent occurrences receive `#2`, `#3`, and so on. Because keys are anchored to declaration names rather than positional slot indices, toggling conditional branches or adding sibling state does not shift unrelated saved values.
+If the same name appears twice in one enclosing declaration (for instance, two `if`/`else` branches each declaring `var x by saved(0)`), subsequent occurrences get `#2`, `#3`, and so on. Because keys anchor to declaration names instead of positional slot indices, toggling branches or adding sibling state does not shift unrelated saved values.
 
-### Directly savable types and `Saver`
+### Savable types and `Saver`
 
-`SavedCodec` encodes values with a compact, versioned binary format without Android `Parcel` overhead:
+`SavedCodec` uses a versioned binary format without Android `Parcel` overhead:
 
-- **Directly supported:** `Boolean`, `Int`, `Long`, `Float`, `Double`, `String`, `ByteArray`, `null`, and `List`, `Set`, and `Map` of those.
-- **Enums:** `saved(SortOrder.Recent)` and `savedState("sort", SortOrder.Recent)` automatically apply `enumSaver()` and store the enum by name.
-- **Custom types:** pass a `Saver<T>` that converts your value to and from a savable representation:
+- **Directly supported:** `Boolean`, `Int`, `Long`, `Float`, `Double`, `String`, `ByteArray`, `null`, and `List`, `Set`, and `Map` of those types.
+- **Enums:** `saved(SortOrder.Recent)` and `savedState("sort", SortOrder.Recent)` apply `enumSaver()` automatically and store the enum by name.
+- **Custom types:** pass a `Saver<T>` that converts to and from a savable representation:
 
 ```kotlin title="PointSaver.kt"
 import crow.runtime.Saver
@@ -94,13 +94,13 @@ fun CanvasCursor() {
 }
 ```
 
-If a saved value fails to decode after an app update changes its shape, `SavedStateRegistry` discards only that entry and falls back to `initial` rather than failing the whole restore.
+If a saved entry fails to decode after an app update changes its shape, `SavedStateRegistry` discards only that entry and falls back to `initial`.
 
-### Scoping repeated components with `savedKey`
+### Scope repeated components with `savedKey`
 
-Every live `saved()` call in one host must have a unique full key; two mounted components sharing the same key throw `IllegalStateException`.
+Every live `saved()` call in one host needs a unique full key; mounting two components with the same key throws `IllegalStateException`.
 
-Navigation entries (`NavHost`) and keyed list entries automatically push a prefix onto `LocalSavedKeyPrefix`. When you mount the same stateful component more than once inside one screen, wrap each call in `savedKey("name") { ... }`:
+`NavHost` entries and keyed lists push a prefix onto `LocalSavedKeyPrefix` automatically. When you mount the same stateful component more than once in one screen, wrap each call in `savedKey("name") { ... }`:
 
 ```kotlin title="RoutePicker.kt"
 import crow.runtime.Ui // hide
@@ -126,23 +126,23 @@ fun RoutePicker() {
 }
 ```
 
-You can also pass an explicit key with `savedState("my_key", initial)` or `saved(initial, key = "my_key")`, and save a navigation stack with `savedBackStack("main", initialRoute, routeSaver)`.
+You can also pass an explicit key with `savedState("my_key", initial)` or `saved(initial, key = "my_key")`, and persist navigation stacks with `savedBackStack("main", initialRoute, routeSaver)`.
 
-## How Android persists saved state (Bundle + encrypted vault)
+## Android storage: `Bundle` + encrypted vault
 
-Android's `savedInstanceState` `Bundle` has a strict binder transaction size limit. Crow protects against `TransactionTooLargeException` automatically:
+Android's `savedInstanceState` `Bundle` enforces a strict binder transaction limit. Crow avoids `TransactionTooLargeException` automatically:
 
-- Values up to the **64 KB** `Bundle` budget stay in `savedInstanceState`. Priority entries such as back stacks (`savedEntry(..., priority = true)`) are kept in the `Bundle` first.
-- When saved state exceeds 64 KB, `CrowActivity` spills excess entries into an atomic, **AES-256-GCM encrypted vault** under `noBackupFilesDir/crow-vault/` backed by `AndroidKeyStore`.
-- Each vault file authenticates the app version code, `Build.FINGERPRINT`, and `Settings.Global.BOOT_COUNT` as GCM associated data, so an OS reboot, firmware update, or tamper discards the vault cleanly.
-- When the activity finishes normally (`isFinishing`), Crow deletes its vault file. Call `LocalSavedState.current?.clear()` on logout or account switch to drop all saved values.
-- Where no `LocalSavedState` registry is provided (plain JVM tests or `@Preview`), `saved()` returns a normal `Signal`.
+- Up to **64 KB** stays in `savedInstanceState`. Priority entries such as back stacks (`savedEntry(..., priority = true)`) are placed in the `Bundle` first.
+- Excess entries spill into an atomic **AES-256-GCM encrypted vault** under `noBackupFilesDir/crow-vault/`, keyed by `AndroidKeyStore`.
+- Each vault file authenticates the app version code, `Build.FINGERPRINT`, and `Settings.Global.BOOT_COUNT` as GCM associated data, so an OS reboot, system update, or tampered file discards the vault cleanly.
+- Normal activity finish (`isFinishing`) deletes the vault file. Call `LocalSavedState.current?.clear()` on logout or account switch to wipe saved values.
+- Where no `LocalSavedState` registry is provided (plain JVM tests or `@Preview`), `saved()` returns an ordinary `Signal`.
 
 ## Process-scoped state (`@CrowApplication` and `ProcessHost`)
 
-State that should live for the entire OS process — repositories, `QueryClient`, `ReactiveStore`, or an `@AppGraph` — must **not** be allocated inside `@Ui fun App()`, because `App()` runs again whenever the `Activity` is recreated.
+Objects that should live for the entire OS process—repositories, `QueryClient`, `ReactiveStore`, or an `@AppGraph`—must **not** be created inside `@Ui fun App()`. `App()` runs again whenever Android recreates the `Activity`.
 
-Create process state once in a `@CrowApplication` function and pass it into `@CrowApp` as an `@Once` parameter:
+Create process-wide state once in a `@CrowApplication` function and pass it into `@CrowApp` as an `@Once` parameter:
 
 ```kotlin title="AppProcess.kt"
 import crow.runtime.CrowApp
@@ -164,17 +164,18 @@ fun App(@Once services: AppServices) {
 }
 ```
 
-`ProcessHost` exposes process-wide capabilities without leaking `android.content.Context` into your state layer:
+`ProcessHost` exposes process-level capabilities without leaking `android.content.Context` into your state layer:
 
-- `owner` — the process-lifetime `Owner` for attaching cleanup (`onCleanup { store.close() }`).
-- `isForeground` — a `Read<Boolean>` signal tracking whether the app is in the foreground.
-- `dataDir` — path to the app's private data directory.
-- `onMemoryPressure { level -> ... }` — callback for `MemoryPressure.Moderate` and `MemoryPressure.Critical`.
-- `get` / `getOrPut` with `ProcessKey<T>` — typed storage on the process host.
+- `owner` — process-lifetime `Owner` for attaching cleanup (`onCleanup { store.close() }`).
+- `isForeground` — `Read<Boolean>` signal tracking whether any window of this process is visible.
+- `dataDir` — writable private app data directory path (or `null` in in-memory test hosts).
+- `isDebug`, `isMainProcess`, `processName` — process metadata.
+- `onMemoryPressure { level -> ... }` — callbacks for `MemoryPressure.Moderate` and `MemoryPressure.Critical`.
+- `get` / `getOrPut` with `ProcessKey<T>` — typed process-scoped storage (closes `AutoCloseable` values on `owner` disposal).
 
-For durable data that must survive full app restarts and reboots, persist it with `crow-store` ([Storage and secrets](/docs/app/storage-and-secrets)).
+For durable data that must survive full app restarts and device reboots, use `crow-store` ([Storage and secrets](/docs/app/storage-and-secrets)).
 
 ## Next
 
-- [How rendering works](/docs/concepts/rendering) — see how Crow maps `@Ui` components to retained `LNode`s and HWUI `RenderNode`s.
+- [How rendering works](/docs/concepts/rendering) — see how Crow maps `@Ui` components to `LNode`s and HWUI `RenderNode`s.
 - [App entry and process](/docs/app/entry-and-process) — configure `@CrowApp`, `@CrowApplication`, splash screens, and system bars.
