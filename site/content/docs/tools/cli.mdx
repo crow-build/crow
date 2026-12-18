@@ -1,30 +1,32 @@
 ---
 title: "The crow CLI"
-description: "Create, build, install, run, and test Crow apps without Gradle using the crow CLI and crow-daemon."
+description: "Create, build, test, lint, format, preview, and ship Crow Android apps without Gradle using the crow CLI and crow-daemon."
 ---
 
-Create a new Crow app, add dependencies, build debug or release APKs, install and launch on a phone, run unit and headless UI tests, and render `@Preview` PNGs from the terminal without Gradle.
+Use the `crow` CLI to scaffold projects, add dependencies, build debug APKs and signed release bundles, run tests, render `@Preview` PNGs, and hot-reload on a phone or headless Android 15 session without Gradle.
 
-The `crow` binary is a thin native Rust executable. Lightweight checks (`crow doctor`, `crow daemon`, `crow schema`, `crow skills`, `crow help`, `crow version`) execute directly in Rust without starting a JVM or touching the daemon lock. Build, test, formatting, and live-reload commands connect over a local socket to `crow-daemon`, a persistent background JVM that keeps the Kotlin K2 compiler, `crow-compiler`, resolved classpaths, and D8/R8 warm between invocations.
+`crow` is a native Rust binary. Commands that do not compile Kotlin (`doctor`, `setup`, `daemon`, `schema`, `skills`, `completions`, `upgrade`, `help`, `version`) run directly in Rust without starting a JVM. Build, test, lint, format, release, and live-reload commands connect over a local socket to `crow-daemon`, a background JVM that keeps Kotlin K2, `crow-compiler`, resolved classpaths, and D8/R8 warm between runs.
 
 ## Create a project with `crow new`
 
-Scaffold a flat Android project with `crow new`:
+Scaffold an Android app from a terminal:
 
 ```bash
 crow new notes-app
 ```
 
-By default, `crow new` creates:
+When run in an interactive terminal without arguments, `crow new` prompts for the project name and options. Pass `--yes` to accept defaults without prompts.
 
-- `crow.jsonc` — single manifest for both `crow build` and Gradle (`--toml` generates `crow.toml` instead).
-- `src/main/kotlin/<pkg>/App.kt` — `@CrowApp` entry point (with `@CrowApplication` and `@AppGraph` when `--inject` is set).
-- `src/main/kotlin/<pkg>/home/HomeScreen.kt` and `Counter.kt` — initial feature package with state.
-- `src/test/kotlin/<pkg>/home/CounterTest.kt` — a plain-JVM unit test runnable with `crow test`.
-- `src/test/kotlin/<pkg>/home/HomeScreenTest.kt` — a headless Robolectric UI test (`crow-ui-test`) runnable with `crow test`.
-- `.agents/skills/` and `.claude/skills/` — the six public Crow Agent Skills (pass `--no-skills` to skip).
+By default, `crow new` writes:
 
-Common flags:
+- `crow.jsonc` — single manifest read by `crow build` and Gradle (`--toml` generates `crow.toml` instead).
+- `src/main/kotlin/<pkg>/App.kt` — `@CrowApp` entry point (plus `@CrowApplication` and `@AppGraph` with `--inject`).
+- `src/main/kotlin/<pkg>/home/HomeScreen.kt` and `Counter.kt` — starter feature with state in a plain Kotlin class.
+- `src/test/kotlin/<pkg>/home/CounterTest.kt` and `HomeScreenTest.kt` — a plain-JVM unit test and a headless Robolectric UI test.
+- `src/main/res/` — adaptive launcher icon XMLs ready for Play Store bundles.
+- `AGENTS.md`, `CLAUDE.md`, `.mcp.json`, `.claude/settings.json`, `.codex/config.toml`, `opencode.json`, and `.agents/skills/` + `.claude/skills/` — agent configuration and the six bundled Crow Agent Skills (pass `--no-skills` to skip skills).
+
+Add a design system, file-based routing, compile-time DI, or Gradle files with flags:
 
 ```bash
 crow new coffee-journal \
@@ -37,7 +39,7 @@ crow new coffee-journal \
 
 ## Add dependencies and lock resolution
 
-Add Crow modules (managed by the Crow BOM) or standard Maven coordinates with `crow add`:
+Add Crow modules (versioned through the Crow BOM) or Maven coordinates with `crow add`:
 
 ```bash
 crow add crow-query
@@ -45,11 +47,11 @@ crow add crow-store
 crow add org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2 --test
 ```
 
-The first `crow build` or `crow test` resolves dependencies (and `testDependencies`) from the repositories in `crow.jsonc` and writes `crow.lock`, then keeps resolved classpaths warm in `crow-daemon`. Pass `--locked` to `crow build` or `crow test` in CI to require `crow.lock` to match `crow.jsonc` with no network resolution.
+The first `crow build` or `crow test` resolves `dependencies` and `testDependencies` from the repositories in `crow.jsonc`, writes `crow.lock`, and caches classpaths in `crow-daemon`. Pass `--locked` in CI to require `crow.lock` and cached runtimes to match with no network access.
 
-## Build, install, and run without Gradle
+## Build and run without Gradle
 
-Build a debug APK or install and launch it directly on a connected phone or emulator:
+Build a debug APK, launch it on a device, or package a signed release APK or Android App Bundle (`.aab`):
 
 ```bash
 # Build a debug APK
@@ -58,24 +60,51 @@ crow build
 # Build, install, and launch on a specific device
 crow run -s <serial>
 
-# Build a release APK with in-process R8 minification
-crow build --release --minify --locked
+# Build a signed release APK (R8 shrinking is enabled by default)
+crow build --release --locked
+
+# Build a signed Google Play App Bundle (.aab) and universal .apks
+crow build --release --bundle --apks --locked
 ```
 
-Under the hood, `crow build` runs Crow's Gradle-free Android pipeline inside `crow-daemon`: manifest validation, `@CrowApp` / `crow-router` codegen, `aapt2` resource compilation and linking, warm Kotlin K2 + `crow-compiler`, in-process D8 (or R8 with `--minify`), and APK packaging/signing. When every input and the output artifact match the build fingerprint stored next to the APK/AAB, `crow build` skips all stages and prints `Up to date` (`"upToDate": true` with `--json`); partial edits skip unchanged stages (for example, Kotlin-only edits skip resource linking, and value-only resource edits skip Kotlin compilation and dexing). For Google Play Android App Bundles (`.aab`) and release keystore workflows, use Gradle with the same `crow.jsonc` (see [Releasing](/docs/tools/releasing)).
+`crow build` runs Crow's Android pipeline inside `crow-daemon`: manifest validation, `@CrowApp` and `crow-router` codegen, `aapt2` resource compilation and linking, incremental Kotlin K2 + `crow-compiler`, in-process D8 (or R8 on release builds; pass `--no-minify` to disable), and APK or AAB packaging and signing. Release builds require signing credentials (`CROW_RELEASE_*`, `keystore.properties`, or `android.signing`) and never fall back to the debug keystore.
 
-## Run tests and format code
+Incremental builds track both whole-build and per-stage inputs:
 
-- `crow test [filter]` compiles main and test sources and executes plain-JVM `@Test` suites (`kotlin.test.Test`, JUnit 4, JUnit 5) in-process and `@RunWith(RobolectricTestRunner::class)` UI tests (`crow-ui-test`) in an isolated forked headless worker — see [Unit tests](/docs/tools/unit-tests) and [UI tests](/docs/tools/ui-tests).
-- `crow preview --out <dir>` scans `@Preview` and `@PreviewGraph` functions and renders deterministic PNG snapshots (plus optional `.tree.txt` dumps with `--dump`) and `previews.json` without Gradle or an emulator.
-- `crow format` formats Kotlin sources with `ktfmt` (kotlinlang style); pass `--check` in CI to fail without modifying files.
-- Add `--json` before or after any supported command (`crow --json build`, `crow test --json`, `crow preview --out build/previews --json`) for machine-readable output.
+- When every input and the output artifact match the saved build fingerprint, `crow build` skips every stage and prints `Up to date` (`"upToDate": true` with `--json`).
+- Partial edits skip unchanged stages: Kotlin-only edits skip resource linking and run incremental K2 compilation; value-only resource edits skip Kotlin compilation and dexing.
 
-## How `crow-daemon` stays fast
+You can also run the same project with Gradle and Android Studio from the same `crow.jsonc` (see [Releasing](/docs/tools/releasing) and [Android Studio and editors](/docs/tools/editors)).
 
-The first command that needs the JVM auto-spawns `crow-daemon`, records its PID and socket in `~/.crow/daemon.json` (or `$CROW_HOME/daemon.json`), and keeps the K2 compiler, resolved classpaths, and D8 warmed across builds. Concurrent `crow` commands wait cleanly for daemon startup instead of racing on the lock. Manage it with `crow daemon status|start|stop|restart|logs` (`crow daemon logs` filters to the current project or `-C <dir>` plus global lines).
+## Test, lint, format, and preview
+
+| Command | What it does |
+| --- | --- |
+| `crow test [filter]` | Runs plain-JVM `@Test` suites in-process and `@RunWith(RobolectricTestRunner::class)` UI tests in a forked Android 15 headless worker. |
+| `crow preview --out <dir>` | Renders `@Preview` and `@PreviewGraph` functions headlessly to PNGs, optional `.tree.txt` dumps (`--dump`), and `previews.json`. |
+| `crow lint` | Checks architecture and file-size rules (`CL1001`–`CL1004`) plus K2 correctness warnings (`CR3001`–`CR3005`); pass `--strict` to fail on warnings. |
+| `crow format [paths...]` | Formats Kotlin sources with `ktfmt` (kotlinlang style); pass `--check` in CI to exit non-zero on unformatted files. |
+| `crow dev` / `crow dev --headless` | Launches a hot-reload session on a phone, emulator, or headless Android 15 runtime. |
+| `crow inspect` / `crow act` | Inspects semantic snapshots, UI trees, signals, screenshots, and traces, or drives a running app from the terminal. |
+| `crow keys` / `crow publish` | Generates Google Play upload keystores and publishes signed `.aab` bundles via Play Developer API v3. |
+
+Pass `--json` before or after any supported command (`crow --json build`, `crow test --json`) for structured JSON output.
+
+## Manage `crow-daemon`
+
+The first command that needs the JVM starts `crow-daemon` and writes its PID and socket metadata to `~/.crow/daemon.json` (or `$CROW_HOME/daemon.json`). Concurrent commands wait for startup instead of failing on locks.
+
+```bash
+crow daemon status
+crow daemon restart
+crow daemon sessions
+crow daemon logs -n 100
+```
+
+`crow daemon logs` filters to the current project (or `-C <dir>`) plus global daemon lines. On Linux hosts with ≤ 2.5 GiB RAM, `crow-daemon` automatically activates the small-machine memory profile (see [Cloud & headless development](/docs/tools/cloud-and-headless)).
 
 ## Next
 
-- Edit Kotlin and see updates on your phone in under a second with [Hot reload](/docs/tools/hot-reload).
-- Look up every CLI flag in [CLI commands](/docs/reference/cli-commands).
+- Edit Kotlin and see updates on a phone or headless session in [Hot reload](/docs/tools/hot-reload).
+- Look up every command, subcommand, and flag in [CLI commands](/docs/reference/cli-commands).
+- Package signed release bundles and publish to Google Play in [Releasing](/docs/tools/releasing).
