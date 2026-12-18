@@ -1,39 +1,39 @@
 ---
 title: "Coming from Jetpack Compose"
-description: "Side-by-side mental model and API comparison for Android developers familiar with Jetpack Compose."
+description: "Mental model, API map, and side-by-side Kotlin examples for Android developers moving from Jetpack Compose to Crow."
 ---
 
-If you know `Row`, `Column` and `Modifier`, you can already read much of a Crow screen. [Compare the same Kotlin component side by side](/#from-compose), or start here to see what changes when you port one.
+If you know `Row`, `Column`, and `Modifier`, you can already read most Crow screens. You can also [compare components interactively on the homepage](/#from-compose).
 
-Crow has its own Android renderer. You can embed an [Android View](/docs/ui/native-view). Existing composables need to be rewritten as Crow components.
+Crow has its own Android renderer. You can embed an [Android `View`](/docs/ui/native-view) with `NativeView`, while existing `@Composable` functions must be rewritten as `@Ui` components.
 
-## The mental model shift
+## Mental model
 
-In Jetpack Compose, reading state during composition lets Compose schedule recomposition of the affected scope. It can skip work, and reads in later phases can avoid composition entirely. See [Compose phases](https://developer.android.com/develop/ui/compose/phases).
+In Jetpack Compose, reading state during composition schedules recomposition of the affected scope; Compose can skip unchanged scopes, and reads in layout or draw phases avoid composition ([Compose phases](https://developer.android.com/develop/ui/compose/phases)).
 
-In Crow, a `@Ui` function runs once when mounted. It creates the nodes for its part of the screen. When a signal changes, Crow updates the properties that read it. A conditional can still add or remove a whole branch.
+In Crow, a `@Ui` function runs **once** when it mounts. It creates render nodes and wires reactive bindings directly to their properties. When a signal changes, only those bound properties update—the `@Ui` function never re-runs. Conditionals (`if`/`when`) and keyed lists (`For`, `LazyColumn`) still add or remove subtrees when structure changes.
 
 | Concept | Jetpack Compose | Crow |
 |---|---|---|
 | Component annotation | `@Composable` | `@Ui` |
-| Re-execution on state change | Recomposes affected scopes | Never re-runs; updates bound properties directly |
+| On state change | Recomposes affected scopes | Never re-runs; updates bound node properties |
 | Local state | `remember { mutableIntStateOf(0) }` | `var count by signal(0)` |
 | Derived state | `remember { derivedStateOf { count * 2 } }` | `val doubled by { count * 2 }` |
 | Process-death state | `rememberSaveable { mutableStateOf("") }` | `var query by saved("")` |
-| Side effects | `LaunchedEffect(key) { ... }`, `DisposableEffect` | `effect({ key }) { value, prev -> ... }` with `onCleanup { }` |
-| Coroutines in handlers | `rememberCoroutineScope()` | `currentCoroutineScope()` captured at mount, or `action { }` |
-| Stability annotations | `@Stable`, `@Immutable` | Not needed; mark invariant params `@Once` |
-| Conditional UI | `if (show) { ... }` (recomposed) | `if (show) { ... }` (compiler-lowered to `uiSwitch`) |
-| Dynamic small list | `items.forEach { ... }` | `For(items, key = { it.id }) { ... }` |
-| Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.fillMaxSize()) { items(list, key = ...) { ... } }` (or `Modifier.weight(1f)` inside a bounded `Column`) |
+| Side effects | `LaunchedEffect(key)`, `DisposableEffect(key)` | `effect({ key }) { value, prev -> ... }` with `onCleanup { }` |
+| Coroutines in handlers | `rememberCoroutineScope()` | Capture `currentCoroutineScope()` at mount, or use `action { }` |
+| Stability hints | `@Stable`, `@Immutable` | Not needed; mark constant params `@Once` |
+| Conditional UI | `if (show) { ... }` | `if (show) { ... }` (lowered to `uiIf` / `uiSwitch`) |
+| Small dynamic list | `items.forEach { ... }` | `For(items, key = { it.id }) { ... }` |
+| Scrollable list | `LazyColumn { items(list, key = ...) { ... } }` | `LazyColumn(Modifier.fillMaxSize()) { items(list, key = ...) { ... } }` (or `Modifier.weight(1f)` in a bounded `Column`) |
 | Process-scoped state | `ViewModel` + `SavedStateHandle` | `@CrowApplication` / `@AppGraph` + `StateHolder` + `saved()` |
-| Clear focus / dismiss keyboard | `LocalFocusManager.current.clearFocus()` | Capture `val focus = focusController()` at mount, then call `focus.clearFocus()` |
+| Clear focus / keyboard | `LocalFocusManager.current.clearFocus()` | Capture `val focus = focusController()` at mount, call `focus.clearFocus()` |
 
 ## Side-by-side examples
 
-### State and derived values
+### Local state and derived values
 
-Tap **Add one** to update the quantity and the total. In Compose, simple multiplication can run directly during composition. In Crow, `val total by { ... }` keeps the calculation live after the component mounts.
+Tapping **Add one** increments `quantity` and updates `total`. Compose recomputes `val total` during recomposition. Crow uses `val total by { ... }` so the total updates after mount whenever `quantity` or `unitPrice` changes.
 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
@@ -89,11 +89,11 @@ Tap **Add one** to update the quantity and the total. In Compose, simple multipl
   </Tab>
 </Tabs>
 
-The total also updates if the parent changes `unitPrice`. Crow gives plain `@Ui` parameters a live getter, so the calculation can read the current price.
+Plain `@Ui` parameters get a live getter from the compiler, so `total` also updates if the parent passes a changing `unitPrice`.
 
 ### Effects and cleanup
 
-In Compose, `LaunchedEffect` and `DisposableEffect` restart when their explicit key parameters change. In Crow, `effect` splits tracking from running: dependencies read in the first lambda are tracked automatically, and `onCleanup` runs before the next execution and on unmount ([Effects and ownership](/docs/concepts/effects)).
+Compose restarts `DisposableEffect` when its key arguments change. Crow's `effect` separates dependency tracking (first lambda) from side effects (second lambda). `onCleanup` runs before the next execution and on unmount ([Effects and ownership](/docs/concepts/effects)).
 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
@@ -142,7 +142,7 @@ In Compose, `LaunchedEffect` and `DisposableEffect` restart when their explicit 
 
 ### Dynamic lists
 
-In Compose, calling `items.forEach { ... }` inside a `Column` works because the `Column` recomposes when `items` changes. In Crow, a plain `forEach` runs only once at mount. Use `For` for small non-scrolling dynamic lists, or `LazyColumn` for scrollable lists.
+In Compose, `tags.forEach` inside a `Column` runs again on recomposition. In Crow, a plain `forEach` runs once at mount and never reacts to list changes (warning [`CR3001`](/docs/reference/diagnostics#cr3001)). Use `For` for small non-scrolling lists or `LazyColumn` for scrollable lists.
 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
@@ -183,7 +183,7 @@ In Compose, calling `items.forEach { ... }` inside a `Column` works because the 
 
 ### Async data loading
 
-Compose apps often keep `Loading` / `Success` / `Error` sealed classes inside a `ViewModel`'s `StateFlow`. Crow provides `resource` (and `crow-query` for cached server data) paired with `Loading` and `Errored` boundaries ([Async: resources, loading and errors](/docs/concepts/async)).
+Compose screens often collect a `Loading` / `Error` / `Ready` sealed class from a `ViewModel`'s `StateFlow`. Crow pairs `resource` (or `crow-query` for cached server data) with `Loading` and `Errored` boundaries ([Async: resources, loading and errors](/docs/concepts/async)).
 
 <Tabs items={["Jetpack Compose", "Crow"]}>
   <Tab value="Jetpack Compose">
@@ -228,22 +228,22 @@ Compose apps often keep `Loading` / `Success` / `Error` sealed classes inside a 
   </Tab>
 </Tabs>
 
-## Habits to unlearn
+## Habits to drop
 
-1. **Do not read a signal into a plain `val`.** Writing `val doubled = count * 2` inside a `@Ui` body would freeze `doubled` at mount time. The Crow compiler catches this with [`CR1001`](/docs/concepts/compiler#cr1001) and asks you to use `val doubled by { count * 2 }` or `untrack { ... }`.
-2. **Do not collapse a screen into one `UiState` data class copied on every edit.** Copying a whole `UiState` notifies every node that reads that signal. Use one signal per field in a plain class or `StateHolder` ([App structure](/docs/app/structure)).
-3. **Do not hoist reactive state to plain values at every intermediate layer.** Passing a `Read<T>` or state holder through containers lets only the leaf nodes subscribe. Reusable leaf components still take plain parameters because the compiler lowers them into live getters.
-4. **Do not build `ViewModel` or `LifecycleOwner` layers.** Configuration changes are handled by Crow's reactive `SystemConfig` without tearing down state, process-wide objects live in `@CrowApplication` / `@AppGraph` ([App entry and process](/docs/app/entry-and-process)), and process-death state uses [`saved()`](/docs/concepts/saved-state).
+1. **Do not read reactive state into a plain `val`.** `val doubled = count * 2` inside `@Ui` runs once and freezes. The compiler rejects it with [`CR1001`](/docs/concepts/compiler#cr1001); use `val doubled by { count * 2 }` or `untrack { count * 2 }`.
+2. **Do not copy one screen-wide `UiState` data class on every edit.** Copying one object notifies every node subscribed to that signal. Put one signal per independent field on a plain class or `StateHolder` ([App structure](/docs/app/structure)).
+3. **Do not unpack state into plain values at every intermediate container.** Pass a `Read<T>` or state holder down so only leaf nodes subscribe. Reusable leaf components can still accept plain parameters because the compiler gives them live getters.
+4. **Do not add `ViewModel` or `LifecycleOwner` layers.** Configuration changes update `SystemConfig` signals in place, process-wide services live in `@CrowApplication` or `@AppGraph` ([App entry and process](/docs/app/entry-and-process)), and process-death state uses [`saved()`](/docs/concepts/saved-state).
 
-## API details that stay familiar (and a few that differ)
+## API differences to know
 
-- **Layouts and modifiers:** `Box`, `Row`, `Column`, `FlowRow`, `Spacer`, `Modifier.padding`, `.fillMaxSize`, `.weight`, `.clip`, `.background`, `.clickable`, `.verticalScroll`, and `Arrangement.spacedBy` work like Compose (`Row` also defaults to `Alignment.Top`).
-- **`fillMaxSize()` / `fillMaxHeight()` inside a bounded `Column`:** Matches Compose for `Column(Modifier.fillMaxSize()) { Header(); LazyColumn(Modifier.fillMaxSize()) }` (fills the remaining height below the header) and inside an unbounded `Column` such as `VerticalScroll` (wraps content). Differs from Compose when siblings follow or share space: Crow treats an unweighted filling child in a bounded `Column` as an implicit `weight(1f)`, so a trailing `Footer()` after `LazyColumn(Modifier.fillMaxSize())` keeps its measured height instead of being squished to `0 px`, and mixing `fillMaxHeight()` with `weight(1f)` splits the remaining height proportionally instead of starving `weight(1f)` to `0 px`.
-- **Colors:** Crow represents colors as ARGB `Int` values (plus perceptual helpers in `crow-color`), rather than a `Color` wrapper value class.
-- **Custom `Layout`:** `measurePolicy` takes `(measurables, maxWidth: Int, maxHeight: Int)` (with `UnboundedSize` for unbounded axes) rather than a `Constraints` object ([Layout](/docs/ui/layout)).
-- **Scoped modifiers:** `Modifier.weight(...)` and `Modifier.align(...)` do not require `RowScope`, `ColumnScope`, or `BoxScope` receivers.
+- **Layouts and modifiers:** `Box`, `Row`, `Column`, `FlowRow`, `Spacer`, `Modifier.padding`, `.fillMaxSize`, `.weight`, `.clip`, `.background`, `.clickable`, `.verticalScroll`, and `Arrangement.spacedBy` match Compose names and defaults (`Row` defaults to `Alignment.Top`).
+- **No receiver scopes on modifiers:** `Modifier.weight(...)` and `Modifier.align(...)` do not require `RowScope`, `ColumnScope`, or `BoxScope`.
+- **`fillMaxSize()` / `fillMaxHeight()` in a bounded `Column`:** Matches Compose for `Column(Modifier.fillMaxSize()) { Header(); LazyColumn(Modifier.fillMaxSize()) }` and inside unbounded scrolls. Unlike Compose, Crow treats an unweighted filling child in a bounded `Column` as an implicit `weight(1f)`: a trailing `Footer()` keeps its height instead of collapsing to `0 px`, and mixing `fillMaxHeight()` with `weight(1f)` splits remaining space proportionally.
+- **Colors:** Crow uses ARGB `Int` values (with OKLCH helpers in `crow-color`) rather than a `Color` value class.
+- **Custom `Layout`:** `measurePolicy` receives `(measurables, maxWidth: Int, maxHeight: Int)` (with `UnboundedSize` for unbounded axes) instead of a `Constraints` object ([Layout](/docs/ui/layout)).
 
 ## Next
 
-- [Components run once](/docs/concepts/components) — dig into how `@Ui` functions, live props, and `@Once` work.
-- [Signals and derived values](/docs/concepts/signals) — learn the reactive primitives underneath every Crow screen.
+- [Components run once](/docs/concepts/components) — live props, `@Once`, `if`/`when`, and `For`.
+- [Signals and derived values](/docs/concepts/signals) — the reactive primitives behind every screen.

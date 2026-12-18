@@ -1,22 +1,20 @@
 ---
 title: "The compiler and its diagnostics"
-description: "What crow-compiler lowers at K2 IR time and how compile-time diagnostics catch reactivity and DI mistakes early."
+description: "What crow-compiler checks at K2 FIR time (CR1xxx–CR4xxx) and what it lowers at K2 IR time for zero-recomposition Android UI."
 ---
 
-By the end of this page, you will know what `crow-compiler` checks during K2 frontend analysis (FIR), what it lowers during K2 IR generation, and how to fix every reactivity diagnostic (`CR1001`–`CR1005`).
+Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically under the `crow` CLI and the `build.crow.app` Gradle plugin. It does two things:
 
-Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically in `crow build` / `crow dev` / `crow test` and in Gradle projects configured with `build.crow.app`. It has two jobs:
+1. **Checks reactivity, DI, lifecycle, and AGSL mistakes at compile time** (`CR1001`–`CR4005`).
+2. **Lowers `@Ui`, `saved()`, and `@AppGraph` Kotlin into low-allocation bytecode.**
 
-1. **Catch reactivity and dependency-injection mistakes at compile time** (`CR1001`–`CR1005` and `CR2001`–`CR2007`) instead of letting them freeze silently or crash at runtime.
-2. **Lower readable Kotlin into low-allocation reactive bytecode** without changing how you write `@Ui` code.
+## Reactivity errors (`CR1001`–`CR1005`)
 
-## Compile-time reactivity diagnostics (`CR1001`–`CR1005`)
-
-Crow's frontend checkers (`CrowFirCheckers`) inspect `@Ui` functions and class declarations before bytecode is emitted.
+`CrowFirCheckers` inspects `@Ui` functions and classes before bytecode generation.
 
 ### `CR1001`
 
-**Cause:** A plain `val` inside a `@Ui` body reads a reactive source — a delegated signal (`var x by signal(...)`), a derived value (`val y by { ... }`), a `Read.value` / primitive `.intValue` read, or a live (non-`@Once`) `@Ui` parameter. Because `@Ui` functions run once at mount, that `val` would silently freeze on its initial value.
+A plain `val` inside `@Ui` reads a reactive source—a delegated signal (`var x by signal(...)`), a derived value (`val y by { ... }`), `Read.value` / `.intValue`, or a live (non-`@Once`) `@Ui` parameter. Because `@Ui` runs once at mount, that `val` would freeze on its initial value.
 
 ```kotlin expect-error=CR1001 title="CR1001: frozen read in val"
 import crow.runtime.Ui // hide
@@ -34,7 +32,7 @@ fun FrozenTotal() {
 }
 ```
 
-**Fix:** Use `val doubled by { count * 2 }` to keep it reactive, or `untrack { count * 2 }` if you deliberately want a one-time mount snapshot:
+**Fix:** use `val doubled by { count * 2 }` to keep it live, or `untrack { count * 2 }` for an intentional mount-time snapshot:
 
 ```kotlin title="CR1001 fix"
 import crow.runtime.Ui // hide
@@ -61,7 +59,7 @@ fun ReactiveTotal() {
 
 ### `CR1002`
 
-**Cause:** A signal (delegated `var` or `.value` / `.intValue` / etc.) is assigned directly inside a `@Ui` body while the component is mounting its UI.
+A signal is written directly inside a `@Ui` body while mounting UI.
 
 ```kotlin expect-error=CR1002 title="CR1002: write during UI mount"
 import crow.runtime.Ui // hide
@@ -77,7 +75,7 @@ fun MutateDuringMount() {
 }
 ```
 
-**Fix:** Move state writes into an event handler (`onClick`), an `effect`, or an `action`, or initialize the signal with the right starting value / derive it with `val by { }`:
+**Fix:** move writes into an event handler (`onClick`), an `effect`, or an `action`, or initialize/derive the value instead:
 
 ```kotlin title="CR1002 fix"
 import crow.material3.Button // hide
@@ -98,7 +96,7 @@ fun MutateInHandler() {
 
 ### `CR1003`
 
-**Cause:** A class property or constructor parameter holds a `@Ui` function type (directly or inside a generic type argument or typealias). Because `crow-compiler` rewrites `@Ui` function types at IR time to add a hidden `UiScope` parameter, storing them on arbitrary classes would break cross-module ABI compatibility.
+A class property or constructor parameter holds a `@Ui` function type (directly, inside a generic type argument, or via a typealias). `crow-compiler` appends a hidden `UiScope` parameter to `@Ui` function types at IR time, so storing them on arbitrary classes would break cross-module ABI compatibility.
 
 ```kotlin expect-error=CR1003 title="CR1003: @Ui lambda stored on a class"
 import crow.runtime.Ui // hide
@@ -107,7 +105,7 @@ import crow.runtime.Ui // hide
 class TabItem(val title: String, val content: @Ui () -> Unit)
 ```
 
-**Fix:** Store plain data on the class and render it inside a `@Ui` function, or accept `@Ui` lambdas as parameters of a `@Ui` function:
+**Fix:** store plain data on the class and pass `@Ui` lambdas as parameters to `@Ui` functions:
 
 ```kotlin title="CR1003 fix"
 import crow.runtime.Once // hide
@@ -128,42 +126,67 @@ fun TabFrame(@Once spec: TabSpec, content: @Ui () -> Unit) {
 
 ### `CR1004`
 
-**Cause:** A `return` sits in the middle of a branch whose condition is reactive, for example inside a `for` loop. Guard clauses are fine: `if (cond) { ...; return }` becomes `if`/`else` with the rest of the body in the other branch. A return from the middle of a branch can't be rewritten that way, because the branch's body is compiled into a lambda that mounts and unmounts on its own. See the [reference](/docs/reference/diagnostics#cr1004) for an example and the fix.
+A `return` sits in the middle of a reactive branch (for example, inside a loop). Top-level guard clauses (`if (cond) { ...; return }`) are rewritten into `if`/`else` automatically, while mid-branch returns cannot leave a branch lambda. See [`CR1004` in the diagnostics reference](/docs/reference/diagnostics#cr1004).
 
 ### `CR1005`
 
-**Cause:** A bare reactive read is passed directly to an `@Once` parameter (or a `@Props`-carrier parameter such as `Modifier`) of a `@Ui` or `@Props` call — for example, `Button(style = if (selected) SelectedStyle else IdleStyle)` or `Box(if (selected) Modifier.padding(8.dp) else Modifier.padding(4.dp))`. Because `@Once` parameters are evaluated once at mount, the argument would silently freeze. Move the reactive value into a live block (`style { background { ... } }` or `Modifier.background(...)`), branch outside the component (`if (selected) A() else B()`), or wrap an intentional mount-time read in `untrack { ... }`. See the [reference](/docs/reference/diagnostics#cr1005) for an example and the fix.
+A bare reactive read is passed directly to an `@Once` parameter (or `@Props` carrier such as `Modifier`)—for example, `Button(style = if (selected) SelectedStyle else IdleStyle)`. Because `@Once` arguments evaluate once at mount, the value would freeze. Move the reactive read into a live block (`style { background { ... } }` or `Modifier.background(...)`), branch outside the call (`if (selected) A() else B()`), or wrap an intentional mount read in `untrack { ... }`. See [`CR1005` in the diagnostics reference](/docs/reference/diagnostics#cr1005).
 
-## Dependency-injection diagnostics (`CR2001`–`CR2007`)
+## Dependency-injection errors (`CR2001`–`CR2007`)
 
-When you use `crow-inject`, the same compiler plugin validates every `@AppGraph` at compile time (`CrowInjectErrors`):
+When using `crow-inject`, `CrowInjectErrors` validates every `@AppGraph` at compile time:
 
 | Code | Meaning |
 |---|---|
 | `CR2001` | Missing binding for a required dependency (prints the full dependency chain) |
 | `CR2002` | Duplicate binding for the same `(Type, Qualifier)` key or route type |
 | `CR2003` | Dependency cycle not broken by `Lazy<T>` or `() -> T` |
-| `CR2004` | Scope violation (a longer-lived scope depends on a shorter-lived or unavailable scope) |
+| `CR2004` | Scope violation (longer-lived scope depends on a shorter-lived or unavailable scope) |
 | `CR2005` | Invalid `@ContributesBinding` target, scope, or supertype inference |
 | `CR2006` | `Overrides { }` attempts to replace a binding scoped at or above the override boundary |
 | `CR2007` | Malformed `@Inject`, `@AppGraph`, `@KeyedScope`, or `@ScopeKey` declaration |
 
-See [Dependency injection](/docs/app/dependency-injection) for usage and [Compiler diagnostics](/docs/reference/diagnostics) for the complete reference of every `CR` code.
+## Correctness warnings (`CR3001`–`CR3005`)
+
+These warnings flag common runtime bugs (`crow lint --strict` promotes them to errors):
+
+| Code | Warning |
+|---|---|
+| `CR3001` | Reactive read inside a Kotlin `for` / `.forEach` loop in `@Ui` (use `For` or `LazyColumn`) |
+| `CR3002` | Context lookup (`router()`, `windowInsets()`, `focusController()`, `Local*.current`, etc.) inside an unowned handler lambda |
+| `CR3003` | Signal write inside a derived computation (`val x by { ... }` or `derived { ... }`) |
+| `CR3004` | Calling `createGraph(...)` inside `@Ui` instead of `@CrowApplication` |
+| `CR3005` | Unowned `postDelayed(...)` or listener registration inside `@Ui` without `onCleanup` / `currentCoroutineScope()` |
+
+## AGSL shader diagnostics (`CR4001`–`CR4005`)
+
+For compile-time constant AGSL strings passed to `ShaderBrush` or `Modifier.contentShader`, `AgslShaderChecker` validates syntax and uniform bindings:
+
+| Code | Severity | Meaning |
+|---|---|---|
+| `CR4001` | Error | Syntax or structural error in the AGSL shader source |
+| `CR4002` | Error | Uniform name set in `ShaderUniforms` is not declared in the shader |
+| `CR4003` | Error | `ShaderUniforms` setter type does not match the uniform's AGSL type |
+| `CR4004` | Warning | `ShaderUniforms.color(...)` targets a `half4`/`float4`/`vec4` without `layout(color)` |
+| `CR4005` | Warning | Declared AGSL `uniform` is never set in `uniforms { ... }` |
+
+See [Compiler diagnostics](/docs/reference/diagnostics) for examples and fixes for every code.
 
 ## What `crow-compiler` lowers at K2 IR time
 
-Understanding the IR lowering passes explains why idiomatic Crow code stays fast without hand-written optimizations:
+`CrowIrGenerationExtension` runs four IR passes in order:
 
-1. **Scope threading (`UiScopeLowering`):** Every `@Ui` function receives a hidden trailing `$ui: UiScope` parameter, and every `@Ui` function type (`@Ui () -> Unit`) receives the same trailing `UiScope` parameter across module boundaries.
-2. **Dual-slot live props:** Every non-`@Once`, non-function parameter of a non-inline `@Ui` function gets a nullable getter (`Prop<T>?`, or unboxed `IntProp?`, `LongProp?`, `FloatProp?`, `DoubleProp?`, `BooleanProp?`). Static call-site arguments pass `null` for the getter; reactive arguments pass a getter or forward the caller's getter.
-3. **Compiled `LocalGraph` & binding fusion:** Local `signal`s, `derived`s, and bindings inside a `@Ui` function are lowered into a single generated `LocalGraph` subclass per component instance with plain fields and a `Long` dirty bitmask — avoiding per-signal and per-binding object allocations. When a prop getter is a `LocalSlot` backed by that `LocalGraph`, `bind` / `bindInt` fuses the node update straight into `LocalGraph.update(dirtyMask)`.
-4. **Thunk tables (`RefTable`, `IntTable`, …):** Dynamic prop getters share generated table interfaces and slot objects rather than allocating a separate closure class for every reactive argument.
-5. **Control-flow lowering:** Reactive `if` statements inside `@Ui` lower to `uiIf` (single branch, unboxed) or `uiSwitch` (multi-branch `if`/`else` and `when`), giving each branch its own `Owner`. A `when` with a changing subject lowers to `uiWhen`, which hands each branch a live read of the subject. Guard clauses (`if (cond) { ...; return }`) are first rewritten into `if`/`else`, with the rest of the body in the other branch.
-6. **Intrinsic modifier fusion:** Chains of `@IntrinsicModifier` calls (`Modifier.padding(...).background(...).fillMaxSize()`) on `@FusedModifiers` containers write directly onto the `LNode`'s intrinsic fields without allocating intermediate modifier chain nodes.
-7. **Deterministic saved keys (`SavedKeyLowering`):** Every `saved(...)` call without an explicit key receives a declaration-scoped key (`"<enclosingFqName>#<name>"`) that stays stable across branch toggles ([State that survives](/docs/concepts/saved-state)).
-8. **Hot-reload hooks (`HotReloadLowering`):** Enabled only on the `crow dev` path (`-P plugin:build.crow:hotReload=true`). Wraps `@Ui` components with `HotRegistry` mount hooks so delta DEX updates can remount edited components while preserving their `LocalGraph` and `signal` values ([Hot reload](/docs/tools/hot-reload)).
+1. **Deterministic saved keys (`SavedKeyLowering`):** injects declaration-scoped keys (`"<enclosingFqName>#<name>"` or `"<classFqName>.<propertyName>"`) into every `saved(...)` call without an explicit key ([State that survives](/docs/concepts/saved-state)).
+2. **Compile-time DI (`InjectLowering`):** lowers `@AppGraph` and `createGraph<G>()` into direct Kotlin constructor and factory calls with no reflection ([Dependency injection](/docs/app/dependency-injection)).
+3. **UI scope, live props, `LocalGraph`, control flow, and modifier fusion (`UiScopeLowering`):**
+   - Threads a hidden trailing `$ui: UiScope` parameter through `@Ui` functions and `@Ui` function types.
+   - Adds nullable dual-slot prop getters (`Prop<T>?`, `IntProp?`, `LongProp?`, `FloatProp?`, `DoubleProp?`, `BooleanProp?`) to non-`@Once` parameters, backed by shared thunk tables (`RefTable`, `IntTable`, …) instead of per-argument closure classes.
+   - Compiles local `signal`s, derived values, and bindings inside a `@Ui` function into one generated `LocalGraph` subclass with plain fields and a `Long` dirty bitmask; `bind` / `bindInt` fuse `LocalSlot` reads straight into `LocalGraph.update(dirtyMask)`.
+   - Rewrites guard clauses (`if (cond) { ...; return }`) and lowers reactive `if` / `when` statements to `uiIf`, `uiSwitch`, and `uiWhen`.
+   - Fuses `@IntrinsicModifier` chains on `@FusedModifiers` containers into direct writes on `LNode` fields.
+4. **Hot-reload hooks (`HotReloadLowering`):** enabled only on `crow dev` (`-P plugin:build.crow:hotReload=true`). Wraps `@Ui` functions with `HotRegistry` hooks so delta DEX reloads swap implementations while preserving `LocalGraph` and `signal` values ([Hot reload](/docs/tools/hot-reload)).
 
 ## Next
 
-- [Compiler diagnostics reference](/docs/reference/diagnostics) — look up every `CR1xxx` and `CR2xxx` diagnostic code.
-- [Layout](/docs/ui/layout) — start building UI with Crow's layout containers and modifiers.
+- [Compiler diagnostics reference](/docs/reference/diagnostics) — full reference and fixes for `CR1001`–`CR4005` and `CL1001`–`CL1004`.
+- [Layout](/docs/ui/layout) — build screens with `Box`, `Row`, `Column`, `FlowRow`, `Layout`, and modifiers.
