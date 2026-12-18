@@ -1,23 +1,11 @@
 ---
 title: "Markdown"
-description: "Render CommonMark and GitHub Flavored Markdown, including math, Mermaid diagrams and highlighted code, and stream an LLM answer token by token without redrawing finished blocks, with crow-markdown."
+description: "Render CommonMark, GitHub Flavored Markdown, math, Mermaid diagrams, and streaming LLM answers as native Crow UI with crow-markdown."
 ---
 
-Render Markdown as native Crow UI with `crow-markdown`: documents, help pages, release notes, and AI answers that arrive a few tokens at a time. The parser passes every CommonMark 0.31.2 and GitHub Flavored Markdown spec example except raw HTML (573 and 26 examples), both in one pass and when the text arrives one character at a time.
+Render static documents and token-by-token LLM answers as native Crow UI with `crow-markdown`. The parser passes every non-raw-HTML example in CommonMark 0.31.2 (573 examples) and GitHub Flavored Markdown (26 examples), both one-shot and streamed one character at a time.
 
-What it renders:
-
-- CommonMark: headings, paragraphs, emphasis, links and images, block quotes, lists, code spans and blocks, thematic breaks.
-- GitHub extensions: tables with column alignment, task lists, strikethrough, autolinks, footnotes.
-- Math: `$…$` inline, typeset in the line with real superscripts and subscripts, and `$$…$$` blocks with stacked fractions, roots, sums and matrices.
-- Mermaid diagrams (`flowchart`, `sequenceDiagram`, `stateDiagram`, `pie`) drawn natively, with a toggle to show the source.
-- Code blocks highlighted per language, with Copy, Wrap, and optional line numbers (`MarkdownComponents(showLineNumbers = true)`).
-- Collapsible `<details>` sections and citation badges (`[1]`, `[^note]`).
-- Right-to-left paragraphs: Persian, Arabic and Hebrew text lays out RTL, while code, math and diagrams stay left to right.
-
-Raw HTML is shown as text and never interpreted.
-
-Add the dependency:
+Add `crow-markdown` to `crow.jsonc`:
 
 ```jsonc title="crow.jsonc"
 {
@@ -27,9 +15,9 @@ Add the dependency:
 }
 ```
 
-## Rendering a document
+## Render a document
 
-Pass the text to `Markdown`:
+Pass a string to `Markdown`:
 
 ```kotlin
 import crow.markdown.Markdown
@@ -41,11 +29,20 @@ fun ReleaseNotes(notes: String) {
 }
 ```
 
-Text is selectable by default (`selectable = false` turns it off), and links call `MarkdownCallbacks.onLinkClick`. TalkBack announces lists, tables, code blocks, quotes and diagrams by kind and size ("Table, 3 columns, 4 rows") before reading their content.
+Supported syntax:
 
-## Streaming an AI answer
+- **CommonMark:** headings, paragraphs, emphasis, links, images, block quotes, lists, inline code, fenced and indented code blocks, thematic breaks.
+- **GitHub extensions:** aligned tables, task lists, strikethrough, autolinks, footnotes.
+- **Math:** `$…$` inline math with superscripts and subscripts, and `$$…$$` display blocks with fractions, roots, sums, and matrices.
+- **Mermaid diagrams:** native rendering for `flowchart`, `sequenceDiagram`, `stateDiagram`, and `pie`, with a toggle to view source.
+- **Code blocks:** language-aware syntax highlighting, Copy and Wrap/Scroll controls, and optional line numbers (`MarkdownComponents(showLineNumbers = true)`).
+- **Extras:** collapsible `<details>` sections, citation badges (`[1]`, `[^note]`), and RTL paragraphs for Persian, Arabic, and Hebrew (code, math, and diagrams remain LTR).
 
-`StreamingMarkdown` takes a tracked lambda, so it follows a signal that grows as tokens arrive. Blocks that are finished (a closed paragraph, a list followed by a blank line) are parsed and laid out once and never touched again; only the open block at the end is re-parsed on each token. While streaming, unclosed markers such as `**bold` or `` `code `` are shown as if closed, so raw asterisks and backticks don't flicker.
+Raw HTML is shown as literal text and never interpreted. Text is selectable by default (`selectable = false` disables selection), links fire `MarkdownCallbacks.onLinkClick`, and TalkBack announces lists, tables, code blocks, quotes, and diagrams by kind and size before reading their content.
+
+## Stream an LLM answer
+
+Use `StreamingMarkdown` with a tracked lambda to follow a growing signal. Closed blocks are parsed and laid out once; only the open trailing block re-parses as tokens arrive. Unclosed markers such as `**bold` or `` `code `` render as if closed while streaming so raw syntax does not flicker.
 
 ```kotlin
 import crow.markdown.StreamingMarkdown
@@ -57,9 +54,9 @@ fun Answer(text: String, isStreaming: Boolean) {
 }
 ```
 
-When `isStreaming` turns `false`, the last block is finalized with exact CommonMark rules.
+When `isStreaming` becomes `false`, the final block commits using exact CommonMark rules.
 
-To feed tokens yourself, for example from a network callback, hold a `StreamingMarkdownState` and call `append` and `finish`:
+To push tokens directly from a network callback, hold a `StreamingMarkdownState` and call `append` and `finish`:
 
 ```kotlin
 import crow.markdown.StreamingMarkdown
@@ -81,11 +78,11 @@ fun Answer(@Once stream: AnswerStream) {
 }
 ```
 
-A long code block stays cheap to stream: only new lines are highlighted, and lines are laid out in chunks, so a token appended to a 300-line block re-lays out only the last chunk.
+Long code blocks highlight only newly appended lines and lay out lines in chunks, so appending to a 300-line code block re-lays out only the last chunk.
 
-## Long answers in a chat list
+## Virtualize long answers inside a chat list
 
-Inside a chat `LazyColumn`, emit a message's blocks as list items with `markdownItems`, so a very long answer is virtualized block by block instead of measured as one huge item:
+Inside a `LazyColumn`, emit blocks as individual list items with `markdownItems` so long messages virtualize block by block instead of measuring as one tall item:
 
 ```kotlin
 import crow.markdown.StreamingMarkdownState
@@ -106,11 +103,11 @@ fun Conversation(question: String, @Once answer: StreamingMarkdownState) {
 }
 ```
 
-For a long standalone document outside a list, pass `virtualized = true` and a bounded height to `Markdown` instead.
+For a long standalone document outside a list, pass `virtualized = true` and a bounded height to `Markdown`.
 
-## Styling and callbacks
+## Customize styling and callbacks
 
-`crow-markdown` is unstyled: `MarkdownStyle` holds the text styles, colors, spacing and corner radii, and `MarkdownComponents` holds labels and switches such as code line numbers and the table Expand button. Pass them directly, or set `LocalMarkdownStyle` and `LocalMarkdownComponents` for a whole subtree. With Lens, `AgentMarkdown` from `crow-lens-agent` applies Lens colors and type and follows light and dark mode ([Agent chat UI](/docs/app/agent-ui)).
+`crow-markdown` is unstyled by default. `MarkdownStyle` configures typography, colors, spacing, and corner radii; `MarkdownComponents` configures labels, button styles, line numbers, and remote image loading (`RemoteImagePolicy.Load` or `RemoteImagePolicy.OnTap`). Pass them directly or provide `LocalMarkdownStyle` and `LocalMarkdownComponents` for a subtree.
 
 ```kotlin
 import crow.markdown.Markdown
@@ -130,9 +127,11 @@ fun HelpPage(text: String, onOpenLink: (String) -> Unit) {
 }
 ```
 
-`MarkdownCallbacks` also reports citation, image and code-copy taps, and `onTableExpand` adds an Expand button to tables so you can show a wide table full screen. To draw images or code blocks yourself, pass `imageContent` or `codeBlockContent`.
+`MarkdownCallbacks` also handles citation (`onCitationClick`), image (`onImageClick`), and code-copy (`onCodeCopy`) taps. Setting `onTableExpand` shows an Expand button on tables so you can present wide tables in a sheet or dialog. Pass `imageContent` or `codeBlockContent` to replace the built-in image or code block renderers.
+
+When using Lens, `AgentMarkdown` from `crow-lens-agent` applies Lens colors and typography across light and dark themes (see [Agent chat UI](/docs/app/agent-ui)).
 
 ## Next
 
-- [Agent chat UI](/docs/app/agent-ui): messages, reasoning, tool calls and approvals around the Markdown.
-- [Text and input](/docs/ui/text-and-input): `AnnotatedText`, selection and text fields.
+- Build chat rows, reasoning blocks, and tool approvals in [Agent chat UI](/docs/app/agent-ui).
+- Work with inline spans and inputs in [Text and input](/docs/ui/text-and-input).
