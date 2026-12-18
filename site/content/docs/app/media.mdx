@@ -1,15 +1,13 @@
 ---
 title: "Media playback"
-description: "Play audio and video and integrate Android MediaSession controls on Crow signals with crow-media."
+description: "Play audio and video backed by Media3 on Crow signals, add MediaSession and Picture-in-Picture, and test playback with TestCrowPlayer."
 ---
 
-Play audio and video backed by AndroidX Media3 / ExoPlayer while reading playback position, buffering, tracks, subtitles, and queue state as Crow signals with `crow-media`.
+`crow-media` wraps AndroidX Media3 / ExoPlayer behind a signal-based `CrowPlayer`, a process-scoped `CrowMediaRuntime` for background audio and lock-screen controls, unstyled video surfaces and gestures, and an in-memory `TestCrowPlayer`.
 
-`crow-media` wraps Media3 with a signal-first `CrowPlayer` interface, a process-scoped `CrowMediaRuntime` registry for background audio and lock-screen controls, unstyled video surfaces and gestures, and a deterministic `TestCrowPlayer` for tests.
+## Enable background audio and Picture-in-Picture
 
-## Enabling background audio and Picture-in-Picture
-
-Add `crow-media` to `crow.jsonc` and opt into background audio or Picture-in-Picture under `android.media`:
+Add `crow-media` to `crow.jsonc` and enable background audio or Picture-in-Picture under `android.media`:
 
 ```jsonc title="crow.jsonc"
 {
@@ -25,13 +23,14 @@ Add `crow-media` to `crow.jsonc` and opt into background audio or Picture-in-Pic
 }
 ```
 
-When `backgroundAudio` is `true`, Crow adds `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permissions and registers `crow.media.CrowMediaSessionService` in the generated manifest automatically. When `pictureInPicture` is `true`, Crow sets `android:supportsPictureInPicture="true"` on the generated activity.
+- `backgroundAudio: true` adds `FOREGROUND_SERVICE` and `FOREGROUND_SERVICE_MEDIA_PLAYBACK` permissions and registers `crow.media.CrowMediaSessionService` in the generated manifest.
+- `pictureInPicture: true` sets `android:supportsPictureInPicture="true"` on the generated launcher activity.
 
-## Obtaining a `CrowPlayer` and binding playback signals
+## Obtain a `CrowPlayer` and bind signals
 
-Call `rememberMediaPlayer(key = "main")` inside a `@Ui` function to obtain a process-scoped `CrowPlayer` stored on `ProcessHost` via `MediaProcessKey`. Because it lives in `CrowMediaRuntime` on `ProcessHost`, playback survives activity recreation and route transitions, and `CrowMediaSessionService` shares the exact same player instance without static singletons.
+Call `rememberMediaPlayer(key = "main")` inside a `@Ui` function to get a `CrowPlayer` stored on `ProcessHost` under `MediaProcessKey`. Because `CrowMediaRuntime` lives on `ProcessHost`, playback survives activity recreation and route changes, and `CrowMediaSessionService` controls the same player instance.
 
-Every playback property on `CrowPlayer` is a tracked `Read<T>` signal (`isPlaying`, `playbackState`, `positionMs`, `bufferedPositionMs`, `durationMs`, `currentItem`, `queue`, `currentQueueIndex`, `playbackSpeed`, `volume`, `isMuted`, `videoSize`, `tracks`, `cues`, `chapters`):
+Every playback field on `CrowPlayer` is a tracked `Read<T>`: `isPlaying`, `playbackState`, `positionMs`, `bufferedPositionMs`, `durationMs`, `currentItem`, `queue`, `currentQueueIndex`, `playbackSpeed`, `volume`, `isMuted`, `videoSize`, `tracks`, `cues`, and `chapters`:
 
 ```kotlin
 import crow.media.CrowPlayer // hide
@@ -71,16 +70,11 @@ import crow.ui.clickable // hide
 }
 ```
 
-For playlists, use `player.setQueue(items, startIndex = 0, startPositionMs = 0L)`, `skipToNext()`, and `skipToPrevious()`.
+For playlists, call `player.setQueue(items, startIndex = 0, startPositionMs = 0L)`, `skipToNext()`, and `skipToPrevious()`. Use `player.currentChapter()` to read the active chapter at `positionMs`.
 
-## Video surface, subtitles, controls, and fullscreen
+## Compose video surfaces, subtitles, and controls
 
-Compose video playback from four focused building blocks in `crow.media`:
-
-- `VideoSurface(player, modifier, surfaceType = VideoSurfaceType.Surface, contentScale = VideoContentScale.Fit)` — attaches a native Android `SurfaceView` (preferred for DRM and HDR) or `TextureView` (for transforms/clipping inside scrolling lists).
-- `SubtitleOverlay(player)` — renders live `player.cues` with customizable `SubtitleStyle`.
-- `VideoGestures(player, modifier, state)` — handles double-tap seek, horizontal scrub with chapter snapping, vertical brightness/volume drags, and pinch-to-fit/crop.
-- `rememberPlayerControlsScope(player)` + `PlayerControlsOverlay` and `FullscreenVideoOverlay` — manage auto-hiding controls, scrub preview state, orientation locks, and Picture-in-Picture entry (`controls.enterPictureInPicture()`).
+Build video screens from four unstyled primitives in `crow.media`:
 
 ```kotlin
 import crow.media.CrowPlayer // hide
@@ -108,9 +102,16 @@ import crow.ui.fillMaxSize // hide
 }
 ```
 
-## Testing with `TestCrowPlayer`
+| Building block | Role |
+| --- | --- |
+| `VideoSurface` | Attaches a native `SurfaceView` (`VideoSurfaceType.Surface`, preferred for DRM and HDR) or `TextureView` (`VideoSurfaceType.Texture`, for transforms or clipping in scrolling lists). |
+| `SubtitleOverlay` | Renders live `player.cues` with customizable `SubtitleStyle`. |
+| `VideoGestures` | Handles double-tap seek, horizontal scrubbing with chapter snapping, vertical brightness/volume drags, and pinch-to-fit/crop. |
+| `rememberPlayerControlsScope` + `PlayerControlsOverlay` / `FullscreenVideoOverlay` | Manages auto-hiding controls, scrub preview state, orientation locks, and Picture-in-Picture entry (`controls.enterPictureInPicture()`). |
 
-`TestCrowPlayer` implements `CrowPlayer` in memory with zero ExoPlayer or codec setup. Pre-register it in `CrowMediaRuntime` on `TestProcessHost` (under `MediaProcessKey`), or pass it directly to player UI components:
+## Test playback with `TestCrowPlayer`
+
+`TestCrowPlayer` implements `CrowPlayer` in memory without ExoPlayer or codecs. Register it in `CrowMediaRuntime` on `TestProcessHost` under `MediaProcessKey`, or pass it directly to player components:
 
 ```kotlin
 import crow.media.MediaItem // hide
@@ -127,5 +128,6 @@ fun testSeekAndAdvance(): Long {
 
 ## Next
 
-- Schedule notifications, background jobs, alarms, and foreground tasks in [System services](/docs/app/system).
-- Test video and audio UI headlessly in [UI tests](/docs/tools/ui-tests).
+- [System services](/docs/app/system) — schedule notifications, background jobs, alarms, shortcuts, dictation, and foreground tasks.
+- [UI tests](/docs/tools/ui-tests) — test video and audio screens headlessly with `crow-ui-test`.
+- [The app entry and process](/docs/app/entry-and-process) — learn how `ProcessHost` scopes long-lived services.
