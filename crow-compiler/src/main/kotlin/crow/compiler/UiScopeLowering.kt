@@ -24,6 +24,7 @@ import org.jetbrains.kotlin.ir.builders.irEqeqeq
 import org.jetbrains.kotlin.ir.builders.irEquals
 import org.jetbrains.kotlin.ir.builders.irGet
 import org.jetbrains.kotlin.ir.builders.irGetField
+import org.jetbrains.kotlin.ir.builders.irGetObject
 import org.jetbrains.kotlin.ir.builders.irIfThen
 import org.jetbrains.kotlin.ir.builders.irIfThenElse
 import org.jetbrains.kotlin.ir.builders.irImplicitCast
@@ -2847,8 +2848,13 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
         }
 
         /**
-         * A call to a leaf whose `@BoundTo` argument can be bound directly → its `@LeafVariant`
-         * (which builds and attaches the node and returns it) plus the store of the result.
+         * A call to a `@LeafVariant` function whose props are all static (except optionally its
+         * `@BoundTo` argument when bound directly by the enclosing compiled local graph) → its
+         * `@LeafVariant` (which builds and attaches the node with fused modifiers).
+         *
+         * For static `@BoundTo` calls (no compiled-graph binding), only lowers when the variant is
+         * `inline` and has fusable modifiers to peel, eliminating modifier object allocations
+         * without inlining plain modifier-less leaf calls.
          */
         private fun leafVariant(call: IrCall): IrExpression? {
             val callee = call.symbol.owner
@@ -2857,11 +2863,14 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                     ?.value as? String ?: return null
             val boundParam = callee.parameters.firstOrNull { boundSlot(it) != null } ?: return null
             val arg = call.arguments.getOrNull(boundParam.indexInParameters) ?: return null
-            val fused = fusedDecisions[arg] ?: return null
-            if (!runsOncePerInstance(fused.plan)) return null
+            val fused = fusedDecisions[arg]
+            if (fused != null) {
+                if (!runsOncePerInstance(fused.plan)) return null
+            } else {
+                if (call.type != context.irBuiltIns.unitType || !isStatic(arg)) return null
+            }
             // The variant takes its other props as plain values: any that can change needs the
-            // normal
-            // call with getters (found by live-text-style: `Text(local, color = theme.heading)`).
+            // normal call with getters (found by live-text-style: `Text(local, color = theme.heading)`).
             for (p in callee.parameters) {
                 if (p === boundParam || !isPropCandidate(callee, p)) continue
                 if (!isStatic(call.arguments.getOrNull(p.indexInParameters))) return null
@@ -2872,7 +2881,11 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                     .findFunctions(CallableId(pkg, Name.identifier(variantName)))
                     .singleOrNull()
                     ?.owner ?: return null
-            if (!canTarget(variant.returnType, fused.kind)) return null
+            if (fused != null) {
+                if (!canTarget(variant.returnType, fused.kind)) return null
+            } else if (!variant.isInline) {
+                return null
+            }
             val scopeParam = variant.parameters.firstOrNull() ?: return null
             val s = call.startOffset
             val e = call.endOffset
@@ -2900,6 +2913,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                 variant.parameters.firstOrNull {
                     it.kind == IrParameterKind.Regular && it.type.isPropsCarrier()
                 }
+            var peeled = false
             if (fusedParam != null && modifierParam != null) {
                 val chain = leaf.arguments[modifierParam.indexInParameters]
                 if (chain != null) {
@@ -2907,7 +2921,18 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                         (prefix, lambda) ->
                         leaf.arguments[modifierParam.indexInParameters] = prefix
                         leaf.arguments[fusedParam.indexInParameters] = lambda
+                        peeled = true
                     }
+                }
+            }
+            if (fused == null) {
+                if (!peeled) return null
+                return DeclarationIrBuilder(context, parents.last().symbol, s, e).irBlock(
+                    resultType = call.type
+                ) {
+                    for (t in temps) +t
+                    +leaf
+                    +irGetObject(context.irBuiltIns.unitClass)
                 }
             }
             fusedDecisions.remove(arg)
