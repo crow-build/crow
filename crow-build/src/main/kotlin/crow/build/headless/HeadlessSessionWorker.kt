@@ -43,6 +43,7 @@ import org.junit.runner.JUnitCore
 import org.junit.runner.RunWith
 import org.junit.runners.model.FrameworkMethod
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.annotation.experimental.LazyApplication
 import org.robolectric.internal.AndroidSandbox
 import org.robolectric.internal.bytecode.Sandbox
@@ -270,6 +271,7 @@ internal class HeadlessSessionRunner(testClass: Class<*>) : RobolectricTestRunne
  * take effect BEFORE `Application.onCreate()` runs.
  */
 @RunWith(HeadlessSessionRunner::class)
+@Config(sdk = [RobolectricToolchain.DEFAULT_SDK])
 @LazyApplication(LazyApplication.LazyLoad.ON)
 public class HeadlessSessionSuite {
 

@@ -54,6 +54,10 @@ expect fail "stale skill metadata" "$d"
 d="$(fixture kotlin)"; printf 'bundles Kotlin `2.4.21`\n' >>"$d/site/content/docs/start/installation.mdx"
 expect fail "stale Kotlin" "$d"
 
+d="$(fixture app)"; mkdir -p "$d/apps/demo"
+printf '{\n  "android": { "version": "1.2.2" },\n  "crow": {\n    "version": "1.2.2"\n  }\n}\n' >"$d/apps/demo/crow.jsonc"
+expect fail "stale sample app" "$d"
+
 d="$(fixture other)"; printf 'targets Android Gradle Plugin `9.5.3` and SDK `36.0.0`.\n' >>"$d/README.md"
 expect pass "unrelated versions" "$d"
 

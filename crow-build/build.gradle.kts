@@ -40,9 +40,14 @@ dependencies {
     }
     implementation(project(":crow-compiler"))
     implementation("org.ow2.asm:asm:9.11.1")
+    // Shipped in crow-daemon/lib so `hostTestLibraries()` provides JUnit 4, Hamcrest, and
+    // kotlin-test to `crow test`, `crow preview`, `crow_session`, and `crow lsp` when a project's
+    // `testDependencies` omit them (e.g. declaring only `crow-ui-test` and `crow-runtime-test`).
+    // Never loaded inside crow-daemon itself; only forwarded to test / forked worker classpaths.
+    implementation("junit:junit:4.13.2")
+    runtimeOnly(kotlin("test-junit"))
     // Compile-only for WorkerMain / PreviewWorkerSuite, which only ever execute inside the forked
     // HeadlessWorker JVM (never loaded inside crow-daemon).
-    compileOnly("junit:junit:4.13.2")
     compileOnly("org.robolectric:robolectric:4.18.1")
 
     testImplementation(kotlin("test"))
@@ -96,6 +101,7 @@ tasks.withType<Test>().configureEach {
     )
     systemProperty("crow.version", crowVersion)
     systemProperty("crow.repo.root", rootProject.projectDir.absolutePath)
+    systemProperty("crow.daemon.runtime.cp", configurations.runtimeClasspath.get().asPath)
     // Overrides the root's 15-minute hang limit: this suite runs real builds, headless sessions and
     // incremental-compile property tests (about 9 minutes on an M1 Pro, more than 15 on CI's
     // 2-core runner).

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Fails when the README, the docs site or the Agent Skills show a Crow or Kotlin version other than
+# Fails when the README, the docs site, the Agent Skills or the sample apps show a Crow or Kotlin version other than
 # the repository's. Nothing rewrites these at release, and a stale one teaches readers the wrong
 # setup (the README said 0.1.1 through 0.1.2 and 0.1.3). CI runs this on every push, and release
 # preflight runs it with the release's version, so a version bump must update them in the same commit.
@@ -63,9 +63,18 @@ for path in files:
             m = skill_meta.match(line)
             if m and m.group(1) != crow:
                 stale.append(f"{path}:{n}: skill metadata version {m.group(1)}, expected {crow}")
+# The sample apps pin the Crow version crow-build resolves; a stale pin breaks `crow build` on them
+# and the Gradle parity check (the showcase stayed on 0.1.3 through 0.1.4).
+app_pin = re.compile(rf'"crow"\s*:\s*\{{[^}}]*?"version"\s*:\s*"{V}"')
+for path in sorted(glob.glob("apps/*/crow.jsonc")):
+    text = open(path, encoding="utf-8").read()
+    for m in app_pin.finditer(text):
+        if m.group(1) != crow:
+            n = text.count("\n", 0, m.start(1)) + 1
+            stale.append(f"{path}:{n}: Crow {m.group(1)}, expected {crow}")
 if seen == 0:
     raise SystemExit("FAIL: found no README or docs to check")
 if stale:
     raise SystemExit("FAIL: the docs show versions other than this release's:\n  " + "\n  ".join(stale))
-print(f"  [OK] README, docs and skills show Crow {crow} and Kotlin {kotlin}")
+print(f"  [OK] README, docs, skills and sample apps show Crow {crow} and Kotlin {kotlin}")
 PY
