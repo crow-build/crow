@@ -508,4 +508,96 @@ class TextOverflowTest {
                 )
             }
     }
+
+    @Test
+    fun wrappingParagraphSkipsPreShapingAndDropsUnusedMeasuredText() {
+        val probe =
+            object : MountProbe {
+                val shaped = HashSet<TextNode>()
+                val staticBuilt = HashSet<TextNode>()
+
+                override fun onTextShaped(node: TextNode) {
+                    shaped.add(node)
+                }
+
+                override fun onTextStaticLayoutBuilt(node: TextNode) {
+                    staticBuilt.add(node)
+                }
+            }
+        val prevProbe = activeMountProbe
+        val prevWorkers = ParallelShaper.workers
+        ParallelShaper.workers = 0
+        activeMountProbe = probe
+        try {
+            // 180px box, 16px text:
+            // - longText (107 chars): 107 * 16 * 0.25 = 428 > 180 -> skipped by collectTextToShape.
+            // - borderline (30 wide chars): 30 * 16 * 0.25 = 120 <= 180 -> pre-shaped, then
+            //   exceeds 180px so measureContent falls through to StaticLayout and drops `measured`.
+            val borderline = "WWWWWWWWWWWWWWWWWWWWWWWWWWWWWW"
+            headless(widthDp = 180, heightDp = 400, density = 1f) {
+                    Column {
+                        Text(longText, style = TextStyle(fontSizeSp = 16f))
+                        Text(borderline, style = TextStyle(fontSizeSp = 16f))
+                    }
+                }
+                .use { app ->
+                    app.frame()
+                    val texts = collectTexts(app.root)
+                    val longNode = texts[0]
+                    val borderlineNode = texts[1]
+
+                    assertTrue(longNode.lineCount > 1, "longText should wrap")
+                    assertTrue(
+                        longNode !in probe.shaped,
+                        "clearly wrapping text must not be pre-shaped into MeasuredText",
+                    )
+                    assertTrue(longNode in probe.staticBuilt)
+                    assertTrue(!longNode.hasMeasuredText)
+
+                    assertTrue(borderlineNode.lineCount > 1, "borderline text should wrap")
+                    assertTrue(
+                        !borderlineNode.hasMeasuredText,
+                        "falling through to StaticLayout must release unused MeasuredText",
+                    )
+                }
+        } finally {
+            activeMountProbe = prevProbe
+            ParallelShaper.workers = prevWorkers
+        }
+    }
+
+    @Test
+    fun collectTextToShapePropagatesRtlAndHorizontalScrollBounds() {
+        val prevWorkers = ParallelShaper.workers
+        ParallelShaper.workers = 0
+        try {
+            headless(widthDp = 200, heightDp = 200, density = 1f) {
+                    Column {
+                        crow.ui.WithLayoutDirection(crow.runtime.LayoutDirection.Rtl) {
+                            Text("123-456", style = TextStyle(fontSizeSp = 16f))
+                        }
+                        crow.ui.HorizontalScroll(Modifier.width(120.dp)) {
+                            Text(longText, style = TextStyle(fontSizeSp = 16f))
+                        }
+                    }
+                }
+                .use { app ->
+                    app.frame()
+                    val texts = collectTexts(app.root)
+                    val rtlNode = texts[0]
+                    val hScrollNode = texts[1]
+
+                    // Pre-shaped once with propagated RTL: measureContent must NOT re-shape it.
+                    assertEquals(1, rtlNode.shapeCount, "RTL text must be shaped once, not twice")
+                    assertTrue(rtlNode.drawsShapedRuns)
+
+                    // HorizontalScroll gives INFINITE width: longText stays single-line & shaped once.
+                    assertEquals(1, hScrollNode.lineCount)
+                    assertEquals(1, hScrollNode.shapeCount)
+                    assertTrue(hScrollNode.drawsShapedRuns)
+                }
+        } finally {
+            ParallelShaper.workers = prevWorkers
+        }
+    }
 }

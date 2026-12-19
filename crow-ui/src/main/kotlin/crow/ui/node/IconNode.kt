@@ -26,29 +26,116 @@ internal class IconNode(
     private val context: android.content.Context,
     private val sizeDp: Float,
 ) : LNode(BOX) {
-    public var symbol: VectorSymbol? = null
-    public var previous: VectorSymbol? = null
+    /**
+     * Cold animation, custom axis, soft-corner, and font-variation cache state allocated lazily so
+     * static regular icons stay compact.
+     */
+    private class IconExt {
+        var previous: VectorSymbol? = null
+        var replace: Float = 1f
+        var embolden: Float = 0f
+        var softness: Float = 0f
+        var axisWeight: Float = 400f
+        var axisFill: Float = 0f
+        var axisGrade: Float = 0f
+        var effectScale: Float = 1f
+        var effectRotation: Float = 0f
+        var effectAlpha: Float = 1f
+        var effectLift: Float = 0f
+        var corner: CornerPathEffect? = null
+        var cornerRadius: Float = -1f
+        var axesKey: String? = null
+        var glyphFace: android.graphics.Typeface? = null
+        var cachedGlyphTypeface: android.graphics.Typeface? = null
+    }
 
-    /** Replacement progress, 0 (all previous) to 1 (all current). */
-    public var replace: Float = 1f
+    private var iconExt: IconExt? = null
+
+    private fun iconExt(): IconExt = iconExt ?: IconExt().also { iconExt = it }
+
+    public var symbol: VectorSymbol? = null
     public var tint: Int = 0xFF000000.toInt()
 
+    public var previous: VectorSymbol?
+        get() = iconExt?.previous
+        set(value) {
+            if (value == null && iconExt == null) return
+            iconExt().previous = value
+        }
+
+    /** Replacement progress, 0 (all previous) to 1 (all current). */
+    public var replace: Float
+        get() = iconExt?.replace ?: 1f
+        set(value) {
+            if (value == 1f && iconExt == null) return
+            iconExt().replace = value
+        }
+
     /** Extra outline, in viewport units: how a heavier weight is drawn for vectors. */
-    public var embolden: Float = 0f
+    public var embolden: Float
+        get() = iconExt?.embolden ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().embolden = value
+        }
 
     /** Rounds every corner (the soft style), in viewport units; 0 for none. */
-    public var softness: Float = 0f
-    /** The variable-font axes, drawn when the symbol comes from a font. */
-    public var axisWeight: Float = 400f
-    public var axisFill: Float = 0f
-    public var axisGrade: Float = 0f
-    public var effectScale: Float = 1f
-    public var effectRotation: Float = 0f
-    public var effectAlpha: Float = 1f
-    public var effectLift: Float = 0f
+    public var softness: Float
+        get() = iconExt?.softness ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().softness = value
+        }
 
-    private var corner: CornerPathEffect? = null
-    private var cornerRadius = -1f
+    /** The variable-font axes, drawn when the symbol comes from a font. */
+    public var axisWeight: Float
+        get() = iconExt?.axisWeight ?: 400f
+        set(value) {
+            if (value == 400f && iconExt == null) return
+            iconExt().axisWeight = value
+        }
+
+    public var axisFill: Float
+        get() = iconExt?.axisFill ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().axisFill = value
+        }
+
+    public var axisGrade: Float
+        get() = iconExt?.axisGrade ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().axisGrade = value
+        }
+
+    public var effectScale: Float
+        get() = iconExt?.effectScale ?: 1f
+        set(value) {
+            if (value == 1f && iconExt == null) return
+            iconExt().effectScale = value
+        }
+
+    public var effectRotation: Float
+        get() = iconExt?.effectRotation ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().effectRotation = value
+        }
+
+    public var effectAlpha: Float
+        get() = iconExt?.effectAlpha ?: 1f
+        set(value) {
+            if (value == 1f && iconExt == null) return
+            iconExt().effectAlpha = value
+        }
+
+    public var effectLift: Float
+        get() = iconExt?.effectLift ?: 0f
+        set(value) {
+            if (value == 0f && iconExt == null) return
+            iconExt().effectLift = value
+        }
 
     init {
         width = sizePx
@@ -74,17 +161,23 @@ internal class IconNode(
                     measuredHeight - contentInsetTop - contentInsetBottom,
                 )
                 .toFloat()
-        if (box <= 0f || effectAlpha <= 0f) return
+        val ie = iconExt
+        val effAlpha = ie?.effectAlpha ?: 1f
+        if (box <= 0f || effAlpha <= 0f) return
+        val effLift = ie?.effectLift ?: 0f
+        val effRot = ie?.effectRotation ?: 0f
+        val effScale = ie?.effectScale ?: 1f
         val count = canvas.save()
-        canvas.translate(left + box / 2f, top + box / 2f + effectLift * box)
-        if (effectRotation != 0f) canvas.rotate(effectRotation)
-        if (effectScale != 1f) canvas.scale(effectScale, effectScale)
-        val prev = previous
-        if (prev != null && replace < 1f) {
+        canvas.translate(left + box / 2f, top + box / 2f + effLift * box)
+        if (effRot != 0f) canvas.rotate(effRot)
+        if (effScale != 1f) canvas.scale(effScale, effScale)
+        val prev = ie?.previous
+        val rep = ie?.replace ?: 1f
+        if (prev != null && rep < 1f) {
             // The old symbol shrinks and fades as the new one grows in from smaller, like a blur
             // swap.
-            drawSymbol(canvas, prev, box, 1f - 0.35f * replace, (1f - replace).coerceIn(0f, 1f))
-            drawSymbol(canvas, current, box, 0.65f + 0.35f * replace, replace.coerceIn(0f, 1f))
+            drawSymbol(canvas, prev, box, 1f - 0.35f * rep, (1f - rep).coerceIn(0f, 1f))
+            drawSymbol(canvas, current, box, 0.65f + 0.35f * rep, rep.coerceIn(0f, 1f))
         } else {
             drawSymbol(canvas, current, box, 1f, 1f)
         }
@@ -101,10 +194,11 @@ internal class IconNode(
         if (alpha <= 0.004f) return
         val mirror = s.autoMirrored && effectiveRtl()
         val glyph = s.glyph
+        val softVal = iconExt?.softness ?: 0f
         // The soft style rounds and plumps outlines: a vector's job (a font's glyphs are fixed
         // fills).
         val face =
-            if (glyph != null && softness <= 0f) SymbolFonts.typeface(context, glyph.fontAsset)
+            if (glyph != null && softVal <= 0f) SymbolFonts.typeface(context, glyph.fontAsset)
             else null
         // A glyph the build's subsetter left out draws blank: draw the vector instead (and say so).
         if (glyph != null && face != null && SymbolFonts.hasOutline(context, face, glyph, s.name)) {
@@ -122,24 +216,28 @@ internal class IconNode(
         val count = canvas.save()
         canvas.scale(if (mirror) -k else k, k)
         canvas.translate(-s.viewportWidth / 2f, -s.viewportHeight / 2f)
-        val soft = softness * s.unit
-        if (soft != cornerRadius) {
-            cornerRadius = soft
-            corner = if (soft > 0f) CornerPathEffect(soft) else null
-        }
+        val soft = softVal * s.unit
+        val cornerEffect: CornerPathEffect? =
+            if (soft > 0f || iconExt != null) {
+                val ie = iconExt()
+                if (soft != ie.cornerRadius) {
+                    ie.cornerRadius = soft
+                    ie.corner = if (soft > 0f) CornerPathEffect(soft) else null
+                }
+                ie.corner
+            } else {
+                null
+            }
         val paint = iconVectorPaint
-        paint.pathEffect = corner
+        paint.pathEffect = cornerEffect
         try {
-            for (layer in s.layers) drawLayer(canvas, s, layer, alpha)
+            val layers = s.layers
+            for (i in 0 until layers.size) drawLayer(canvas, s, layers[i], alpha)
         } finally {
-            if (corner != null) paint.pathEffect = null
+            if (cornerEffect != null) paint.pathEffect = null
             canvas.restoreToCount(count)
         }
     }
-
-    private var axesKey: String? = null
-    private var glyphFace: android.graphics.Typeface? = null
-    private var cachedGlyphTypeface: android.graphics.Typeface? = null
 
     /**
      * A symbol from its variable font: the em square is the icon's box, sitting on the baseline.
@@ -166,22 +264,23 @@ internal class IconNode(
                 opsz = candidate
             }
         }
+        val ie = iconExt()
         val key =
-            "'FILL' ${Math.round(axisFill * 20f) / 20f}, 'wght' ${Math.round(axisWeight / 25f) * 25}, 'GRAD' ${Math.round(axisGrade / 25f) * 25}, 'opsz' $opsz"
-        if (key != axesKey || face !== glyphFace) {
-            axesKey = key
-            glyphFace = face
-            cachedGlyphTypeface = SymbolFonts.instance(face, key)
+            "'FILL' ${Math.round(ie.axisFill * 20f) / 20f}, 'wght' ${Math.round(ie.axisWeight / 25f) * 25}, 'GRAD' ${Math.round(ie.axisGrade / 25f) * 25}, 'opsz' $opsz"
+        if (key != ie.axesKey || face !== ie.glyphFace) {
+            ie.axesKey = key
+            ie.glyphFace = face
+            ie.cachedGlyphTypeface = SymbolFonts.instance(face, key)
         }
-        p.typeface = cachedGlyphTypeface
+        p.typeface = ie.cachedGlyphTypeface
         val a = ((tint ushr 24) * alpha).toInt().coerceIn(0, 255)
         p.color = (tint and 0x00FFFFFF) or (a shl 24)
-        p.pathEffect = if (softness > 0f) CornerPathEffect(box * 0.03f) else null
+        p.pathEffect = if (ie.softness > 0f) CornerPathEffect(box * 0.03f) else null
         val n = Character.toChars(codepoint, iconGlyphChars, 0)
         try {
             canvas.drawText(iconGlyphChars, 0, n, -box / 2f, box / 2f, p)
         } finally {
-            if (softness > 0f) p.pathEffect = null
+            if (ie.softness > 0f) p.pathEffect = null
         }
     }
 
@@ -190,16 +289,18 @@ internal class IconNode(
         val path: Path = layer.path().platform
         val a = ((tint ushr 24) * alpha * layer.opacity).toInt().coerceIn(0, 255)
         paint.color = (tint and 0x00FFFFFF) or (a shl 24)
-        val extra = embolden * s.unit
+        val ie = iconExt
+        val extra = (ie?.embolden ?: 0f) * s.unit
+        val softVal = ie?.softness ?: 0f
         when {
             layer.stroke -> {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = layer.strokeWidth + extra * 2f
             }
-            extra > 0f || softness > 0f -> {
+            extra > 0f || softVal > 0f -> {
                 // A heavier weight (or a softer outline) grows the shape by stroking its edge too.
                 paint.style = Paint.Style.FILL_AND_STROKE
-                paint.strokeWidth = extra * 2f + if (softness > 0f) s.unit * 0.6f else 0f
+                paint.strokeWidth = extra * 2f + if (softVal > 0f) s.unit * 0.6f else 0f
             }
             else -> paint.style = Paint.Style.FILL
         }

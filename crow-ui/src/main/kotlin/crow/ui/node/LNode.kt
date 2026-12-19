@@ -1420,7 +1420,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         if (child.has(F_SUBTREE_GLOBAL_POS)) markSubtreeHasGlobalPos()
         if (child.ext?.subtreeTouchExpansion == true) markSubtreeHasTouchExpansion()
         for (i in at until list.size) list[i].indexInParent = i
-        structureChanged()
+        if (child.isAnchor) {
+            ext?.chunksStale = true
+        } else {
+            structureChanged()
+        }
         return child
     }
 
@@ -1434,7 +1438,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         addGlassBelow(-child.glassBelow)
         pruneInactiveShaderClock()
         for (i in at until list.size) list[i].indexInParent = i
-        structureChanged()
+        if (child.isAnchor) {
+            ext?.chunksStale = true
+        } else {
+            structureChanged()
+        }
     }
 
     /**
@@ -4716,20 +4724,55 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /**
      * Collects the text nodes the next measure will shape, visiting only the part of the tree that
      * is dirty (through linear containers' dirty-child lists), for `ParallelShaper`.
+     *
+     * Propagates an upper bound on available content width ([availWidth]) and the resolved layout
+     * direction ([parentRtl]) top-down so [TextNode] skips per-node parent-chain RTL walks and
+     * avoids pre-shaping wrapping paragraphs that cannot fit on a single line.
      */
-    internal fun collectTextToShape(out: ArrayList<TextNode>) {
+    internal fun collectTextToShape(
+        out: ArrayList<TextNode>,
+        availWidth: Int = INFINITE,
+        parentRtl: Boolean = false,
+    ) {
         if (!has(F_LAYOUT_DIRTY) || has(F_DORMANT)) return
+        val rtl = if (has(F_DIR_EXPLICIT)) ext?.explicitRtl == true else parentRtl
+        val e = ext
+        val innerAvailW =
+            if (e?.layoutChain != null || e?.measureHooks != null || has(F_SCROLL_HORIZONTAL)) {
+                INFINITE
+            } else {
+                val boxMaxW =
+                    if (availWidth == INFINITE) INFINITE
+                    else if (e == null) availWidth
+                    else max(0, availWidth - e.marginLeft - e.marginRight)
+                val rowWeighted = weight > 0f && parent?.kind == ROW
+                val outerW =
+                    when {
+                        rowWeighted -> boxMaxW
+                        width >= 0 -> min(width, boxMaxW)
+                        width == FILL && boxMaxW != INFINITE ->
+                            (boxMaxW * widthFraction.coerceIn(0f, 1f)).toInt()
+                        else -> boxMaxW
+                    }
+                if (outerW == INFINITE) INFINITE
+                else max(0, outerW - paddingLeft - paddingRight)
+            }
         if (this is TextNode) {
-            if (needsShaping) out.add(this)
+            if (needsShapingFor(innerAvailW, rtl)) {
+                pendingShapeRtl = rtl
+                out.add(this)
+            }
             return
         }
-        val e = ext
+        val childAvailW =
+            if (kind == HSCROLL || scrollsHorizontally || placesOwnChildren) INFINITE
+            else innerAvailW
         val dirty = e?.dirtyChildren
         if (isLinear && e != null && has(F_CHILDREN_CLEAN) && dirty != null) {
-            for (i in 0 until dirty.size) dirty[i].collectTextToShape(out)
+            for (i in 0 until dirty.size) dirty[i].collectTextToShape(out, childAvailW, rtl)
         } else {
             val list = children ?: return
-            for (i in 0 until list.size) list[i].collectTextToShape(out)
+            for (i in 0 until list.size) list[i].collectTextToShape(out, childAvailW, rtl)
         }
     }
 

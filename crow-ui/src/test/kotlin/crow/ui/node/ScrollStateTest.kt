@@ -307,4 +307,72 @@ class ScrollStateTest {
                 assertEquals(180, untrack { vState.value })
             }
     }
+
+    @OptIn(crow.signals.SignalInspection::class)
+    @Test
+    fun unobservedScrollStateCreatesZeroSignalsAndTracksLateSubscribers() {
+        var signalsCreated = 0
+        val inspector =
+            object : crow.signals.SignalInspector {
+                override fun onSignalCreated(
+                    signal: crow.signals.Read<*>,
+                    owner: crow.signals.Owner?,
+                ) {
+                    signalsCreated++
+                }
+            }
+        lateinit var state: ScrollState
+        crow.signals.installSignalInspector(inspector)
+        try {
+            headless(widthDp = 200, heightDp = 200, density = 1f) {
+                    signalsCreated = 0
+                    state = ScrollState()
+                    VerticalScroll(Modifier.fillMaxSize(), state = state) {
+                        Box(Modifier.fillMaxWidth().height(800.dp))
+                    }
+                }
+                .use { app ->
+                    app.frames(2)
+                    assertEquals(
+                        0,
+                        signalsCreated,
+                        "unobserved ScrollState must create 0 signals at mount",
+                    )
+                    state.scrollTo(150)
+                    app.frames(1)
+                    assertEquals(
+                        0,
+                        signalsCreated,
+                        "imperative scrollTo on unobserved ScrollState must still create 0 signals",
+                    )
+                    // Late reads see the current scroll position and maxValue.
+                    assertEquals(150, untrack { state.value })
+                    assertEquals(600, untrack { state.maxValue })
+                }
+        } finally {
+            crow.signals.uninstallSignalInspector()
+        }
+
+        // Observe isScrollInProgress BEFORE animateScrollTo is ever called, then animate.
+        val animState = ScrollState()
+        val runningLog = ArrayList<Boolean>()
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                crow.signals.renderEffect({ animState.isScrollInProgress }) { r, _ ->
+                    runningLog += r
+                }
+                VerticalScroll(Modifier.fillMaxSize(), state = animState) {
+                    Box(Modifier.fillMaxWidth().height(800.dp))
+                }
+            }
+            .use { app ->
+                app.frames(2)
+                assertEquals(listOf(false), runningLog)
+                animState.animateScrollTo(300)
+                app.frames(2)
+                assertTrue(true in runningLog, "expected isScrollInProgress=true during animation")
+                app.settle()
+                assertEquals(false, runningLog.last())
+                assertEquals(300, untrack { animState.value })
+            }
+    }
 }

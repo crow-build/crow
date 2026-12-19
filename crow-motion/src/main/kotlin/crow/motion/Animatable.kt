@@ -70,7 +70,14 @@ public object Motion {
  */
 public class Animatable(initial: Float, private val threshold: Float = 0.001f) : Read<Float> {
     private val state = externalSignal(initial, lane = Lane.Immediate)
-    private val running = externalSignal(false, Equality.Structural, Lane.Immediate)
+    private var runningValue: Boolean = false
+    private var runningSignal: crow.signals.Signal<Boolean>? = null
+
+    private fun setRunning(next: Boolean) {
+        if (runningValue == next && runningSignal == null) return
+        runningValue = next
+        runningSignal?.value = next
+    }
 
     /**
      * Current velocity in units per second (what a retargeted [animateTo] continues from).
@@ -108,7 +115,12 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
      * `true` while a spring is actively stepping toward [target]. Tracked on the immediate lane.
      */
     public val isRunning: Boolean
-        get() = running.value
+        get() =
+            (runningSignal
+                    ?: externalSignal(runningValue, Equality.Structural, Lane.Immediate).also {
+                        runningSignal = it
+                    })
+                .value
 
     /**
      * Animates to [target] on [spring], continuing from the current value and [velocity] (a running
@@ -143,9 +155,9 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
             finish()
             return
         }
-        val wasRunning = running.peek()
+        val wasRunning = runningValue
         if (!wasRunning) {
-            running.value = true
+            setRunning(true)
             Driver.add(this)
         }
         reportMotion(running = true, retarget = wasRunning)
@@ -162,8 +174,8 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         target = value
         this.velocity = velocity
         state.value = value
-        if (running.peek()) {
-            running.value = false
+        if (runningValue) {
+            setRunning(false)
             Driver.remove(this)
             reportMotion(running = false)
         }
@@ -191,8 +203,8 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
     internal fun finish() {
         velocity = 0f
         state.value = target
-        if (running.peek()) {
-            running.value = false
+        if (runningValue) {
+            setRunning(false)
             Driver.remove(this)
             reportMotion(running = false)
         }
@@ -208,14 +220,14 @@ public class Animatable(initial: Float, private val threshold: Float = 0.001f) :
         boundOwner = owner
         previousBinding?.dispose()
         if (owner.isDisposed) {
-            if (running.peek()) snapTo(target)
+            if (runningValue) snapTo(target)
             return this
         }
-        if (!owner.isActive && running.peek()) snapTo(target)
+        if (!owner.isActive && runningValue) snapTo(target)
         runWithOwner(owner) {
             ownerBinding = root { dispose ->
                 renderEffect({ owner.active.value }) { active, _ ->
-                    if (!active && running.peek()) snapTo(target)
+                    if (!active && runningValue) snapTo(target)
                 }
                 onCleanup {
                     if (boundOwner === owner) snapTo(target)

@@ -297,11 +297,13 @@ public fun Icon(
     if (contentDescription != null) node.contentDescription = contentDescription
     emit(scope, node, modifier)
     val inherited = LocalContentColor.current
-    val owner = currentOwner()
+    val liveSymbol = isLiveProp(symbol)
+    val liveStyle = isLiveProp(style)
+    val owner = if (liveSymbol || liveStyle) currentOwner() else null
 
     // The symbol, with a spring-driven replace transition allocated lazily on first change.
     node.symbol = untrack { symbol } as? VectorSymbol
-    if (isLiveProp(symbol)) {
+    if (liveSymbol) {
         var replace: Animatable? = null
         renderEffect({ symbol }) { s, prev ->
             if (prev != null && s !== prev) {
@@ -356,8 +358,16 @@ public fun Icon(
     // Weight, fill and grade on springs (allocated lazily on first change so static icons pay
     // zero Animatables and zero effects).
     val initialStyle = untrack { style }
-    applySymbolStyle(node, initialStyle.weight, initialStyle.fill, initialStyle.grade, initialStyle.soft)
-    if (isLiveProp(style)) {
+    if (initialStyle != SymbolStyle.Regular) {
+        applySymbolStyle(
+            node,
+            initialStyle.weight,
+            initialStyle.fill,
+            initialStyle.grade,
+            initialStyle.soft,
+        )
+    }
+    if (liveStyle) {
         var weight: Animatable? = null
         var fill: Animatable? = null
         var grade: Animatable? = null
