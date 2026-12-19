@@ -13,6 +13,7 @@ import type { LoaderPlugin } from "fumadocs-core/source";
 import { lucideIconsPlugin } from "fumadocs-core/source/plugins/lucide-icons";
 import { defineDocs } from "fumadocs-mdx/macro";
 import { OpenIn } from "./src/components/open-in";
+import ProductPage from "./src/components/product-page";
 import { changelogPlugin } from "@fumapress/tegami";
 import {
   changelogMetaSchema,
@@ -191,7 +192,21 @@ export const app = createPress(
   },
 ).plugins(
   {
-    name: "crow:product-data",
+    name: "crow:products",
+    waku: {
+      // Registered here, not as src/pages/[slug].tsx: after the build Waku empties the modules of
+      // static pages, and Fumapress 2.0 reads `staticPaths` from that module when the Worker
+      // starts. Without it every request outside the static files fails with a 500 (Ask AI,
+      // feedback, search, 404s). scripts/check-worker.mjs guards this.
+      createPages({ createPage }) {
+        createPage({
+          path: "/(fs)/[slug]",
+          render: "static",
+          staticPaths: products.map((p) => p.slug),
+          component: ProductPage,
+        });
+      },
+    },
     transformPage(_, { path }) {
       const product = products.find((p) => "/" + p.slug === path);
       if (product)
