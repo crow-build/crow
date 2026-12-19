@@ -60,3 +60,26 @@ strings) and 1,000 cold unique strings:
 - **`ParallelShaper` workers (defaulted to `0`):** on SD695, `w=0` beat `w=1, 2, 4` across warm 68,
   cold 68, and cold 1,000 unique strings (1,000 cold `getRunAdvance`: `w=0` 26.8 ms vs `w=1` 35.9 ms,
   `w=2` 39.6 ms, `w=4` 43.7 ms) due to Minikin's global `LayoutCache` lock and slow efficiency cores.
+
+## Reviewer's repeat (Claude, same phone and day, 34.1–35.3 °C)
+
+Own builds of `main` (`5a1852ee`, md5 `1df2a39a62a5fa028604887fac224a1d`) and the branch (`8789db83`, md5
+`82aa222311589dc20b18c6af104c7072`), 5 interleaved rounds per build, each round running the instant and animated
+traces plus E1's update and create benchmarks (`crow-compiled`, 1,000 rows, `speed`). Raw: [`review.jsonl`](review.jsonl).
+
+| Metric | `main` | `branch` |
+|---|---:|---:|
+| Instant push frame med / p90 / max (ms, n = 50) | 9.16 / 10.22 / 12.05 | **4.49 / 5.28 / 7.01** |
+| Instant pushes > 8.33 ms | 37 / 50 | **0 / 50** |
+| Instant pop frame med / p90 / max (ms, n = 50) | 4.95 / 5.98 / 7.00 | 4.68 / 5.58 / 7.44 |
+| Animated frames > 8.33 ms | 47 / 7,538 (32 mounts) | 30 / 7,475 (0 mounts) |
+| Create 1,000 rows, UI thread (median of 5 run medians, ms) | 42.8 | **23.2** |
+| Java / native heap held by the 1,000-row screen (KB) | 1,552 / 2,675 | **1,285 / 43** |
+| Update every 10th row, UI thread (median / p90 of 5 runs, ms) | 9.89 / 12.79 | **8.85 / 9.73** |
+| Update one row, UI thread (median of 5 runs, ms) | 1.44 | 1.23 (noise: runs overlap) |
+
+- The late slide frames Gemini saw on the branch did not come back as a difference: fewer frames were
+  late on the branch here, none of them mounts.
+- Updating every 10th row is the case worker shaping was added for (E1, 100 new strings). It is
+  faster without workers now.
+- Native heap fell because `MeasuredText` stayed alive for every row that was measured but not yet drawn.
