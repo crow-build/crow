@@ -743,7 +743,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         super.postInvalidateOnAnimation()
     }
 
-    private val shapeBatch = ArrayList<TextNode>()
+    private var shapeBatch: ArrayList<TextNode>? = null
 
     /**
      * Native child view nodes attached to this host, laid out in [onLayout] and drawn in tree
@@ -823,12 +823,14 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 else crow.runtime.LayoutDirection.Ltr
             )
         }
-        // Shape the frame's new text on worker threads first (RFC §8.7); measuring then finds it
-        // shaped.
-        val toShape = shapeBatch
-        node.collectTextToShape(toShape, w, node.effectiveRtl())
-        ParallelShaper.shape(toShape)
-        toShape.clear()
+        // Optional worker-thread pre-shaping when ParallelShaper.workers > 0; by default shaping
+        // runs inline during measureContent to avoid an extra tree walk and Minikin lock contention.
+        if (ParallelShaper.workers > 0) {
+            val toShape = shapeBatch ?: ArrayList<TextNode>().also { shapeBatch = it }
+            node.collectTextToShape(toShape, w, node.effectiveRtl())
+            ParallelShaper.shape(toShape)
+            toShape.clear()
+        }
         node.measure(w, h)
         node.place()
         accessibilityProvider?.onTreeUpdated()

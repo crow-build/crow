@@ -22,10 +22,13 @@ import kotlin.concurrent.getOrSet
  * still measures complete, consistent text. Worker threads maintain thread-local copies of each
  * [TextNodeStyle]'s paint; the style's own paint remains main-thread only.
  *
- * Parallelism only pays off when individual texts miss Minikin's word cache (otherwise lock
- * contention makes parallel shaping slower). For batches of at least 12 nodes on API 29+, the main
- * thread first times a 4-node probe inline and fans the remainder out to workers only if the probe
- * averaged more than 200 µs per text. Below API 29, shaping falls back to inline `StaticLayout`.
+ * Parallelism only pays off when individual texts miss Minikin's word cache without lock
+ * contention. On heterogeneous big.LITTLE Android SoCs, Minikin's global `LayoutCache` lock and
+ * slow efficiency cores make parallel shaping slower than inline main-thread shaping, so [workers]
+ * defaults to `0`. When [workers] is set above `0` for batches of at least 12 nodes on API 29+,
+ * the main thread first times a 4-node probe inline and fans the remainder out to workers only if
+ * the probe averaged more than 200 µs per text. Below API 29, shaping falls back to inline
+ * `StaticLayout`.
  */
 public object ParallelShaper {
     /** Below this many texts, shaping inline is cheaper than handing work to other threads. */
@@ -41,12 +44,14 @@ public object ParallelShaper {
 
     /**
      * Maximum number of background shaping worker threads to use (`0` forces all shaping onto the
-     * main thread).
+     * main thread, which is the default: on heterogeneous big.LITTLE SoCs, Minikin's global
+     * `LayoutCache` lock and slow efficiency cores make parallel shaping slower than inline
+     * main-thread shaping across both warm and cold batches).
      *
      * Assigned values are clamped to `0..(availableProcessors - 1).coerceIn(0, 4)`. Intended for
      * profiling, experiments, and benchmarks; read and configure on the main thread.
      */
-    public var workers: Int = maxWorkers
+    public var workers: Int = 0
         set(value) {
             field = value.coerceIn(0, maxWorkers)
         }
