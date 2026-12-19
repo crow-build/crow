@@ -306,13 +306,17 @@ public class PreviewRunner(private val k2Compiler: K2BuildCompiler = K2BuildComp
                 generateMainSources(canonicalDir, manifest, mainSources, genDir, options.env)
             val allMainSources = mainSources + generatedMain
 
+            val projectRuntimeLibs =
+                buildList {
+                    add(testResources.rClassesJar)
+                    addAll(resolved.classpathJars)
+                    addAll(options.extraClasspath)
+                }
             val orderedRuntimeLibsWithoutAndroidJar =
                 K2BuildCompiler.ensureKotlinStdlibOnClasspath(
                     buildList {
-                        add(testResources.rClassesJar)
-                        addAll(resolved.classpathJars)
-                        addAll(options.extraClasspath)
-                        addAll(hostTestLibraries())
+                        addAll(projectRuntimeLibs)
+                        addAll(hostTestLibraries(existingClasspath = projectRuntimeLibs))
                     }
                         .distinctBy { it.canonicalPath }
                 )
