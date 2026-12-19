@@ -166,11 +166,12 @@ private class CustomLineHeightSpan(private val targetHeight: Int) : LineHeightSp
 /**
  * Text leaf node (RFC §10).
  *
- * Non-editable single-line text without newlines on API 29+ that fits within the measured width is
- * shaped once into a [MeasuredText] (optionally batched off-main via [ParallelShaper]) and drawn
- * with `drawTextRun`, one run per direction for bidirectional text; after recording into a hardware
- * display list, the native `MeasuredText` is released to save memory and re-shaped only if
- * re-recorded. Multi-line text, editable text, and API 26–28 use `BoringLayout` or `StaticLayout`.
+ * Non-editable single-line text without newlines on API 29+ that fits within the measured width
+ * measures plain LTR text (zero letter spacing) directly through `Paint.getRunAdvance` (hitting
+ * Minikin's `LayoutCache` without allocating a `CharArray` or native `MeasuredText`) and draws via
+ * `Canvas.drawTextRun` on the `CharSequence`. Bidirectional text and non-zero `letterSpacing` shape
+ * once into a [MeasuredText] (released after hardware recording to save memory). Multi-line text,
+ * editable text, and API 26–28 use `BoringLayout` or `StaticLayout`.
  *
  * Color changes ([setColor], [setContentColor], or a color-only [setStyle]) invalidate the draw
  * phase only; text or metric changes invalidate layout. Main-thread only.
@@ -1208,18 +1209,58 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     internal fun shapeWith(paint: Paint, inRtlLayout: Boolean = effectiveRtl()) {
         incShapeCount()
         activeMountProbe?.onTextShaped(this)
-        val array =
-            CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
+        val n = text.length
         shapedInRtlLayout = inRtlLayout
-        val runs = if (array.isEmpty()) null else visualBidiRuns(array, inRtlLayout)
-        val builder = MeasuredText.Builder(array)
+        if (n == 0) {
+            paragraphRtl = false
+            measured = null
+            measuredTextWidth = 0f
+            textExt?.let {
+                it.bidiRuns = null
+                it.bidiRunWidths = null
+            }
+            return
+        }
+        // Plain LTR text with no RTL characters needs no CharArray, no ICU Bidi run, and (when
+        // letterSpacing == 0f) no MeasuredText: Paint.getRunAdvance hits Minikin's LayoutCache
+        // directly, returns the bit-exact same float advance as MeasuredText.getWidth, and warms
+        // the same cache entry that Canvas.drawTextRun(CharSequence) reads during record.
+        // Non-zero letterSpacing stays on MeasuredText because per-word float summation in
+        // getRunAdvance can differ by 1-2 ULPs from MeasuredText's per-character sum and flip
+        // ceil() at integer pixel boundaries.
+        val hasRtl = containsRtlChars(text)
+        var array: CharArray? = null
+        val runs =
+            if (
+                !hasRtl &&
+                    (!inRtlLayout ||
+                        !TextDirectionHeuristics.FIRSTSTRONG_RTL.isRtl(text, 0, n))
+            ) {
+                paragraphRtl = false
+                null
+            } else {
+                val chars = CharArray(n).also { text.toString().toCharArray(it, 0, 0, n) }
+                array = chars
+                visualBidiRuns(chars, inRtlLayout)
+            }
+        if (runs == null && paint.letterSpacing == 0f) {
+            measured = null
+            measuredTextWidth = paint.getRunAdvance(text, 0, n, 0, n, false, n)
+            textExt?.let {
+                it.bidiRuns = null
+                it.bidiRunWidths = null
+            }
+            return
+        }
+        val chars = array ?: CharArray(n).also { text.toString().toCharArray(it, 0, 0, n) }
+        val builder = MeasuredText.Builder(chars)
         if (runs == null) {
-            builder.appendStyleRun(paint, array.size, false)
+            builder.appendStyleRun(paint, chars.size, false)
         } else {
             // MeasuredText takes style runs in logical order; each is shaped in its own direction,
             // as StaticLayout shapes a bidi run.
             var next = 0
-            while (next < array.size) {
+            while (next < chars.size) {
                 var i = 0
                 while (runs[i] != next) i += 3
                 builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
@@ -1228,7 +1269,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val mt = builder.setComputeLayout(true).build()
         measured = mt
-        measuredTextWidth = if (array.isEmpty()) 0f else mt.getWidth(0, array.size)
+        measuredTextWidth = mt.getWidth(0, chars.size)
         if (runs != null) {
             val te = textExt()
             te.bidiRuns = runs
@@ -1246,20 +1287,12 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * takes its direction from its first strong character, falling back to the layout's
      * ([buildLayout]'s heuristic), then ICU's Unicode bidi algorithm resolves the runs. Returns
      * them in visual order as (start, end, isRtl) triples, or null when the whole text is one LTR
-     * run (the common case, decided without running the algorithm). Sets [paragraphRtl].
+     * run. Sets [paragraphRtl].
      */
     private fun visualBidiRuns(array: CharArray, layoutRtl: Boolean): IntArray? {
-        if (!layoutRtl && !containsRtlChars(array)) {
-            paragraphRtl = false
-            return null
-        }
         val heuristic =
             if (layoutRtl) TextDirectionHeuristics.FIRSTSTRONG_RTL
             else TextDirectionHeuristics.FIRSTSTRONG_LTR
-        if (!containsRtlChars(array) && !heuristic.isRtl(array, 0, array.size)) {
-            paragraphRtl = false
-            return null
-        }
         val rtl = heuristic.isRtl(array, 0, array.size)
         paragraphRtl = rtl
         val bidi = Bidi(array.size, 0)
@@ -1286,11 +1319,6 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     private fun containsRtlChars(cs: CharSequence): Boolean {
         for (i in 0 until cs.length) if (isRtlTrigger(cs[i])) return true
-        return false
-    }
-
-    private fun containsRtlChars(chars: CharArray): Boolean {
-        for (ch in chars) if (isRtlTrigger(ch)) return true
         return false
     }
 
@@ -2060,7 +2088,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         boxH: Float,
         rtl: Boolean,
     ) {
-        if (measured == null && (measuredTextWidth < 0f || shapedInRtlLayout != rtl)) {
+        if (measuredTextWidth < 0f || shapedInRtlLayout != rtl) {
             shape(rtl)
         }
         val mt = measured as MeasuredText?
