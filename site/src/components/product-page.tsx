@@ -4,13 +4,6 @@ import info from "@/generated/build-info.json";
 import { Code, Rows, Trail, url, type Product } from "@/components/catalog";
 import { Lab } from "@/components/labs";
 
-export function getConfig() {
-  return {
-    render: "static",
-    staticPaths: products.map((p) => p.slug),
-  } as const;
-}
-
 function Requirements({ p }: { p: Product }) {
   if (p.slug === "cli")
     return (
