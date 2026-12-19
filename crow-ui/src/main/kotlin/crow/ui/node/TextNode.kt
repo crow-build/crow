@@ -346,6 +346,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = (textFlags and TF_MIXED_DIR_FALLBACK) != 0
         set(value) = setTextFlag(TF_MIXED_DIR_FALLBACK, value)
 
+    internal var pendingShapeRtl: Boolean
+        get() = (textFlags and TF_PENDING_SHAPE_RTL) != 0
+        set(value) = setTextFlag(TF_PENDING_SHAPE_RTL, value)
+
+    internal val hasMeasuredText: Boolean
+        get() = measured != null
+
     private fun clearDynamicLayout(resetAppend: Boolean = false) {
         val te = textExt
         te?.dynamic?.let {
@@ -763,7 +770,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                     measuredTextWidth >= 0f ||
                     text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= maxWidth)
         ) {
-            if (measuredTextWidth < 0f) shape()
+            if (measuredTextWidth < 0f) shape(rtl)
             if (measuredTextWidth <= maxWidth) {
                 if (existingDyn != null) {
                     clearDynamicLayout()
@@ -777,6 +784,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 contentHeight = minL * style.lineHeight
                 return
             }
+            // Did not fit on one line: drop native MeasuredText immediately rather than keeping it
+            // alive alongside the StaticLayout built below (measuredTextWidth stays cached so
+            // buildLayout still skips BoringLayout.isBoring and a wider re-measure can reuse it).
+            measured = null
         }
         val wasSingleLine = singleLine
         singleLine = false
@@ -988,14 +999,22 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /** True when the next measure would shape this text (single line, API 29+, not shaped yet). */
     internal val needsShaping: Boolean
-        get() =
-            Build.VERSION.SDK_INT >= 29 &&
-                !editable &&
-                !keepLayout &&
-                text !is Spanned &&
-                (measuredTextWidth < 0f || shapedInRtlLayout != effectiveRtl()) &&
-                text.isNotEmpty() &&
-                text.indexOf('\n') < 0
+        get() = needsShapingFor(INFINITE, effectiveRtl())
+
+    /**
+     * True when the next measure at an upper bound of [availWidth] and layout direction [rtl]
+     * would enter the single-line `MeasuredText` fast path and shape this text.
+     */
+    internal fun needsShapingFor(availWidth: Int, rtl: Boolean): Boolean =
+        Build.VERSION.SDK_INT >= 29 &&
+            !editable &&
+            !keepLayout &&
+            text !is Spanned &&
+            (measuredTextWidth < 0f || shapedInRtlLayout != rtl) &&
+            text.isNotEmpty() &&
+            text.indexOf('\n') < 0 &&
+            (availWidth == INFINITE ||
+                text.length * style.paint.textSize * SINGLE_LINE_MIN_EM_PER_CHAR <= availWidth)
 
     /** Current platform [Layout] backing this node, or `null` on the shaped fast path (tests). */
     internal val currentLayout: Layout?
@@ -1178,20 +1197,19 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         else -1
     }
 
-    @TargetApi(29) private fun shape() = shapeWith(style.paint)
+    @TargetApi(29) private fun shape(rtl: Boolean = effectiveRtl()) = shapeWith(style.paint, rtl)
 
     /**
-     * Shapes the text with [paint] (the style's paint, or a worker thread's copy of it). Touches
-     * only this node's own fields, so distinct nodes can be shaped on different threads
-     * ([ParallelShaper]) while the main thread waits.
+     * Shapes the text with [paint] (the style's paint, or a worker thread's copy of it) for layout
+     * direction [inRtlLayout]. Touches only this node's own fields, so distinct nodes can be
+     * shaped on different threads ([ParallelShaper]) while the main thread waits.
      */
     @TargetApi(29)
-    internal fun shapeWith(paint: Paint) {
+    internal fun shapeWith(paint: Paint, inRtlLayout: Boolean = effectiveRtl()) {
         incShapeCount()
         activeMountProbe?.onTextShaped(this)
         val array =
             CharArray(text.length).also { text.toString().toCharArray(it, 0, 0, text.length) }
-        val inRtlLayout = effectiveRtl()
         shapedInRtlLayout = inRtlLayout
         val runs = if (array.isEmpty()) null else visualBidiRuns(array, inRtlLayout)
         val builder = MeasuredText.Builder(array)
@@ -2043,7 +2061,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         rtl: Boolean,
     ) {
         if (measured == null && (measuredTextWidth < 0f || shapedInRtlLayout != rtl)) {
-            shape()
+            shape(rtl)
         }
         val mt = measured as MeasuredText?
         val n = text.length
@@ -2168,6 +2186,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_LAYOUT_MEASURED_W: Int = 1 shl 13
         private const val TF_LAYOUT_OVERFLOW_W: Int = 1 shl 14
         private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 15
+        private const val TF_PENDING_SHAPE_RTL: Int = 1 shl 16
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

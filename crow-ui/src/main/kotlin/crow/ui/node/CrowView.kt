@@ -826,7 +826,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         // Shape the frame's new text on worker threads first (RFC §8.7); measuring then finds it
         // shaped.
         val toShape = shapeBatch
-        node.collectTextToShape(toShape)
+        node.collectTextToShape(toShape, w, node.effectiveRtl())
         ParallelShaper.shape(toShape)
         toShape.clear()
         node.measure(w, h)

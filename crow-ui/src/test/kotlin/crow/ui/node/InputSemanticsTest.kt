@@ -569,4 +569,110 @@ class InputSemanticsTest {
                 assertEquals(1, archived)
             }
     }
+
+    @Test
+    fun scratchSemanticsScopeRecoversFromExceptionAndHandlesReentrancyAndSiblingActions() {
+        var ranA = 0
+        var ranB = 0
+        // Trigger an exception inside Modifier.semantics after setting fields & actions, then
+        // verify the next sibling does not inherit any leaked state from scratchSemanticsScope.
+        headless(widthDp = 300, heightDp = 200, density = 1f) {
+                Column {
+                    var threw = false
+                    try {
+                        Box(
+                            Modifier.size(40.dp).semantics {
+                                contentDescription = "Leaked"
+                                heading()
+                                role = LNode.ROLE_SWITCH
+                                checked = true
+                                expanded = true
+                                action("Ghost") { true }
+                                error("boom")
+                            }
+                        )
+                    } catch (_: IllegalStateException) {
+                        threw = true
+                    }
+                    assertTrue(threw)
+                    Box(Modifier.size(40.dp).semantics { contentDescription = "Clean" })
+                    Box(
+                        Modifier.size(40.dp).semantics {
+                            contentDescription = "First"
+                            action("Alpha") {
+                                ranA++
+                                true
+                            }
+                        }
+                    )
+                    Box(
+                        Modifier.size(40.dp).semantics {
+                            contentDescription = "Second"
+                            action("Beta") {
+                                ranB++
+                                true
+                            }
+                        }
+                    )
+                    // Re-entrant semantics block: nested Modifier.semantics applied while outer
+                    // scratchSemanticsScope is in use must fall back without clobbering outer.
+                    val innerTarget = LNode(LNode.BOX)
+                    val uiEnv = (crow.runtime.currentUiScope() as crow.ui.UiNodeScope).env
+                    Box(
+                        Modifier.size(40.dp).semantics {
+                            contentDescription = "Outer"
+                            role = LNode.ROLE_TAB
+                            Modifier.semantics {
+                                contentDescription = "Inner"
+                                role = LNode.ROLE_BUTTON
+                            }
+                                .applyTo(innerTarget, uiEnv)
+                            assertEquals("Inner", innerTarget.contentDescription)
+                            assertEquals(LNode.ROLE_BUTTON, innerTarget.role)
+                        }
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val col = app.root.child(0)
+                // child(0) is the partially-attached Box whose semantics threw; child(1) is Clean.
+                val clean = col.child(1)
+                assertEquals("Clean", clean.contentDescription)
+                assertFalse(clean.isHeading)
+                assertEquals(LNode.ROLE_NONE, clean.role)
+                assertEquals(LNode.NOT_CHECKABLE, clean.checked)
+                assertEquals(LNode.NOT_EXPANDABLE, clean.expanded)
+                assertTrue(clean.semanticsActions.isNullOrEmpty())
+
+                val first = col.child(2)
+                val second = col.child(3)
+                assertEquals(listOf("Alpha"), first.semanticsActions?.map { it.label })
+                assertEquals(listOf("Beta"), second.semanticsActions?.map { it.label })
+                assertTrue(first.semanticsActions!![0].perform())
+                assertTrue(second.semanticsActions!![0].perform())
+                assertEquals(1, ranA)
+                assertEquals(1, ranB)
+
+                val outer = col.child(4)
+                assertEquals("Outer", outer.contentDescription)
+                assertEquals(LNode.ROLE_TAB, outer.role)
+            }
+    }
+
+    @Test
+    fun clickableNodeDoesNotAllocateNodeSemanticsExtForRole() {
+        headless(widthDp = 200, heightDp = 100, density = 1f) {
+                Box(Modifier.size(48.dp).clickable {})
+            }
+            .use { app ->
+                app.settle()
+                val node = app.root.child(0)
+                assertEquals(LNode.ROLE_BUTTON, node.role)
+                assertNull(
+                    node.extOrNull?.semantics,
+                    "clickable role must live in NodeExt padding without allocating NodeSemanticsExt",
+                )
+            }
+    }
 }

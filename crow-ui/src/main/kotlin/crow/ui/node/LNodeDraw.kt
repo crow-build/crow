@@ -351,18 +351,28 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
 }
 
 /**
- * True when this node is a bare container (such as a lazy item wrapper) whose single child already
- * owns a hardware layer: wrapping that child in a second [RenderNode] doubles native layer memory
- * without reducing draw recordings.
+ * True when this node is a bare container (such as a lazy item wrapper or a `NavHost` container
+ * box) that paints nothing itself and whose visible non-anchor children all own hardware layers:
+ * wrapping them in another [RenderNode] doubles native layer memory and recording work without
+ * reducing draw recordings.
  */
 private fun LNode.isRedundantLayerWrapper(): Boolean {
     if (kind != LNode.BOX || background != 0 || has(LNode.F_CLIP)) return false
     val list = children ?: return false
-    if (list.size != 1) return false
     val e = extOrNull
-    if (e != null && (e.visual != null || e.layerExt?.extra != null)) return false
-    val sole = list[0]
-    return sole.has(LNode.F_PROMOTE) || sole.extOrNull?.layer != null
+    if (e != null && (e.visual != null || e.layerExt?.extra != null || e.indication != null)) {
+        return false
+    }
+    var drawnChildren = 0
+    for (i in 0 until list.size) {
+        val c = list[i]
+        if (c.isAnchor || c.has(LNode.F_HIDDEN) || c.has(LNode.F_DORMANT) || c.isUnplaced) {
+            continue
+        }
+        if (!c.has(LNode.F_PROMOTE) && c.extOrNull?.layer == null) return false
+        drawnChildren++
+    }
+    return drawnChildren > 0
 }
 
 /**
@@ -1083,10 +1093,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                                     scrollClipTop = 0f
                                     scrollClipBottom = boxH.toFloat()
                                     try {
-                                        for (i in 0 until list.size) {
-                                            val c = list[i]
-                                            c.draw(rc, sx + c.x, sy + c.y)
-                                        }
+                                        drawScrollChildren(rc, list, sx, sy)
                                     } finally {
                                         scrollClipActive = prevClipActive
                                         scrollClipTop = prevClipTop
@@ -1105,10 +1112,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                                     if (prevClipActive) min(prevClipBottom, boxTop + boxH)
                                     else boxTop + boxH
                                 try {
-                                    for (i in 0 until list.size) {
-                                        val c = list[i]
-                                        c.draw(canvas, sx + c.x, sy + c.y)
-                                    }
+                                    drawScrollChildren(canvas, list, sx, sy)
                                 } finally {
                                     scrollClipActive = prevClipActive
                                     scrollClipTop = prevClipTop
@@ -1134,10 +1138,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                             if (prevClipActive) min(prevClipBottom, boxTop + boxH)
                             else boxTop + boxH
                         try {
-                            for (i in 0 until list.size) {
-                                val c = list[i]
-                                c.draw(canvas, sx + c.x, sy + c.y)
-                            }
+                            drawScrollChildren(canvas, list, sx, sy)
                         } finally {
                             scrollClipActive = prevClipActive
                             scrollClipTop = prevClipTop
@@ -1165,6 +1166,30 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                     !hasCustomChildZIndex(list) -> drawChunked(canvas, list, ox, oy)
                 else -> drawChildrenInZOrder(canvas, list, ox, oy)
             }
+        }
+    }
+}
+
+private fun LNode.drawScrollChildren(
+    canvas: Canvas,
+    list: ArrayList<LNode>,
+    sx: Float,
+    sy: Float,
+) {
+    if (
+        kind == LNode.SCROLL &&
+            !offsetsChildrenX &&
+            list.size > LNode.CHUNK_SIZE &&
+            Build.VERSION.SDK_INT >= 29 &&
+            canvas.isHardwareAccelerated &&
+            !(glassBelow > 0 && GlassSurface.replayingBackdrop) &&
+            !hasCustomChildZIndex(list)
+    ) {
+        drawChunked(canvas, list, sx, sy)
+    } else {
+        for (i in 0 until list.size) {
+            val c = list[i]
+            c.draw(canvas, sx + c.x, sy + c.y)
         }
     }
 }
