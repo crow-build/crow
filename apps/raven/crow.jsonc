@@ -4,7 +4,7 @@
   "name": "raven",
   "package": "crow.raven",
   "crow": {
-    "version": "0.1.0",
+    "version": "0.1.4",
     "jvmTarget": 17,
     "routes": false
   },

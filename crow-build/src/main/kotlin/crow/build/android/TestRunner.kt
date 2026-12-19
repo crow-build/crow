@@ -263,7 +263,12 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
             }
                 .getOrNull()
 
-            val hostTestLibs = hostTestLibraries()
+            val existingTestClasspath =
+                buildList {
+                    addAll(resolvedJars)
+                    addAll(options.extraClasspath)
+                }
+            val hostTestLibs = hostTestLibraries(existingClasspath = existingTestClasspath)
 
             var testResourcesBundle: TestResourcesBundle? = null
             val cachedRJar =
@@ -1132,19 +1137,82 @@ public class TestRunner(private val k2Compiler: K2BuildCompiler = K2BuildCompile
 }
 
 /**
- * The test libraries Crow itself ships with (kotlin-test, JUnit, opentest4j, hamcrest), so a
- * project's tests compile and run without declaring them in `testDependencies`.
+ * Marker class entries identifying each host-shipped test library. Matching by class entry rather
+ * than JAR filename prevents `org.robolectric:junit` (`junit-4.18.1.jar`) from masking real
+ * `junit:junit`, while still omitting the host JAR when a project declares its own version.
  */
-internal fun hostTestLibraries(): List<File> =
+private val HOST_TEST_LIBRARY_MARKERS: List<String> =
+    listOf(
+        "org/junit/runner/Description.class",
+        "org/hamcrest/Matcher.class",
+        "kotlin/test/junit/JUnitAsserter.class",
+        "kotlin/test/AssertionsKt.class",
+        "org/opentest4j/AssertionFailedError.class",
+        "kotlin/Unit.class",
+    )
+
+/** Source of the host daemon's classpath; overridable in tests to simulate `installDist` libs. */
+internal var hostTestClasspathProvider: () -> List<File> = ::currentJvmClasspath
+
+private fun currentJvmClasspath(): List<File> =
     System.getProperty("java.class.path")
+        .orEmpty()
         .split(File.pathSeparator)
         .filter { it.isNotBlank() }
         .map(::File)
-        .filter { f ->
-            f.isFile &&
-                (f.name.contains("kotlin-test") ||
-                    f.name.contains("junit") ||
-                    f.name.contains("hamcrest") ||
-                    f.name.contains("opentest4j") ||
-                    f.name.contains("kotlin-stdlib"))
+
+private fun markersPresentIn(entry: File, remaining: Set<String>): Set<String> {
+    if (remaining.isEmpty()) return emptySet()
+    val found = LinkedHashSet<String>()
+    if (entry.isDirectory) {
+        for (marker in remaining) {
+            if (File(entry, marker).isFile) found += marker
         }
+    } else if (entry.isFile && entry.extension.equals("jar", ignoreCase = true)) {
+        runCatching {
+            java.util.zip.ZipFile(entry).use { zip ->
+                for (marker in remaining) {
+                    if (zip.getEntry(marker) != null) found += marker
+                }
+            }
+        }
+    }
+    return found
+}
+
+private fun isCandidateHostTestJar(file: File): Boolean =
+    file.isFile &&
+        file.extension.equals("jar", ignoreCase = true) &&
+        (file.name.contains("kotlin-test") ||
+            file.name.contains("junit") ||
+            file.name.contains("hamcrest") ||
+            file.name.contains("opentest4j") ||
+            file.name.contains("kotlin-stdlib"))
+
+/**
+ * The test libraries Crow itself ships with (`junit:junit`, `hamcrest`, `kotlin-test`,
+ * `kotlin-test-junit`, `opentest4j`, `kotlin-stdlib`), filtered so any library already provided by
+ * [existingClasspath] is omitted and a project that declares its own JUnit version never gets two.
+ */
+internal fun hostTestLibraries(
+    existingClasspath: List<File> = emptyList(),
+    hostClasspath: List<File> = hostTestClasspathProvider(),
+): List<File> {
+    val allMarkers = HOST_TEST_LIBRARY_MARKERS.toSet()
+    val covered = LinkedHashSet<String>()
+    for (entry in existingClasspath) {
+        if (covered.size == allMarkers.size) break
+        covered += markersPresentIn(entry, allMarkers - covered)
+    }
+    val selected = ArrayList<File>()
+    for (candidate in hostClasspath) {
+        if (!isCandidateHostTestJar(candidate)) continue
+        val provided = markersPresentIn(candidate, allMarkers)
+        if (provided.isEmpty()) continue
+        if (provided.any { it !in covered }) {
+            selected += candidate
+            covered += provided
+        }
+    }
+    return selected
+}

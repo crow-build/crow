@@ -15,6 +15,7 @@ import org.junit.runner.manipulation.Filter
 import org.junit.runner.notification.Failure
 import org.junit.runner.notification.RunListener
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
  * Entry point executed inside the forked [HeadlessWorker] JVM (`DX-TESTING-0.1.1.md §2.4`).
@@ -379,6 +380,7 @@ public object WorkerMain {
  * `TestProcessHost`, optional `@PreviewGraph` via `InjectHost`, and `darkTheme` from frame 0.
  */
 @RunWith(RobolectricTestRunner::class)
+@Config(sdk = [RobolectricToolchain.DEFAULT_SDK])
 public class PreviewWorkerSuite {
     /** Renders all previews specified in [WorkerMain.PROP_PREVIEW_REQUEST]. */
     @Test

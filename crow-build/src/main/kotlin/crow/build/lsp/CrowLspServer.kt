@@ -948,8 +948,11 @@ public class CrowLspServer(
                 .firstOrNull { it.isFile }
                 ?.let { cp.add(it) }
 
+            val resolvedAndExtra = cached.resolvedJars + extraClasspath.filter { it.exists() }
             cp.addAll(cached.resolvedJars)
-            if (forTests) cp.addAll(crow.build.android.hostTestLibraries())
+            if (forTests) {
+                cp.addAll(crow.build.android.hostTestLibraries(existingClasspath = resolvedAndExtra))
+            }
         }
         cp.addAll(extraClasspath.filter { it.exists() })
         return K2BuildCompiler.ensureKotlinStdlibOnClasspath(cp)
