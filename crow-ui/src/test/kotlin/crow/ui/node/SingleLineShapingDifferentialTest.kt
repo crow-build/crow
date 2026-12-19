@@ -643,6 +643,33 @@ class SingleLineShapingDifferentialTest {
         assertEquals(oracleLs.measuredWidth, lsNode.laidOutMaxLineWidth)
     }
 
+    /** A right-to-left paragraph's direction must not outlive it, or the next text stays right. */
+    @Test
+    fun plainTextAfterAnRtlParagraphGoesBackToTheLeft() {
+        val style = TextNodeStyle(sizePx = 24f, color = 0xFF111111.toInt())
+        val boxW = 600
+        val node = TextNode("שלום עולם", style).apply { width = boxW }
+        node.measure(maxWidth = boxW, maxHeight = LNode.INFINITE)
+        assertTrue(inkLeft(node, boxW) > boxW / 2, "Hebrew starts at the right")
+
+        node.setText("Hello world")
+        node.measure(maxWidth = boxW, maxHeight = LNode.INFINITE)
+        assertTrue(inkLeft(node, boxW) < 10, "English starts at the left")
+    }
+
+    /** The x of the leftmost pixel [node] draws. */
+    private fun inkLeft(node: TextNode, boxW: Int): Int {
+        val bmp = Bitmap.createBitmap(boxW, node.measuredHeight, Bitmap.Config.ARGB_8888)
+        try {
+            node.drawContent(Canvas(bmp), 0f, 0f)
+            return (0 until boxW).first { x ->
+                (0 until bmp.height).any { y -> bmp.getPixel(x, y) != 0 }
+            }
+        } finally {
+            bmp.recycle()
+        }
+    }
+
     @Test
     fun intrinsicWidthsMatchOracleAndParallelShaperDefaultsToInline() {
         assertEquals(0, ParallelShaper.workers, "ParallelShaper.workers should default to 0")
