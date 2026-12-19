@@ -278,7 +278,8 @@ function buildDokkaDescription(relPath, html, packagesByModule) {
 function upsertMeta(head, name, content) {
   const tag = `<meta name="${name}" content="${escapeHtmlAttr(content)}">`;
   const re = new RegExp(`<meta\\s+name="${name}"\\s+content="[^"]*"\\s*/?>`, 'i');
-  if (re.test(head)) return head.replace(re, tag);
+  // A function, so a `$` in KDoc text is not read as a replacement pattern.
+  if (re.test(head)) return head.replace(re, () => tag);
   return `${head}${tag}\n`;
 }
 
@@ -290,7 +291,8 @@ function removeMeta(head, name) {
 function upsertCanonical(head, href) {
   const tag = `<link rel="canonical" href="${escapeHtmlAttr(href)}">`;
   const re = /<link\s+rel="canonical"\s+href="[^"]*"\s*\/?>/i;
-  if (re.test(head)) return head.replace(re, tag);
+  // A function, so a `$` in KDoc text is not read as a replacement pattern.
+  if (re.test(head)) return head.replace(re, () => tag);
   return `${head}${tag}\n`;
 }
 
