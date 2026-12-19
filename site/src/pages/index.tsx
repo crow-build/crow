@@ -116,7 +116,7 @@ export default function Home() {
               height="610"
               fetchPriority="high"
               src={url("/flight.svg")}
-              alt=""
+              alt="A crow in flight against the setting sun"
             />
           </div>
         </div>
