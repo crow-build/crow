@@ -180,6 +180,12 @@ class HostTestLibrariesAndExplicitTestDepsTest {
                     """.trimIndent()
                 )
             }
+            // Match projects like Raven whose unit-test robolectric.properties pins an older SDK;
+            // headless sessions and previews must still use Crow's offline SDK 35 jar.
+            File(proj, "src/test/resources/robolectric.properties").apply {
+                parentFile.mkdirs()
+                writeText("sdk=34\ngraphicsMode=NATIVE\n")
+            }
             File(proj, "src/test/kotlin/com/example/explicitdeps/FixtureTests.kt").apply {
                 parentFile.mkdirs()
                 writeText(
@@ -193,6 +199,7 @@ class HostTestLibrariesAndExplicitTestDepsTest {
                     import kotlin.test.assertNotNull
                     import org.junit.runner.RunWith
                     import org.robolectric.RobolectricTestRunner
+                    import org.robolectric.annotation.Config
 
                     class PlainFixtureTest {
                         @Test
@@ -202,6 +209,7 @@ class HostTestLibrariesAndExplicitTestDepsTest {
                     }
 
                     @RunWith(RobolectricTestRunner::class)
+                    @Config(sdk = [35])
                     class HeadlessFixtureTest {
                         @Test
                         fun mountsText() {
