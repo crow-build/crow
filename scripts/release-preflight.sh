@@ -110,7 +110,7 @@ if not matched:
     raise SystemExit(f"FAIL: no dated changelog entry found in site/content/changelog/*.mdx for version {version}")
 PY
 
-# The README, docs and skills show exact versions; nothing rewrites them at release, so a release
+# The README, docs, skills and sample apps show exact versions; nothing rewrites them at release, so a release
 # whose docs still name an older Crow or Kotlin would teach readers the wrong setup.
 ./scripts/check-doc-versions.sh "$BASE_VERSION"
 
