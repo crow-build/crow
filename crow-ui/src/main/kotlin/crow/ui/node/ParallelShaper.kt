@@ -73,7 +73,7 @@ public object ParallelShaper {
     internal fun shape(nodes: List<TextNode>) {
         if (nodes.isEmpty() || Build.VERSION.SDK_INT < 29) return
         if (workers == 0 || nodes.size < PROBE + MIN_BATCH) {
-            for (node in nodes) node.shapeWith(node.style.paint)
+            for (node in nodes) node.shapeWith(node.style.paint, node.pendingShapeRtl)
             return
         }
         shapeInParallel(nodes)
@@ -88,10 +88,16 @@ public object ParallelShaper {
         // The probe runs before any worker starts: with workers running, their contention would
         // slow the probe and make cheap text look expensive.
         val start = System.nanoTime()
-        for (i in 0 until PROBE) nodes[i].shapeWith(nodes[i].style.paint)
+        for (i in 0 until PROBE) {
+            val node = nodes[i]
+            node.shapeWith(node.style.paint, node.pendingShapeRtl)
+        }
         val probe = (System.nanoTime() - start) / PROBE
         if (probe <= PARALLEL_ABOVE_NANOS) {
-            for (i in PROBE until nodes.size) nodes[i].shapeWith(nodes[i].style.paint)
+            for (i in PROBE until nodes.size) {
+                val node = nodes[i]
+                node.shapeWith(node.style.paint, node.pendingShapeRtl)
+            }
             return
         }
         val next = AtomicInteger(PROBE)
@@ -106,7 +112,10 @@ public object ParallelShaper {
                         val i = next.getAndIncrement()
                         if (i >= nodes.size) break
                         val node = nodes[i]
-                        node.shapeWith(own.getOrPut(node.style) { TextPaint(node.style.paint) })
+                        node.shapeWith(
+                            own.getOrPut(node.style) { TextPaint(node.style.paint) },
+                            node.pendingShapeRtl,
+                        )
                     }
                 } catch (t: Throwable) {
                     failure.compareAndSet(null, t)
@@ -120,7 +129,7 @@ public object ParallelShaper {
             val i = next.getAndIncrement()
             if (i >= nodes.size) break
             val node = nodes[i]
-            node.shapeWith(node.style.paint)
+            node.shapeWith(node.style.paint, node.pendingShapeRtl)
         }
         done.await() // happens-before: the workers' results are visible from here on
         failure.get()?.let { throw it }

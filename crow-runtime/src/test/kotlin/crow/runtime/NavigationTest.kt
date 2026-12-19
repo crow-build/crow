@@ -601,6 +601,82 @@ class NavigationTest {
         assertEquals(5L, restored.push("e").id, "new entries never reuse an id")
         assertFalse(BackStack("y").restoreState("not a stack", saver))
     }
+
+    @Test
+    fun lazyNavDepthVisibilityAndBackGateTrackLateSubscribers() {
+        crow.signals.Reactivity.scheduler = crow.signals.Scheduler.Manual
+        val back = BackDispatcher()
+        val stack = BackStack<Dest>(Page("home"))
+        val ui = Screenful()
+        lateinit var homeDepth: crow.signals.Read<Float>
+        lateinit var homeVis: crow.signals.Read<RouteVisibility>
+        val seenDepth = ArrayList<Float>()
+        val seenVis = ArrayList<RouteVisibility>()
+        var detailBackCount = 0
+        var homeBackCount = 0
+        var subOwner: crow.signals.Owner? = null
+
+        val dispose = root { d ->
+            LocalBack(back) {
+                invokeUi(
+                    {
+                        NavHost(stack, hold = 0.milliseconds, transition = null) { route ->
+                            when (route) {
+                                Page("home") -> {
+                                    homeDepth = navDepth()
+                                    homeVis = routeVisibility()
+                                    subOwner = crow.signals.currentOwner()
+                                    onBack { homeBackCount++ }
+                                    PageScreen("home", journal, counters)
+                                }
+                                else -> {
+                                    onBack(enabled = { detailBackCount == 0 }) {
+                                        detailBackCount++
+                                    }
+                                    PageScreen((route as Page).name, journal, counters)
+                                }
+                            }
+                        }
+                    },
+                    ui,
+                )
+            }
+            d
+        }
+        flush()
+
+        // Push details BEFORE subscribing to homeDepth/homeVis so writes happen while unbacked.
+        stack.push(Page("details"))
+        flush()
+        assertEquals(1f, homeDepth.peek())
+        assertEquals(RouteVisibility.Hidden, homeVis.peek())
+        // Only the focused top screen's onBack fires (LazyBackGate closes home's handler).
+        assertTrue(back.dispatch())
+        flush()
+        assertEquals(1, detailBackCount)
+        assertEquals(0, homeBackCount)
+
+        // Now attach late observers to homeDepth and homeVis, then pop back to home.
+        crow.signals.runWithOwner(subOwner) {
+            renderEffect({ homeDepth.value }) { v, _ -> seenDepth += v }
+            renderEffect({ homeVis.value }) { v, _ -> seenVis += v }
+        }
+        flush()
+        assertEquals(listOf(1f), seenDepth)
+        assertEquals(listOf(RouteVisibility.Hidden), seenVis)
+
+        // Pop details (details onBack now disabled -> NavHost pops).
+        assertTrue(back.dispatch())
+        flush()
+        assertEquals(listOf(1f, 0f), seenDepth)
+        assertEquals(listOf(RouteVisibility.Hidden, RouteVisibility.Focused), seenVis)
+        // Home is focused again -> home's onBack now fires.
+        assertTrue(back.dispatch())
+        flush()
+        assertEquals(1, homeBackCount)
+
+        dispose()
+    }
 }
 
 /** Reads [currentEntry] from a child component and inside a tracked effect. */

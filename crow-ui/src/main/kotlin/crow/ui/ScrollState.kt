@@ -4,9 +4,13 @@ import crow.motion.Animatable
 import crow.motion.Spring
 import crow.signals.Equality
 import crow.signals.Lane
+import crow.signals.Owner
+import crow.signals.Signal
+import crow.signals.currentOwner
 import crow.signals.externalSignal
 import crow.signals.onCleanup
 import crow.signals.renderEffect
+import crow.signals.runWithOwner
 import crow.ui.node.LNode
 import kotlin.math.roundToInt
 
@@ -26,26 +30,76 @@ import kotlin.math.roundToInt
  */
 public class ScrollState(initial: Int = 0) {
     private val clampedInitial = initial.coerceAtLeast(0)
-    private val _value = externalSignal(clampedInitial, Equality.Structural, Lane.Immediate)
-    private val _maxValue = externalSignal(0, Equality.Structural, Lane.Immediate)
-    private val anim = Animatable(clampedInitial.toFloat(), threshold = 0.5f)
+    private var valueState: Int = clampedInitial
+    private var maxValueState: Int = 0
+    private var valueSignal: Signal<Int>? = null
+    private var maxValueSignal: Signal<Int>? = null
+    private var anim: Animatable? = null
+    private var attachOwner: Owner? = null
+    private var animBoundOwner: Owner? = null
 
     private var node: LNode? = null
     private var horizontal: Boolean = false
     private var pendingScrollTo: Int? = if (clampedInitial > 0) clampedInitial else null
     private var isAnimating: Boolean = false
 
+    private fun setValue(next: Int) {
+        if (valueState == next && valueSignal == null) return
+        valueState = next
+        valueSignal?.value = next
+    }
+
+    private fun setMaxValue(next: Int) {
+        if (maxValueState == next && maxValueSignal == null) return
+        maxValueState = next
+        maxValueSignal?.value = next
+    }
+
+    private fun ensureAnim(): Animatable {
+        val a = anim ?: Animatable(valueState.toFloat(), threshold = 0.5f).also { anim = it }
+        bindAnimIfAttached(a)
+        return a
+    }
+
+    private fun bindAnimIfAttached(a: Animatable) {
+        val owner = attachOwner ?: return
+        if (animBoundOwner === owner || owner.isDisposed) return
+        animBoundOwner = owner
+        runWithOwner(owner) {
+            renderEffect({ a.value }) { animatedPx, previous ->
+                if (previous != null && isAnimating) {
+                    val attached = node ?: return@renderEffect
+                    setNodeScroll(attached, animatedPx.roundToInt().coerceIn(0, nodeMax(attached)))
+                }
+            }
+        }
+    }
+
     /** Current scroll offset in pixels (`0..maxValue`). Tracked. */
     public val value: Int
-        get() = _value.value
+        get() =
+            (valueSignal
+                    ?: externalSignal(valueState, Equality.Structural, Lane.Immediate).also {
+                        valueSignal = it
+                    })
+                .value
 
     /** Maximum scroll offset in pixels (content size minus viewport size, `>= 0`). Tracked. */
     public val maxValue: Int
-        get() = _maxValue.value
+        get() =
+            (maxValueSignal
+                    ?: externalSignal(maxValueState, Equality.Structural, Lane.Immediate).also {
+                        maxValueSignal = it
+                    })
+                .value
 
     /** True while an [animateScrollTo] spring is in flight. Tracked. */
     public val isScrollInProgress: Boolean
-        get() = anim.isRunning
+        // Only the Animatable, so an observer sees a later animation start; the effect that moves
+        // the node is bound by animateScrollTo, never from a getter that may run inside a derived.
+        get() =
+            (anim ?: Animatable(valueState.toFloat(), threshold = 0.5f).also { anim = it })
+                .isRunning
 
     /**
      * Jumps immediately to [px] (clamped to `0..maxValue`), cancelling any active fling or running
@@ -58,7 +112,7 @@ public class ScrollState(initial: Int = 0) {
         val n = node
         if (n == null) {
             pendingScrollTo = target
-            _value.value = target
+            setValue(target)
             return
         }
         n.cancelHostFling()
@@ -96,10 +150,11 @@ public class ScrollState(initial: Int = 0) {
             stopAnimation()
             return
         }
+        val a = ensureAnim()
         isAnimating = false
-        anim.snapTo(start.toFloat())
+        a.snapTo(start.toFloat())
         isAnimating = true
-        anim.animateTo(target.toFloat(), spring) { finished ->
+        a.animateTo(target.toFloat(), spring) { finished ->
             isAnimating = false
             if (finished) {
                 val attached = node
@@ -118,27 +173,23 @@ public class ScrollState(initial: Int = 0) {
     internal fun attach(scrollNode: LNode) {
         node?.setScrollStateHooks(null, null)
         node = scrollNode
+        attachOwner = currentOwner()
         horizontal = scrollNode.offsetsChildrenX
         scrollNode.setScrollStateHooks(
             onChange = ::onNodeScrollChanged,
             onTouchInterrupt = ::interruptByTouch,
         )
         val currentMax = nodeMax(scrollNode)
-        _maxValue.value = currentMax
+        setMaxValue(currentMax)
         val pending = pendingScrollTo
         if (pending != null && currentMax > 0) {
             val target = pending.coerceIn(0, currentMax)
             pendingScrollTo = null
             setNodeScroll(scrollNode, target)
         } else {
-            _value.value = nodeScroll(scrollNode)
+            setValue(nodeScroll(scrollNode))
         }
-        renderEffect({ anim.value }) { animatedPx, previous ->
-            if (previous != null && isAnimating) {
-                val attached = node ?: return@renderEffect
-                setNodeScroll(attached, animatedPx.roundToInt().coerceIn(0, nodeMax(attached)))
-            }
-        }
+        anim?.let { bindAnimIfAttached(it) }
         onCleanup { detach(scrollNode) }
     }
 
@@ -147,10 +198,12 @@ public class ScrollState(initial: Int = 0) {
         stopAnimation()
         scrollNode.setScrollStateHooks(null, null)
         node = null
+        attachOwner = null
+        animBoundOwner = null
     }
 
     private fun onNodeScrollChanged(v: Int, max: Int) {
-        _maxValue.value = max
+        setMaxValue(max)
         val pending = pendingScrollTo
         if (pending != null && max > 0) {
             pendingScrollTo = null
@@ -163,7 +216,7 @@ public class ScrollState(initial: Int = 0) {
                 }
             }
         }
-        _value.value = v
+        setValue(v)
     }
 
     private fun interruptByTouch(): Boolean {
@@ -173,10 +226,12 @@ public class ScrollState(initial: Int = 0) {
     }
 
     private fun stopAnimation() {
+        val wasAnimating = isAnimating
         isAnimating = false
-        val current = node?.let(::nodeScroll) ?: _value.peek()
-        if (anim.isRunning) {
-            anim.snapTo(current.toFloat())
+        val a = anim ?: return
+        if (wasAnimating) {
+            val current = node?.let(::nodeScroll) ?: valueState
+            a.snapTo(current.toFloat())
         }
     }
 
@@ -186,7 +241,7 @@ public class ScrollState(initial: Int = 0) {
 
     private fun setNodeScroll(n: LNode, px: Int) {
         if (horizontal) n.scrollX = px else n.scrollY = px
-        _value.value = nodeScroll(n)
+        setValue(nodeScroll(n))
     }
 }
 

@@ -196,4 +196,64 @@ class LoadingBoundaryTest {
             log,
         ) // one body run, with the latest value
     }
+
+    @OptIn(SignalInspection::class)
+    @Test
+    fun unobservedLoadingBoundaryCreatesZeroSignalsAndTracksLateObservers() = reactiveTest {
+        var signalsCreated = 0
+        val inspector =
+            object : SignalInspector {
+                override fun onSignalCreated(signal: Read<*>, owner: Owner?) {
+                    signalsCreated++
+                }
+            }
+        val gate = Gate()
+        lateinit var boundary: LoadingBoundary
+        installSignalInspector(inspector)
+        try {
+            root {
+                loadingBoundary { b ->
+                    boundary = b
+                    // Peek without tracking must not allocate a backing SignalNode.
+                    assertFalse(b.isLoading.peek())
+                    assertFalse(b.isPending.peek())
+                }
+            }
+            flush()
+            assertEquals(0, signalsCreated, "unobserved LoadingBoundary must create 0 signals")
+        } finally {
+            uninstallSignalInspector()
+        }
+
+        // Now test blocking BEFORE any tracked observer subscribes, then observing late.
+        val observedLoading = ArrayList<Boolean>()
+        val observedPending = ArrayList<Boolean>()
+        lateinit var b2: LoadingBoundary
+        root {
+            loadingBoundary { b ->
+                b2 = b
+                renderEffect({ gate.read("v") }) { _, _ -> }
+            }
+            // Subscribe after b2 is already blocked (isLoading == true).
+            renderEffect({ b2.isLoading.value }) { v, _ -> observedLoading += v }
+            renderEffect({ b2.isPending.value }) { v, _ -> observedPending += v }
+        }
+        flush()
+        assertEquals(listOf(true), observedLoading)
+        assertEquals(listOf(false), observedPending)
+
+        gate.isOpen.value = true
+        flush()
+        assertEquals(listOf(true, false), observedLoading)
+        assertEquals(listOf(false), observedPending)
+
+        gate.isOpen.value = false
+        flush()
+        assertEquals(listOf(true, false), observedLoading)
+        assertEquals(listOf(false, true), observedPending)
+
+        gate.isOpen.value = true
+        flush()
+        assertEquals(listOf(false, true, false), observedPending)
+    }
 }

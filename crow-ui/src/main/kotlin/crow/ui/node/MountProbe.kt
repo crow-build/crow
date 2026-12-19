@@ -13,6 +13,10 @@ internal interface MountProbe {
 
     fun onNodeExtAllocated(node: LNode) {}
 
+    fun onNodeSubExtAllocated(kind: String) {}
+
+    fun onSemanticsScopeAllocated() {}
+
     fun onLayoutChainPromoted(node: LNode) {}
 
     fun onMeasureEntered(node: LNode) {}

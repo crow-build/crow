@@ -559,24 +559,64 @@ public fun Text(
     val liveColor = liveIntProp(color)
     val liveMaxLines = liveIntProp(maxLines)
     val liveMinLines = liveIntProp(minLines)
+    val liveSoftWrap = isLiveProp(softWrap)
     val liveOverflow = liveProp(overflow)
-    val initialStyle =
-        resolveTextStyle(
-            untrackOr(DefaultTextStyle) { style },
-            fontSize,
-            fontWeight,
-            textAlign,
-            lineHeight,
-            letterSpacing,
-        )
-    // A live text starts empty and its binding's first run sets it: one evaluation, not two.
-    val node = TextNode(if (live == null) untrack { text } else "", env.textStyle(initialStyle))
-    node.setColor(untrackOr(Unspecified) { color })
-    node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
-    node.setMinLines(untrackOr(1) { minLines })
-    node.setSoftWrap(untrackOr(true) { softWrap })
-    node.setOverflow(untrackOr(TextOverflow.Clip) { overflow }.value)
-    val owner = currentOwner()
+    val node: TextNode
+    val initialStyle: TextStyle
+    if (
+        liveStyle == null &&
+            liveColor == null &&
+            liveMaxLines == null &&
+            liveMinLines == null &&
+            !liveSoftWrap &&
+            liveOverflow == null
+    ) {
+        // Common static-props path: one untrack scope instead of seven, and no PendingReadException
+        // try-catch wrappers because no live prop getter can run here.
+        initialStyle =
+            untrack {
+                resolveTextStyle(
+                    style,
+                    fontSize,
+                    fontWeight,
+                    textAlign,
+                    lineHeight,
+                    letterSpacing,
+                )
+            }
+        node =
+            untrack {
+                TextNode(if (live == null) text else "", env.textStyle(initialStyle)).also { n ->
+                    if (color != Unspecified) n.setColor(color)
+                    if (maxLines != Int.MAX_VALUE) n.setMaxLines(maxLines)
+                    if (minLines != 1) n.setMinLines(minLines)
+                    if (!softWrap) n.setSoftWrap(false)
+                    if (overflow != TextOverflow.Clip) n.setOverflow(overflow.value)
+                }
+            }
+    } else {
+        initialStyle =
+            resolveTextStyle(
+                untrackOr(DefaultTextStyle) { style },
+                fontSize,
+                fontWeight,
+                textAlign,
+                lineHeight,
+                letterSpacing,
+            )
+        // A live text starts empty and its binding's first run sets it: one evaluation, not two.
+        node = TextNode(if (live == null) untrack { text } else "", env.textStyle(initialStyle))
+        val initialColor = untrackOr(Unspecified) { color }
+        if (initialColor != Unspecified) node.setColor(initialColor)
+        val initialMaxLines = untrackOr(Int.MAX_VALUE) { maxLines }
+        if (initialMaxLines != Int.MAX_VALUE) node.setMaxLines(initialMaxLines)
+        val initialMinLines = untrackOr(1) { minLines }
+        if (initialMinLines != 1) node.setMinLines(initialMinLines)
+        if (!untrackOr(true) { softWrap }) node.setSoftWrap(false)
+        val initialOverflow = untrackOr(TextOverflow.Clip) { overflow }
+        if (initialOverflow != TextOverflow.Clip) node.setOverflow(initialOverflow.value)
+    }
+    val owner = if (initialStyle.brush != null || liveStyle != null) currentOwner() else null
     if (initialStyle.brush != null) node.setBrush(initialStyle.brush, owner)
     emit(scope, node, modifier)
     // Only a dynamic argument gets a binding (one node, no lambdas); static text costs nothing
@@ -595,7 +635,7 @@ public fun Text(
     if (liveColor != null) bindInt(liveColor, node, TextNode.SLOT_COLOR)
     if (liveMaxLines != null) bindInt(liveMaxLines, node, TextNode.SLOT_MAX_LINES)
     if (liveMinLines != null) bindInt(liveMinLines, node, TextNode.SLOT_MIN_LINES)
-    if (isLiveProp(softWrap)) renderEffect({ softWrap }) { w, _ -> node.setSoftWrap(w) }
+    if (liveSoftWrap) renderEffect({ softWrap }) { w, _ -> node.setSoftWrap(w) }
     if (liveOverflow != null)
         renderEffect({ liveOverflow.get() }) { o, _ -> node.setOverflow(o.value) }
     bindContentColor(node)
@@ -638,11 +678,11 @@ internal inline fun TextLeaf(
     val resolvedStyle =
         resolveTextStyle(style, fontSize, fontWeight, textAlign, lineHeight, letterSpacing)
     val node = TextNode(text, nodeScope.env.textStyle(resolvedStyle))
-    node.setColor(color)
-    node.setMaxLines(maxLines)
-    node.setMinLines(minLines)
-    node.setSoftWrap(softWrap)
-    node.setOverflow(overflow.value)
+    if (color != Unspecified) node.setColor(color)
+    if (maxLines != Int.MAX_VALUE) node.setMaxLines(maxLines)
+    if (minLines != 1) node.setMinLines(minLines)
+    if (!softWrap) node.setSoftWrap(false)
+    if (overflow != TextOverflow.Clip) node.setOverflow(overflow.value)
     if (resolvedStyle.brush != null) node.setBrush(resolvedStyle.brush)
     container(nodeScope, node, modifier, fused)
     bindContentColor(node)
