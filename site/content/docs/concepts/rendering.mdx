@@ -73,7 +73,7 @@ On Android API 29+, Crow records straight into Android's hardware-accelerated `a
 - **Explicit layers:** nodes using `graphicsLayer`, `blur`, `contentShader`, elevation shadows, or `RenderEffect` own a `RenderNode`. Layer updates mutate `alpha`, translation, scale, rotation, outline, and `RenderEffect` on that `RenderNode` without re-recording its canvas.
 - **Automatic layer promotion:** if an unlayered node invalidates draw repeatedly (`>= 2` content changes on hardware-accelerated hosts), Crow promotes it to its own `RenderNode` so subsequent redraws re-record only that node instead of its parent.
 - **Chunked recordings:** containers with more than 32 children (`CHUNK_SIZE = 32`) split child draw recordings into 32-child `RenderNode` chunks. Dirtying one child re-records only its chunk.
-- **Parallel text shaping:** before measure, `CrowView` batches dirty single-line `TextNode` shaping through `ParallelShaper`.
+- **Single-line text shaping:** plain left-to-right text is measured with `Paint.getRunAdvance`, which fills the same Minikin cache the draw reads without allocating a `MeasuredText`. Bidirectional and letter-spaced text use `MeasuredText`. Worker-thread shaping (`ParallelShaper`) is off by default.
 
 <Callout type="warn" title="Combining graphicsLayer and style">
   `Modifier.graphicsLayer` and `Modifier.style` both write layer properties on the same `LNode` and overwrite each other. Wrap the styled element in an outer `Box` that holds `graphicsLayer`.
