@@ -82,4 +82,5 @@ traces plus E1's update and create benchmarks (`crow-compiled`, 1,000 rows, `spe
   late on the branch here, none of them mounts.
 - Updating every 10th row is the case worker shaping was added for (E1, 100 new strings). It is
   faster without workers now.
-- Native heap fell because `MeasuredText` stayed alive for every row that was measured but not yet drawn.
+- The native heap drop fits `MeasuredText` no longer being kept for rows that were measured but not yet
+  drawn (inferred from the code, not from a heap dump).
