@@ -5,7 +5,7 @@ Rules for any AI agent contributing to Crow. Read [docs/VISION.md](docs/VISION.m
 ## Orient first
 
 1. [docs/VISION.md](docs/VISION.md) — permanent north-star manifesto (Android-only native UI, composable building blocks as Priority #1, zero glue, zero Gradle dev loop, AI-agent fluency).
-2. [docs/ROADMAP.md](docs/ROADMAP.md) — current architecture and next phases.
+2. [docs/ROADMAP.md](docs/ROADMAP.md) — open work, in order. What shipped and why is in [docs/HISTORY.md](docs/HISTORY.md).
 3. The relevant spec in [docs/proposal/](docs/proposal/) and the code + tests you will change. Match existing style exactly.
 
 ## Isolation (always)

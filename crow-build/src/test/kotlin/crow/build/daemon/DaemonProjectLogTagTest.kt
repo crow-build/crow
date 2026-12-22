@@ -13,11 +13,11 @@ class DaemonProjectLogTagTest {
 
     @Test
     fun formatProjectLogTagsEveryLineIncludingMultilineErrors() {
-        val single = CrowDaemonServer.formatProjectLog("my-app", "build/test: ok (1/1, 20 ms)")
+        val single = formatProjectLog("my-app", "build/test: ok (1/1, 20 ms)")
         assertEquals("[my-app] build/test: ok (1/1, 20 ms)", single)
 
         val multi =
-            CrowDaemonServer.formatProjectLog(
+            formatProjectLog(
                 "my-app",
                 "crow dev: App.kt: error line 1\n  detail line 2",
             )
@@ -34,10 +34,10 @@ class DaemonProjectLogTagTest {
             val withManifest = File(root, "dir-name").apply { mkdirs() }
             File(withManifest, "crow.jsonc")
                 .writeText("""{ "name": "manifest-app", "package": "com.example.m" }""")
-            assertEquals("manifest-app", CrowDaemonServer.resolveProjectLogName(withManifest))
+            assertEquals("manifest-app", resolveProjectLogName(withManifest))
 
             val withoutManifest = File(root, "plain-folder").apply { mkdirs() }
-            assertEquals("plain-folder", CrowDaemonServer.resolveProjectLogName(withoutManifest))
+            assertEquals("plain-folder", resolveProjectLogName(withoutManifest))
         } finally {
             root.deleteRecursively()
         }

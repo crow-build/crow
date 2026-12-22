@@ -4,6 +4,8 @@ Crow uses three channels ([docs/proposal/RELEASES.md](proposal/RELEASES.md)): **
 
 All Crow releases (RCs, patches, and stable releases) publish by default to **`https://maven.crow.build`** (Cloudflare R2, included in `RepositorySpec.DEFAULTS` and `crow new --gradle`). Mirroring a stable milestone release to **Maven Central Portal** is **opt-in** (`publish-central=true`, intended for at most one monthly milestone release to stay within Sonatype's 1,000 files/month free tier).
 
+After each upload the release rebuilds every artifact's `maven-metadata.xml` from the bucket's listing (`scripts/maven_metadata.py`), so Renovate, Dependabot and dynamic Gradle versions can find new versions. `<release>` stays on the newest stable version; `<latest>` may be an rc.
+
 ## GitHub environments and secrets
 
 | Scope | Secrets | Policy |

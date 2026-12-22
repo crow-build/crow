@@ -95,7 +95,9 @@ class CrowDaemonTest {
                 assertEquals("same", version().str("relation"))
                 val manifest = File(projDir, "crow.jsonc")
                 manifest.writeText(
-                    manifest.readText().replace("\"targets\"", "\"crow\": \"0.0.1\",\n  \"targets\"")
+                    manifest
+                        .readText()
+                        .replace("\"targets\"", "\"crow\": \"0.0.1\",\n  \"targets\"")
                 )
                 val older = version()
                 assertEquals("older", older.str("relation"))
@@ -244,7 +246,7 @@ class CrowDaemonTest {
         try {
             val loadedManifest = ManifestLoader.load(projDir).manifest
             val discovered =
-                server.discoverAndroidDevSourceRoots(projDir, loadedManifest).map {
+                discoverAndroidDevSourceRoots(projDir, loadedManifest).map {
                     it.canonicalFile
                 }
             assertEquals(listOf(mainDir.canonicalFile), discovered)

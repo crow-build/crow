@@ -285,10 +285,13 @@ fn stage_and_swap(
     let _lock = DaemonLock::acquire(&discovery::daemon_spawn_lock_path(crow_home), Duration::from_secs(30))
         .map_err(|e| CliError::new("lock_failed", format!("Couldn't lock the daemon: {e}")))?;
     if let Ok(StopOutcome::Stopped { pid }) = daemon::stop_daemon_locked(crow_home) {
-        if !daemon::wait_for_pid_exit(pid, Duration::from_secs(10)) {
+        if !daemon::wait_for_pid_exit(pid, daemon::EXIT_TIMEOUT) {
             return Err(CliError::new(
                 "daemon_still_running",
-                format!("crow-daemon (pid {pid}) did not exit within 10s; aborting JAR swap"),
+                format!(
+                    "crow-daemon (pid {pid}) did not exit within {}s; aborting JAR swap",
+                    daemon::EXIT_TIMEOUT.as_secs()
+                ),
             )
             .with_help("Stop crow-daemon first and retry `crow upgrade`."));
         }
