@@ -36,6 +36,10 @@ const MAX_LOG_TAIL_BYTES: u64 = 256 * 1024;
 /// Timeout used for short control RPCs (`HELLO`, `daemon/ping`, `daemon/shutdown`).
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 
+/// How long a stopped daemon may take to exit. It stops its headless workers first, which can take
+/// about 8 s when one doesn't answer (5 s to finish by itself, then 3 s after being told to exit).
+pub(crate) const EXIT_TIMEOUT: Duration = Duration::from_secs(12);
+
 /// Extended retry timeout when a live daemon is slow to answer `HELLO` under heavy load.
 const SLOW_HELLO_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -348,13 +352,14 @@ pub fn restart_daemon_with_caps<Err: Write>(
 
     match stop_daemon_locked(crow_home) {
         Ok(StopOutcome::Stopped { pid }) => {
-            if !wait_for_pid_exit(pid, Duration::from_secs(5)) {
+            if !wait_for_pid_exit(pid, EXIT_TIMEOUT) {
                 if let Some(sp) = spinner.take() {
                     sp.finish();
                 }
                 let log_path = discovery::daemon_log_path(crow_home);
                 return Err(DaemonError::StartupTimeout(format!(
-                    "crow-daemon (pid {pid}) did not exit within 5s after shutdown request. Check {}",
+                    "crow-daemon (pid {pid}) did not exit within {}s after shutdown request. Check {}",
+                    EXIT_TIMEOUT.as_secs(),
                     log_path.display()
                 )));
             }
@@ -579,10 +584,11 @@ where
 
     if restarted && daemon_is_outdated(crow_home, json_path) {
         if let Ok(StopOutcome::Stopped { pid }) = stop_daemon_locked(crow_home) {
-            if !wait_for_pid_exit(pid, Duration::from_secs(5)) {
+            if !wait_for_pid_exit(pid, EXIT_TIMEOUT) {
                 let log_path = discovery::daemon_log_path(crow_home);
                 return Err(DaemonError::StartupTimeout(format!(
-                    "outdated crow-daemon (pid {pid}) did not exit within 5s; check {}",
+                    "outdated crow-daemon (pid {pid}) did not exit within {}s; check {}",
+                    EXIT_TIMEOUT.as_secs(),
                     log_path.display()
                 )));
             }

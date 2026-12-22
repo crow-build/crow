@@ -112,6 +112,19 @@ public data class HeadlessHotReloadOutcome(
 )
 
 /**
+ * Runs [action] for every item at the same time and returns when all are done; one that throws
+ * doesn't affect the others. The daemon's exit takes as long as its slowest worker, not the sum:
+ * `crow daemon restart` is waiting for it.
+ */
+internal fun <T> forEachAtOnce(items: List<T>, action: (T) -> Unit) {
+    items
+        .map { item ->
+            Thread({ runCatching { action(item) } }, "crow-headless-stop").apply { start() }
+        }
+        .forEach { it.join() }
+}
+
+/**
  * Manages long-lived `crow dev --headless` Robolectric SDK 35 worker processes inside `crow-daemon`
  * (`AGENTIC-CLOUD.md §5.1–§5.2`).
  *
@@ -750,9 +763,7 @@ public class HeadlessSessionManager(
     override fun close() {
         closed.set(true)
         cancelHotReloadWarmup()
-        for ((_, session) in sessions) {
-            runCatching { stopWorkerProcess(session, graceful = true) }
-        }
+        forEachAtOnce(sessions.values.toList()) { stopWorkerProcess(it, graceful = true) }
         sessions.clear()
     }
 
