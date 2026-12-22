@@ -789,6 +789,24 @@ jobs:
           done
           echo "Published $VERSION to https://maven.crow.build"
 
+      # Rebuilt from the bucket's listing, so it also covers versions published before this step
+      # existed. Nothing in the release reads it, so a failure here must not leave the artifacts
+      # published and the GitHub release still a draft; the next release writes it again.
+      - name: Update maven-metadata.xml on maven.crow.build
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -o pipefail
+          aws s3 ls s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            | python3 scripts/maven_metadata.py maven-metadata
+          aws s3 cp maven-metadata/ s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            --only-show-errors
+          curl -fsS https://maven.crow.build/build/crow/crow-bom/maven-metadata.xml
+
       - name: Undraft GitHub pre-release (not latest)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -886,6 +904,24 @@ jobs:
             curl -fsS -o /dev/null "$pom"
           done
           echo "Published $VERSION to https://maven.crow.build"
+
+      # Rebuilt from the bucket's listing, so it also covers versions published before this step
+      # existed. Nothing in the release reads it, so a failure here must not leave the artifacts
+      # published and the GitHub release still a draft; the next release writes it again.
+      - name: Update maven-metadata.xml on maven.crow.build
+        continue-on-error: true
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+          R2_ENDPOINT: https://${{ secrets.CLOUDFLARE_ACCOUNT_ID }}.r2.cloudflarestorage.com
+        run: |
+          set -o pipefail
+          aws s3 ls s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            | python3 scripts/maven_metadata.py maven-metadata
+          aws s3 cp maven-metadata/ s3://crow-maven/ --recursive --endpoint-url "$R2_ENDPOINT" \
+            --only-show-errors
+          curl -fsS https://maven.crow.build/build/crow/crow-bom/maven-metadata.xml
 
       - name: Publish opt-in milestone deployment to Maven Central (45 min cap)
         if: needs.verify.outputs.publish_central == 'true'

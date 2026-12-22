@@ -40,6 +40,9 @@ jobs:
       - name: Check README, docs and skills show the current version
         run: ./scripts/test-check-doc-versions.sh && ./scripts/check-doc-versions.sh
 
+      - name: Test the maven-metadata.xml generator
+        run: ./scripts/test-maven-metadata.py
+
       - name: Validate Agent Skills and API freshness
         run: python3 .agents/scripts/validate_skills.py
 
