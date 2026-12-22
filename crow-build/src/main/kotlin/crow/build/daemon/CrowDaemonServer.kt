@@ -28,6 +28,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.locks.ReentrantLock
+import kotlin.concurrent.withLock
 
 /**
  * Configuration for [CrowDaemonServer].
@@ -79,7 +81,10 @@ public data class CrowDaemonConfig(
 public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonConfig()) :
     AutoCloseable {
     private val running = AtomicBoolean(false)
-    private val cleanedUp = AtomicBoolean(false)
+    private val cleanupLock = ReentrantLock()
+    private var cleanedUp = false
+    /** Runs first when the daemon cleans up (lets tests hold a cleanup in progress). */
+    internal var onCleanup: () -> Unit = {}
     private val shutdownRemovedInfo = AtomicBoolean(false)
     private val activeRequests = AtomicInteger(0)
     private val clientIdCounter = AtomicInteger(0)
@@ -198,7 +203,7 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
     /** Binds the daemon listener and serves concurrent clients until [stop] or idle shutdown. */
     public fun startBlocking(onReady: (DaemonInfo) -> Unit = {}) {
         check(running.compareAndSet(false, true)) { "CrowDaemonServer is already running" }
-        cleanedUp.set(false)
+        cleanupLock.withLock { cleanedUp = false }
         shutdownRemovedInfo.set(false)
         DaemonDiscovery.ensureOwnerOnlyDir(config.crowHome)
 
@@ -716,8 +721,20 @@ public class CrowDaemonServer(private val config: CrowDaemonConfig = CrowDaemonC
         }
     }
 
-    private fun cleanupResources() {
-        if (!cleanedUp.compareAndSet(false, true)) return
+    /**
+     * Releases everything once. A second caller waits for the first: [stop] runs on its own thread,
+     * and the JVM exits as soon as the accept loop's thread returns, so returning early there would
+     * cut the cleanup short and leave headless workers and the socket behind.
+     */
+    private fun cleanupResources() = cleanupLock.withLock {
+        if (!cleanedUp) {
+            cleanedUp = true
+            releaseResources()
+        }
+    }
+
+    private fun releaseResources() {
+        onCleanup()
         idleScheduler?.shutdownNow()
         idleScheduler = null
         handshakeScheduler?.shutdownNow()

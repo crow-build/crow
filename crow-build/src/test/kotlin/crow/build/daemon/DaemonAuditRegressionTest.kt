@@ -46,7 +46,8 @@ class DaemonAuditRegressionTest {
         assertFalse(DaemonDiscovery.fitsUnixSocketPath(DaemonDiscovery.socketFile(deep)))
         assertTrue(DaemonDiscovery.fitsUnixSocketPath(DaemonDiscovery.socketFile(base)))
         try {
-            CrowDaemonServer(CrowDaemonConfig(crowHome = deep, idleTimeoutMs = 60_000L)).use { srv ->
+            CrowDaemonServer(CrowDaemonConfig(crowHome = deep, idleTimeoutMs = 60_000L)).use { srv
+                ->
                 val di = srv.startAsync()
                 assertEquals("tcp", di.transport)
                 assertTrue(di.endpoint.startsWith("127.0.0.1:"), di.endpoint)
@@ -54,6 +55,43 @@ class DaemonAuditRegressionTest {
             }
         } finally {
             base.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun theAcceptLoopReturnsOnlyAfterAStopOnAnotherThreadHasCleanedUp() {
+        // The daemon's JVM exits when startBlocking returns. It used to return while `stop` was
+        // still cleaning up, so a headless worker outlived `crow daemon stop`.
+        val home = shortTempDir("stop")
+        val cleaning = CountDownLatch(1)
+        val finishCleanup = CountDownLatch(1)
+        val ready = CountDownLatch(1)
+        val server = CrowDaemonServer(CrowDaemonConfig(crowHome = home, idleTimeoutMs = 60_000L))
+        server.onCleanup = {
+            cleaning.countDown()
+            finishCleanup.await(10, TimeUnit.SECONDS)
+        }
+        try {
+            val acceptLoop = Thread { server.startBlocking { ready.countDown() } }
+            acceptLoop.start()
+            assertTrue(ready.await(10, TimeUnit.SECONDS))
+            val stopper = Thread { server.stop() }
+            stopper.start()
+            assertTrue(cleaning.await(10, TimeUnit.SECONDS))
+
+            acceptLoop.join(500)
+            assertTrue(acceptLoop.isAlive, "startBlocking returned during the cleanup")
+
+            finishCleanup.countDown()
+            acceptLoop.join(10_000)
+            stopper.join(10_000)
+            assertFalse(acceptLoop.isAlive)
+            assertFalse(DaemonDiscovery.socketFile(home).exists())
+            assertNull(DaemonDiscovery.readInfoOrNull(home))
+        } finally {
+            finishCleanup.countDown()
+            server.close()
+            home.deleteRecursively()
         }
     }
 
