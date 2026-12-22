@@ -1,6 +1,6 @@
 # Crow framework baseline, December 13, 2026
 
-The starting point for the "Crow performance" plan in [ROADMAP.md](../../ROADMAP.md). All runs use release R8 builds of `main` `5fbdf1ca` (plus the ROADMAP commit), compiled with `cmd package compile -m speed -f`. The phone is the founder's Xiaomi 2201116SG (Snapdragon 695, Android 13, 120 Hz), plugged in.
+The starting point for the "Crow performance" plan in [HISTORY.md](../../HISTORY.md). All runs use release R8 builds of `main` `5fbdf1ca` (plus the ROADMAP commit), compiled with `cmd package compile -m speed -f`. The phone is the founder's Xiaomi 2201116SG (Snapdragon 695, Android 13, 120 Hz), plugged in.
 
 MIUI cancels a new package install over USB without a prompt, but it allows updates. Two benchmark apps were therefore built under the package ids already on the phone, for these runs only: E1 as `photon.bench.e1` and the Crow Pokédex as `photon.pokedex`. The code is unchanged.
 

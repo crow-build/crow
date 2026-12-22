@@ -147,6 +147,6 @@ There's no line limit. Split a file when it does **more than one job**, by respo
 
 ## How this is checked
 
-Today: by review, `subscriberCount` leak assertions, and the plain-JVM tests that rule 2.3 and §6 make possible. Planned (ROADMAP, "App structure & code health"): `crow lint` checks the import rules and warns on size, and compiler warnings (`CR30xx`) catch Crow-specific mistakes such as `createGraph` in `@Ui` or an unowned timer.
+Today: by review, `subscriberCount` leak assertions, and the plain-JVM tests that rule 2.3 and §6 make possible. Planned (HISTORY.md, "App structure & code health"): `crow lint` checks the import rules and warns on size, and compiler warnings (`CR30xx`) catch Crow-specific mistakes such as `createGraph` in `@Ui` or an unowned timer.
 
 Raven (`apps/raven`, formerly Crow Chat) is the reference app laid out this way.
