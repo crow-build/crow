@@ -10,6 +10,7 @@ import crow.signals.untrack
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.Row
 import crow.ui.Shape
@@ -19,6 +20,7 @@ import crow.ui.VerticalScroll
 import crow.ui.background
 import crow.ui.clickable
 import crow.ui.dp
+import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.size
@@ -80,6 +82,20 @@ fun CompiledUpdateFeed(@Once counts: List<Signal<Int>>) {
                     avatar = Avatars[i % Avatars.size],
                 )
             }
+        }
+    }
+}
+
+/** [CompiledUpdateFeed] as a lazy list, the way an app would write it. */
+@Ui
+fun CompiledLazyUpdateFeed(@Once counts: List<Signal<Int>>) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(counts.size, key = { it }) { i ->
+            CompiledUpdateRow(
+                title = "Item $i",
+                count = counts[i].value,
+                avatar = Avatars[i % Avatars.size],
+            )
         }
     }
 }

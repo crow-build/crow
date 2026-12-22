@@ -26,7 +26,11 @@ import crow.ui.setContent
 /**
  * Update benchmark (RFC §20.2 "update 1 of 1,000 rows" and "update every 10th row").
  *
- * am start -n crow.bench.e1/.UpdateActivity --es framework crow|compose --ei rows 1000
+ * am start -n crow.bench.e1/.UpdateActivity --es framework crow|crow-compiled|compose --ei rows 1000
+ *
+ * `--ez lazy true` shows the same rows in each framework's lazy column (crow-compiled and compose
+ * only) and updates rows that are on screen: one of them, then ten. This is the shape most apps
+ * have; the eager column measures how an update scales with the rows around it.
  *
  * The screen is shown normally. Each round writes external row state between frames, then measures
  * the UI-thread work of the frame that applies it with FrameMetrics (input + animation +
@@ -38,6 +42,7 @@ class UpdateActivity : ComponentActivity() {
     private lateinit var container: FrameLayout
     private var framework = "crow"
     private var rows = 1000
+    private var lazy = false
     private var warmup = 10
     private var rounds = 40
 
@@ -60,6 +65,8 @@ class UpdateActivity : ComponentActivity() {
         FrameAlignedScheduler.install()
         framework = intent.getStringExtra("framework") ?: framework
         rows = intent.getIntExtra("rows", rows)
+        lazy = intent.getBooleanExtra("lazy", false)
+        require(!lazy || framework != "crow") { "The hand-written feed has no lazy version" }
         warmup = intent.getIntExtra("warmup", warmup)
         rounds = intent.getIntExtra("rounds", rounds)
         container = FrameLayout(this)
@@ -96,7 +103,8 @@ class UpdateActivity : ComponentActivity() {
         if (framework == "crow-compiled") {
             crowCounts = List(rows) { signal(it) }
             val host = CrowView(this)
-            host.setContent { CompiledUpdateFeed(crowCounts) }
+            if (lazy) host.setContent { CompiledLazyUpdateFeed(crowCounts) }
+            else host.setContent { CompiledUpdateFeed(crowCounts) }
             container.addView(host, match)
             return
         }
@@ -113,13 +121,19 @@ class UpdateActivity : ComponentActivity() {
         } else {
             composeCounts = List(rows) { mutableIntStateOf(it) }
             val view = ComposeView(this)
-            view.setContent { ComposeUpdateFeed(composeCounts) }
+            if (lazy) view.setContent { ComposeLazyUpdateFeed(composeCounts) }
+            else view.setContent { ComposeUpdateFeed(composeCounts) }
             container.addView(view, match)
         }
     }
 
     private fun write(kind: String, round: Int) {
-        val targets = if (kind == "one") listOf(rows / 2) else (0 until rows step 10).toList()
+        val targets =
+            when (kind) {
+                "one" -> listOf(if (lazy) 5 else rows / 2)
+                "ten" -> (0 until 10).toList() // 640 dp: on screen on every phone in portrait.
+                else -> (0 until rows step 10).toList()
+            }
         for (i in targets) {
             if (framework.startsWith("crow")) crowCounts[i].value = 1_000_000 + round * rows + i
             else composeCounts[i].intValue = 1_000_000 + round * rows + i
@@ -128,7 +142,7 @@ class UpdateActivity : ComponentActivity() {
 
     private fun runRounds() {
         val kinds =
-            (intent.getStringExtra("kinds") ?: "one,tenth").split(
+            (intent.getStringExtra("kinds") ?: if (lazy) "one,ten" else "one,tenth").split(
                 ","
             ) // "tenth" alone for profiling
         val results = LinkedHashMap<String, MutableList<Pair<Long, Long>>>()
@@ -168,7 +182,7 @@ class UpdateActivity : ComponentActivity() {
         val linkTable = ComposeRuntimeFlags.isLinkBufferComposerEnabled
         val json = buildString {
             append(
-                "{\"framework\":\"$framework\",\"package\":\"$packageName\",\"composeLinkTable\":$linkTable,\"rows\":$rows"
+                "{\"framework\":\"$framework\",\"package\":\"$packageName\",\"composeLinkTable\":$linkTable,\"rows\":$rows,\"lazy\":$lazy"
             )
             for ((kind, samples) in results) {
                 val ui = samples.map { it.first }.sorted()

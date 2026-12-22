@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicText
@@ -157,6 +158,20 @@ fun ComposeUpdateFeed(counts: List<androidx.compose.runtime.MutableIntState>) {
             ComposeUpdateRow(
                 title = "Item $i",
                 count = { state.intValue },
+                avatar = AvatarColorsU[i % AvatarColorsU.size],
+            )
+        }
+    }
+}
+
+/** [ComposeUpdateFeed] as a lazy list, the way an app would write it. */
+@Composable
+fun ComposeLazyUpdateFeed(counts: List<androidx.compose.runtime.MutableIntState>) {
+    LazyColumn(Modifier.fillMaxSize()) {
+        items(counts.size, key = { it }) { i ->
+            ComposeUpdateRow(
+                title = "Item $i",
+                count = { counts[i].intValue },
                 avatar = AvatarColorsU[i % AvatarColorsU.size],
             )
         }
