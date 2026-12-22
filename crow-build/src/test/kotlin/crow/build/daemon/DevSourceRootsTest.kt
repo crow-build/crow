@@ -32,15 +32,10 @@ class DevSourceRootsTest {
                         .trimIndent()
                 )
             val manifest = ManifestLoader.load(project).manifest
-            CrowDaemonServer(CrowDaemonConfig(crowHome = File(project, "home"), forceTcp = true))
-                .use { server ->
-                    assertEquals(
-                        listOf(main.canonicalFile, routes.canonicalFile),
-                        server.discoverAndroidDevSourceRoots(project, manifest).map {
-                            it.canonicalFile
-                        },
-                    )
-                }
+            assertEquals(
+                listOf(main.canonicalFile, routes.canonicalFile),
+                discoverAndroidDevSourceRoots(project, manifest).map { it.canonicalFile },
+            )
         } finally {
             project.deleteRecursively()
         }
