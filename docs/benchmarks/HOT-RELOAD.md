@@ -69,13 +69,25 @@ Emulator, 2026-12-23, medians of 10 runs with the range in brackets, on a busy h
 
 State was kept in all 20 runs. Of the 139 ms, about 120 are the file watcher and the script's polling.
 
+### A faster file watcher (2026-12-23)
+
+On macOS the JDK has no native file events, so `SourceWatcher` looks for changes itself. It used to look at every file each 50 ms, then wait for the first look at least 30 ms after the change to be sure the save had finished. Now it also looks at the 32 files edited last each 10 ms, and a single file only has to be unchanged for 10 ms. Several files, or an empty one that an editor may still be writing, still wait 30 ms.
+
+Instant edits on the emulator, 20 runs per watcher in alternating batches of 10 (load average 8 to 20). Raw data: [hot-reload-showcase-emulator-2026-12-23-watcher.jsonl](hot-reload-showcase-emulator-2026-12-23-watcher.jsonl).
+
+| | Before | After |
+|---|---|---|
+| **Edit to UI** | **118 ms** (92–158) | **68 ms** (42–92) |
+| Reload (daemon) | 13 ms (10–35) | 12 ms (9–35) |
+
+State was kept in all 40 runs. The daemon's CPU time while nothing is edited is about the same (0.88 s and 0.94 s in 20 s), and the quick looks stop after five minutes without a change.
+
 ## Next
 
 - **The phone,** with both modes.
-- **The file watcher** is most of what's left of an instant edit: a change is seen by a scan every 50 ms, then waits for the next scan to be sure the save has finished.
 - **Apply on the phone** (about 100 ms) is now as large as dex plus transfer. Timing the DEX load and the main-thread remount separately in `CrowDevAgent.applyDeltaDex` would show which one to attack.
 - **Compile time** (about 260–350 ms warm) is still the biggest single cost.
-- **Large projects:** the 50 ms scan reads every source file's modification time, which is cheap for showcase but grows with the project. FSEvents through JNI, or a scan that only reads directories that changed, would remove that cost on macOS.
+- **Large projects:** the 50 ms scan, and the last look before a reload, read every source file's modification time. That takes about 0.5 ms for showcase, 7 ms for 1,000 files and 33 ms for 5,000 (M1 Pro). FSEvents through JNI, or a scan that only reads directories that changed, would remove that cost on macOS.
 - **A faster phone** (a current flagship) would show how much of apply is the device.
 
 ## Reproduce

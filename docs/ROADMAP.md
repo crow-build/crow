@@ -18,7 +18,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
 - Compiler output: app classes at or below 1.0× Compose (1.12× now, [E2.md](benchmarks/E2.md)), with a single `ThunkTable` (CC5 in [CORE-COMPLETION.md](proposal/CORE-COMPLETION.md)).
-- Hot reload under 100 ms ([HOT-RELOAD.md](benchmarks/HOT-RELOAD.md)). Compiled edits take about 0.6 s on the phone. Edits that only change literals skip the compiler; measure those on the phone, then shorten the file watcher's wait, which is most of what's left of them.
+- Hot reload under 100 ms ([HOT-RELOAD.md](benchmarks/HOT-RELOAD.md)). Compiled edits take about 0.6 s on the phone. Edits that only change literals skip the compiler (68 ms on the emulator); measure those on the phone.
 
 ## Framework
 
