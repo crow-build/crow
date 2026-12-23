@@ -8,6 +8,7 @@ import java.io.File
 import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.time.Duration
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.zip.ZipEntry
 import java.util.zip.ZipOutputStream
@@ -65,11 +66,19 @@ class ThrottledCentralTest {
 
     private fun url(name: String) = "http://127.0.0.1:${server.address.port}/$name"
 
-    private fun resolve(vararg repositories: String = arrayOf("central")): ResolvedArtifact {
+    private fun resolve(vararg repositories: String = arrayOf("central")): ResolvedArtifact =
+        resolveAll(listOf("lib"), repositories.toList()).single()
+
+    private fun resolveAll(
+        libraries: List<String>,
+        repositories: List<String> = listOf("central"),
+        firstPause: Duration = Duration.ofMillis(5),
+        onProgress: (ResolveProgress) -> Unit = {},
+    ): List<ResolvedArtifact> {
         val resolver =
             MavenResolver(cacheDir = cache).apply {
                 retryDelays = List(2) { Duration.ofMillis(5) }
-                rateLimitDelays = List(4) { Duration.ofMillis(5) }
+                rateLimitDelays = listOf(firstPause) + List(3) { Duration.ofMillis(5) }
                 mavenCentralPrefixForTest = "${url("central")}/"
                 googleMirrorPrefixForTest = "${url("mirror")}/"
             }
@@ -80,22 +89,29 @@ class ThrottledCentralTest {
                   "name": "throttled",
                   "package": "com.example.throttled",
                   "repositories": [${repositories.joinToString { "\"${url(it)}\"" }}],
-                  "dependencies": { "com.example:lib": "1.0" }
+                  "dependencies": { ${libraries.joinToString { "\"com.example:$it\": \"1.0\"" }} }
                 }
                 """
                     .trimIndent(),
                 ManifestFormat.Jsonc,
             )
         val project = File(root, "project").apply { mkdirs() }
-        return resolver.resolve(project, manifest, ResolutionQuery.AndroidTest).artifacts.single()
+        return resolver
+            .resolve(
+                project,
+                manifest,
+                ResolutionQuery.AndroidTest,
+                onResolveProgress = onProgress,
+            )
+            .artifacts
     }
 
-    private fun pom(comment: String = "") =
+    private fun pom(comment: String = "", name: String = "lib") =
         """
         <project>
           $comment
           <groupId>com.example</groupId>
-          <artifactId>lib</artifactId>
+          <artifactId>$name</artifactId>
           <version>1.0</version>
         </project>
         """
@@ -165,6 +181,46 @@ class ThrottledCentralTest {
         other["lib-1.0.jar"] = jar("lib.txt")
         assertEquals("lib-1.0.jar", resolve("central", "other").localFile.name)
         assertEquals(2, asked["lib-1.0.pom"])
+    }
+
+    // `crow` drops a notice in a step's first seconds when its output isn't a terminal, and other
+    // downloads replace it on one, so it has to come again.
+    @Test
+    fun aWaitIsAnnouncedForAsLongAsItLasts() {
+        throttled = 4
+        central["lib-1.0.pom"] = pom()
+        central["lib-1.0.jar"] = jar("lib.txt")
+        val seen = Collections.synchronizedList(ArrayList<String>())
+        resolveAll(listOf("lib"), firstPause = Duration.ofMillis(1_200)) { seen += it.message }
+        val notice = "Maven Central is limiting requests, waiting 1 s to retry: lib-1.0.pom"
+        assertEquals(2, seen.count { it == notice }, "$seen")
+    }
+
+    @Test
+    fun waitsOfParallelDownloadsAreAnnounced() {
+        throttled = 4
+        for (name in listOf("lib", "other")) {
+            central["$name-1.0.pom"] = pom(name = name)
+            central["$name-1.0.jar"] = jar("$name.txt")
+        }
+        val seen = Collections.synchronizedList(ArrayList<String>())
+        assertEquals(2, resolveAll(listOf("lib", "other")) { seen += it.message }.size)
+        assertTrue(seen.any { "limiting requests" in it && it.endsWith(".pom") }, "$seen")
+    }
+
+    @Test
+    fun onlyTheFirstWaitingDownloadIsNamedUntilItIsDone() {
+        val seen = Collections.synchronizedList(ArrayList<String?>())
+        val notices = ThrottleNotices { seen += it.item }
+        val first = notices.Download("Maven Central", "first.pom")
+        val second = notices.Download("Maven Central", "second.pom")
+        first.sleep(Duration.ofMillis(5))
+        // The first one is trying again now, and may have to wait again.
+        second.sleep(Duration.ofMillis(5))
+        assertEquals(listOf<String?>("first.pom"), seen.distinct())
+        first.finished()
+        second.sleep(Duration.ofMillis(5))
+        assertEquals(listOf<String?>("first.pom", "second.pom"), seen.distinct())
     }
 
     @Test

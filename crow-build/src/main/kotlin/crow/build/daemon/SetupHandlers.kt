@@ -115,6 +115,11 @@ internal class SetupHandlers(private val services: DaemonServices) {
                             manifest = loaded.manifest,
                             query = ResolutionQuery.AndroidTest,
                             locked = locked,
+                            onResolveProgress = { prog ->
+                                client.emitProgress(
+                                    prog.toBuildProgressEvent("setup", 65 + (idx * 10))
+                                )
+                            },
                         )
                         warmed += "scaffold-$dsName"
                     }
