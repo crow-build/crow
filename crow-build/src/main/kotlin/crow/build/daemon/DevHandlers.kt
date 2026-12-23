@@ -1031,6 +1031,7 @@ internal class DevHandlers(
                 "reloadedKeys" to
                     ConfigNode.ArrayNode(res.reloadedKeys.map(ConfigNode::StringNode)),
                 "reusedConnection" to ConfigNode.BoolNode(res.reusedConnection),
+                "literalEdits" to ConfigNode.IntNode(res.literalEdits.toLong()),
                 "skippedNoOp" to ConfigNode.BoolNode(res.skippedNoOp),
                 "totalMs" to ConfigNode.IntNode(res.totalMs),
             )
@@ -1157,6 +1158,9 @@ internal class DevHandlers(
     private fun reloadSummary(res: HotReloadOutcome): String =
         when {
             !res.ok -> res.message.ifBlank { "Tier-2 hot reload failed" }
+            res.literalEdits > 0 ->
+                "Updated ${res.literalEdits} ${if (res.literalEdits == 1) "value" else "values"} in " +
+                    "${res.totalMs} ms (no compile, push=${res.pushMs}ms, apply=${res.applyMs}ms)"
             res.skippedNoOp -> "Hot reload skipped (0 changed classes, ${res.totalMs} ms)"
             else ->
                 "Reloaded ${res.changedClassCount} class(es) (${res.dexBytes} B delta DEX) in ${res.totalMs} ms " +

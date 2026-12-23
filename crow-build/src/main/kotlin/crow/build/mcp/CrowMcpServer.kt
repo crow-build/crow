@@ -999,6 +999,7 @@ public class CrowMcpServer(
                             "reloadedKeys" to
                                 ConfigNode.ArrayNode(res.reloadedKeys.map(ConfigNode::StringNode)),
                             "reusedConnection" to ConfigNode.BoolNode(res.reusedConnection),
+                            "literalEdits" to ConfigNode.IntNode(res.literalEdits.toLong()),
                             "skippedNoOp" to ConfigNode.BoolNode(res.skippedNoOp),
                             "totalMs" to ConfigNode.IntNode(res.totalMs),
                         )
