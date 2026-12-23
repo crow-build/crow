@@ -84,6 +84,7 @@ import org.jetbrains.kotlin.name.Name
  *     - Rewrites stateful controller constructors (`TextState`, `BackStack`, `ScrollState`,
  *       `LazyListState`, `LazyGridState`, `PagerState`) inside `@Ui` functions to
  *       `HotRegistry.hotRetain(key, Cls::class) { ... }`.
+ *     - Notes every literal of a component's body ([HotLiteralLowering]).
  *     - Rewrites top-level `contextOf(default)` to `HotRegistry.hotContextValue(fqn, default)` so
  *       `Context` identity survives across `BarrierClassLoader` reloads.
  * 2. [lowerPostUi] (after `UiScopeLowering`):
@@ -105,10 +106,12 @@ internal class HotReloadLowering(private val context: IrPluginContext) {
     private val hotComponentClass =
         builtins.findClass(ClassId(CrowNames.RUNTIME, Name.identifier("HotComponent")))
     private val uiScopeClass = builtins.findClass(CrowNames.UiScope)
+    private val literals = HotLiteralLowering(context)
 
     fun lowerPreUi(moduleFragment: IrModuleFragment) {
         if (hotRegistryClass == null) return
         for (file in moduleFragment.files) {
+            literals.collect(file)
             widenTopLevelVisibility(file)
             file.transformChildrenVoid(StateHookTransformer(file))
         }
@@ -124,6 +127,7 @@ internal class HotReloadLowering(private val context: IrPluginContext) {
 
         for (file in moduleFragment.files) {
             val newDecls = ArrayList<IrSimpleFunction>()
+            val hotBodies = ArrayList<Pair<IrSimpleFunction, IrSimpleFunction>>()
             val usedBodyNames = HashMap<String, Int>()
             for (decl in file.declarations) {
                 if (decl !is IrSimpleFunction) continue
@@ -260,6 +264,8 @@ internal class HotReloadLowering(private val context: IrPluginContext) {
                             patchDeclarationParents(this)
                         }
                 newDecls.add(hotBodyFn)
+                hotBodies.add(decl to hotBodyFn)
+                literals.claim(file, decl, componentKey)
 
                 // 2. Replace original shell body with HotRegistry.mount(key, $ui, arrayOf(...),
                 // HotBody { ... })
@@ -328,6 +334,8 @@ internal class HotReloadLowering(private val context: IrPluginContext) {
                 decl.patchDeclarationParents(file)
             }
             file.declarations.addAll(newDecls)
+            literals.replace(file)
+            for ((component, hotBody) in hotBodies) literals.annotate(file, component, hotBody)
         }
     }
 

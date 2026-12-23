@@ -49,6 +49,7 @@ public final class crow/live/android/CrowDevAgent : java/lang/AutoCloseable {
 	public synthetic fun <init> (Lcrow/live/android/DevAgentEndpoint;Ljava/lang/ClassLoader;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function0;Lcrow/live/android/AgentTransport;Lcrow/live/android/CodeLoader;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun applyDeltaClasses ([B)Ljava/lang/String;
 	public final fun applyDeltaDex ([B)Ljava/lang/String;
+	public final fun applyLiterals ([B)Ljava/lang/String;
 	public fun close ()V
 	public final fun isRunning ()Z
 	public final fun start ()Lcrow/live/android/CrowDevAgent;
@@ -89,6 +90,7 @@ public final class crow/live/android/DevAgentEndpoint$AbstractSocket : crow/live
 
 public final class crow/live/android/DevAgentProtocol {
 	public static final field CMD_ACT I
+	public static final field CMD_APPLY_LITERALS I
 	public static final field CMD_DUMP_TREE I
 	public static final field CMD_HIT_TEST I
 	public static final field CMD_INSPECT_GRAPH I

@@ -64,3 +64,20 @@ Gemini's review of the merged code (2026-12-02, after rc.3 was tagged) found the
 Not fixed (as before this work): a plain helper declared in a file with `@Ui` functions and called from plain code keeps its old version; the docs say so.
 
 Follow-up: on a brand-new `CROW_HOME`, the first `crow dev` took two minutes before "Hot reload ready" (a cold artifact cache); with a warm cache it's under 100 ms. Worth finding what that first session downloads.
+
+## 3. Edits that only change literals
+
+Compiling is the largest part of a hot reload, and an edit to a text, a size or a colour doesn't need it: the running code is right, one value in it isn't. The idea is Jetpack Compose's Live Literals.
+
+1. **Compiler** (`HotLiteralLowering`, only with `hotReload=true`). A literal in a component's body becomes `HotLiterals.int(key, ordinal, 16)`, which returns 16 until it's replaced. This happens after `UiScopeLowering`, so dev code is lowered like release code. The class file, not the app, also gets a table of where each literal is in the source, with a hash of that source (`@HotLiteralTable`).
+2. **Daemon** (`LiteralEdits`). On a save it compares the tokens of the old and new text. If only literals differ, and the table has each of them at that exact place with that exact value, it sends the new values (`CMD_APPLY_LITERALS`). An edit to comments or whitespace alone stops here too, with nothing to send.
+3. **App** (`HotRegistry.applyLiterals`). Components whose literals changed remount in the same all-or-nothing transaction as a reload.
+
+Rules that keep it honest:
+
+- **When in doubt, compile.** Another type (`1` to `1L`), a literal outside a component (a `const val`, a default argument, a helper function), or anything the table doesn't confirm takes the normal path. So does any edit the app refuses.
+- **Some literals are never replaceable:** the condition of a loop or branch (`while (true)`), which decides what the compiler generates, and shader source and uniform names, which it checks (CR4001 to CR4005).
+- **The app checks too.** Each new value comes with the one it replaces, and a literal compiled with another value refuses it. That happens when the app was relaunched from its installed build after code edits.
+- **Values always count from the compiled code.** The daemon keeps the text the app's classes came from, and each message holds all of a component's replaced literals. New code for a component drops its replacements, and code that ships again only because it uses an edited class gets them back.
+
+Headless sessions still compile every edit.

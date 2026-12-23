@@ -8,6 +8,10 @@ already on screen. Each run edits STRING in FILE to a new literal, polls the age
 `crow dev:` line the daemon logged for it (compile, dex, push and apply times). FILE is restored at
 the end.
 
+STRING is a literal, so its edits are instant: `crow dev` sends the new value without compiling. With
+the label mode=compile, every other edit also puts parentheses around it, so each one changes the code
+and has to be compiled.
+
 usage: measure.py FILE STRING STATE_TEXT DAEMON_LOG OUT.jsonl RUNS [label=value ...]
 """
 import json, re, socket, struct, sys, time
@@ -15,6 +19,8 @@ import json, re, socket, struct, sys, time
 CMD_DUMP_TREE = 8
 LINE = re.compile(r"crow dev: .*Reloaded (\d+) class\(es\) \((\d+) B delta DEX\) in (\d+) ms "
                   r"\(compile=(\d+)ms, diff=(\d+)ms, dex=(\d+)ms, push=(\d+)ms, apply=(\d+)ms\)")
+
+INSTANT = re.compile(r"crow dev: .*Updated (\d+) values? in (\d+) ms \(no compile, push=(\d+)ms, apply=(\d+)ms\)")
 
 
 def tree(port=19876):
@@ -40,6 +46,7 @@ def tree(port=19876):
 def main():
     path, string, state, log, out, runs = sys.argv[1:7]
     labels = dict(a.split("=", 1) for a in sys.argv[7:])
+    compiled = labels.get("mode") == "compile"
     source = open(path, encoding="utf-8").read()
     literal = '"%s"' % string
     assert source.count(literal) == 1, "STRING must appear exactly once in FILE"
@@ -51,7 +58,7 @@ def main():
             edited = "%s [reload %d]" % (string, i)
             seen_lines = len(open(log).read().splitlines())
             t0 = time.monotonic()
-            open(path, "w", encoding="utf-8").write(source.replace(literal, '"%s"' % edited))
+            open(path, "w", encoding="utf-8").write(source.replace(literal, ('("%s")' if compiled and i % 2 else '"%s"') % edited))
             ms, dump = None, ""
             while time.monotonic() - t0 < 30:
                 try:
@@ -67,12 +74,17 @@ def main():
             # the new text while the lazy list hadn't yet put the state's item back. State is
             # judged on a settled dump; the first dump's answer is kept to show that gap.
             settled = tree()
-            logged = [m for m in map(LINE.search, open(log).read().splitlines()[seen_lines:]) if m]
+            lines = open(log).read().splitlines()[seen_lines:]
+            logged = [m for m in map(LINE.search, lines) if m]
+            instant = [m for m in map(INSTANT.search, lines) if m]
             row = dict(labels, run=i, editToUiMs=round(ms, 1) if ms is not None else None,
                        statePreserved=state in settled, stateInFirstDump=state in dump)
             if logged:
                 keys = ("classes", "deltaDexBytes", "reloadMs", "compileMs", "diffMs", "dexMs", "pushMs", "applyMs")
                 row.update(zip(keys, map(int, logged[-1].groups())))
+            elif instant:
+                keys = ("values", "reloadMs", "pushMs", "applyMs")
+                row.update(zip(keys, map(int, instant[-1].groups())))
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False), flush=True)
             time.sleep(1.0)

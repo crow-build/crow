@@ -5,7 +5,7 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 ## Reactivity and the UI model
 
 - [SolidJS](https://www.solidjs.com) (2.0 design): fine-grained signals, ownership trees, and async transitions, actions and optimistic updates (`crow-signals`).
-- [Jetpack Compose](https://developer.android.com/compose): the declarative Kotlin UI model, modifiers, layouts and much of the naming Android developers already know, and the baseline every Crow benchmark measures against.
+- [Jetpack Compose](https://developer.android.com/compose): the declarative Kotlin UI model, modifiers, layouts and much of the naming Android developers already know, and the baseline every Crow benchmark measures against. Its Live Literals are the idea behind hot reload without a compile when only literals change.
 - [SwiftUI](https://developer.apple.com/xcode/swiftui/) and UIKit: app and scene entry points without boilerplate, and the feel of sheets, navigation and edge-swipe back.
 
 ## Behaviors, components and design systems

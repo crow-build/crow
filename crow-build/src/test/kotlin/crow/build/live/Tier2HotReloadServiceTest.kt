@@ -1,8 +1,19 @@
 package crow.build.live
 
+import crow.build.android.androidBuildRoot
+import crow.live.CompileResult
+import crow.live.LiveProtocol
+import crow.live.WarmK2Compiler
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.concurrent.thread
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
@@ -160,6 +171,76 @@ class Tier2HotReloadServiceTest {
                 )
             }
         } finally {
+            root.deleteRecursively()
+        }
+    }
+
+    // `crow dev` seeds its session from the classes `crow run` just built, so even the first edit of
+    // a literal needs no compile.
+    @Test
+    fun theFirstLiteralEditAfterABuildIsSentWithoutACompile() {
+        val root = Files.createTempDirectory("crow-first-literal-").toFile()
+        val server = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
+        val commands = CopyOnWriteArrayList<Int>()
+        thread(isDaemon = true) {
+            runCatching {
+                server.accept().use { app ->
+                    val input = DataInputStream(app.getInputStream())
+                    val output = DataOutputStream(app.getOutputStream())
+                    while (true) {
+                        commands += input.readInt()
+                        input.readFully(ByteArray(input.readInt()))
+                        val reply = """{"ok":true,"reloadedKeys":["k"],"elapsedMs":1}"""
+                        output.writeInt(reply.length)
+                        output.write(reply.encodeToByteArray())
+                    }
+                }
+            }
+        }
+        try {
+            val proj = File(root, "app").apply { mkdirs() }
+            val emptyRepo = File(root, "repo").apply { mkdirs() }
+            File(proj, "crow.jsonc")
+                .writeText(
+                    """{"name": "app", "package": "com.example.app", "repositories": ["$emptyRepo"]}"""
+                )
+            val home =
+                File(proj, "src/main/kotlin/com/example/app/Home.kt").apply {
+                    parentFile.mkdirs()
+                    writeText(
+                        "package com.example.app\nimport crow.runtime.Ui\n\n" +
+                            "@Ui\nfun Home() {\n    val size = 16\n}\n"
+                    )
+                }
+            val built =
+                WarmK2Compiler.fromCurrentProcess().compile("app", listOf(home), hotReload = true)
+            val classes = File(androidBuildRoot(proj, null, "debug"), "classes")
+            for ((name, bytes) in (built as CompileResult.Success).classes) {
+                File(classes, name.replace('.', '/') + ".class").apply {
+                    parentFile.mkdirs()
+                    writeBytes(bytes)
+                }
+            }
+            Tier2HotReloadService().use { service ->
+                val opts =
+                    Tier2HotReloadOptions(
+                        port = server.localPort,
+                        androidSdkDir = File(root, "no-sdk"),
+                        cacheDir = File(root, "cache"),
+                        dexCompilerOverride = { _, _, _ -> error("nothing to dex") },
+                    )
+                assertTrue(service.warmUp(proj, opts))
+                home.writeText(home.readText().replace("16", "24"))
+                val res = service.reload(proj, opts.copy(changedFiles = listOf(home)))
+                assertTrue(res.ok, res.message)
+                assertEquals(1, res.literalEdits)
+                assertEquals(0L, res.compileMs)
+                assertEquals(listOf(LiveProtocol.CMD_APPLY_LITERALS), commands.toList())
+                // The service counts the file as reloaded: nothing is left to do for it.
+                assertTrue(service.reload(proj, opts).skippedNoOp)
+            }
+        } finally {
+            server.close()
             root.deleteRecursively()
         }
     }

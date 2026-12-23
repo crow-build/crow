@@ -564,6 +564,7 @@ public class Tier2HotReloadService : AutoCloseable {
         val debugClassesDir = File(androidBuildRoot(canonicalDir, flavor, "debug"), "classes")
         if (debugClassesDir.isDirectory) {
             reloader.seedFromClassesDir(debugClassesDir)
+            reloader.recordCompiledSources(collectKotlinSources(sourceRoots, excludedSourceDirs))
         }
         // Generated code (routes, the DI graph) that the session doesn't compile itself still uses
         // the app's classes: index it so an edit it depends on restarts the app.
