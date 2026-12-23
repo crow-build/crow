@@ -18,18 +18,24 @@ import java.util.concurrent.TimeUnit
  * dev`, reporting each channel in settled batches.
  *
  * Uses the platform's file events where the JDK has them (inotify on Linux, Windows). Where the
- * JDK's `WatchService` only polls (macOS, about every 10 seconds, which made every hot reload wait
- * ~1.5 s on average), it scans the roots itself every [scanIntervalMs], comparing each file's
- * modification time and size: cheap for a source tree, with the interval as the latency. Source
- * changes settle after [settleMs] (default 30 ms) while config changes settle after
- * [configSettleMs] (default 250 ms) so multi-file writes such as `crow add` (`crow.jsonc` +
- * `crow.lock`) trigger one rebuild.
+ * JDK's `WatchService` only polls (macOS, about every 10 seconds), it looks for changes itself, by
+ * modification time and size: at every file each [scanIntervalMs], and at the [RECENT_FILES] files
+ * edited last, which the next save is most likely to touch, each [quickLookMs]. The quick looks stop
+ * after [QUICK_LOOKS_MS] without a change, so a session left open costs little.
+ *
+ * A change is reported once nothing changed for a while, so that it's read whole and files saved
+ * together are reported together: [singleSettleMs] for one file, [settleMs] for several, or for an
+ * empty file, which may be one an editor cleared and hasn't written yet. Config changes settle after
+ * [configSettleMs], so multi-file writes such as `crow add` (`crow.jsonc` + `crow.lock`) trigger one
+ * rebuild.
  */
 internal class SourceWatcher(
     private val roots: List<File>,
     private val extension: String = "kt",
     private val scanIntervalMs: Long = 50,
+    private val quickLookMs: Long = 10,
     private val settleMs: Long = 30,
+    private val singleSettleMs: Long = 10,
     private val usePolling: Boolean = jdkWatcherPolls(),
     private val configDir: File? = null,
     private val configFileNames: Set<String> = DEFAULT_CONFIG_FILES,
@@ -60,37 +66,56 @@ internal class SourceWatcher(
         onChange: (List<File>) -> Unit,
         onConfigChange: (List<File>) -> Unit,
     ) {
-        var seenSources = scanSources()
+        val seenSources = HashMap(scanSources())
+        var recent = recentlyEdited(seenSources)
         var seenConfig = scanConfig()
         val pendingSources = LinkedHashSet<File>()
         var sourceQuietSinceNs = 0L
         val pendingConfig = LinkedHashSet<File>()
         var configQuietSinceNs = 0L
-        val sourceSettleNs = TimeUnit.MILLISECONDS.toNanos(settleMs)
+        var lastChangeNs = System.nanoTime()
+        var lastScanNs = lastChangeNs
+        val scanNs = TimeUnit.MILLISECONDS.toNanos(scanIntervalMs)
+        val quickLooksNs = TimeUnit.MILLISECONDS.toNanos(QUICK_LOOKS_MS)
         val configSettleNs = TimeUnit.MILLISECONDS.toNanos(configSettleMs)
+
+        /** Notes the files whose stamp in [latest] is new; returns whether there were any. */
+        fun note(latest: Map<File, Stamp>): Boolean {
+            val changed = changedSourcesBetween(seenSources, latest)
+            if (changed.isEmpty()) return false
+            for (file in changed) seenSources[file] = latest.getValue(file)
+            recent = recentlyEdited(seenSources)
+            pendingSources += changed
+            sourceQuietSinceNs = System.nanoTime()
+            lastChangeNs = sourceQuietSinceNs
+            return true
+        }
+
+        /** Looks at every source and config file; returns whether any changed. */
+        fun scanAll(): Boolean {
+            val latest = scanSources()
+            // Forgets deleted files, so one that comes back is a change.
+            seenSources.keys.retainAll(latest.keys)
+            val moreSources = note(latest)
+            val latestConfig = scanConfig()
+            val moreConfig = changedConfigBetween(seenConfig, latestConfig)
+            seenConfig = latestConfig
+            lastScanNs = System.nanoTime()
+            if (moreConfig.isNotEmpty()) {
+                pendingConfig += moreConfig
+                configQuietSinceNs = lastScanNs
+                lastChangeNs = lastScanNs
+            }
+            return moreSources || moreConfig.isNotEmpty()
+        }
 
         onReady()
         while (!stopped()) {
-            if (!sleep(scanIntervalMs)) return
+            val quick = System.nanoTime() - lastChangeNs < quickLooksNs
+            if (!sleep(if (quick) minOf(quickLookMs, scanIntervalMs) else scanIntervalMs)) return
+            if (quick) note(stampsOf(recent))
             val nowNs = System.nanoTime()
-
-            val latestSources = scanSources()
-            val moreSources = changedSourcesBetween(seenSources, latestSources)
-            seenSources = latestSources
-            if (moreSources.isNotEmpty()) {
-                pendingSources += moreSources
-                sourceQuietSinceNs = nowNs
-            }
-
-            if (configDir != null) {
-                val latestConfig = scanConfig()
-                val moreConfig = changedConfigBetween(seenConfig, latestConfig)
-                seenConfig = latestConfig
-                if (moreConfig.isNotEmpty()) {
-                    pendingConfig += moreConfig
-                    configQuietSinceNs = nowNs
-                }
-            }
+            if (nowNs - lastScanNs >= scanNs) scanAll()
 
             if (pendingConfig.isNotEmpty() && nowNs - configQuietSinceNs >= configSettleNs) {
                 val batch = pendingConfig.map { canonicalOrAbsolute(it) }.distinct()
@@ -104,7 +129,10 @@ internal class SourceWatcher(
             if (
                 pendingSources.isNotEmpty() &&
                     pendingConfig.isEmpty() &&
-                    nowNs - sourceQuietSinceNs >= sourceSettleNs
+                    nowNs - sourceQuietSinceNs >= settleNs(pendingSources) &&
+                    // A last look at everything: a file saved together with these belongs with
+                    // them, and a config file goes first.
+                    !scanAll()
             ) {
                 val batch = pendingSources.toSet()
                 pendingSources.clear()
@@ -144,7 +172,6 @@ internal class SourceWatcher(
             var sourceQuietSinceNs = 0L
             val pendingConfig = LinkedHashSet<File>()
             var configQuietSinceNs = 0L
-            val sourceSettleNs = TimeUnit.MILLISECONDS.toNanos(settleMs)
             val configSettleNs = TimeUnit.MILLISECONDS.toNanos(configSettleMs)
 
             while (!stopped()) {
@@ -153,7 +180,8 @@ internal class SourceWatcher(
                 if (pendingSources.isNotEmpty()) {
                     val remMs =
                         TimeUnit.NANOSECONDS.toMillis(
-                                (sourceQuietSinceNs + sourceSettleNs - nowNs).coerceAtLeast(0L)
+                                (sourceQuietSinceNs + settleNs(pendingSources) - nowNs)
+                                    .coerceAtLeast(0L)
                             )
                             .coerceAtLeast(1L)
                     waitMs = minOf(waitMs, remMs)
@@ -197,7 +225,7 @@ internal class SourceWatcher(
                 if (
                     pendingSources.isNotEmpty() &&
                         pendingConfig.isEmpty() &&
-                        afterPollNs - sourceQuietSinceNs >= sourceSettleNs
+                        afterPollNs - sourceQuietSinceNs >= settleNs(pendingSources)
                 ) {
                     val batch = pendingSources.toSet()
                     pendingSources.clear()
@@ -239,9 +267,8 @@ internal class SourceWatcher(
                         !Files.isSymbolicLink(full)
                 ) {
                     runCatching { registerRecursive(ws, full, sourceDirs) }
-                    val created = walkFilesNoFollow(full.toFile())
-                    if (created.isNotEmpty()) {
-                        outSources += created
+                    walkFilesNoFollow(full.toFile()) { file, _ ->
+                        outSources += file
                         sawSource = true
                     }
                 } else if (full.toString().endsWith(".$extension")) {
@@ -281,42 +308,55 @@ internal class SourceWatcher(
         )
     }
 
-    /** Each source file under [roots] with its modification time (ns) and size. */
-    private fun scanSources(): Map<File, Pair<Long, Long>> {
-        val out = HashMap<File, Pair<Long, Long>>()
-        for (root in roots) {
-            if (!root.isDirectory) continue
-            for (f in walkFilesNoFollow(root)) {
-                val attrs =
-                    runCatching {
-                        Files.readAttributes(f.toPath(), BasicFileAttributes::class.java)
-                    }
-                        .getOrNull() ?: continue
-                out[f] = attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) to attrs.size()
-            }
+    /** How long [changed] must stay as they are before they're reported. */
+    private fun settleNs(changed: Set<File>): Long {
+        val single = changed.size == 1 && changed.first().length() > 0L
+        return TimeUnit.MILLISECONDS.toNanos(if (single) minOf(singleSettleMs, settleMs) else settleMs)
+    }
+
+    /** What a look at a file compares: a save changes at least one of these. */
+    private data class Stamp(val modifiedNs: Long, val size: Long)
+
+    private fun stampOf(attrs: BasicFileAttributes): Stamp =
+        Stamp(attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS), attrs.size())
+
+    /** The stamps of [files], without those that don't exist. */
+    private fun stampsOf(files: List<File>): Map<File, Stamp> {
+        val out = HashMap<File, Stamp>(files.size * 2)
+        for (file in files) {
+            runCatching { Files.readAttributes(file.toPath(), BasicFileAttributes::class.java) }
+                .onSuccess { out[file] = stampOf(it) }
         }
         return out
     }
 
-    /** Each watched config file directly under [configDir] with its mtime (ns) and size. */
-    private fun scanConfig(): Map<File, Pair<Long, Long>> {
+    private fun recentlyEdited(files: Map<File, Stamp>): List<File> =
+        files.entries
+            .sortedByDescending { it.value.modifiedNs }
+            .take(RECENT_FILES)
+            .map { it.key }
+
+    /** Each source file under [roots] with its stamp. */
+    private fun scanSources(): Map<File, Stamp> {
+        val out = HashMap<File, Stamp>()
+        for (root in roots) {
+            if (root.isDirectory) walkFilesNoFollow(root) { file, attrs -> out[file] = stampOf(attrs) }
+        }
+        return out
+    }
+
+    /** Each watched config file directly under [configDir] with its stamp. */
+    private fun scanConfig(): Map<File, Stamp> {
         val dir = configDir ?: return emptyMap()
         if (!dir.isDirectory) return emptyMap()
-        val out = HashMap<File, Pair<Long, Long>>(configFileNames.size)
-        for (name in configFileNames) {
-            val f = File(dir, name)
-            if (!f.isFile) continue
-            val attrs =
-                runCatching { Files.readAttributes(f.toPath(), BasicFileAttributes::class.java) }
-                    .getOrNull() ?: continue
-            out[f] = attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS) to attrs.size()
-        }
-        return out
+        return stampsOf(configFileNames.map { File(dir, it) }.filter { it.isFile })
     }
 
-    /** Walks [root] without following directory symlinks (immune to symlink cycles). */
-    private fun walkFilesNoFollow(root: File): List<File> {
-        val files = ArrayList<File>()
+    /**
+     * Calls [visit] with each source file under [root], without following symlinks (immune to
+     * symlink cycles).
+     */
+    private fun walkFilesNoFollow(root: File, visit: (File, BasicFileAttributes) -> Unit) {
         runCatching {
             Files.walkFileTree(
                 root.toPath(),
@@ -327,7 +367,7 @@ internal class SourceWatcher(
                     ): FileVisitResult {
                         if (attrs.isRegularFile) {
                             val f = path.toFile()
-                            if (f.extension == extension) files += f
+                            if (f.extension == extension) visit(f, attrs)
                         }
                         return FileVisitResult.CONTINUE
                     }
@@ -339,19 +379,18 @@ internal class SourceWatcher(
                 },
             )
         }
-        return files
     }
 
     /** Source files added or modified from [before] to [after]. */
     private fun changedSourcesBetween(
-        before: Map<File, Pair<Long, Long>>,
-        after: Map<File, Pair<Long, Long>>,
+        before: Map<File, Stamp>,
+        after: Map<File, Stamp>,
     ): List<File> = after.filter { (file, stamp) -> before[file] != stamp }.keys.toList()
 
     /** Config files added, modified, or deleted from [before] to [after]. */
     private fun changedConfigBetween(
-        before: Map<File, Pair<Long, Long>>,
-        after: Map<File, Pair<Long, Long>>,
+        before: Map<File, Stamp>,
+        after: Map<File, Stamp>,
     ): List<File> {
         val out = ArrayList<File>()
         for ((file, stamp) in after) {
@@ -384,6 +423,11 @@ internal class SourceWatcher(
     companion object {
         val DEFAULT_CONFIG_FILES: Set<String> = setOf("crow.jsonc", "crow.toml", "crow.lock")
         const val DEFAULT_CONFIG_SETTLE_MS: Long = 250L
+
+        /** Enough for the files of one feature, few enough to look at in a fraction of a ms. */
+        const val RECENT_FILES: Int = 32
+
+        const val QUICK_LOOKS_MS: Long = 5 * 60 * 1000L
 
         /**
          * Whether the JDK's `WatchService` here is its polling fallback (macOS) rather than native

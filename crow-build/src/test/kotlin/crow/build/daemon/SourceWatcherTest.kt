@@ -20,6 +20,9 @@ class SourceWatcherTest {
     private companion object {
         /** `SourceWatcher`'s default settle time for source files. */
         const val SETTLE_MS = 30L
+
+        /** Its default settle time for a single file. */
+        const val SINGLE_SETTLE_MS = 10L
     }
 
     private class Running(val batches: LinkedBlockingQueue<List<File>>, val stop: () -> Unit)
@@ -76,9 +79,11 @@ class SourceWatcherTest {
 
             // A burst of writes to two files spanning several scans (5 ms apart, well under the
             // settle time): one batch once it settles, not one per scan.
-            val other = File(root, "app/Other.kt").apply { writeText("fun b() = 1") }
             var lastWriteNs = System.nanoTime()
             var longestGapMs = 0L
+            val other = File(root, "app/Other.kt").apply { writeText("fun b() = 1") }
+            app.writeText("fun a() = 9")
+            val firstGapMs = (System.nanoTime() - lastWriteNs) / 1_000_000
             repeat(30) { i ->
                 Thread.sleep(5)
                 app.writeText("fun a() = ${10 + i}")
@@ -87,7 +92,7 @@ class SourceWatcherTest {
                 lastWriteNs = now
             }
             val burst = assertNotNull(w.batches.poll(2, TimeUnit.SECONDS)).toMutableSet()
-            if (longestGapMs < SETTLE_MS) {
+            if (firstGapMs < SINGLE_SETTLE_MS && longestGapMs < SETTLE_MS) {
                 assertEquals(setOf(app, other), burst)
                 assertNull(
                     w.batches.poll(300, TimeUnit.MILLISECONDS),
@@ -116,6 +121,106 @@ class SourceWatcherTest {
             w.stop()
             root.deleteRecursively()
         }
+    }
+
+    private class Report(val files: Set<String>, val afterMs: Long)
+
+    /**
+     * What a polling watcher reports after [save] changes a project of 40 sources, `F0.kt` edited
+     * longest ago. One file settles after 10 ms and several after a second, far enough apart to tell
+     * which it was on a busy machine. With [scans] off, only quick looks and the last look before a
+     * report can find anything.
+     */
+    private fun reportsAfter(scans: Boolean = false, save: (File) -> Unit): List<Report> {
+        val root = Files.createTempDirectory("crow-watch-settle").toFile().canonicalFile
+        for (i in 0 until 40) {
+            val file = File(root, "src/F$i.kt").apply { parentFile.mkdirs() }
+            file.writeText("fun f$i() = 1")
+            file.setLastModified(1_700_000_000_000L + i * 1_000L)
+        }
+        val reports = LinkedBlockingQueue<Report>()
+        val stopped = AtomicBoolean(false)
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val savedNs = java.util.concurrent.atomic.AtomicLong(System.nanoTime())
+        val report = { files: List<File> ->
+            val ms = (System.nanoTime() - savedNs.get()) / 1_000_000
+            reports += Report(files.map { it.name }.toSet(), ms)
+        }
+        val watcher =
+            SourceWatcher(
+                roots = listOf(File(root, "src")),
+                scanIntervalMs = if (scans) 50 else 3_600_000,
+                settleMs = 1_000,
+                singleSettleMs = 10,
+                usePolling = true,
+                configDir = root,
+            )
+        val thread = Thread { watcher.run({ stopped.get() }, { ready.countDown() }, report, report) }
+        thread.isDaemon = true
+        thread.start()
+        try {
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "watcher never became ready")
+            savedNs.set(System.nanoTime())
+            save(root)
+            val seen = ArrayList<Report>()
+            while (true) {
+                seen += reports.poll(if (seen.isEmpty()) 5_000 else 1_500, TimeUnit.MILLISECONDS)
+                    ?: return seen
+            }
+        } finally {
+            stopped.set(true)
+            thread.interrupt()
+            thread.join(2_000)
+            root.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun aSavedFileIsReportedWithoutWaitingForAScanOrForOtherFiles() {
+        val report = reportsAfter { File(it, "src/F39.kt").writeText("fun f39() = 22") }.single()
+        assertEquals(setOf("F39.kt"), report.files)
+        assertTrue(report.afterMs < 1_000, "after ${report.afterMs} ms")
+    }
+
+    @Test
+    fun aFileNotEditedLatelyIsFoundByAScan() {
+        val reports = reportsAfter(scans = true) { File(it, "src/F0.kt").writeText("fun f0() = 22") }
+        assertEquals(listOf(setOf("F0.kt")), reports.map { it.files })
+    }
+
+    // F0 is only found by the last look, which has to restart the wait: there may be more to come.
+    @Test
+    fun filesSavedTogetherAreReportedTogether() {
+        val report =
+            reportsAfter {
+                    File(it, "src/F0.kt").writeText("fun f0() = 22")
+                    File(it, "src/F39.kt").writeText("fun f39() = 22")
+                }
+                .single()
+        assertEquals(setOf("F0.kt", "F39.kt"), report.files)
+        assertTrue(report.afterMs >= 1_000, "after ${report.afterMs} ms")
+    }
+
+    // Many editors empty a file, then write it.
+    @Test
+    fun aFileIsNotReportedWhileItsEmpty() {
+        val report =
+            reportsAfter {
+                    File(it, "src/F39.kt").writeText("")
+                    Thread.sleep(200)
+                    File(it, "src/F39.kt").writeText("fun f39() = 22")
+                }
+                .single()
+        assertTrue(report.afterMs >= 200, "after ${report.afterMs} ms")
+    }
+
+    @Test
+    fun aManifestSavedWithASourceGoesFirst() {
+        val reports = reportsAfter {
+            File(it, "crow.jsonc").writeText("{}")
+            File(it, "src/F39.kt").writeText("fun f39() = 22")
+        }
+        assertEquals(listOf(setOf("crow.jsonc"), setOf("F39.kt")), reports.map { it.files })
     }
 
     @Test fun pollingReportsSettledSourceChangesQuickly() = exercise(polling = true)
