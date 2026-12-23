@@ -430,6 +430,27 @@ public class MavenResolver(
         existingLock: CrowLock? = null,
         locked: Boolean = false,
         onResolveProgress: (ResolveProgress) -> Unit,
+    ): ResolvedGraph =
+        ThrottleNotices.with(ThrottleNotices(onResolveProgress)) {
+            resolveReporting(
+                projectDir,
+                manifest,
+                query,
+                extraDependencies,
+                existingLock,
+                locked,
+                onResolveProgress,
+            )
+        }
+
+    private fun resolveReporting(
+        projectDir: File,
+        manifest: CrowManifest,
+        query: ResolutionQuery,
+        extraDependencies: Map<String, DependencySpec>,
+        existingLock: CrowLock?,
+        locked: Boolean,
+        onResolveProgress: (ResolveProgress) -> Unit,
     ): ResolvedGraph {
         if (locked) {
             val lock =
@@ -1735,8 +1756,8 @@ public class MavenResolver(
 
     /**
      * Runs [task] over [items] with bounded concurrency on [fetchExecutor], inheriting the caller's
-     * [BuildCancellation] job and returning results in exact input order. Cancels remaining tasks
-     * promptly if any task throws or the build is cancelled.
+     * [BuildCancellation] job and [ThrottleNotices] and returning results in exact input order.
+     * Cancels remaining tasks promptly if any task throws or the build is cancelled.
      */
     private fun <I, O> fetchInParallel(items: List<I>, task: (I) -> O): List<O> {
         if (items.isEmpty()) return emptyList()
@@ -1744,6 +1765,7 @@ public class MavenResolver(
             return items.map(task)
         }
         val parentJob = BuildCancellation.currentJob()
+        val notices = ThrottleNotices.current()
         val futures = ArrayList<Future<O>>(items.size)
         var firstError: Throwable? = null
         try {
@@ -1754,7 +1776,7 @@ public class MavenResolver(
                         Callable {
                             BuildCancellation.withInheritedJob(parentJob) {
                                 BuildCancellation.checkCancelled()
-                                task(item)
+                                ThrottleNotices.with(notices) { task(item) }
                             }
                         }
                     )
@@ -2245,6 +2267,31 @@ public class MavenResolver(
         patient: Boolean = true,
         subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
     ): HttpResponse<T> {
+        val server =
+            if (url.startsWith(mavenCentralPrefixForTest)) "Maven Central" else URI(url).host
+        val throttled = ThrottleNotices.current()?.Download(server, url.substringAfterLast('/'))
+        try {
+            return httpGetAttempts(
+                url,
+                headerTimeout,
+                onDownloadProgress,
+                patient,
+                throttled,
+                subscriberFactory,
+            )
+        } finally {
+            throttled?.finished()
+        }
+    }
+
+    private fun <T> httpGetAttempts(
+        url: String,
+        headerTimeout: Duration,
+        onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)?,
+        patient: Boolean,
+        throttled: ThrottleNotices.Download?,
+        subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
+    ): HttpResponse<T> {
         var activeUrl = url
         var mirrorTried = false
         var mirrorLacksIt = false
@@ -2309,7 +2356,11 @@ public class MavenResolver(
                     return checkNotNull(resp)
                 }
             try {
-                Thread.sleep(delay.toMillis())
+                if (status == 429 && throttled != null) {
+                    throttled.sleep(delay)
+                } else {
+                    Thread.sleep(delay.toMillis())
+                }
             } catch (e: InterruptedException) {
                 if (BuildCancellation.isCancelled()) {
                     throw BuildCancelledException()
