@@ -1254,13 +1254,8 @@ public class MavenResolver(
         val relBase = mavenRelativeBase(group, artifact, version)
         val orderedRepos = orderRepositoriesForGroup(repositories, group)
         // 1. Try .module dependencyConstraints first
-        val modFetch =
-            fetchFirstBytes(
-                orderedRepos,
-                "$relBase/$artifact-$version.module",
-                projectDir,
-                required = false,
-            )
+        val pomPath = "$relBase/$artifact-$version.pom"
+        val (modFetch, earlyPom) = fetchModule(orderedRepos, pomPath, projectDir)
         if (modFetch != null) {
             val root =
                 JsoncParser.parseObject(
@@ -1285,7 +1280,8 @@ public class MavenResolver(
             if (out.isNotEmpty()) return out
         }
         // 2. Fall back to .pom dependencyManagement
-        val pomFetch = fetchFirstBytes(orderedRepos, "$relBase/$artifact-$version.pom", projectDir)
+        val pomFetch =
+            if (modFetch == null) earlyPom else fetchFirstBytes(orderedRepos, pomPath, projectDir)
         if (pomFetch != null) {
             val pom =
                 parsePom(pomFetch.second.decodeToString(), repositories, nextVisited, projectDir)
@@ -1312,13 +1308,8 @@ public class MavenResolver(
         val orderedRepos = orderRepositoriesForGroup(repositories, group)
 
         // 1. Try Gradle Module Metadata (.module JSON v1.1) first.
-        val modFetch =
-            fetchFirstBytes(
-                orderedRepos,
-                "$relBase/$artifact-$version.module",
-                projectDir,
-                required = false,
-            )
+        val pomPath = "$relBase/$artifact-$version.pom"
+        val (modFetch, earlyPom) = fetchModule(orderedRepos, pomPath, projectDir)
         if (modFetch != null) {
             val (repoBaseUrl, bytes) = modFetch
             val root = JsoncParser.parseObject(bytes.decodeToString(), "$artifact-$version.module")
@@ -1363,7 +1354,7 @@ public class MavenResolver(
 
         // 2. Fallback to Maven POM (.pom XML).
         val pomFetch =
-            fetchFirstBytes(orderedRepos, "$relBase/$artifact-$version.pom", projectDir)
+            (if (modFetch == null) earlyPom else fetchFirstBytes(orderedRepos, pomPath, projectDir))
                 ?: throw DependencyResolutionException(
                     "Could not find $group:$artifact:$version (.module or .pom) in repositories: ${repositories.joinToString { it.url }}"
                 )
@@ -1817,28 +1808,38 @@ public class MavenResolver(
      * isn't the same as one without the file: if no repository had a [required] file and one of
      * them failed, the failure is the error, so an outage doesn't read as a missing artifact. An
      * optional lookup (Gradle `.module` metadata, with the `.pom` as fallback) just misses.
+     *
+     * A file that a throttled Maven Central may have, but its mirror doesn't, is worth minutes of
+     * waiting only if it's [required] and no other repository has it, or if the caller knows it
+     * exists ([patient]).
      */
     private fun fetchFirstBytes(
         repositories: List<RepositorySpec>,
         relativePath: String,
         projectDir: File? = null,
         required: Boolean = true,
+        patient: Boolean = false,
     ): Pair<String, ByteArray>? {
         var failure: String? = null
+        var notOnMirror = false
         val checkedAbsentMarkers = ArrayList<AbsentMarker>()
         for (repo in repositories) {
             val base = resolveRepoBase(repo, projectDir)
             val bytes =
                 try {
-                    readFromRepo(base, relativePath, checkedAbsentMarkers)
+                    readFromRepo(base, relativePath, checkedAbsentMarkers, patient)
                 } catch (e: RepositoryUnavailableException) {
                     failure = failure ?: e.message
+                    if (e is NotOnMirrorException) notOnMirror = true
                     null
                 } catch (e: IOException) {
                     failure = failure ?: "${joinUrl(base, relativePath)}: ${e.message ?: e}"
                     null
                 }
             if (bytes != null) return base to bytes
+        }
+        if (required && notOnMirror) {
+            return fetchFirstBytes(repositories, relativePath, projectDir, patient = true)
         }
         if (required) {
             // If a required file (e.g. .pom) was not found in ANY repository, clear both in-memory
@@ -1858,8 +1859,40 @@ public class MavenResolver(
         return null
     }
 
+    /**
+     * The Gradle `.module` metadata next to the `.pom` at [pomPath]; if there is none, `null` and
+     * that `.pom` (or `null` too).
+     *
+     * Many packages have no `.module`, so a repository that can't say whether it has one isn't
+     * waited for, unless the `.pom` says there is one: the `.pom` alone can name the wrong file (it
+     * knows no Android variants).
+     */
+    private fun fetchModule(
+        repositories: List<RepositorySpec>,
+        pomPath: String,
+        projectDir: File?,
+    ): Pair<Pair<String, ByteArray>?, Pair<String, ByteArray>?> {
+        val path = pomPath.removeSuffix(".pom") + ".module"
+        fetchFirstBytes(repositories, path, projectDir, required = false)?.let {
+            return it to null
+        }
+        val pom = fetchFirstBytes(repositories, pomPath, projectDir) ?: return null to null
+        if (GRADLE_METADATA_MARKER !in pom.second.decodeToString()) return null to pom
+        // A repository that answered "not here" is remembered and not asked again.
+        val module =
+            fetchFirstBytes(repositories, path, projectDir, required = false, patient = true)
+        return module to pom
+    }
+
     /** A repository answered with an error that isn't "not here" (see [ABSENT_STATUSES]). */
-    private class RepositoryUnavailableException(message: String) : IOException(message)
+    private open class RepositoryUnavailableException(message: String) : IOException(message)
+
+    /**
+     * Maven Central is throttling, and its mirror doesn't have the file: most likely nobody does,
+     * but a release published minutes ago looks the same. So this isn't remembered as absent, and
+     * who needs the file asks again, patiently.
+     */
+    private class NotOnMirrorException(message: String) : RepositoryUnavailableException(message)
 
     private fun resolveRepoBase(repo: RepositorySpec, projectDir: File? = null): String {
         val raw = repo.url.trim()
@@ -1887,7 +1920,8 @@ public class MavenResolver(
     private fun readFromRepo(
         baseUrl: String,
         relativePath: String,
-        absentMarkersOut: MutableList<AbsentMarker>? = null,
+        absentMarkersOut: MutableList<AbsentMarker>?,
+        patient: Boolean,
     ): ByteArray? {
         val fullUrl = joinUrl(baseUrl, relativePath)
         if (fullUrl.startsWith("file:")) {
@@ -1923,7 +1957,7 @@ public class MavenResolver(
             }
         }
 
-        val resp = httpGet(fullUrl, headerTimeout = Duration.ofSeconds(30))
+        val resp = httpGet(fullUrl, headerTimeout = Duration.ofSeconds(30), patient = patient)
         if (resp.statusCode() == 200) {
             val body = resp.body()
             writeBytesAtomically(metaCacheFile, body)
@@ -2172,10 +2206,17 @@ public class MavenResolver(
     /**
      * GETs [url] into memory, retrying transient failures after each of [retryDelays]. The last
      * attempt's response or failure is what the caller sees, so a 404 or a persistent stall still
-     * fails the build with its own message.
+     * fails the build with its own message. Unless [patient], [NotOnMirrorException] cuts the long
+     * waits for a throttled Maven Central short.
      */
-    private fun httpGet(url: String, headerTimeout: Duration): HttpResponse<ByteArray> =
-        httpGetWithRetry(url, headerTimeout) { HttpResponse.BodySubscribers.ofByteArray() }
+    private fun httpGet(
+        url: String,
+        headerTimeout: Duration,
+        patient: Boolean,
+    ): HttpResponse<ByteArray> =
+        httpGetWithRetry(url, headerTimeout, patient = patient) {
+            HttpResponse.BodySubscribers.ofByteArray()
+        }
 
     /** Streams [url] directly into [targetFile] with retry, stall detection, and mirror fallback. */
     private fun httpGetToFile(
@@ -2201,10 +2242,12 @@ public class MavenResolver(
         url: String,
         headerTimeout: Duration,
         onDownloadProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null,
+        patient: Boolean = true,
         subscriberFactory: () -> HttpResponse.BodySubscriber<T>,
     ): HttpResponse<T> {
         var activeUrl = url
         var mirrorTried = false
+        var mirrorLacksIt = false
         var retries = 0
         var rateLimited = 0
         while (true) {
@@ -2229,6 +2272,7 @@ public class MavenResolver(
             if (activeUrl != url && (status == 404 || status == 403)) {
                 // Mirror may not have synced a newly published release yet; revert to the primary URL.
                 activeUrl = url
+                mirrorLacksIt = status == 404
             } else if (resp != null && status !in RETRYABLE_STATUSES) {
                 return resp
             }
@@ -2241,6 +2285,9 @@ public class MavenResolver(
                     activeUrl = mirror
                     continue
                 }
+            }
+            if (status == 429 && mirrorLacksIt && !patient) {
+                throw NotOnMirrorException("$url answered HTTP 429")
             }
             val delay =
                 if (status == 429 && rateLimited < rateLimitDelays.size) {
@@ -2687,6 +2734,9 @@ public class MavenResolver(
          * practice.
          */
         private const val NO_PROGRESS: Long = Long.MIN_VALUE
+
+        /** The comment Gradle leaves in the `.pom` of a release that also has a `.module`. */
+        private const val GRADLE_METADATA_MARKER: String = "published-with-gradle-metadata"
 
         private const val MAVEN_CENTRAL_PREFIX: String = "https://repo1.maven.org/maven2/"
 
