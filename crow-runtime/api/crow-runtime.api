@@ -223,6 +223,37 @@ public abstract interface annotation class crow/runtime/HotComponent : java/lang
 	public abstract fun key ()Ljava/lang/String;
 }
 
+public final class crow/runtime/HotLiteral {
+	public fun <init> (ILjava/lang/Object;Ljava/lang/Object;)V
+	public final fun component1 ()I
+	public final fun component2 ()Ljava/lang/Object;
+	public final fun component3 ()Ljava/lang/Object;
+	public final fun copy (ILjava/lang/Object;Ljava/lang/Object;)Lcrow/runtime/HotLiteral;
+	public static synthetic fun copy$default (Lcrow/runtime/HotLiteral;ILjava/lang/Object;Ljava/lang/Object;ILjava/lang/Object;)Lcrow/runtime/HotLiteral;
+	public fun equals (Ljava/lang/Object;)Z
+	public final fun getCompiled ()Ljava/lang/Object;
+	public final fun getOrdinal ()I
+	public final fun getValue ()Ljava/lang/Object;
+	public fun hashCode ()I
+	public fun toString ()Ljava/lang/String;
+}
+
+public abstract interface annotation class crow/runtime/HotLiteralTable : java/lang/annotation/Annotation {
+	public abstract fun entries ()[Ljava/lang/String;
+	public abstract fun source ()Ljava/lang/String;
+}
+
+public final class crow/runtime/HotLiterals {
+	public static final field INSTANCE Lcrow/runtime/HotLiterals;
+	public static final fun boolean (Ljava/lang/String;IZ)Z
+	public static final fun char (Ljava/lang/String;IC)C
+	public static final fun double (Ljava/lang/String;ID)D
+	public static final fun float (Ljava/lang/String;IF)F
+	public static final fun int (Ljava/lang/String;II)I
+	public static final fun long (Ljava/lang/String;IJ)J
+	public static final fun string (Ljava/lang/String;ILjava/lang/String;)Ljava/lang/String;
+}
+
 public abstract interface class crow/runtime/HotLocalStateAccessor {
 	public abstract fun hotReadSlot (Ljava/lang/String;)Ljava/lang/Object;
 	public abstract fun hotSlotNames ()[Ljava/lang/String;
@@ -232,6 +263,7 @@ public abstract interface class crow/runtime/HotLocalStateAccessor {
 public final class crow/runtime/HotRegistry {
 	public static final field INSTANCE Lcrow/runtime/HotRegistry;
 	public final fun activeKeys ()Ljava/util/Set;
+	public final fun applyLiterals (Ljava/util/Map;)Lcrow/runtime/HotReloadReport;
 	public final fun attachLocalGraph (Ljava/lang/String;Lcrow/runtime/HotLocalStateAccessor;)V
 	public final fun bodyOf (Ljava/lang/String;)Lcrow/runtime/HotBody;
 	public final fun getActiveSlotCount ()I

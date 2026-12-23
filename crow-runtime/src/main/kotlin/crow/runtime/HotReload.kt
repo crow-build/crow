@@ -302,12 +302,51 @@ public object HotRegistry {
             previousBodies[k] = bodies[k]
             bodies[k] = b
         }
+        // New code has the newest literals compiled in, numbered its own way.
+        val previousLiterals = updatedBodies.keys.associateWith(HotLiterals::of)
+        HotLiterals.replace(updatedBodies.keys.associateWith { emptyMap() })
+        return remount(updatedBodies.keys) {
+            restoreBodies(previousBodies)
+            HotLiterals.replace(previousLiterals)
+        }
+    }
 
-        // Iterate slotsByKey (mount order) rather than updatedBodies.keys so remount order is
-        // deterministic even when updatedBodies comes from JVM reflection (Class.declaredMethods).
+    /**
+     * Replaces the literals of running components without new code: [literals] maps each component's
+     * key to all its replaced literals, so an empty list puts it back to the values it was compiled
+     * with. Only components whose literals really change remount, with their state kept, in the same
+     * all-or-nothing transaction as [reload].
+     *
+     * Rolls back, with an error, when a literal wasn't compiled with the value its replacement was
+     * made for ([HotLiteral.compiled]): the app runs other code than the caller thinks.
+     */
+    public fun applyLiterals(literals: Map<String, List<HotLiteral>>): HotReloadReport {
+        val next = literals.mapValues { (_, list) -> list.associateBy { it.ordinal } }
+        val previous = next.keys.associateWith(HotLiterals::of)
+        val changed = next.filter { (key, replaced) -> replaced != previous[key] }
+        if (changed.isEmpty()) return HotReloadReport(emptyList(), 0, 0, 0)
+        HotLiterals.mismatch = null
+        HotLiterals.replace(changed)
+        return remount(changed.keys, { HotLiterals.mismatch?.let(::IllegalStateException) }) {
+            HotLiterals.replace(previous)
+        }
+    }
+
+    /**
+     * Remounts every slot of [keys] with its state kept. If a body throws, or [check] finds a
+     * problem once a slot is up, [undo] puts back what the caller changed and everything already
+     * remounted is mounted again from the same state.
+     */
+    private fun remount(
+        keys: Set<String>,
+        check: () -> Throwable? = { null },
+        undo: () -> Unit,
+    ): HotReloadReport {
+        // Iterate slotsByKey (mount order) rather than the keys so remount order is deterministic
+        // even when they come from JVM reflection (Class.declaredMethods).
         val affected = LinkedHashSet<HotSlot>()
         for ((k, slots) in slotsByKey) {
-            if (k in updatedBodies) affected.addAll(slots)
+            if (k in keys) affected.addAll(slots)
         }
 
         // Deduplicate top-down: if an ancestor is also remounting, skip descendants.
@@ -347,15 +386,16 @@ public object HotRegistry {
 
                     // Remount with hydration active.
                     mountSlotBody(slot)
+                    check()?.let { throw it }
                     succeededSlots.add(slot)
                 } catch (t: Throwable) {
-                    // Transactional rollback: clean partial mount, restore prior bodies, remount
-                    // with preserved state.
+                    // Transactional rollback: clean partial mount, undo the change, remount with
+                    // preserved state.
                     slot.childOwner?.dispose()
                     slot.childOwner = null
                     slot.region.clear()
 
-                    restoreBodies(previousBodies)
+                    undo()
 
                     snapshot.resetHydration()
                     runCatching {
@@ -385,7 +425,7 @@ public object HotRegistry {
                         remountedSlots = 0,
                         preservedStates = snapshots.values.sumOf { it.hydratedSignals },
                         retainedInstances = snapshots.values.sumOf { it.hydratedRetained },
-                        rolledBackKeys = updatedBodies.keys.toList(),
+                        rolledBackKeys = keys.toList(),
                         error = t,
                     )
                 }
@@ -404,7 +444,7 @@ public object HotRegistry {
         flush()
 
         return HotReloadReport(
-            reloadedKeys = updatedBodies.keys.toList(),
+            reloadedKeys = keys.toList(),
             remountedSlots = rootSlots.size,
             preservedStates = totalPreserved,
             retainedInstances = totalRetained,
@@ -598,11 +638,15 @@ public object HotRegistry {
         return created
     }
 
-    /** Clears all registered bodies, slots, and interned contexts (for tests and cold restarts). */
+    /**
+     * Clears all registered bodies, slots, interned contexts and replaced literals (for tests and
+     * cold restarts).
+     */
     public fun reset() {
         bodies.clear()
         slotsByKey.clear()
         contextsByFqn.clear()
+        HotLiterals.reset()
         activeSlot = null
         activeSnapshot = null
     }
