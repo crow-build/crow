@@ -148,6 +148,17 @@ internal class DevHandlers(
         var applicationId: String? = null
         var resolvedDevice: String? = device
         var baseline: DevBaseline? = null
+
+        fun watcherOf(roots: List<File>, withConfig: Boolean): SourceWatcher =
+            SourceWatcher(
+                roots = roots,
+                configDir = if (withConfig) projectDir else null,
+                configSettleMs = devConfigSettleMs,
+            )
+
+        // Taken before each build whose app a new watcher then watches for: a save during the build
+        // may have come too late to be in the app.
+        var beforeBuild: SourceWatcher.Snapshot
         val manifestFile = ManifestLoader.findManifestFile(projectDir)
         if (manifestFile != null) {
             val loaded =
@@ -193,6 +204,7 @@ internal class DevHandlers(
                     flavor = resolvedFlavor.flavorName.ifEmpty { flavor },
                 )
             )
+            beforeBuild = watcherOf(effectiveRoots, withConfig = true).snapshot()
             val run =
                 invokeDevRunOnDevice(
                     projectDir,
@@ -227,6 +239,7 @@ internal class DevHandlers(
                     .map { File(projectDir, it) }
                     .firstOrNull { it.isDirectory } ?: projectDir
             effectiveRoots.add(fallback)
+            beforeBuild = watcherOf(effectiveRoots, withConfig = false).snapshot()
         }
 
         // Connect directly through adb's own protocol (host:transport:<serial> ->
@@ -410,6 +423,16 @@ internal class DevHandlers(
             }
             emitHumanLog("↻ $actualTrigger changed ($reason) — rebuilding…", false)
 
+            val nextRoots =
+                discoverAndroidDevSourceRoots(
+                    projectDir,
+                    loaded.manifest,
+                    flavor = nextResolved.flavorName.ifEmpty { prev.flavor },
+                )
+            val rootsChanged =
+                nextRoots.map { it.canonicalPath } != prev.watchedRoots.map { it.canonicalPath }
+            val beforeRebuild = watcherOf(nextRoots, withConfig = true).snapshot()
+
             val startNs = System.nanoTime()
             var postBuildLockFp = nextLockFp
             val run =
@@ -473,15 +496,8 @@ internal class DevHandlers(
                 services.withProjectLock(projectDir) { invokeDevWarmUp(projectDir, reloadOptions) }
             }
 
-            val nextRoots =
-                discoverAndroidDevSourceRoots(
-                    projectDir,
-                    loaded.manifest,
-                    flavor = nextResolved.flavorName.ifEmpty { prev.flavor },
-                )
-            val rootsChanged =
-                nextRoots.map { it.canonicalPath } != prev.watchedRoots.map { it.canonicalPath }
             if (rootsChanged) {
+                beforeBuild = beforeRebuild
                 effectiveRoots = ArrayList(nextRoots)
                 reloadWatcher.set(true)
             }
@@ -538,13 +554,9 @@ internal class DevHandlers(
                     {
                         while (!stopFlag.get() && services.isRunning()) {
                             reloadWatcher.set(false)
-                            val watchedConfigDir = if (baseline != null) projectDir else null
-                            SourceWatcher(
-                                    roots = effectiveRoots.toList(),
-                                    configDir = watchedConfigDir,
-                                    configSettleMs = devConfigSettleMs,
-                                )
+                            watcherOf(effectiveRoots.toList(), withConfig = baseline != null)
                                 .run(
+                                    since = beforeBuild,
                                     stopped = {
                                         stopFlag.get() ||
                                             !services.isRunning() ||

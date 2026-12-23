@@ -476,4 +476,92 @@ class DevManifestRestartTest {
             base.deleteRecursively()
         }
     }
+
+    // A build takes seconds. A save during it may come after the compiler read the file, and nobody
+    // was watching yet, so it only showed with the next save.
+    @Test
+    fun filesSavedDuringABuildAreReloadedOnceItsAppRuns() {
+        val base = Files.createTempDirectory("crow-dev-saved-").toFile()
+        try {
+            val project = File(base, "app").apply { mkdirs() }
+            fun source(path: String) =
+                File(project, path).apply {
+                    parentFile.mkdirs()
+                    writeText("val a = 1\n")
+                }
+            val mainKt = source("src/main/kotlin/Main.kt")
+            source("src/main/kotlin/Untouched.kt")
+            val extraKt = source("src/extra/kotlin/Extra.kt")
+            val manifestFile = File(project, "crow.jsonc").apply { writeText(manifestText()) }
+            val savedDuringBuild = listOf(mainKt, extraKt)
+            val runCount = AtomicInteger(0)
+            val reloaded = CopyOnWriteArrayList<String>()
+
+            CrowDaemonServer(CrowDaemonConfig(crowHome = File(base, "home"), forceTcp = true))
+                .use { srv ->
+                    srv.devConfigSettleMs = 100L
+                    srv.devRunOnDeviceOverride = { _, _, _, _ ->
+                        savedDuringBuild[runCount.getAndIncrement()].writeText("val a = 22\n")
+                        ConfigNode.ObjectNode(
+                            linkedMapOf(
+                                "device" to ConfigNode.StringNode("emulator-5554"),
+                                "ok" to ConfigNode.BoolNode(true),
+                            )
+                        )
+                    }
+                    srv.devForwardToAgentOverride = { _, _, _ ->
+                        AdbCommandResult(ok = true, exitCode = 0, output = "ok")
+                    }
+                    srv.devWarmUpOverride = { _, _ -> true }
+                    srv.devReloadOverride = { _, options ->
+                        reloaded += options.changedFiles.map { it.name }
+                        HotReloadOutcome(
+                            ok = true,
+                            skippedNoOp = false,
+                            incremental = true,
+                            compileMs = 1,
+                            diffMs = 0,
+                            dexMs = 0,
+                            pushMs = 0,
+                            applyMs = 0,
+                            totalMs = 1,
+                            changedClassCount = 1,
+                            dexBytes = 64,
+                            reloadedKeys = emptyList(),
+                        )
+                    }
+                    CrowDaemonClient.connect(srv.startAsync()).use { dev ->
+                        val call = CompletableFuture.runAsync {
+                            runCatching {
+                                dev.callRpc(
+                                    "live/dev",
+                                    mapOf(
+                                        "projectDir" to ConfigNode.StringNode(project.absolutePath),
+                                        "port" to ConfigNode.IntNode(19923),
+                                    ),
+                                    streamId = 1,
+                                ) { _, _ ->
+                                }
+                            }
+                        }
+                        awaitCondition(describe = { "startup: $reloaded" }) {
+                            reloaded.toList() == listOf("Main.kt")
+                        }
+                        // A new source folder needs a rebuild, and then a new watcher.
+                        manifestFile.writeText(
+                            manifestText(mainRoots = listOf("src/main/kotlin", "src/extra/kotlin"))
+                        )
+                        awaitCondition(describe = { "rebuild: $reloaded" }) {
+                            reloaded.toList() == listOf("Main.kt", "Extra.kt")
+                        }
+                        assertEquals(2, runCount.get())
+
+                        dev.close()
+                        call.get(10, TimeUnit.SECONDS)
+                    }
+                }
+        } finally {
+            base.deleteRecursively()
+        }
+    }
 }

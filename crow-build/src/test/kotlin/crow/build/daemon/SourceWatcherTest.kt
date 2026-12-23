@@ -155,7 +155,7 @@ class SourceWatcherTest {
                 usePolling = true,
                 configDir = root,
             )
-        val thread = Thread { watcher.run({ stopped.get() }, { ready.countDown() }, report, report) }
+        val thread = Thread { watcher.run({ stopped.get() }, null, { ready.countDown() }, report, report) }
         thread.isDaemon = true
         thread.start()
         try {
@@ -221,6 +221,41 @@ class SourceWatcherTest {
             File(it, "src/F39.kt").writeText("fun f39() = 22")
         }
         assertEquals(listOf(setOf("crow.jsonc"), setOf("F39.kt")), reports.map { it.files })
+    }
+
+    @Test
+    fun filesChangedSinceASnapshotAreReportedFirst() {
+        // Needs no event, so the event path works here even where the JDK only polls.
+        for (polling in listOf(true, false)) {
+            val root = Files.createTempDirectory("crow-watch-since").toFile().canonicalFile
+            val edited = File(root, "src/Edited.kt").apply { parentFile.mkdirs() }
+            edited.writeText("val a = 1")
+            File(root, "src/Same.kt").writeText("val b = 1")
+            val manifest = File(root, "crow.jsonc").apply { writeText("{}") }
+            val watcher =
+                SourceWatcher(listOf(File(root, "src")), usePolling = polling, configDir = root)
+            val since = watcher.snapshot()
+            edited.writeText("val a = 22")
+            val added = File(root, "src/Added.kt").apply { writeText("val c = 1") }
+            manifest.writeText("{ }")
+
+            val reports = LinkedBlockingQueue<Set<File>>()
+            val stopped = AtomicBoolean(false)
+            val report = { files: List<File> -> reports += files.toSet() }
+            val thread = Thread { watcher.run({ stopped.get() }, since, {}, report, report) }
+            thread.isDaemon = true
+            thread.start()
+            try {
+                assertEquals(setOf(manifest), reports.poll(5, TimeUnit.SECONDS), "$polling")
+                assertEquals(setOf(edited, added), reports.poll(5, TimeUnit.SECONDS), "$polling")
+                assertNull(reports.poll(300, TimeUnit.MILLISECONDS), "$polling")
+            } finally {
+                stopped.set(true)
+                thread.interrupt()
+                thread.join(2_000)
+                root.deleteRecursively()
+            }
+        }
     }
 
     @Test fun pollingReportsSettledSourceChangesQuickly() = exercise(polling = true)

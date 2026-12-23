@@ -41,34 +41,47 @@ internal class SourceWatcher(
     private val configFileNames: Set<String> = DEFAULT_CONFIG_FILES,
     private val configSettleMs: Long = DEFAULT_CONFIG_SETTLE_MS,
 ) {
+    /** How the watched files looked at one moment ([snapshot]). */
+    class Snapshot
+    internal constructor(
+        internal val sources: Map<File, Stamp>,
+        internal val config: Map<File, Stamp>,
+    )
+
+    /** How the watched files look now, for a later [run] to report what changed since. */
+    fun snapshot(): Snapshot = Snapshot(scanSources(), scanConfig())
+
     /**
      * Blocks, calling [onChange] with each settled batch of changed source files and
      * [onConfigChange] with each settled batch of changed/deleted config files, until [stopped] is
-     * true. [onReady] runs once the watcher can see changes (its directories are registered, or its
-     * first scan is done): an edit before then may be missed.
+     * true. Files that changed after [since] are reported first; without it, an edit is only sure to
+     * be seen once [onReady] ran (the directories are registered, or the first scan is done).
      */
     fun run(
         stopped: () -> Boolean,
+        since: Snapshot? = null,
         onReady: () -> Unit = {},
         onConfigChange: (List<File>) -> Unit = {},
         onChange: (List<File>) -> Unit,
     ) {
         if (usePolling) {
-            poll(stopped, onReady, onChange, onConfigChange)
+            poll(stopped, since, onReady, onChange, onConfigChange)
         } else {
-            watchEvents(stopped, onReady, onChange, onConfigChange)
+            watchEvents(stopped, since, onReady, onChange, onConfigChange)
         }
     }
 
     private fun poll(
         stopped: () -> Boolean,
+        since: Snapshot?,
         onReady: () -> Unit,
         onChange: (List<File>) -> Unit,
         onConfigChange: (List<File>) -> Unit,
     ) {
-        val seenSources = HashMap(scanSources())
+        val start = since ?: snapshot()
+        val seenSources = HashMap(start.sources)
         var recent = recentlyEdited(seenSources)
-        var seenConfig = scanConfig()
+        var seenConfig = start.config
         val pendingSources = LinkedHashSet<File>()
         var sourceQuietSinceNs = 0L
         val pendingConfig = LinkedHashSet<File>()
@@ -144,6 +157,7 @@ internal class SourceWatcher(
 
     private fun watchEvents(
         stopped: () -> Boolean,
+        since: Snapshot?,
         onReady: () -> Unit,
         onChange: (List<File>) -> Unit,
         onConfigChange: (List<File>) -> Unit,
@@ -169,9 +183,15 @@ internal class SourceWatcher(
             onReady()
 
             val pendingSources = LinkedHashSet<File>()
-            var sourceQuietSinceNs = 0L
+            var sourceQuietSinceNs = System.nanoTime()
             val pendingConfig = LinkedHashSet<File>()
-            var configQuietSinceNs = 0L
+            var configQuietSinceNs = sourceQuietSinceNs
+            if (since != null) {
+                // Events only tell about changes from here on.
+                val now = snapshot()
+                pendingSources += changedSourcesBetween(since.sources, now.sources)
+                pendingConfig += changedConfigBetween(since.config, now.config)
+            }
             val configSettleNs = TimeUnit.MILLISECONDS.toNanos(configSettleMs)
 
             while (!stopped()) {
@@ -315,7 +335,7 @@ internal class SourceWatcher(
     }
 
     /** What a look at a file compares: a save changes at least one of these. */
-    private data class Stamp(val modifiedNs: Long, val size: Long)
+    internal data class Stamp(val modifiedNs: Long, val size: Long)
 
     private fun stampOf(attrs: BasicFileAttributes): Stamp =
         Stamp(attrs.lastModifiedTime().to(TimeUnit.NANOSECONDS), attrs.size())
