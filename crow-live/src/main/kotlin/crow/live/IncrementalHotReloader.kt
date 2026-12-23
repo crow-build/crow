@@ -1,5 +1,6 @@
 package crow.live
 
+import crow.runtime.HotLiteral
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicInteger
@@ -61,6 +62,8 @@ public data class IncrementalCompileOutcome(
  *   socket.
  * @property diagnostics Any compiler diagnostics reported during the reload attempt.
  * @property message Human-readable status summary or error message.
+ * @property literalEdits How many literals got a new value in the running app without a compile
+ *   (nothing but literals changed); `0` for every other reload.
  * @property restartReason Why the app must be restarted to run the edit, or `null`: code outside
  *   the delta still uses an edited class ([IncrementalCompileOutcome.restartReason]), or the device
  *   rolled the reload back with a linkage error, which is what a live instance of an edited class
@@ -83,6 +86,7 @@ public data class HotReloadOutcome(
     public val diagnostics: List<CompileDiagnostic> = emptyList(),
     public val message: String = "",
     public val restartReason: String? = null,
+    public val literalEdits: Int = 0,
 )
 
 /**
@@ -90,7 +94,8 @@ public data class HotReloadOutcome(
  *
  * Maintains a persistent project-classes cache directory (`[classesCacheDir]`) and a map of
  * `binaryClassName -> normalizedSha256` computed via [BytecodeDiffer]. On subsequent single-file
- * edits:
+ * edits (an edit that only changes literals skips all of it and is sent as values, see
+ * [LiteralEdits]):
  * 1. Builds a hard-linked classpath staging view excluding only the stale `.class` files previously
  *    emitted for the changed `.kt` file(s) so K2 never sees duplicate declarations.
  * 2. Compiles **only** the changed `.kt` file(s) with warm [WarmK2Compiler] (`hotReload=true`,
@@ -137,6 +142,21 @@ public class IncrementalHotReloader(
 
     /** `binaryClassName -> names of the inline functions it holds copies of`. */
     private val inlinedFunctionsByClass = LinkedHashMap<String, Set<String>>()
+
+    /** `binaryClassName -> component key -> literal table` ([ClassBytecodeInfo.literalTables]). */
+    private val literalTablesByClass = LinkedHashMap<String, Map<String, LiteralTable>>()
+
+    /**
+     * `canonicalSourcePath -> the text its cached classes were compiled from`, as far as this session
+     * knows: their literal tables, whose offsets point into it, hold its hash.
+     */
+    private val compiledText = LinkedHashMap<String, String>()
+
+    /**
+     * `canonicalSourcePath -> component key -> literals`: the values the app uses instead of the
+     * ones in the cached classes. Those classes stay as compiled, like the app's.
+     */
+    private val replacedLiterals = LinkedHashMap<String, Map<String, List<HotLiteral>>>()
 
     /**
      * While a [reload] waits for the device: each cache file's bytes before this reload wrote or
@@ -199,6 +219,7 @@ public class IncrementalHotReloader(
                         refsByClass[binaryName] = info.referencedClasses
                         inlinedByClass[binaryName] = info.inlinedFrom
                         inlinedFunctionsByClass[binaryName] = info.inlinedFunctions
+                        recordLiteralTablesLocked(binaryName, info)
                         count++
                     }
                 }
@@ -207,6 +228,23 @@ public class IncrementalHotReloader(
             }
             count
         }
+
+    /**
+     * Reads [sourceFiles] as what the cached classes were compiled from, which lets an edit that
+     * only changes literals skip the compiler. For a session seeded from a build
+     * ([seedFromClassesDir]); [warmUp] and [reload] do it themselves. A file edited since that build
+     * is found out by its hash, and compiled.
+     */
+    public fun recordCompiledSources(sourceFiles: List<File>): Unit =
+        synchronized(sessionLock) { compiledText.putAll(textsOf(sourceFiles)) }
+
+    private fun textsOf(files: List<File>): Map<String, String> =
+        files.filter { it.isFile }.associate { it.canonicalPath to it.readText() }
+
+    private fun recordLiteralTablesLocked(binaryName: String, info: ClassBytecodeInfo) {
+        if (info.literalTables.isEmpty()) literalTablesByClass.remove(binaryName)
+        else literalTablesByClass[binaryName] = info.literalTables
+    }
 
     /**
      * Performs a baseline full compilation of [allSourceFiles] into [cacheDir] and records
@@ -219,6 +257,7 @@ public class IncrementalHotReloader(
                     .filter { it.isFile && it.extension == "kt" }
                     .distinctBy { it.canonicalPath }
                     .sortedBy { it.canonicalPath }
+            val texts = textsOf(validSources)
             val (res, moduleFiles) =
                 compiler.compileWithModules(
                     moduleName = moduleName,
@@ -235,6 +274,9 @@ public class IncrementalHotReloader(
                 refsByClass.clear()
                 inlinedByClass.clear()
                 inlinedFunctionsByClass.clear()
+                literalTablesByClass.clear()
+                compiledText.clear()
+                replacedLiterals.clear()
 
                 writeModuleFilesLocked(moduleFiles)
                 val sourceNameToPaths = validSources.groupBy { it.name }
@@ -257,7 +299,9 @@ public class IncrementalHotReloader(
                     refsByClass[binName] = info.referencedClasses
                     inlinedByClass[binName] = info.inlinedFrom
                     inlinedFunctionsByClass[binName] = info.inlinedFunctions
+                    recordLiteralTablesLocked(binName, info)
                 }
+                compiledText.putAll(texts)
                 installedClassesDir?.let { indexInstalledReferencesLocked(it) }
                 initialized = true
             }
@@ -429,7 +473,9 @@ public class IncrementalHotReloader(
         }
 
     /**
-     * Runs the full Tier-2 hot-reload pipeline for [changedFiles]:
+     * Reloads [changedFiles] into the app behind [pushClient]. An edit that only changes literals of
+     * components is sent as their new values, with no compile. Any other edit runs the full Tier-2
+     * pipeline:
      * 1. Single-file incremental K2 compilation + ASM normalized bytecode diffing.
      * 2. Short-circuits with `skippedNoOp = true` if zero classes semantically changed.
      * 3. Dexes **only** the minimal delta `.class` files via [dexCompiler].
@@ -444,10 +490,14 @@ public class IncrementalHotReloader(
         pushClient: AndroidHotReloadClient,
         fallbackToFullOnError: Boolean = true,
     ): HotReloadOutcome {
+        reloadLiterals(changedFiles, pushClient)?.let { return it }
         synchronized(sessionLock) { beginReloadLocked() }
         var outcome: HotReloadOutcome? = null
         try {
-            outcome =
+            // If a file changes before the compiler reads it, its table has another text's hash and
+            // its next edit is compiled.
+            val texts = textsOf(changedFiles)
+            val pushed =
                 pushReload(
                     changedFiles,
                     allSourceFiles,
@@ -456,6 +506,11 @@ public class IncrementalHotReloader(
                     pushClient,
                     fallbackToFullOnError,
                 )
+            outcome = pushed
+            if (pushed.ok) {
+                val compiled = if (pushed.incremental) texts else textsOf(allSourceFiles) + texts
+                outcome = settleLiterals(pushed, compiled, pushClient)
+            }
             return outcome
         } finally {
             // The cache keeps an edit only once the app runs it; otherwise the next save of the
@@ -465,6 +520,130 @@ public class IncrementalHotReloader(
             }
         }
     }
+
+    /**
+     * Applies [changedFiles] without compiling, if only literals of components changed since the
+     * app's code was compiled (or nothing did, but whitespace and comments). `null` if the edit has
+     * to be compiled, which includes every way this can fail: the compile path then reports it.
+     */
+    private fun reloadLiterals(
+        changedFiles: List<File>,
+        pushClient: AndroidHotReloadClient,
+    ): HotReloadOutcome? =
+        synchronized(sessionLock) {
+            val start = System.nanoTime()
+            if (changedFiles.isEmpty()) return null
+            val planned = LinkedHashMap<String, Map<String, List<HotLiteral>>>()
+            val toSend = LinkedHashMap<String, List<HotLiteral>>()
+            var edits = 0
+            for (file in changedFiles) {
+                if (!file.isFile) return null
+                val path = file.canonicalPath
+                val compiled = compiledText[path] ?: return null
+                val plan =
+                    LiteralEdits.plan(compiled, file.readText(), literalTablesOfLocked(file, compiled))
+                        ?: return null
+                val before = replacedLiterals[path].orEmpty()
+                val keys = before.keys + plan.keys
+                val changed =
+                    keys.sumOf { key ->
+                        val old = before[key].orEmpty().toSet()
+                        val new = plan[key].orEmpty().toSet()
+                        ((old - new) + (new - old)).distinctBy { it.ordinal }.size
+                    }
+                // All of the file's replacements, not only the new ones: an app relaunched since
+                // the last edit has none of them. It leaves alone what it already has.
+                if (changed > 0) keys.associateWithTo(toSend) { plan[it].orEmpty() }
+                edits += changed
+                planned[path] = plan
+            }
+            var push = AndroidHotReloadClient.DexPushReply(true, 0L, "", false)
+            var reply: ParsedAgentReply? = null
+            if (toSend.isNotEmpty()) {
+                push = pushClient.pushLiterals(toSend)
+                reply = parseAgentReply(push.replyJson)
+                if (!push.ok || !reply.ok) return null
+            }
+            for ((path, plan) in planned) {
+                if (plan.isEmpty()) replacedLiterals.remove(path) else replacedLiterals[path] = plan
+            }
+            HotReloadOutcome(
+                ok = true,
+                skippedNoOp = toSend.isEmpty(),
+                incremental = true,
+                compileMs = 0L,
+                diffMs = 0L,
+                dexMs = 0L,
+                pushMs = push.pushMs,
+                applyMs = reply?.elapsedMs ?: 0L,
+                totalMs = (System.nanoTime() - start) / 1_000_000L,
+                changedClassCount = 0,
+                dexBytes = 0,
+                reloadedKeys = reply?.reloadedKeys.orEmpty(),
+                reusedConnection = push.reusedConnection,
+                message =
+                    if (toSend.isEmpty()) "No code changes detected; skipped hot reload"
+                    else push.replyJson,
+                literalEdits = edits,
+            )
+        }
+
+    /** The literal tables of the components in [file], whose compiled text is [text]. */
+    private fun literalTablesOfLocked(file: File, text: String): Map<String, LiteralTable> {
+        val pkg = PACKAGE_REGEX.find(text)?.groupValues?.get(1)?.replace("`", "")
+        val owner = (if (pkg == null) "" else "$pkg.") + file.name.removeSuffix(".kt")
+        val tables = LinkedHashMap<String, LiteralTable>()
+        for (byKey in literalTablesByClass.values) {
+            for ((key, table) in byKey) {
+                // A component's key is `<package>.<file>.<name>(<parameter types>)`.
+                if (key.substringBefore('(').substringBeforeLast('.') == owner) tables[key] = table
+            }
+        }
+        return tables
+    }
+
+    /**
+     * Brings the app's replaced literals in line after [pushed], a reload that compiled the files in
+     * [compiled]. The app dropped the replacements of every component it got new code for. So ones
+     * in files compiled now, whose classes came out the same, are dropped too; and ones in files not
+     * compiled, shipped again only because they use an edited class, are sent again.
+     */
+    private fun settleLiterals(
+        pushed: HotReloadOutcome,
+        compiled: Map<String, String>,
+        pushClient: AndroidHotReloadClient,
+    ): HotReloadOutcome =
+        synchronized(sessionLock) {
+            val toSend = LinkedHashMap<String, List<HotLiteral>>()
+            for ((path, byKey) in replacedLiterals) {
+                for ((key, literals) in byKey) {
+                    val dropped = key in pushed.reloadedKeys
+                    if (path in compiled) {
+                        if (!dropped) toSend[key] = emptyList()
+                    } else if (dropped) {
+                        toSend[key] = literals
+                    }
+                }
+            }
+            if (toSend.isNotEmpty()) {
+                val push = pushClient.pushLiterals(toSend)
+                val reply = parseAgentReply(push.replyJson)
+                if (!push.ok || !reply.ok) {
+                    // It runs the new code, but with values from before this edit, or without ones
+                    // it still needs. Neither side can tell which, so start over.
+                    val why = "the values edited earlier couldn't be applied to the new code"
+                    return pushed.copy(
+                        ok = false,
+                        message = reply.error ?: push.replyJson,
+                        restartReason = why,
+                    )
+                }
+            }
+            compiledText.putAll(compiled)
+            replacedLiterals.keys.removeAll(compiled.keys)
+            if (!pushed.skippedNoOp || toSend.isEmpty()) pushed
+            else pushed.copy(skippedNoOp = false, literalEdits = toSend.size)
+        }
 
     private fun pushReload(
         changedFiles: List<File>,
@@ -696,6 +875,7 @@ public class IncrementalHotReloader(
             refsByClass[binName] = info.referencedClasses
             inlinedByClass[binName] = info.inlinedFrom
             inlinedFunctionsByClass[binName] = info.inlinedFunctions
+            recordLiteralTablesLocked(binName, info)
         }
 
         // Record updated source -> classes ownership and prune deleted nested classes for compiled
@@ -709,6 +889,7 @@ public class IncrementalHotReloader(
                 refsByClass.remove(removed)
                 inlinedByClass.remove(removed)
                 inlinedFunctionsByClass.remove(removed)
+                literalTablesByClass.remove(removed)
                 recordUndoLocked(removed)
                 File(cacheDir, removed.replace('.', '/') + ".class").delete()
             }
@@ -927,6 +1108,7 @@ public class IncrementalHotReloader(
             refsByClass,
             inlinedByClass,
             inlinedFunctionsByClass,
+            literalTablesByClass,
         )
 
     private fun beginReloadLocked() {
@@ -1009,6 +1191,7 @@ public class IncrementalHotReloader(
     }
 
     private companion object {
+        private val PACKAGE_REGEX = Regex("""^\s*package\s+([\w.`]+)""", RegexOption.MULTILINE)
         private val OK_TRUE_REGEX = Regex("\"ok\"\\s*:\\s*true")
         private val ELAPSED_MS_REGEX = Regex("\"elapsedMs\"\\s*:\\s*(\\d+)")
         private val RELOADED_KEYS_REGEX = Regex("\"reloadedKeys\"\\s*:\\s*\\[(.*?)]")

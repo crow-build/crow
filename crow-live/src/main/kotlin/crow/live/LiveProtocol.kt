@@ -21,6 +21,12 @@ public object LiveProtocol {
     public const val CMD_SEMANTIC_ACT: Int = 17
     public const val CMD_RELOAD_CLASSES: Int = 18
 
+    /**
+     * New values for literals of running components, on the hot reload connection: answered like a
+     * delta DEX, with a length and a JSON report. An older agent closes the connection instead.
+     */
+    public const val CMD_APPLY_LITERALS: Int = 19
+
     // Android CrowDevAgent -> Client
     public const val EVT_STATUS: Int = 102
     public const val EVT_TREE_DUMP: Int = 103

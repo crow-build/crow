@@ -35,6 +35,8 @@ import org.objectweb.asm.Opcodes
  * @property constants This class's compile-time constants (`const val`, static final fields with a
  *   `ConstantValue`), by field name. Callers hold copies, so a changed value doesn't reach them
  *   either.
+ * @property literalTables Where each component's replaceable literals are in the source, by
+ *   component key. Not part of the hashes.
  */
 public data class ClassBytecodeInfo(
     public val normalizedHash: String,
@@ -46,7 +48,16 @@ public data class ClassBytecodeInfo(
     public val methodHashes: Map<String, String> = emptyMap(),
     public val constants: Map<String, Any> = emptyMap(),
     public val holdsState: Boolean = false,
+    public val literalTables: Map<String, LiteralTable> = emptyMap(),
 )
+
+/**
+ * A component's `@HotLiteralTable`.
+ *
+ * @property source SHA-256 of the text it was compiled from, in hex.
+ * @property entries One per replaceable literal: `<ordinal>:<source offset>:<kind>:<value>`.
+ */
+public data class LiteralTable(public val source: String, public val entries: List<String>)
 
 /**
  * Pure-JVM ASM bytecode analyzer for Tier-2 incremental hot reload.
@@ -57,6 +68,7 @@ public data class ClassBytecodeInfo(
  */
 public object BytecodeDiffer {
     private const val HOT_COMPONENT_DESCRIPTOR: String = "Lcrow/runtime/HotComponent;"
+    private const val LITERAL_TABLE_DESCRIPTOR: String = "Lcrow/runtime/HotLiteralTable;"
     private const val SOURCE_DEBUG_EXTENSION_ANN: String =
         "Lkotlin/jvm/internal/SourceDebugExtension;"
 
@@ -67,6 +79,7 @@ public object BytecodeDiffer {
     public fun inspect(bytecode: ByteArray): ClassBytecodeInfo {
         var sourceFile: String? = null
         val hotKeys = ArrayList<String>()
+        val literalTables = LinkedHashMap<String, LiteralTable>()
         val constants = LinkedHashMap<String, Any>()
         var holdsState = false
 
@@ -106,17 +119,42 @@ public object BytecodeDiffer {
                     exceptions: Array<out String>?,
                 ): MethodVisitor =
                     object : MethodVisitor(Opcodes.ASM9) {
+                        private var key: String? = null
+                        private var source = ""
+                        private val entries = ArrayList<String>()
+
                         override fun visitAnnotation(
                             desc: String?,
                             visible: Boolean,
-                        ): AnnotationVisitor? {
-                            if (desc != HOT_COMPONENT_DESCRIPTOR) return null
-                            return object : AnnotationVisitor(Opcodes.ASM9) {
-                                override fun visit(attrName: String?, value: Any?) {
-                                    if (attrName == "key" && value is String) {
-                                        hotKeys.add(value)
+                        ): AnnotationVisitor? =
+                            when (desc) {
+                                HOT_COMPONENT_DESCRIPTOR ->
+                                    object : AnnotationVisitor(Opcodes.ASM9) {
+                                        override fun visit(attrName: String?, value: Any?) {
+                                            if (attrName == "key" && value is String) {
+                                                hotKeys.add(value)
+                                                key = value
+                                            }
+                                        }
                                     }
-                                }
+                                LITERAL_TABLE_DESCRIPTOR ->
+                                    object : AnnotationVisitor(Opcodes.ASM9) {
+                                        override fun visitArray(name: String?) = this
+
+                                        // An array's elements have no name.
+                                        override fun visit(attrName: String?, value: Any?) {
+                                            if (value !is String) return
+                                            if (attrName == "source") source = value
+                                            else entries.add(value)
+                                        }
+                                    }
+                                else -> null
+                            }
+
+                        override fun visitEnd() {
+                            val component = key
+                            if (component != null && entries.isNotEmpty()) {
+                                literalTables[component] = LiteralTable(source, entries)
                             }
                         }
                     }
@@ -125,8 +163,8 @@ public object BytecodeDiffer {
         )
 
         // Pass 2: strip debug attributes (line numbers, local variable tables, SourceFile,
-        // SourceDebugExtension) and Kotlin's @SourceDebugExtension SMAP annotation so
-        // whitespace and comment-only edits hash identically.
+        // SourceDebugExtension), Kotlin's @SourceDebugExtension SMAP annotation and the literal
+        // tables (source offsets) so whitespace and comment-only edits hash identically.
         val writer = ClassWriter(0)
         val stripDebugVisitor =
             object : ClassVisitor(Opcodes.ASM9, writer) {
@@ -137,6 +175,17 @@ public object BytecodeDiffer {
                     if (descriptor == SOURCE_DEBUG_EXTENSION_ANN) return null
                     return super.visitAnnotation(descriptor, visible)
                 }
+
+                override fun visitMethod(
+                    access: Int,
+                    name: String?,
+                    descriptor: String?,
+                    signature: String?,
+                    exceptions: Array<out String>?,
+                ): MethodVisitor =
+                    WithoutLiteralTable(
+                        super.visitMethod(access, name, descriptor, signature, exceptions)
+                    )
             }
         metaReader.accept(stripDebugVisitor, ClassReader.SKIP_DEBUG)
         val normalizedBytes = writer.toByteArray()
@@ -156,7 +205,7 @@ public object BytecodeDiffer {
                     val holder = ClassWriter(0)
                     holder.visit(Opcodes.V1_8, 0, "M", null, "java/lang/Object", null)
                     val writer = holder.visitMethod(access, name, descriptor, signature, exceptions)
-                    return object : MethodVisitor(Opcodes.ASM9, writer) {
+                    return object : WithoutLiteralTable(writer) {
                         override fun visitEnd() {
                             super.visitEnd()
                             holder.visitEnd()
@@ -182,7 +231,15 @@ public object BytecodeDiffer {
             methodHashes = methodHashes,
             constants = constants,
             holdsState = holdsState,
+            literalTables = literalTables,
         )
+    }
+
+    /** Copies a method without its `@HotLiteralTable`. */
+    private open class WithoutLiteralTable(to: MethodVisitor) : MethodVisitor(Opcodes.ASM9, to) {
+        override fun visitAnnotation(descriptor: String?, visible: Boolean): AnnotationVisitor? =
+            if (descriptor == LITERAL_TABLE_DESCRIPTOR) null
+            else super.visitAnnotation(descriptor, visible)
     }
 
     /** The class names in a constant pool: all of them, and those named by an inlining SMAP. */
@@ -299,17 +356,8 @@ public object BytecodeDiffer {
     /** Extracts all `@HotComponent(key = ...)` keys declared in [bytecode]. */
     public fun extractHotComponentKeys(bytecode: ByteArray): List<String> =
         inspect(bytecode).hotComponentKeys
-
-    private fun sha256Hex(bytes: ByteArray): String {
-        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
-        val sb = StringBuilder(digest.size * 2)
-        for (b in digest) {
-            val v = b.toInt() and 0xFF
-            sb.append(HEX[v ushr 4])
-            sb.append(HEX[v and 0x0F])
-        }
-        return sb.toString()
-    }
-
-    private val HEX: CharArray = "0123456789abcdef".toCharArray()
 }
+
+/** SHA-256 of [bytes], in lowercase hex. */
+internal fun sha256Hex(bytes: ByteArray): String =
+    MessageDigest.getInstance("SHA-256").digest(bytes).toHexString()

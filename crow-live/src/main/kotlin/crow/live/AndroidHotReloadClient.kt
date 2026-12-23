@@ -1,7 +1,9 @@
 package crow.live
 
+import crow.runtime.HotLiteral
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.io.File
@@ -159,11 +161,33 @@ public class AndroidHotReloadClient(
      * Reuses a persistent keep-alive TCP socket when [keepAlive] is `true`, automatically closing
      * and reconnecting once if the cached socket encounters broken pipe / EOF.
      */
-    public fun pushDexBytes(dexBytes: ByteArray): DexPushReply =
+    public fun pushDexBytes(dexBytes: ByteArray): DexPushReply {
+        require(dexBytes.size in MIN_DEX_BYTES..MAX_DEX_BYTES) {
+            "Delta DEX payload size ${dexBytes.size} out of bounds ($MIN_DEX_BYTES..$MAX_DEX_BYTES)"
+        }
+        return push { out ->
+            out.writeInt(dexBytes.size)
+            out.write(dexBytes)
+        }
+    }
+
+    /**
+     * Sends new values for literals of running components ([LiveProtocol.CMD_APPLY_LITERALS]):
+     * [literals] holds, for each component key, all its replaced literals (none puts it back as
+     * compiled). The reply is a hot reload report, as for [pushDexBytes].
+     */
+    public fun pushLiterals(literals: Map<String, List<HotLiteral>>): DexPushReply {
+        val payload = encodeLiterals(literals)
+        return push { out ->
+            out.writeInt(LiveProtocol.CMD_APPLY_LITERALS)
+            out.writeInt(payload.size)
+            out.write(payload)
+        }
+    }
+
+    /** Sends one frame, written by [frame], and waits for its reply. */
+    private fun push(frame: (DataOutputStream) -> Unit): DexPushReply =
         synchronized(socketLock) {
-            require(dexBytes.size in MIN_DEX_BYTES..MAX_DEX_BYTES) {
-                "Delta DEX payload size ${dexBytes.size} out of bounds ($MIN_DEX_BYTES..$MAX_DEX_BYTES)"
-            }
             val pushStart = System.nanoTime()
             if (!keepAlive) {
                 return@synchronized try {
@@ -171,7 +195,7 @@ public class AndroidHotReloadClient(
                         openSocket().use { sock ->
                             val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
                             val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
-                            sendAndReadReply(out, inp, dexBytes)
+                            sendAndReadReply(out, inp, frame)
                         }
                     val pushMs = (System.nanoTime() - pushStart) / 1_000_000L
                     DexPushReply(
@@ -203,7 +227,7 @@ public class AndroidHotReloadClient(
                     existingIn != null
             ) {
                 try {
-                    val reply = sendAndReadReply(existingOut, existingIn, dexBytes)
+                    val reply = sendAndReadReply(existingOut, existingIn, frame)
                     val pushMs = (System.nanoTime() - pushStart) / 1_000_000L
                     return@synchronized DexPushReply(
                         ok = true,
@@ -223,7 +247,7 @@ public class AndroidHotReloadClient(
                 cachedSocket = sock
                 cachedOut = out
                 cachedIn = inp
-                val reply = sendAndReadReply(out, inp, dexBytes)
+                val reply = sendAndReadReply(out, inp, frame)
                 val pushMs = (System.nanoTime() - pushStart) / 1_000_000L
                 DexPushReply(
                     ok = true,
@@ -271,10 +295,9 @@ public class AndroidHotReloadClient(
     private fun sendAndReadReply(
         out: DataOutputStream,
         inp: DataInputStream,
-        dexBytes: ByteArray,
+        frame: (DataOutputStream) -> Unit,
     ): String {
-        out.writeInt(dexBytes.size)
-        out.write(dexBytes)
+        frame(out)
         out.flush()
         val len = inp.readInt()
         if (len !in 0..MAX_REPLY_BYTES) {
@@ -309,6 +332,58 @@ public class AndroidHotReloadClient(
     }
 
     public companion object {
+        /**
+         * The payload of [LiveProtocol.CMD_APPLY_LITERALS]: the number of components, then for each
+         * its key, the number of literals, and for each its ordinal, kind (`HotLiteralTable`'s
+         * code), the value it was compiled with and the new one. Strings are UTF-8 behind their
+         * length in bytes.
+         */
+        internal fun encodeLiterals(literals: Map<String, List<HotLiteral>>): ByteArray {
+            val bytes = ByteArrayOutputStream()
+            val out = DataOutputStream(bytes)
+            out.writeInt(literals.size)
+            for ((key, replaced) in literals) {
+                out.writeText(key)
+                out.writeInt(replaced.size)
+                for (literal in replaced) {
+                    out.writeInt(literal.ordinal)
+                    out.writeByte(kindOf(literal.value).code)
+                    out.writeValue(literal.compiled)
+                    out.writeValue(literal.value)
+                }
+            }
+            return bytes.toByteArray()
+        }
+
+        private fun kindOf(value: Any): Char =
+            when (value) {
+                is Int -> 'i'
+                is Long -> 'l'
+                is Float -> 'f'
+                is Double -> 'd'
+                is Boolean -> 'b'
+                is Char -> 'c'
+                is String -> 's'
+                else -> error("Not a literal's type: ${value::class}")
+            }
+
+        private fun DataOutputStream.writeValue(value: Any) =
+            when (value) {
+                is Int -> writeInt(value)
+                is Long -> writeLong(value)
+                is Float -> writeFloat(value)
+                is Double -> writeDouble(value)
+                is Boolean -> writeBoolean(value)
+                is Char -> writeChar(value.code)
+                else -> writeText(value as String)
+            }
+
+        private fun DataOutputStream.writeText(text: String) {
+            val utf8 = text.encodeToByteArray()
+            writeInt(utf8.size)
+            write(utf8)
+        }
+
         private const val MIN_DEX_BYTES: Int = 112
         private const val MAX_DEX_BYTES: Int = 64 * 1024 * 1024
         private const val MAX_REPLY_BYTES: Int = 4 * 1024 * 1024

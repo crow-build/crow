@@ -1,6 +1,7 @@
 package crow.live.android
 
 import crow.runtime.HotBody
+import crow.runtime.HotLiterals
 import crow.runtime.HotRegistry
 import crow.runtime.HotReloadReport
 import crow.runtime.MemoryPressure
@@ -170,6 +171,107 @@ class CrowDevAgentTest {
             assertTrue("\"demo.AppKt#Home\"" in reply, reply)
             assertTrue("\"preservedStates\":1" in reply, reply)
             assertTrue("mount:v2:7" in log, "State should be preserved across delta reload: $log")
+        } finally {
+            agent.close()
+            disposeRoot?.invoke()
+        }
+    }
+
+    @Test
+    fun newLiteralValuesRemountTheComponentOnTheHotReloadConnection() {
+        val log = ArrayList<String>()
+        val key = "demo.App.Home()"
+        val rootScope =
+            object : UiScope {
+                override fun openRegion(): UiRegion = FakeUiRegion(log)
+            }
+        var disposeRoot: (() -> Unit)? = null
+        val home = HotBody { _, _ ->
+            val count = HotRegistry.hotSignal("count") { 0 }
+            if (log.isEmpty()) count.value = 7
+            val all =
+                listOf(
+                    count.peek(),
+                    HotLiterals.string(key, 0, "hi"),
+                    HotLiterals.int(key, 1, 1),
+                    HotLiterals.long(key, 2, 2L),
+                    HotLiterals.float(key, 3, 3f),
+                    HotLiterals.double(key, 4, 4.0),
+                    HotLiterals.boolean(key, 5, true),
+                    HotLiterals.char(key, 6, 'a'),
+                )
+            log.add(all.joinToString(" "))
+        }
+        root { dispose ->
+            disposeRoot = dispose
+            HotRegistry.mount(key, rootScope, emptyArray(), home)
+        }
+        fun payload(compiledInt: Int): ByteArray {
+            val bytes = ByteArrayOutputStream()
+            DataOutputStream(bytes).apply {
+                fun text(s: String) {
+                    writeInt(s.encodeToByteArray().size)
+                    write(s.encodeToByteArray())
+                }
+                fun literal(ordinal: Int, kind: Char) {
+                    writeInt(ordinal)
+                    writeByte(kind.code)
+                }
+                writeInt(1)
+                text(key)
+                writeInt(7)
+                literal(0, 's'); text("hi"); text("h\u00e9llo")
+                literal(1, 'i'); writeInt(compiledInt); writeInt(-10)
+                literal(2, 'l'); writeLong(2); writeLong(20)
+                literal(3, 'f'); writeFloat(3f); writeFloat(30.5f)
+                literal(4, 'd'); writeDouble(4.0); writeDouble(40.25)
+                literal(5, 'b'); writeBoolean(true); writeBoolean(false)
+                literal(6, 'c'); writeChar('a'.code); writeChar('z'.code)
+            }
+            return bytes.toByteArray()
+        }
+        val agent =
+            CrowDevAgent(
+                    endpoint = DevAgentEndpoint.LoopbackTcp(0),
+                    mainThreadRunner = { it() },
+                    dexBodyLoader = { mapOf(key to home) },
+                )
+                .start()
+        try {
+            Socket("127.0.0.1", agent.boundPort).use { sock ->
+                sock.soTimeout = 10_000
+                val out = DataOutputStream(BufferedOutputStream(sock.getOutputStream()))
+                val inp = DataInputStream(BufferedInputStream(sock.getInputStream()))
+                fun reply() = ByteArray(inp.readInt()).also { inp.readFully(it) }.decodeToString()
+                fun send(payload: ByteArray): String {
+                    out.writeInt(DevAgentProtocol.CMD_APPLY_LITERALS)
+                    out.writeInt(payload.size)
+                    out.write(payload)
+                    out.flush()
+                    return reply()
+                }
+
+                val applied = send(payload(compiledInt = 1))
+                assertTrue("\"ok\":true" in applied, applied)
+                assertTrue("\"reloadedKeys\":[\"$key\"]" in applied, applied)
+                assertEquals("7 h\u00e9llo -10 20 30.5 40.25 false z", log.last())
+
+                // The same connection still takes new code, which has its own literals.
+                val dex = buildSyntheticDex(listOf("Ldemo/AppKt;"))
+                out.writeInt(dex.size)
+                out.write(dex)
+                out.flush()
+                val reloaded = reply()
+                assertTrue("\"ok\":true" in reloaded, reloaded)
+                assertEquals("7 hi 1 2 3.0 4.0 true a", log.last())
+
+                // Values for other code than this app runs, and a broken frame: refused.
+                val refused = send(payload(compiledInt = 99))
+                assertTrue("\"ok\":false" in refused, refused)
+                assertEquals("7 hi 1 2 3.0 4.0 true a", log.last())
+                val broken = send(byteArrayOf(0, 0, 0, 1, 127, 0, 0, 0))
+                assertTrue("\"ok\":false" in broken, broken)
+            }
         } finally {
             agent.close()
             disposeRoot?.invoke()

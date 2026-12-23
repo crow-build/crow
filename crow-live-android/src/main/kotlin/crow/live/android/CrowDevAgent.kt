@@ -18,6 +18,7 @@ import crow.agent.bridge.agentBridge
 import crow.agent.bridge.createPrivateAgentBridge
 import crow.runtime.HotBody
 import crow.runtime.HotComponent
+import crow.runtime.HotLiteral
 import crow.runtime.HotRegistry
 import crow.runtime.HotReloadReport
 import crow.runtime.ProcessHost
@@ -87,6 +88,14 @@ public object DevAgentProtocol {
     public const val CMD_SEMANTIC_QUERY: Int = 16
     public const val CMD_SEMANTIC_ACT: Int = 17
     public const val CMD_RELOAD_CLASSES: Int = 18
+
+    /**
+     * New values for literals of running components: `[19][int len][payload]` on a hot reload
+     * connection, answered like a delta DEX. The payload is the number of components, then for each
+     * its key and number of literals, and for each literal its ordinal, a byte for its kind (the
+     * codes of `HotLiteralTable`), the value it was compiled with and the new one.
+     */
+    public const val CMD_APPLY_LITERALS: Int = 19
 
     public const val EVT_TREE_DUMP: Int = 103
     public const val EVT_SNAPSHOT_OK: Int = 104
@@ -292,6 +301,8 @@ private class TcpAgentListener(port: Int) : AgentListener {
  *    ones link to; discovers compiler-emitted `@HotComponent` bodies, invokes [HotRegistry.reload]
  *     + [flush] on the main thread, and returns a JSON [HotReloadReport] framed as `[int
  *       jsonLen][utf8 bytes]`.
+ *    A `CMD_APPLY_LITERALS` frame on the same connection changes literals of running components
+ *    instead, with no new code ([HotRegistry.applyLiterals]).
  * 2. **`LiveProtocol` v2 inspection & control commands (`1..99`):** serves `CMD_INSPECT_TREE`,
  *    `CMD_HIT_TEST`, `CMD_INSPECT_GRAPH`, `CMD_TRACE_CAPTURE`, `CMD_DUMP_TREE`, `CMD_SNAPSHOT_PNG`,
  *    and `CMD_ACT` (`tap`/`type`/`scroll`/`back`) so `crow inspect`, `crow mcp`, and coding agents
@@ -449,7 +460,13 @@ public class CrowDevAgent(
                             return
                         }
 
-                    if (word in 1..99) {
+                    if (word == DevAgentProtocol.CMD_APPLY_LITERALS) {
+                        val payload = readLengthPrefixedBytes(input, MAX_CMD_BYTES)
+                        val replyBytes = applyLiterals(payload).encodeToByteArray()
+                        output.writeInt(replyBytes.size)
+                        output.write(replyBytes)
+                        output.flush()
+                    } else if (word in 1..99) {
                         handleInspectionLoop(word, conn, bufferedIn, input, output)
                         return
                     } else if (word in MIN_DEX_BYTES..MAX_DEX_BYTES) {
@@ -692,6 +709,27 @@ public class CrowDevAgent(
                 val restart = needsRestart(t, deltaClasses)
                 """{"ok":false,"reloadedKeys":[],"remountedSlots":0,"preservedStates":0,"retainedInstances":0,"rolledBackKeys":[],"elapsedMs":$elapsedMs,"error":${quoteJson(msg)},"needsRestart":$restart}"""
             }
+        }
+
+    /**
+     * Applies a [DevAgentProtocol.CMD_APPLY_LITERALS] [payload] on the main thread
+     * ([HotRegistry.applyLiterals]) and returns a JSON [HotReloadReport].
+     */
+    public fun applyLiterals(payload: ByteArray): String =
+        synchronized(applyLock) {
+            val startNanos = System.nanoTime()
+            val report =
+                try {
+                    val literals = readLiterals(payload)
+                    runOnMainSync {
+                        val r = HotRegistry.applyLiterals(literals)
+                        flush()
+                        r
+                    }
+                } catch (t: Throwable) {
+                    HotReloadReport(emptyList(), 0, 0, 0, error = t)
+                }
+            formatHotReloadReportJson(report, (System.nanoTime() - startNanos) / 1_000_000L)
         }
 
     private fun handleScreenshotCommand(reqBytes: ByteArray): ByteArray {
@@ -979,6 +1017,38 @@ public class CrowDevAgent(
             if (json.isEmpty()) return null
             val m = Regex(""""$key"\s*:\s*(-?\d+)""").find(json) ?: return null
             return m.groupValues[1].toIntOrNull()
+        }
+
+        /** Reads a [DevAgentProtocol.CMD_APPLY_LITERALS] payload. */
+        internal fun readLiterals(payload: ByteArray): Map<String, List<HotLiteral>> {
+            val input = DataInputStream(payload.inputStream())
+            fun text(): String {
+                val size = input.readInt()
+                require(size in 0..input.available()) { "Invalid text length: $size" }
+                return ByteArray(size).also(input::readFully).decodeToString()
+            }
+            fun value(kind: Char): Any =
+                when (kind) {
+                    'i' -> input.readInt()
+                    'l' -> input.readLong()
+                    'f' -> input.readFloat()
+                    'd' -> input.readDouble()
+                    'b' -> input.readBoolean()
+                    'c' -> input.readChar()
+                    's' -> text()
+                    else -> throw IOException("Unknown literal kind '$kind'")
+                }
+            val out = LinkedHashMap<String, List<HotLiteral>>()
+            repeat(input.readInt()) {
+                val key = text()
+                out[key] =
+                    List(input.readInt()) {
+                        val ordinal = input.readInt()
+                        val kind = input.readByte().toInt().toChar()
+                        HotLiteral(ordinal, value(kind), value(kind))
+                    }
+            }
+            return out
         }
 
         internal fun loadDeltaClassesGeneration(
