@@ -1,0 +1,20 @@
+{"mode": "instant", "run": 1, "editToUiMs": 181.5, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 31, "pushMs": 27, "applyMs": 10}
+{"mode": "instant", "run": 2, "editToUiMs": 136.5, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 17, "pushMs": 14, "applyMs": 8}
+{"mode": "instant", "run": 3, "editToUiMs": 116.1, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 16, "pushMs": 13, "applyMs": 10}
+{"mode": "instant", "run": 4, "editToUiMs": 129.7, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 13, "pushMs": 10, "applyMs": 6}
+{"mode": "instant", "run": 5, "editToUiMs": 142.1, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 15, "pushMs": 12, "applyMs": 5}
+{"mode": "instant", "run": 6, "editToUiMs": 105.9, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 10, "pushMs": 8, "applyMs": 5}
+{"mode": "instant", "run": 7, "editToUiMs": 157.1, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 13, "pushMs": 11, "applyMs": 6}
+{"mode": "instant", "run": 8, "editToUiMs": 172.6, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 30, "pushMs": 27, "applyMs": 19}
+{"mode": "instant", "run": 9, "editToUiMs": 146.6, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 22, "pushMs": 18, "applyMs": 16}
+{"mode": "instant", "run": 10, "editToUiMs": 113.9, "statePreserved": true, "stateInFirstDump": true, "values": 1, "reloadMs": 13, "pushMs": 11, "applyMs": 8}
+{"mode": "compile", "run": 1, "editToUiMs": 1280.1, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 1152, "compileMs": 944, "diffMs": 11, "dexMs": 91, "pushMs": 32, "applyMs": 24}
+{"mode": "compile", "run": 2, "editToUiMs": 961.0, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 782, "compileMs": 488, "diffMs": 4, "dexMs": 179, "pushMs": 57, "applyMs": 43}
+{"mode": "compile", "run": 3, "editToUiMs": 656.7, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 551, "compileMs": 410, "diffMs": 4, "dexMs": 60, "pushMs": 26, "applyMs": 20}
+{"mode": "compile", "run": 4, "editToUiMs": 750.9, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 659, "compileMs": 408, "diffMs": 4, "dexMs": 155, "pushMs": 28, "applyMs": 25}
+{"mode": "compile", "run": 5, "editToUiMs": 952.4, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 837, "compileMs": 586, "diffMs": 5, "dexMs": 95, "pushMs": 90, "applyMs": 79}
+{"mode": "compile", "run": 6, "editToUiMs": 1099.7, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 986, "compileMs": 725, "diffMs": 5, "dexMs": 161, "pushMs": 39, "applyMs": 33}
+{"mode": "compile", "run": 7, "editToUiMs": 836.3, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 670, "compileMs": 484, "diffMs": 4, "dexMs": 86, "pushMs": 37, "applyMs": 34}
+{"mode": "compile", "run": 8, "editToUiMs": 1104.8, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 1000, "compileMs": 660, "diffMs": 7, "dexMs": 221, "pushMs": 47, "applyMs": 43}
+{"mode": "compile", "run": 9, "editToUiMs": 613.6, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 504, "compileMs": 373, "diffMs": 3, "dexMs": 54, "pushMs": 17, "applyMs": 14}
+{"mode": "compile", "run": 10, "editToUiMs": 687.5, "statePreserved": true, "stateInFirstDump": true, "classes": 1, "deltaDexBytes": 66012, "reloadMs": 586, "compileMs": 356, "diffMs": 5, "dexMs": 129, "pushMs": 40, "applyMs": 31}
