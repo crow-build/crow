@@ -343,7 +343,7 @@ There are no background plans in the bridge. A caller that wants a wait in the b
 | The app's model | `bridge.tools` and `bridge.call`. Raven registers them as ordinary `crow-agent` tools, and its approval flow is the policy's `allow`. |
 | Headless tests | `HeadlessApp.agent()`. |
 | Coding agents | `crow_snapshot` and `crow_act` gain the bridge protocol (`mode: "semantic"`, the new default) and keep the pointer actions for layout debugging. `CrowDevAgent` runs `act` from its socket thread, waiting on a main-thread coroutine, never inside `runOnMainSync`. The main looper keeps drawing frames while the step runs. The wait uses the bridge's timeout instead of the 15 s latch, and a closed socket cancels the act. |
-| System agents | An adapter over Android AppFunctions, opt-in. It exposes a schema-bounded list of capabilities the app chooses, not raw `act`. It comes after its API is verified on a device. Until then, system agents that use accessibility services already see Crow's semantics. |
+| System agents | Through Android AppFunctions: functions the app chooses, not raw `act`, and not through the bridge ([APP-FUNCTIONS.md](APP-FUNCTIONS.md)). Until then, system agents that use accessibility services already see Crow's semantics. |
 
 ## 11. Slices
 
@@ -353,7 +353,7 @@ There are no background plans in the bridge. A caller that wants a wait in the b
 | B1 | `crow-agent-bridge`: `snapshot`, `query`, `act` (every §4 action but `waitUntil`), refs, resolution, policy, read-back, redaction, audit. `crow-ui-test`: `assertAgentReady`, `agent()`. Docs page, `crow-core` and `crow-testing` skills, ACKNOWLEDGMENTS. Tests: resolution and ambiguity in several scripts, refusal, secret oracles, idempotence, every behavior in `crow-ui`, M3 and Lens, and the snapshot budget. |
 | B2 | `tools` and `call` (needs `crow-schema` JSON parsing), `subscribe`, `activeStep`, `crow mcp` semantic mode. Demo: a mixer screen in `apps/showcase`, operated on a phone by a real model (an OpenRouter key from settings). It has stepped and continuous sliders, toggles, tabs, a scrolling preset list, an `agentSecret` API key field, an `agentConfirm` "Reset" with a Lens approval sheet, and a ring that follows `activeStep`. Recorded, with timing `.jsonl`. |
 | B3 | `waitUntil`, with the timed crossfade in the mixer demo. |
-| B4 | AppFunctions adapter, after a spike on a device. |
+| B4 | Moved to [APP-FUNCTIONS.md](APP-FUNCTIONS.md) (2026-12-24): app functions must work with no screen open, so they belong to the process, not the bridge. |
 
 B0 and B1 don't depend on Raven. Raven's app wires B2's tools into `crow-agent` (R2) with no module dependency either way.
 
