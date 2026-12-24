@@ -13,6 +13,8 @@ Look up every compile-time error, compiler warning, and architecture lint rule e
 
 ## Reactivity and UI (`CR1001`–`CR1005`)
 
+`CR1001`, `CR1002`, `CR1005`, `CR3001`, and `CR3003` recognize a delegated signal (`by signal(...)`, `by derived { ... }`, `by { ... }`) wherever it is declared: a local, an `object` or class property, or a top-level property, in any file or module. Two cases are not detected: a property read through an interface or a custom getter, and a property from another module that delegates to another property (`val count by source`).
+
 ### CR1001
 
 **Reactive read in a one-time `val`.**
@@ -49,7 +51,7 @@ import crow.ui.Text // hide
 
 **Signal written while building UI.**
 
-- **Trigger:** Assigning to a signal-delegated local (`count = 1`) or to `.value` / `.intValue` / `.longValue` / `.floatValue` / `.doubleValue` / `.booleanValue` directly inside a `@Ui` body or `@Ui` lambda.
+- **Trigger:** Assigning to a signal-delegated property (`count = 1`, `Tasks.selected = null`) or to `.value` / `.intValue` / `.longValue` / `.floatValue` / `.doubleValue` / `.booleanValue` directly inside a `@Ui` body or `@Ui` lambda.
 - **Why:** Mounting constructs the node tree; mutating state during mount causes hidden side effects and feedback loops.
 - **Fix:** Move writes into event handlers (`onClick`), `effect { ... }`, `action { ... }`, or replace the mutation with a derived value (`val x by { ... }`).
 

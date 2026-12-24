@@ -380,7 +380,8 @@ public fun TextField(
     @Once indicatorStyle: Style = TextFieldDefaults.FilledIndicator,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bodyLarge = MaterialTheme.typography.bodyLarge
+    // LocalTextStyle hands its slots a snapshot, not a live style.
+    val bodyLarge = untrack { MaterialTheme.typography.bodyLarge }
     val motion = LocalMotionScheme.current
     val hasLabel = label != null
 
@@ -719,7 +720,8 @@ public fun OutlinedTextField(
     @Once containerStyle: Style = TextFieldDefaults.OutlinedContainer,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val bodyLarge = MaterialTheme.typography.bodyLarge
+    // LocalTextStyle hands its slots a snapshot, not a live style.
+    val bodyLarge = untrack { MaterialTheme.typography.bodyLarge }
     val motion = LocalMotionScheme.current
     val hasLabel = label != null
 

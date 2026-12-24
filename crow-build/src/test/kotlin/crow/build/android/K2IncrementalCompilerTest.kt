@@ -529,6 +529,85 @@ class K2IncrementalCompilerTest {
         }
     }
 
+    /**
+     * The checks that need to know a property is a signal must give the same answer when only the
+     * reading file is recompiled: the state's own file is then a class file, not source.
+     */
+    @Test
+    fun frozenReadOfObjectStateIsReportedWhenOnlyTheReaderIsRecompiled() {
+        val root = Files.createTempDirectory("crow-ic-state-").toFile()
+        try {
+            val srcDir = File(root, "src").apply { mkdirs() }
+            fun state(delegate: String) =
+                """
+                package demo.state
+
+                import crow.signals.getValue
+                import crow.signals.setValue
+                import crow.signals.signal
+
+                object Tasks {
+                    var all: List<String> $delegate
+                }
+                """.trimIndent()
+            fun screen(body: String) =
+                """
+                package demo.state
+
+                import crow.runtime.Ui
+
+                @Ui
+                fun Screen() {
+                    $body
+                }
+                """.trimIndent()
+            val stateKt = File(srcDir, "State.kt").apply { writeText(state("by signal(emptyList())")) }
+            val screenKt = File(srcDir, "Screen.kt").apply { writeText(screen("println()")) }
+
+            val compiler = K2BuildCompiler()
+            fun build() =
+                compiler.compileIncremental(
+                    moduleName = "state_mod",
+                    sources = listOf(stateKt, screenKt),
+                    classpath = listOf(signalsJar, runtimeJar),
+                    outputDir = File(root, "classes"),
+                    icCacheDir = File(root, "ic"),
+                    snapshotCacheDir = File(root, "snaps"),
+                    rootProjectDir = root,
+                    crowCompilerPluginJar = compilerPluginJar,
+                )
+            fun K2IncrementalCompileOutcome.reports(code: String) =
+                outcome.diagnostics.any { "[$code]" in it.message }
+
+            val first = build()
+            assertTrue(first.outcome.ok, "Initial compile failed: ${first.outcome.diagnostics}")
+
+            screenKt.writeText(screen("for (task in Tasks.all) println(task)"))
+            val loop = build()
+            assertEquals(listOf("Screen.kt"), loop.compiledFiles.map { it.name })
+            assertTrue(loop.outcome.ok && loop.reports("CR3001"), "${loop.outcome.diagnostics}")
+
+            screenKt.writeText(screen("val now = Tasks.all; println(now)"))
+            val frozen = build()
+            assertEquals(listOf("Screen.kt"), frozen.compiledFiles.map { it.name })
+            assertTrue(!frozen.outcome.ok && frozen.reports("CR1001"), "${frozen.outcome.diagnostics}")
+
+            // The state stops being a signal, and later becomes one again: the reader, unchanged,
+            // is recompiled each time and gets the right answer.
+            stateKt.writeText(state("= emptyList()"))
+            val plain = build()
+            assertTrue(plain.outcome.ok, "${plain.outcome.diagnostics}")
+            stateKt.writeText(state("by signal(emptyList())"))
+            val signalAgain = build()
+            assertTrue(
+                !signalAgain.outcome.ok && signalAgain.reports("CR1001"),
+                "${signalAgain.compiledFiles.map { it.name }}: ${signalAgain.outcome.diagnostics}",
+            )
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test
     fun classpathJarChangeRecompilesOnlyDependentFiles() {
         val root = Files.createTempDirectory("crow-ic-cp-").toFile()

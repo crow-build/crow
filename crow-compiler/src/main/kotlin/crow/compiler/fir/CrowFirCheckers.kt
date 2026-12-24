@@ -37,6 +37,7 @@ import org.jetbrains.kotlin.fir.declarations.FirValueParameter
 import org.jetbrains.kotlin.fir.declarations.InlineStatus
 import org.jetbrains.kotlin.fir.declarations.hasAnnotation
 import org.jetbrains.kotlin.fir.declarations.utils.fromPrimaryConstructor
+import org.jetbrains.kotlin.fir.declarations.utils.isDelegatedProperty
 import org.jetbrains.kotlin.fir.declarations.utils.isInline
 import org.jetbrains.kotlin.fir.expressions.FirAnonymousFunctionExpression
 import org.jetbrains.kotlin.fir.expressions.FirCollectionLiteral
@@ -67,6 +68,7 @@ import org.jetbrains.kotlin.fir.types.coneType
 import org.jetbrains.kotlin.fir.types.customAnnotations
 import org.jetbrains.kotlin.fir.types.resolvedType
 import org.jetbrains.kotlin.fir.types.type
+import org.jetbrains.kotlin.fir.unwrapFakeOverrides
 import org.jetbrains.kotlin.fir.visitors.FirVisitorVoid
 import org.jetbrains.kotlin.name.CallableId
 import org.jetbrains.kotlin.name.ClassId
@@ -83,6 +85,7 @@ class CrowFirExtensionRegistrar() : FirExtensionRegistrar() {
     }
 
     override fun ExtensionRegistrarContext.configurePlugin() {
+        +::CompiledDelegates
         +::CrowFirCheckers
         +::CrowInjectSupertypeGenerator
         +::CrowInjectDeclarationGenerator
@@ -628,8 +631,11 @@ private fun CheckerContext.isReactiveType(expression: FirExpression?): Boolean {
  * app's own readable types freeze in a `val` as much as a `Signal` does (found by Gemini's audit:
  * the exact-class check missed all of them).
  */
-private fun CheckerContext.isReactiveClass(type: ConeKotlinType?): Boolean {
-    val start = type?.toRegularClassSymbol(session) ?: return false
+private fun CheckerContext.isReactiveClass(type: ConeKotlinType?): Boolean =
+    isReactiveClass(type?.toRegularClassSymbol(session))
+
+private fun CheckerContext.isReactiveClass(start: FirRegularClassSymbol?): Boolean {
+    if (start == null) return false
     val seen = HashSet<ClassId>()
     val pending = ArrayDeque<FirRegularClassSymbol>()
     pending += start
@@ -647,8 +653,9 @@ private fun CheckerContext.reactiveSource(expression: FirPropertyAccessExpressio
     val symbol = expression.calleeReference.toResolvedCallableSymbol() ?: return null
     when (symbol) {
         is FirPropertySymbol -> {
-            // `var count by signal(0)`, `val d by derived { }`, `val d by { }`
-            if (symbol.isLocal && symbol.hasDelegate && isReactiveType(symbol.resolvedDelegate()))
+            // `var count by signal(0)`, `val d by derived { }`, `val d by { }`: a local, or state
+            // declared on an object, a class or at top level.
+            if (isReactiveDelegated(symbol))
                 return symbol.name.asString()
             // `count.value` / `count.intValue` on a Read / Signal / Derived / primitive signal
             if (
@@ -700,8 +707,20 @@ private fun CheckerContext.isPropsCarrier(cls: FirRegularClassSymbol?): Boolean 
     return false
 }
 
+/**
+ * Whether [symbol] is delegated to something reactive (`by signal(..)`, `by derived { }`, `by { }`),
+ * wherever it is declared. A member of a generic class or one inherited from a superclass is looked
+ * up at its declaration, and one that comes from a class file by its delegate field
+ * ([CompiledDelegates]).
+ */
 @OptIn(SymbolInternals::class)
-private fun FirPropertySymbol.resolvedDelegate(): FirExpression? = fir.delegate
+private fun CheckerContext.isReactiveDelegated(symbol: FirPropertySymbol): Boolean {
+    val declared = symbol.unwrapFakeOverrides()
+    if (!declared.isDelegatedProperty) return false
+    val delegate = declared.fir.delegate
+    return if (delegate != null) isReactiveType(delegate)
+    else isReactiveClass(session.compiledDelegates.delegateClass(declared))
+}
 
 object ReactiveReadInValChecker : FirPropertyAccessExpressionChecker(MppCheckerKind.Common) {
     context(context: CheckerContext, reporter: DiagnosticReporter)
@@ -732,9 +751,7 @@ object WriteInUiBodyChecker : FirVariableAssignmentChecker(MppCheckerKind.Common
             target.calleeReference.toResolvedCallableSymbol() as? FirPropertySymbol ?: return
         val name =
             when {
-                symbol.isLocal &&
-                    symbol.hasDelegate &&
-                    context.isReactiveType(symbol.resolvedDelegate()) -> symbol.name.asString()
+                context.isReactiveDelegated(symbol) -> symbol.name.asString()
                 symbol.name in CrowIds.valueNames &&
                     context.isReactiveClass(target.dispatchReceiver?.resolvedType) ->
                     symbol.name.asString()
@@ -1141,8 +1158,7 @@ internal object WriteInDerivedChecker : FirVariableAssignmentChecker(MppCheckerK
             target.calleeReference.toResolvedCallableSymbol() as? FirPropertySymbol ?: return
         val name =
             when {
-                symbol.hasDelegate && context.isReactiveType(symbol.resolvedDelegate()) ->
-                    symbol.name.asString()
+                context.isReactiveDelegated(symbol) -> symbol.name.asString()
                 symbol.name in CrowIds.valueNames &&
                     context.isReactiveClass(target.dispatchReceiver?.resolvedType) ->
                     symbol.name.asString()

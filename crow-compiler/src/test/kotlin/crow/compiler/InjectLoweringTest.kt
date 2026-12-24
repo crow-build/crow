@@ -277,6 +277,7 @@ class InjectLoweringTest {
                             @Inject @Scoped(Screen::class)
                             class DetailsModel(val repo: PokemonRepo, val route: DetailsRoute) : StateHolder() {
                                 var shiny by saved(false)
+                                fun markShiny() { shiny = true }
                                 override fun onCleared() {
                                     log += "cleared:details:${'$'}{route.id}"
                                 }
@@ -292,7 +293,7 @@ class InjectLoweringTest {
                             fun DetailsScreen(route: DetailsRoute, model: DetailsModel) {
                                 onCleanup { log += "uiGone:details:${'$'}{route.id}" }
                                 log += "details:${'$'}{model.repo.title(route.id)}:shiny=${'$'}{untrack { model.shiny }}"
-                                model.shiny = true
+                                model.markShiny()
                             }
 
                             @AppGraph interface Graph
@@ -994,6 +995,7 @@ class InjectLoweringTest {
                             class DetailsModel(val route: Details, val repo: Repo, val label: String) : StateHolder() {
                                 val n = nextModel++
                                 var draft by saved("")
+                                fun edit(text: String) { draft = text }
                                 override fun onCleared() { log += "cleared:${'$'}{route.id}#${'$'}n" }
                             }
                             @Inject class Presenter(val model: DetailsModel)
@@ -1009,7 +1011,7 @@ class InjectLoweringTest {
                                     inject<Details>().id == id &&
                                     inject<Feed>().token === inject<Token>()
                                 log += "mount:${'$'}id#${'$'}{model.n}:${'$'}{untrack { model.draft }}:${'$'}wired:${'$'}{model.label}"
-                                if (untrack { model.draft }.isEmpty()) model.draft = "d${'$'}id"
+                                if (untrack { model.draft }.isEmpty()) model.edit("d${'$'}id")
                                 onCleanup { log += "uiGone:${'$'}id" }
                             }
 
@@ -1483,6 +1485,7 @@ class InjectLoweringTest {
                             class DetailsModel(val route: Details) : StateHolder() {
                                 val n = nextModel++
                                 var draft by saved("")
+                                fun edit(text: String) { draft = text }
                                 override fun onCleared() { log += "cleared:${'$'}{route.id}#${'$'}n" }
                             }
 
@@ -1490,7 +1493,7 @@ class InjectLoweringTest {
 
                             @Inject @Ui fun DetailsScreen(route: Details, model: DetailsModel) {
                                 log += "mount:${'$'}{route.id}#${'$'}{model.n}:${'$'}{untrack { model.draft }}"
-                                if (untrack { model.draft }.isEmpty()) model.draft = "d${'$'}{route.id}"
+                                if (untrack { model.draft }.isEmpty()) model.edit("d${'$'}{route.id}")
                                 onCleanup { log += "uiGone:${'$'}{route.id}" }
                             }
 
@@ -1738,11 +1741,13 @@ class InjectLoweringTest {
                             @Inject @Scoped(Screen::class)
                             class HolderA(val route: PageRoute) : StateHolder() {
                                 var count by saved(0)
+                                fun record(n: Int) { count = n }
                             }
 
                             @Inject @Scoped(Screen::class)
                             class HolderB(val route: PageRoute) : StateHolder() {
                                 var count by saved(0)
+                                fun record(n: Int) { count = n }
                             }
 
                             val observed = ArrayList<String>()
@@ -1750,8 +1755,8 @@ class InjectLoweringTest {
                             @Inject @Ui
                             fun PageScreen(route: PageRoute, a: HolderA, b: HolderB) {
                                 observed += "a=${'$'}{untrack { a.count }},b=${'$'}{untrack { b.count }}"
-                                a.count = 11
-                                b.count = 99
+                                a.record(11)
+                                b.record(99)
                             }
 
                             @AppGraph interface Graph

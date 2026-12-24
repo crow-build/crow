@@ -83,7 +83,7 @@ var explicit by savedState("custom_key", 0)       // manual key (works without c
 ## Compiler FIR Checkers (`crow-compiler`)
 
 1. **`CR1001` (`CR1001_REACTIVE_READ_IN_VAL`)**
-   - Triggers on plain `val x = ...` reading a delegated reactive local (`by signal`/`by derived`/`by saved`), `.value` on any `Read` subtype (`Signal`, `Derived`, `Resource`, `Animatable`, `QueryResource`), or a non-`@Once` param of the enclosing `@Ui` function.
+   - Triggers on plain `val x = ...` reading a delegated reactive property (`by signal`/`by derived`/`by saved`; local, top-level, or on an object or class, also from another module), `.value` on any `Read` subtype (`Signal`, `Derived`, `Resource`, `Animatable`, `QueryResource`), or a non-`@Once` param of the enclosing `@Ui` function.
    - Exempt: `val x by { ... }`, `untrack { }`, `untrackOr(...) { }`, arguments to `@Props` functions, non-inline lambdas.
 2. **`CR1002` (`CR1002_WRITE_IN_UI_BODY`)**
    - Triggers on mutating a reactive variable or `.value = ...` directly inside a `@Ui` body (including inside inline lambdas like `Box { count = 1 }`).
