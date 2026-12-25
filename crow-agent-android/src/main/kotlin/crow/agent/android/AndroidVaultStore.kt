@@ -25,6 +25,7 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.Cipher
 
 /**
@@ -94,6 +95,12 @@ public class AndroidVaultStore(
     private val items = LinkedHashMap<String, VaultItemDescriptor>()
     private var auditLog: FileAppendOnlyLog? = null
     private var closed: Boolean = false
+
+    // Guards the two fields below. Separate from [lock], which is held across disk writes: closing on
+    // the UI thread must not wait for the background work that is keeping the store open.
+    private val holdsLock = Any()
+    private var holds: Int = 0
+    private var closeRequested: Boolean = false
 
     override fun listDescriptors(agentId: String?): List<VaultItemDescriptor> =
         synchronized(lock) {
@@ -504,7 +511,34 @@ public class AndroidVaultStore(
         }
     }
 
+    override fun keepOpen(): AutoCloseable {
+        synchronized(holdsLock) {
+            check(!closeRequested) { "AndroidVaultStore is closed" }
+            holds++
+        }
+        val released = AtomicBoolean(false)
+        return AutoCloseable {
+            if (released.compareAndSet(false, true)) {
+                val last = synchronized(holdsLock) { --holds == 0 && closeRequested }
+                if (last) closeNow()
+            }
+        }
+    }
+
+    /**
+     * Closes the store, or, while [keepOpen] handles are out, returns at once and lets the last of
+     * them close it on its own thread. No new handle is given out after this. Idempotent.
+     */
     override fun close() {
+        val now =
+            synchronized(holdsLock) {
+                closeRequested = true
+                holds == 0
+            }
+        if (now) closeNow()
+    }
+
+    private fun closeNow() {
         synchronized(lock) {
             if (closed) return
             closed = true

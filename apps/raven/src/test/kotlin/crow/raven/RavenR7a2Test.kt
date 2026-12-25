@@ -14,6 +14,7 @@ import crow.agent.Capability
 import crow.agent.CapabilityGrantState
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
+import crow.agent.FileScopeStore
 import crow.agent.GrantDuration
 import crow.agent.InboxEvent
 import crow.agent.ModelResponse
@@ -22,8 +23,12 @@ import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.Provenance
 import crow.agent.ScopeMode
+import crow.agent.ScopeStore
+import crow.agent.VaultItemKind
+import crow.agent.VaultItemPolicy
 import crow.agent.android.AgentActivityEntry
 import crow.agent.android.AgentNotifier
+import crow.agent.android.AndroidVaultStore
 import crow.inject.createGraph
 import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
@@ -55,8 +60,10 @@ import crow.signals.flush
 import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.signals.subscriberCount
+import crow.store.InMemoryBiometricSecretStore
 import crow.store.InMemoryStoreBackend
 import crow.store.ReactiveStore
+import crow.store.SecretKeyTier
 import crow.system.FakeNotifications
 import crow.system.NotificationsProcessKey
 import crow.ui.test.HeadlessApp
@@ -131,16 +138,17 @@ class RavenR7a2Test {
         dataDir: File = tempDir("raven-r7a2"),
         initialForeground: Boolean = true,
         withPrimary: Boolean = true,
+        scopes: ScopeStore? = null,
     ): Pair<TestProcessHost, RavenGraph> {
         val store = ReactiveStore(InMemoryStoreBackend())
         val fake = FakeBackend(synchronous = true)
         val fakeImg = FakeImageBackend(synchronous = true)
-        val ravens =
-            Ravens(AgentDirectory(File(File(dataDir, "raven"), "ravens"))).apply {
-                if (withPrimary) {
-                    createPrimary(AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()), "Ada")
-                }
-            }
+        if (withPrimary) {
+            // On disk before the graph starts. The graph makes its own Ravens over this folder: a
+            // replaced one could still be read after the graph closes, which the app's can't.
+            Ravens(AgentDirectory(File(File(dataDir, "raven"), "ravens")))
+                .createPrimary(AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()), "Ada")
+        }
         val process = TestProcessHost(initialForeground = initialForeground, dataDir = dataDir.absolutePath)
         val graph =
             createGraph<RavenGraph>(process) {
@@ -148,8 +156,8 @@ class RavenR7a2Test {
                 replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
                 replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
                 replace<ChatBackends>(ChatBackends(fake, fake, fakeImg, fakeImg))
-                replace<Ravens>(ravens)
                 replace<ImageStore>(ImageStore(MediaRepository(store), File(dataDir, "media")))
+                if (scopes != null) replace<ScopeStore>(scopes)
             }
         return process to graph
     }
@@ -962,6 +970,57 @@ class RavenR7a2Test {
     }
 
     // --- 6. Deleting a raven revokes scopes via AgentHost.forget + zero signal leaks -------------
+
+    @Test
+    fun closingTheGraphWhileARavenIsBeingDeletedStillRevokesItsVaultGrantsAndDeletesItsFolder() {
+        val dataDir = tempDir("raven-close-during-delete")
+        val deleting = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val scopes =
+            object : ScopeStore by FileScopeStore(File(dataDir, "scopes.json")) {
+                // Holds the host's deletion right before it reaches the vault.
+                override fun deleteAgent(agentId: String) {
+                    deleting.countDown()
+                    release.await(10, TimeUnit.SECONDS)
+                }
+            }
+        val (process, graph) = buildGraph(dataDir = dataDir, scopes = scopes)
+        graph.ravenReplies
+        val shopping =
+            graph.ravens.create(
+                AgentProfile(id = "", identity = AgentIdentity("Shopping", "🛒", Ravens.COLORS[1]))
+            )
+        val home = graph.ravens.directory.home(shopping.id)
+        val vaultDir = graph.vault.dir
+        graph.vault.saveItem(
+            id = "home-addr",
+            kind = VaultItemKind.Address,
+            label = "Home",
+            fields = mapOf("city" to "Tehran"),
+            policy =
+                VaultItemPolicy(
+                    allowedAgents = setOf(shopping.id),
+                    requireApproval = true,
+                    requireBiometrics = false,
+                ),
+            tier = SecretKeyTier.Standard,
+        )
+
+        try {
+            deleteRaven(graph, shopping.id)
+            assertTrue(deleting.await(10, TimeUnit.SECONDS), "deletion never started")
+        } finally {
+            graph.close()
+            process.close()
+            release.countDown()
+        }
+
+        awaitCondition { !home.exists() }
+        AndroidVaultStore(vaultDir, InMemoryBiometricSecretStore(), fsync = false).use {
+            assertTrue(it.listDescriptors(shopping.id).isEmpty(), "the deleted raven kept its vault grant")
+            assertNotNull(it.descriptor("home-addr"))
+        }
+    }
 
     @Test
     fun deletingRavenRevokesScopesViaAgentHostForgetAndLeavingSafetyScreensLeaksZeroSignals() {

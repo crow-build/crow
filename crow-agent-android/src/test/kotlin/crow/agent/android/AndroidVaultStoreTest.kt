@@ -1,5 +1,6 @@
 package crow.agent.android
 
+import crow.agent.AgentClock
 import crow.agent.AgentDirectory
 import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
@@ -24,6 +25,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CyclicBarrier
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
@@ -31,6 +34,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -355,6 +359,145 @@ class AndroidVaultStoreTest {
             host.close()
             vaultStore.close()
             process.close()
+        }
+    }
+
+    @Test
+    fun closingHostAndVaultDuringForgetStillRevokesGrantsAndCallsThen() {
+        // An agent the host never opened, and one whose queue drains first, take different paths.
+        for (slotOpen in listOf(false, true)) {
+            val root = tempDir("vault-close-during-forget")
+            val dir = AgentDirectory(File(root, "agents"))
+            val agentId =
+                dir.create(
+                        AgentProfile(
+                            id = "",
+                            identity = AgentIdentity(name = "Shopping", avatar = "🛒", color = 0),
+                        )
+                    )
+                    .id
+            val vaultDir = File(root, "crow-vault")
+            val secrets = InMemoryBiometricSecretStore()
+            val vaultStore = AndroidVaultStore(vaultDir, secrets, TestAgentClock(1_000L), fsync = false)
+            vaultStore.saveAddress("home-addr", allowedAgents = setOf(agentId))
+
+            val io = HeldDispatcher()
+            val process = TestProcessHost()
+            val host =
+                AgentHost(
+                    process = process,
+                    directory = dir,
+                    factory =
+                        AgentRuntimeFactory {
+                            AgentRuntimeConfig(
+                                model = "test/model",
+                                provider = FakeModelProvider(listOf(ModelResponse("ok"))),
+                                tools = AgentToolRegistry(),
+                            )
+                        },
+                    scope = process.owner.coroutineScope,
+                    io = io,
+                    vaultStore = vaultStore,
+                )
+            if (slotOpen) {
+                host.enqueue(
+                    agentId,
+                    InboxEvent.UserMessage("u1", "Hello", Provenance.Trusted, 1_500L),
+                    wake = false,
+                )
+            }
+
+            val done = CountDownLatch(1)
+            host.forget(agentId) {
+                dir.delete(agentId)
+                done.countDown()
+            }
+            // The order Raven's graph closes them in, before any of forget's work has started.
+            host.close()
+            vaultStore.close()
+            process.close()
+            io.open()
+
+            assertTrue(done.await(10, TimeUnit.SECONDS), "then() never ran (slotOpen=$slotOpen)")
+            assertFalse(dir.home(agentId).exists(), "agent folder survived (slotOpen=$slotOpen)")
+            AndroidVaultStore(vaultDir, secrets, TestAgentClock(2_000L), fsync = false).use {
+                assertTrue(it.listDescriptors(agentId).isEmpty(), "grant survived (slotOpen=$slotOpen)")
+                assertNotNull(it.descriptor("home-addr"))
+            }
+        }
+    }
+
+    @Test
+    fun closeReturnsWhileAKeptOpenStoreIsStillWritingAndTheLastHandleClosesIt() {
+        val vaultDir = tempDir("vault-keep-open")
+        val secrets = InMemoryBiometricSecretStore()
+        AndroidVaultStore(vaultDir, secrets, TestAgentClock(1_000L), fsync = false).use {
+            it.saveAddress("home-addr", allowedAgents = setOf("shop"))
+        }
+        // The store reads the clock in the middle of a revocation, so this clock stops it there.
+        val writing = CountDownLatch(1)
+        val finishWrite = CountDownLatch(1)
+        val stalledClock =
+            object : AgentClock {
+                override fun nowMillis(): Long {
+                    writing.countDown()
+                    finishWrite.await(10, TimeUnit.SECONDS)
+                    return 2_000L
+                }
+            }
+        val store = AndroidVaultStore(vaultDir, secrets, stalledClock, fsync = false)
+        val first = store.keepOpen()
+        val second = store.keepOpen()
+        val threads = Executors.newFixedThreadPool(2)
+        try {
+            val revoking = threads.submit { store.revokeAgentEverywhere("shop") }
+            assertTrue(writing.await(10, TimeUnit.SECONDS), "revocation never started")
+            // Would time out if close() waited for the write.
+            threads.submit { store.close() }.get(5, TimeUnit.SECONDS)
+            finishWrite.countDown()
+            revoking.get(10, TimeUnit.SECONDS)
+        } finally {
+            finishWrite.countDown()
+            threads.shutdown()
+        }
+
+        assertFailsWith<IllegalStateException> { store.keepOpen() }
+        first.close()
+        first.close() // Counts once, so the second handle still keeps the store open.
+        assertTrue(store.listDescriptors("shop").isEmpty())
+        second.close()
+        assertFailsWith<IllegalStateException> { store.listDescriptors(null) }
+    }
+
+    private fun AndroidVaultStore.saveAddress(id: String, allowedAgents: Set<String>) {
+        saveItem(
+            id = id,
+            kind = VaultItemKind.Address,
+            label = "Home",
+            fields = mapOf("city" to "Tehran"),
+            policy =
+                VaultItemPolicy(
+                    allowedAgents = allowedAgents,
+                    requireApproval = true,
+                    requireBiometrics = false,
+                ),
+            tier = SecretKeyTier.Standard,
+        )
+    }
+
+    /** Holds every task dispatched before [open], then runs them and later ones on IO. */
+    private class HeldDispatcher : CoroutineDispatcher() {
+        private val lock = Any()
+        private var held: ArrayList<Runnable>? = ArrayList()
+
+        override fun dispatch(context: CoroutineContext, block: Runnable) {
+            synchronized(lock) { held?.let { it += block; return } }
+            Dispatchers.IO.dispatch(context, block)
+        }
+
+        fun open() {
+            val tasks = synchronized(lock) { held.orEmpty().also { held = null } }
+            for (task in tasks) Dispatchers.IO.dispatch(EmptyCoroutineContext, task)
         }
     }
 
