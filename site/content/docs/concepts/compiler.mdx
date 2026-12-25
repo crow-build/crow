@@ -14,7 +14,7 @@ Crow's K2 compiler plugin (`build.crow:crow-compiler`) runs automatically under 
 
 ### `CR1001`
 
-A plain `val` inside `@Ui` reads a reactive source—a delegated signal (`var x by signal(...)`), a derived value (`val y by { ... }`), `Read.value` / `.intValue`, or a live (non-`@Once`) `@Ui` parameter. Because `@Ui` runs once at mount, that `val` would freeze on its initial value.
+A plain `val` inside `@Ui` reads a reactive source—a delegated signal (`var x by signal(...)`, local or on an object or class), a derived value (`val y by { ... }`), `Read.value` / `.intValue`, or a live (non-`@Once`) `@Ui` parameter. Because `@Ui` runs once at mount, that `val` would freeze on its initial value.
 
 ```kotlin expect-error=CR1001 title="CR1001: frozen read in val"
 import crow.runtime.Ui // hide
