@@ -7,9 +7,9 @@ export async function generatePreviews(packages) {
     "<svg ",
     '<svg x="558" y="50" width="646" height="565" ',
   );
-  const mark = readFileSync("../docs/brand/crow.svg", "utf8").replace(
+  const mark = readFileSync("../docs/brand/crow-wordmark.svg", "utf8").replace(
     "<svg ",
-    '<svg x="64" y="58" width="76" height="76" ',
+    '<svg x="60" y="54" width="250" height="84" ',
   );
   for (const { slug, name, adoption } of [
     { slug: "", name: "Native Android", adoption: "Pure Kotlin" },
@@ -19,7 +19,6 @@ export async function generatePreviews(packages) {
     const svg = `<svg width="1200" height="630" xmlns="http://www.w3.org/2000/svg">
       <rect width="1200" height="630" fill="#faf8f2"/>${flight}${mark}
       <g font-family="sans-serif" font-weight="bold" fill="#171815">
-        <text x="156" y="118" font-size="60">Crow</text>
         ${words.map((w, i) => `<text x="60" y="${300 + i * 98}" font-size="${Math.min(94, 820 / w.length)}">${w}</text>`).join("")}
         <text x="66" y="510" font-size="34" fill="#ac3010">${adoption.replace("&", "&amp;")}</text>
       </g></svg>`;

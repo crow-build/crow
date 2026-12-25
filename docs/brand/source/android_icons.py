@@ -1,6 +1,6 @@
 """Writes an Android app's launcher icon and splash mark from the built brand SVGs.
 
-The launcher icon is adaptive: a ember background color and the crow as the foreground, sized
+The launcher icon is adaptive: an ember background color and the crow as the foreground, sized
 to stay inside the 66 dp safe zone that every launcher mask keeps. The splash mark is the
 light crow (the splash window is dark), padded so the platform's circular mask doesn't
 clip it. Run `build.py` first if the drawing changed, then for each app:
@@ -16,10 +16,10 @@ from pathlib import Path
 BRAND = Path(__file__).resolve().parent.parent
 EMBER = "#FF693F"
 # Adaptive icons are 108 dp; launchers show at least the centered 66 dp circle. The crow's
-# bounding box at 56% of the canvas keeps its beak and tail inside that circle.
-FOREGROUND_FILL = 0.56
-# The splash icon is masked to a circle inscribed in its canvas: 62% keeps the crow inside.
-SPLASH_FILL = 0.62
+# wingtip is its farthest point from the center: 51% of the canvas keeps it inside that circle.
+FOREGROUND_FILL = 0.51
+# The splash window shows the middle two thirds of its icon, as a circle: 55% keeps the crow inside.
+SPLASH_FILL = 0.55
 DENSITIES = {"mdpi": 1, "hdpi": 1.5, "xhdpi": 2, "xxhdpi": 3, "xxxhdpi": 4}
 
 
@@ -49,9 +49,9 @@ def render(svg_text, size, out):
 def main(res):
     res = Path(res)
     foreground = padded("crow.svg", FOREGROUND_FILL)
-    # Legacy icons (pre-adaptive launchers): the brand's ember square and a ember circle.
-    legacy_square = padded("crow.svg", 0.72, background="square", round_corners=0.226)
-    legacy_round = padded("crow.svg", 0.66, background="circle")
+    # Legacy icons (pre-adaptive launchers): the brand's ember square and an ember circle.
+    legacy_square = padded("crow.svg", 0.73, background="square", round_corners=0.226)
+    legacy_round = padded("crow.svg", 0.64, background="circle")
     for name, scale in DENSITIES.items():
         render(foreground, round(108 * scale), res / f"mipmap-{name}" / "ic_launcher_foreground.png")
         render(legacy_square, round(48 * scale), res / f"mipmap-{name}" / "ic_launcher.png")

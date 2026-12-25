@@ -63,7 +63,7 @@ Cut after review: there is no vector or 3D model of the mark yet, three.js alone
 - **Code** gets a custom Shiki theme in ink, grays and lime for both modes (every token ≥ 4.5:1, comments included), wired through Fumadocs' `rehypeCodeOptions`. The Dokka API reference gets the same tokens through a custom stylesheet in `crow.dokka`, and `site/scripts/prepare.mjs`'s placeholder loses its old violet.
 - **Type:** Geist Sans for text, Geist Mono for code and numbers (SIL OFL 1.1, self-hosted from `@fontsource-variable/geist*`, no third-party font request). Headlines tight, body 16–17 px, 1.6 line height in docs.
 - **Components:** one button shape (rounded rectangle, never a pill, per the founder's shape rule), one card, one code block with filename and copy, one callout style per kind (note, warning), tabs, steps. Same tokens in Fumadocs' theme variables so docs and landing match.
-- **Logo:** the founder's cartoon crow (chosen 2026-12-01; the violet mark is retired), built by `docs/brand/source/build.py`: `crow.svg` on light, `crow-dark.svg` (the same crow with a paper border) on dark, never a white crow. From it: favicon, app icons, org avatar, `og.png` (1200×630: mark, tagline, ink/lime). It's Crow's own, so no `ACKNOWLEDGMENTS` entry. See `docs/brand/README.md`.
+- **Logo:** a perched crow in two blades (2026-12-24; it replaces the C-shaped crow head), built by `docs/brand/source/build.py`: `crow.svg` on light, `crow-dark.svg` (the same crow in paper) on dark. From it: favicon, app icons, org avatar, `og.png` (1200×630: mark, tagline, ink/lime). It's Crow's own, so no `ACKNOWLEDGMENTS` entry. See `docs/brand/README.md`.
 
 ## 6. The docs, reorganized
 
