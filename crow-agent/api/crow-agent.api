@@ -1226,6 +1226,7 @@ public final class crow/agent/InMemoryVaultStore : crow/agent/VaultStore {
 	public fun auditEntries (I)Ljava/util/List;
 	public fun delete (Ljava/lang/String;)V
 	public fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
+	public fun keepOpen ()Ljava/lang/AutoCloseable;
 	public fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
 	public fun revokeAgentEverywhere (Ljava/lang/String;)V
 	public fun updatePolicy (Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;)V
@@ -2854,6 +2855,7 @@ public abstract interface class crow/agent/VaultStore {
 	public static synthetic fun auditEntries$default (Lcrow/agent/VaultStore;IILjava/lang/Object;)Ljava/util/List;
 	public abstract fun delete (Ljava/lang/String;)V
 	public abstract fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
+	public fun keepOpen ()Ljava/lang/AutoCloseable;
 	public abstract fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
 	public static synthetic fun listDescriptors$default (Lcrow/agent/VaultStore;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public abstract fun revokeAgentEverywhere (Ljava/lang/String;)V
@@ -2863,6 +2865,7 @@ public abstract interface class crow/agent/VaultStore {
 
 public final class crow/agent/VaultStore$DefaultImpls {
 	public static synthetic fun auditEntries$default (Lcrow/agent/VaultStore;IILjava/lang/Object;)Ljava/util/List;
+	public static fun keepOpen (Lcrow/agent/VaultStore;)Ljava/lang/AutoCloseable;
 	public static synthetic fun listDescriptors$default (Lcrow/agent/VaultStore;Ljava/lang/String;ILjava/lang/Object;)Ljava/util/List;
 	public static synthetic fun updatePolicy$default (Lcrow/agent/VaultStore;Ljava/lang/String;Lcrow/agent/VaultItemPolicy;Lcrow/agent/VaultBinding;ILjava/lang/Object;)V
 }

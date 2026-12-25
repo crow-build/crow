@@ -66,6 +66,8 @@ public class ReactiveVaultStore(
 
     override fun auditEntries(limit: Int): List<VaultAuditEntry> = delegate.auditEntries(limit)
 
+    override fun keepOpen(): AutoCloseable = delegate.keepOpen()
+
     override fun close() {
         delegate.close()
     }

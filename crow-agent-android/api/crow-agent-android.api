@@ -429,6 +429,7 @@ public final class crow/agent/android/AndroidVaultStore : crow/agent/VaultStore,
 	public fun delete (Ljava/lang/String;)V
 	public fun descriptor (Ljava/lang/String;)Lcrow/agent/VaultItemDescriptor;
 	public final fun getDir ()Ljava/io/File;
+	public fun keepOpen ()Ljava/lang/AutoCloseable;
 	public final fun keyTierOf (Ljava/lang/String;)Lcrow/store/SecretKeyTier;
 	public fun listDescriptors (Ljava/lang/String;)Ljava/util/List;
 	public final fun prepareDecryptCipher (Ljava/lang/String;)Ljavax/crypto/Cipher;

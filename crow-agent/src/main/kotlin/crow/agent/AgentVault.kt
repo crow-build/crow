@@ -576,6 +576,18 @@ public interface VaultStore {
      * Returns up to [limit] audit entries sorted newest-first. Entries never contain secret values.
      */
     public fun auditEntries(limit: Int = 200): List<VaultAuditEntry>
+
+    /**
+     * Keeps this store usable until the returned handle closes, even if the store's owner closes it
+     * meanwhile. Take it before handing the store to work that outlives the caller, such as revoking
+     * a deleted agent's grants in the background. Closing the handle twice is harmless.
+     *
+     * The default suits a store that never closes. A store that does close overrides this, and any
+     * wrapper forwards it to the store it wraps.
+     *
+     * @throws IllegalStateException if the store is already closed.
+     */
+    public fun keepOpen(): AutoCloseable = AutoCloseable {}
 }
 
 /**

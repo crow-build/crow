@@ -550,8 +550,15 @@ public class AgentHost(
      * while the slot drains, closing, scope/vault cleanup, and [then] still complete on [io], so a
      * future agent reusing the same slug never inherits prior scopes or vault access. If no slot
      * is open for [agentId], scope/vault cleanup and [then] still run on [io].
+     *
+     * This host and [vaultStore] may both be closed before that work finishes, in either order and
+     * without waiting: the vault is kept open ([VaultStore.keepOpen]) until [then] returns.
+     *
+     * @throws IllegalStateException if [vaultStore] is already closed; nothing is stopped or deleted.
      */
     public fun forget(agentId: String, then: () -> Unit = {}) {
+        // Taken on the caller's thread: by the time the work below runs, the vault may be closed.
+        val vaultHold = vaultStore?.keepOpen()
         clearThermalWait(agentId)
         clearExpeditedWait(agentId)
         val slot = synchronized(stateLock) { slots[agentId] }
@@ -559,9 +566,10 @@ public class AgentHost(
             updates.trySend(HostUpdate.ClearState(agentId))
             // Off the caller thread like the draining path below: `then` usually deletes a folder.
             scope.launch(NonCancellable + io) {
-                scopeStore?.deleteAgent(agentId)
-                vaultStore?.revokeAgentEverywhere(agentId)
-                then()
+                vaultHold.use {
+                    revokeGrants(agentId)
+                    then()
+                }
             }
             return
         }
@@ -602,10 +610,11 @@ public class AgentHost(
         // closes meanwhile.
         scope.launch(NonCancellable + io) {
             try {
-                closingJob.join()
-                scopeStore?.deleteAgent(agentId)
-                vaultStore?.revokeAgentEverywhere(agentId)
-                then()
+                vaultHold.use {
+                    closingJob.join()
+                    revokeGrants(agentId)
+                    then()
+                }
             } finally {
                 synchronized(stateLock) {
                     if (slots[agentId] === slot) {
@@ -614,6 +623,11 @@ public class AgentHost(
                 }
             }
         }
+    }
+
+    private fun revokeGrants(agentId: String) {
+        scopeStore?.deleteAgent(agentId)
+        vaultStore?.revokeAgentEverywhere(agentId)
     }
 
     /**
