@@ -4,33 +4,44 @@
 export const LANDING_BENCHMARKS = {
   "comparisonLabel": "vs Jetpack Compose · release · Snapdragon 695",
   "e1": {
-    "session": "pooledscopes (2026-11-21)",
+    "session": "2026-12-26",
     "sources": [
-      "docs/benchmarks/e1-create-phone-sd695-pooledscopes-2026-11-21.jsonl",
-      "docs/benchmarks/e1-update-phone-sd695-pooledscopes-2026-11-21.jsonl"
+      "docs/benchmarks/phone-sd695-2026-12-26/e1-create.jsonl",
+      "docs/benchmarks/phone-sd695-2026-12-26/e1-update.jsonl",
+      "docs/benchmarks/phone-sd695-2026-12-26/e1-lazy-update.jsonl"
     ],
     "rows": 1000,
     "create": {
-      "crowMs": 73.6,
-      "composeMs": 471.5,
-      "speedupX": 6.4
+      "crowMs": 23.7,
+      "composeMs": 339.8,
+      "speedupX": 14.4
     },
     "updateOne": {
-      "crowMs": 3.2,
-      "composeMs": 103.2,
-      "speedupX": 32.7
+      "crowMs": 1.3,
+      "composeMs": 53.8,
+      "speedupX": 40.7
     },
     "updateTenth": {
-      "crowMs": 26.2,
-      "composeMs": 112.5,
-      "speedupX": 4.3
+      "crowMs": 16.2,
+      "composeMs": 65,
+      "speedupX": 4
+    },
+    "lazyUpdateOne": {
+      "crowMs": 1.4,
+      "composeMs": 2,
+      "speedupX": 1.4
+    },
+    "lazyUpdateTen": {
+      "crowMs": 6.1,
+      "composeMs": 15.8,
+      "speedupX": 2.6
     },
     "javaHeap": {
-      "crowKb": 1309,
-      "composeKb": 20649,
-      "crowMb": 1.28,
+      "crowKb": 1285,
+      "composeKb": 20704,
+      "crowMb": 1.25,
       "composeMb": 20.2,
-      "reductionX": 15.8
+      "reductionX": 16.1
     },
     "gcDuringMount": {
       "crowSamples": 0,
@@ -40,35 +51,39 @@ export const LANDING_BENCHMARKS = {
     }
   },
   "pokedex": {
-    "session": "2026-11-23 · 120 Hz",
+    "session": "2026-12-26 · 120 Hz",
     "sources": [
-      "docs/benchmarks/pokedex-photon-phone-sd695-2026-11-23.jsonl",
-      "docs/benchmarks/pokedex-compose-phone-sd695-2026-11-23.jsonl"
+      "docs/benchmarks/phone-sd695-2026-12-26/pokedex.jsonl"
     ],
     "coldStart": {
-      "crowMs": 394,
-      "composeMs": 462.5,
-      "ratioX": 0.85,
-      "runs": 10
+      "crowMs": 342,
+      "composeMs": 388,
+      "viewsMs": 362,
+      "ratioX": 0.88,
+      "runs": 15
     },
     "jankyFramesPerRunMedian": {
-      "crowPct": 0.39,
-      "composePct": 0.88,
-      "ratioX": 0.44,
-      "scrollRuns": 5
+      "crowPct": 0.2,
+      "composePct": 0.1,
+      "viewsPct": 0.74,
+      "ratioX": 2.02,
+      "scrollRuns": 9
     },
     "frameP50Ms": {
-      "crow": 11,
-      "compose": 14
+      "crow": 9,
+      "compose": 7,
+      "views": 9
     },
     "frameP99Ms": {
-      "crow": 23,
-      "compose": 29
+      "crow": 12,
+      "compose": 11,
+      "views": 17
     },
     "pssMb": {
-      "crow": 156.9,
-      "compose": 175.1,
-      "ratioX": 0.9
+      "crow": 113.6,
+      "compose": 182,
+      "views": 149.1,
+      "ratioX": 0.62
     }
   },
   "hotReload": {
