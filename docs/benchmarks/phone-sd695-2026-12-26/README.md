@@ -45,6 +45,8 @@ The old build is as slow as the new one today, so the phone's state changed, not
 
 ## Pokédex, offline data
 
+**Replaced by [a corrected session](../pokedex-sd695-2026-12-26/README.md) the same day.** Here Crow's cards had no shadow, Crow didn't draw edge to edge, and the apps' themes could differ.
+
 [Raw](pokedex.jsonl). Same apps, mock server and launch extras as [2026-12-13](../pokedex-offline-sd695-2026-12-13/README.md). Three rounds in rotated order; before each app the script waited for 36.0 °C, and every scroll run was at 35.8–36.1 °C. Medians of 15 cold starts and 9 scroll runs per app.
 
 | | Views | Compose | Crow |

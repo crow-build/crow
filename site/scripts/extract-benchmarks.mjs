@@ -153,7 +153,7 @@ function lazySummary({ crow, compose }) {
 // 2. Pokédex real-app benchmark — 2026-12-26 session (120 Hz, Snapdragon 695), every app
 //    on the same offline data. Same aggregation as benchmarks/pokedex/summarize.py
 // ---------------------------------------------------------------------------
-const POKEDEX_FILE = "phone-sd695-2026-12-26/pokedex.jsonl";
+const POKEDEX_FILE = "pokedex-sd695-2026-12-26/pokedex.jsonl";
 
 function summarizePokedex(app) {
   const rows = readJsonl(POKEDEX_FILE).filter((r) => r.app === app);

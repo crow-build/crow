@@ -53,37 +53,37 @@ export const LANDING_BENCHMARKS = {
   "pokedex": {
     "session": "2026-12-26 · 120 Hz",
     "sources": [
-      "docs/benchmarks/phone-sd695-2026-12-26/pokedex.jsonl"
+      "docs/benchmarks/pokedex-sd695-2026-12-26/pokedex.jsonl"
     ],
     "coldStart": {
-      "crowMs": 342,
-      "composeMs": 388,
-      "viewsMs": 362,
-      "ratioX": 0.88,
+      "crowMs": 346,
+      "composeMs": 411,
+      "viewsMs": 375,
+      "ratioX": 0.84,
       "runs": 15
     },
     "jankyFramesPerRunMedian": {
-      "crowPct": 0.2,
+      "crowPct": 0.15,
       "composePct": 0.1,
-      "viewsPct": 0.74,
-      "ratioX": 2.02,
+      "viewsPct": 10.89,
+      "ratioX": 1.5,
       "scrollRuns": 9
     },
     "frameP50Ms": {
       "crow": 9,
       "compose": 7,
-      "views": 9
+      "views": 12
     },
     "frameP99Ms": {
       "crow": 12,
-      "compose": 11,
-      "views": 17
+      "compose": 13,
+      "views": 20
     },
     "pssMb": {
-      "crow": 113.6,
-      "compose": 182,
-      "views": 149.1,
-      "ratioX": 0.62
+      "crow": 110.3,
+      "compose": 179.9,
+      "views": 146.9,
+      "ratioX": 0.61
     }
   },
   "hotReload": {
