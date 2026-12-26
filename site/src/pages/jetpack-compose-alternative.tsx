@@ -14,8 +14,13 @@ export function getConfig() {
 }
 
 export default function Compare() {
-  const { coldStart, jankyFramesPerRunMedian: frames } =
-    LANDING_BENCHMARKS.pokedex;
+  const {
+    coldStart,
+    jankyFramesPerRunMedian: frames,
+    frameP50Ms,
+    frameP99Ms,
+    pssMb,
+  } = LANDING_BENCHMARKS.pokedex;
   return (
     <article className="wrap chapter">
       <div className="prose-block">
@@ -68,11 +73,15 @@ export default function Compare() {
         </p>
         <h2 className="section-title">What does a device run tell us?</h2>
         <p>
-          In the repository’s Pokédex release comparison on one Snapdragon 695
-          phone at 120 Hz, median janky frames across {frames.scrollRuns} scroll
-          runs were {frames.crowPct}% for Crow and {frames.composePct}% for
-          Compose. Cold starts across {coldStart.runs} runs measured{" "}
-          {coldStart.crowMs} ms and {coldStart.composeMs} ms respectively.
+          In the repository’s offline Pokédex release comparison on one
+          Snapdragon 695 phone at 120 Hz, Compose scrolled slightly smoother
+          across {frames.scrollRuns} scroll runs (p50 {frameP50Ms.compose} vs{" "}
+          {frameP50Ms.crow} ms, p99 {frameP99Ms.compose} vs {frameP99Ms.crow}{" "}
+          ms, median janky frames {frames.composePct.toFixed(2)}% vs{" "}
+          {frames.crowPct.toFixed(2)}%). Crow led on cold start across{" "}
+          {coldStart.runs} launches ({coldStart.crowMs} vs {coldStart.composeMs}{" "}
+          ms) and memory after scrolling ({pssMb.crow.toFixed(1)} vs{" "}
+          {pssMb.compose.toFixed(1)} MB PSS).
         </p>
         <p>
           These results describe two implementations of one workload. Measure

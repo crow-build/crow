@@ -1,24 +1,5 @@
 import { LANDING_BENCHMARKS as measurements } from "./benchmarks.generated";
 
-// Views baseline from the same 2026-11-23 Pokédex session on Snapdragon 695
-// (docs/benchmarks/pokedex-views-phone-sd695-2026-11-23.jsonl, benchmarks.mdx).
-const POKEDEX_VIEWS = {
-  coldStartMs: 507.5,
-  jankPct: 0.39,
-  frameP50Ms: 9,
-  frameP99Ms: 17,
-} as const;
-
-// Memory from the later offline run, where all three apps show the same data and Crow has the
-// node-memory work (docs/benchmarks/pokedex-offline-sd695-2026-12-13/README.md, pokedex-4way.jsonl:
-// median PSS of 9 scroll runs per app, in MiB as the README reports it). Its frame times were skewed
-// by the phone heating up, so only memory is taken from it.
-const POKEDEX_MEMORY_2026_12_13 = {
-  crowMb: 105.0,
-  composeMb: 173.9,
-  viewsMb: 146.9,
-} as const;
-
 type BarRow = {
   metric: string;
   crow: string;
@@ -32,36 +13,54 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
 
   const e1Rows: BarRow[] = [
     {
-      metric: "Update 1 of 1,000 rows",
-      crow: `${e1.updateOne.crowMs} ms`,
-      compose: `${e1.updateOne.composeMs} ms`,
-      ratio: `${e1.updateOne.speedupX}× faster`,
+      metric: "Lazy list: update 10 visible rows",
+      crow: `${e1.lazyUpdateTen.crowMs.toFixed(1)} ms`,
+      compose: `${e1.lazyUpdateTen.composeMs.toFixed(1)} ms`,
+      ratio: `${e1.lazyUpdateTen.speedupX.toFixed(1)}× faster`,
+      crowPct: Math.round(
+        (e1.lazyUpdateTen.crowMs / e1.lazyUpdateTen.composeMs) * 100,
+      ),
+    },
+    {
+      metric: "Lazy list: update 1 visible row",
+      crow: `${e1.lazyUpdateOne.crowMs.toFixed(1)} ms`,
+      compose: `${e1.lazyUpdateOne.composeMs.toFixed(1)} ms`,
+      ratio: `${e1.lazyUpdateOne.speedupX.toFixed(1)}× faster`,
+      crowPct: Math.round(
+        (e1.lazyUpdateOne.crowMs / e1.lazyUpdateOne.composeMs) * 100,
+      ),
+    },
+    {
+      metric: "Eager: update 1 of 1,000 rows",
+      crow: `${e1.updateOne.crowMs.toFixed(1)} ms`,
+      compose: `${e1.updateOne.composeMs.toFixed(1)} ms`,
+      ratio: `${e1.updateOne.speedupX.toFixed(1)}× faster`,
       crowPct: Math.max(
         3,
         Math.round((e1.updateOne.crowMs / e1.updateOne.composeMs) * 100),
       ),
     },
     {
-      metric: "Update every 10th row",
-      crow: `${e1.updateTenth.crowMs} ms`,
-      compose: `${e1.updateTenth.composeMs} ms`,
-      ratio: `${e1.updateTenth.speedupX}× faster`,
+      metric: "Eager: update every 10th row",
+      crow: `${e1.updateTenth.crowMs.toFixed(1)} ms`,
+      compose: `${e1.updateTenth.composeMs.toFixed(1)} ms`,
+      ratio: `${e1.updateTenth.speedupX.toFixed(1)}× faster`,
       crowPct: Math.round(
         (e1.updateTenth.crowMs / e1.updateTenth.composeMs) * 100,
       ),
     },
     {
-      metric: "Mount 1,000 rows",
-      crow: `${e1.create.crowMs} ms`,
-      compose: `${e1.create.composeMs} ms`,
-      ratio: `${e1.create.speedupX}× faster`,
+      metric: "Eager: mount 1,000 rows",
+      crow: `${e1.create.crowMs.toFixed(1)} ms`,
+      compose: `${e1.create.composeMs.toFixed(1)} ms`,
+      ratio: `${e1.create.speedupX.toFixed(1)}× faster`,
       crowPct: Math.round((e1.create.crowMs / e1.create.composeMs) * 100),
     },
     {
       metric: "Retained Java heap",
       crow: `${e1.javaHeap.crowMb} MB`,
-      compose: `${e1.javaHeap.composeMb} MB`,
-      ratio: `${e1.javaHeap.reductionX}× less`,
+      compose: `${e1.javaHeap.composeMb.toFixed(1)} MB`,
+      ratio: `${e1.javaHeap.reductionX.toFixed(1)}× less`,
       crowPct: Math.max(
         4,
         Math.round((e1.javaHeap.crowKb / e1.javaHeap.composeKb) * 100),
@@ -71,28 +70,28 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
 
   const pokedexRows = [
     {
-      metric: `Cold start`,
+      metric: "Cold start",
       crow: `${pokedex.coldStart.crowMs} ms`,
       compose: `${pokedex.coldStart.composeMs} ms`,
-      views: `${POKEDEX_VIEWS.coldStartMs} ms`,
+      views: `${pokedex.coldStart.viewsMs} ms`,
     },
     {
-      metric: `Janky frames`,
-      crow: `${pokedex.jankyFramesPerRunMedian.crowPct}%`,
-      compose: `${pokedex.jankyFramesPerRunMedian.composePct}%`,
-      views: `${POKEDEX_VIEWS.jankPct}%`,
+      metric: "Janky frames",
+      crow: `${pokedex.jankyFramesPerRunMedian.crowPct.toFixed(2)}%`,
+      compose: `${pokedex.jankyFramesPerRunMedian.composePct.toFixed(2)}%`,
+      views: `${pokedex.jankyFramesPerRunMedian.viewsPct.toFixed(2)}%`,
     },
     {
       metric: "Frame p50 / p99",
       crow: `${pokedex.frameP50Ms.crow} / ${pokedex.frameP99Ms.crow} ms`,
       compose: `${pokedex.frameP50Ms.compose} / ${pokedex.frameP99Ms.compose} ms`,
-      views: `${POKEDEX_VIEWS.frameP50Ms} / ${POKEDEX_VIEWS.frameP99Ms} ms`,
+      views: `${pokedex.frameP50Ms.views} / ${pokedex.frameP99Ms.views} ms`,
     },
     {
-      metric: "Memory (PSS), 2026-12-13*",
-      crow: `${POKEDEX_MEMORY_2026_12_13.crowMb.toFixed(1)} MB`,
-      compose: `${POKEDEX_MEMORY_2026_12_13.composeMb} MB`,
-      views: `${POKEDEX_MEMORY_2026_12_13.viewsMb} MB`,
+      metric: "Memory (PSS)",
+      crow: `${pokedex.pssMb.crow.toFixed(1)} MB`,
+      compose: `${pokedex.pssMb.compose.toFixed(1)} MB`,
+      views: `${pokedex.pssMb.views.toFixed(1)} MB`,
     },
   ];
 
@@ -119,12 +118,14 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
               <span>{pokedex.session}</span>
             </div>
             <p className="panel-note">
-              Two-column <code>LazyVerticalGrid</code> ({pokedex.coldStart.runs}{" "}
+              Same offline dataset in all three apps ({pokedex.coldStart.runs}{" "}
               cold starts, {pokedex.jankyFramesPerRunMedian.scrollRuns} scroll
-              runs). Views keeps the lower median frame time; Crow starts fastest
-              and matches Views’ median scroll jank. *Memory is from the
-              2026-12-13 run with the same offline data in all three apps, where
-              Crow uses the least.
+              runs at 35.8–36.1 °C). Compose scrolls slightly smoother (p50{" "}
+              {pokedex.frameP50Ms.compose} vs {pokedex.frameP50Ms.crow} ms, p99{" "}
+              {pokedex.frameP99Ms.compose} vs {pokedex.frameP99Ms.crow} ms, janky{" "}
+              {pokedex.jankyFramesPerRunMedian.composePct.toFixed(2)}% vs{" "}
+              {pokedex.jankyFramesPerRunMedian.crowPct.toFixed(2)}%). Crow wins
+              cold start and memory.
             </p>
             <div
               className="bench-table-wrap"
@@ -158,17 +159,18 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
           <div className="evidence-panel">
             <div className="panel-head">
               <h3>E1 · {e1.rows.toLocaleString()} reactive rows</h3>
-              <span>Crow vs best Compose</span>
+              <span>{e1.session} · Crow vs best Compose</span>
             </div>
             <p className="panel-note">
-              Eager 1,000-row column with per-row signals and derived labels.
-              Mount recorded{" "}
+              Same rows in each framework’s lazy list (top two) and in an eager
+              1,000-row scroll column (bottom four). At eager mount, Crow skips
+              draw recording for off-screen rows while Compose records all
+              1,000, and recorded{" "}
               <strong>
                 {e1.gcDuringMount.crowSamples} /{" "}
                 {e1.gcDuringMount.crowTotalSamples}
               </strong>{" "}
-              GC pauses in Crow vs{" "}
-              {e1.gcDuringMount.composeSamples} /{" "}
+              GC pauses vs {e1.gcDuringMount.composeSamples} /{" "}
               {e1.gcDuringMount.composeTotalSamples} in Compose.
             </p>
             <dl className="bench-bars">
