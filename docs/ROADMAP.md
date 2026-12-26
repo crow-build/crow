@@ -26,7 +26,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - `TextField`: check the input-method matrix on devices.
 - Splash: deep-link launches and API 26–30 recordings ([SPLASH.md](benchmarks/SPLASH.md)).
 - Headless: `delay()` on the virtual clock, and `File` images, which abort Robolectric's native runtime in the chat UI (`java/nio/IntBuffer`).
-- App functions: let assistants such as Gemini call a Crow app's functions, from one annotation. Proposed ([APP-FUNCTIONS.md](proposal/APP-FUNCTIONS.md)), after the phone measurements; it starts with an Android 16 check.
+- App functions: let assistants such as Gemini call a Crow app's functions, from one annotation. Proposed ([APP-FUNCTIONS.md](proposal/APP-FUNCTIONS.md)), after the phone measurements. Checked on Android 16 and 17; next is slice AF1.
 - Agent bridge: a recording of a real model driving the mixer demo on a phone; app work that runs during an act still lands in that act's `changes` ([AGENT-BRIDGE.md](proposal/AGENT-BRIDGE.md)).
 - `crow-lens`: refocus and rename, waiting for the founder's direction.
 - 0.2: remove the `TestProcessHost` and `TestAppHost` aliases from `crow-ui-test`.

@@ -1,6 +1,6 @@
 # App functions: let assistants use a Crow app
 
-Status: proposal, 2026-12-24, revised 2026-12-26 after Gemini's review (§12). Replaces step B4 of [AGENT-BRIDGE.md](AGENT-BRIDGE.md). Nothing here is built.
+Status: proposal, 2026-12-24, revised 2026-12-26 after Gemini's review (§12). Replaces step B4 of [AGENT-BRIDGE.md](AGENT-BRIDGE.md). AF0 is done (§2); nothing else is built.
 
 Android's [AppFunctions](https://developer.android.com/ai/appfunctions) let an app offer functions ("create a task") that assistants such as Gemini find and call without opening the app. This document gives Crow apps that in one annotation. Android 16 and newer; on older versions the service is switched off.
 
@@ -42,22 +42,36 @@ That is all. The build writes the schema, the service and the manifest entry. If
 
 ## 2. What we measured
 
-A throwaway app with a hand-written service and schema, built with `crow build` 0.1.4 and called with `adb shell cmd app_function` on an Android 17 emulator (API 37.0):
+A throwaway app with a hand-written service and schema, built with `crow build` 0.1.4 and called with `adb shell cmd app_function` on an Android 17 emulator (API 37.0). A second app repeated it on 2026-12-26 and also ran on an Android 16 emulator (API 36, image r07), where the app called its own functions:
 
 | Checked | Result |
 |---|---|
-| App closed, force-stopped, open, R8 release build | All work. Android starts the process, and calls arrive on the main thread. |
-| Input checks | Android does none. A wrong type read back as `null`; whether that can be told apart from an omitted value is open (AF0). A missing required value, a wrong type, an unknown enum value and an unknown parameter all reach the app. |
+| App closed, force-stopped, open, R8 release build | All work. Android starts the process, and calls arrive on the main thread (not on Android 16, below). |
+| Input checks | Android does none. A wrong type arrives as what it is (`"abc"` as `String[]`), so it can be told apart from an omitted value, though Android's typed getters return `null` for both. Several values can arrive for a single one. A missing required value, a wrong type, an unknown enum value and an unknown parameter all reach the app. |
 | Numbers | Integers arrive as `long`, with no range check: 9999999999 reached an `int` parameter. A `double` sent as `2` arrives as a `long`. |
-| Omitted values | Absent, so they can be told apart from `0` or `false`. An empty list is absent too. |
+| Omitted values | Absent, and so is a JSON `null`, so they can be told apart from `0` or `false`. An empty list is absent too. |
 | An exception thrown by the function | Its message goes to the caller, whatever it says. |
 | Caller gives up | The cancellation signal fires. Work goes on unless the app stops it. |
 | A mistake in the schema file | The whole file is ignored. Only the system log says so. |
 | Google's `app_functions_schema.xsd` left out | Calls still work, but parameters vanish from what assistants see. |
 | Turning a function on or off from the app | Works. A disabled call never reaches the app. |
-| After installing | Functions are listed within 2 to 6 seconds. Two calls right after that failed with a system error (2000). |
+| After installing | Functions are listed within 2 to 6 seconds, but after more than 20 right after a boot. Two calls right after that failed with a system error (2000). |
 
-Not tested: Android 16, Android 17.2's access levels, and Gemini itself, which needs a Play developer account and Google's preview program.
+| Error 1500, which the platform has no constant for | Arrives with its message, on both versions. |
+| A result of 3 million characters | Arrives, on both versions. |
+
+Android 16 differs in ways that matter:
+
+| Checked on Android 16 | Result |
+|---|---|
+| Only the newer file (`android.app.appfunctions.v2`) | **No function exists.** Every call fails with 1003. |
+| Only the older file (`android.app.appfunctions`), or both | Works. Android 17 accepts both side by side. |
+| Thread | Calls arrive on a background thread. |
+| What an assistant can read | On this image only the function's name and whether it is on: no description, no parameters. Phones with a newer AppSearch system module may show more; not checked. |
+| `adb shell cmd app_function` | Doesn't exist. |
+| Errors, turning functions on, cancelling | As on Android 17. |
+
+Not tested: a physical phone, Android 17.2's access levels, and Gemini itself, which needs a Play developer account and Google's preview program.
 
 ## 3. Principles
 
@@ -96,7 +110,7 @@ fun notFound(message: String): Nothing
 - **Registered in the process entry**, like notification actions and jobs. Android can start the process just to call a function. The app builds the object itself, by hand or from its `@AppGraph`, so nothing new is needed for injection. An app without a `@CrowApplication` entry gets the same build error as for the rest of `android.system`.
 - **`register` fails loudly.** An object without `@AppFunction` functions, or a name that is already registered, throws at process start.
 - **`setEnabled` takes effect at once and is never lost.** Crow saves the wanted state, returns, and tells Android in the background; the last call wins. Until Android has listed the functions, which takes a few seconds, its own call can fail, so Crow tries again, also after a restart. The service checks the saved state itself. The state is kept out of backups, so a new phone doesn't start with functions on that need a signed-in user. Before Android 16 it does nothing.
-- **A function's name is its id.** Names must be unique in the app, because assistants and saved on/off states refer to them. Renaming one is a breaking change. Only letters, digits and `_`.
+- **A function's name is its id.** Names must be unique in the app, because assistants and saved on/off states refer to them. Renaming one is a breaking change. Only letters, digits and `_`. A clear name matters most: on Android 16 it may be all an assistant sees.
 - **`@AppFunction` goes on public, final member functions of a class or object**, `suspend` or not. Compile errors: generics, `vararg`, extension functions, overrides, `@Ui` functions, and owners that are abstract, inner, local, interfaces or value classes.
 - **`invalidArgument` and `notFound` throw.** A `runCatching` around them swallows the answer; their KDoc says so.
 
@@ -120,8 +134,8 @@ In a data class used as input, only a nullable property is optional. Its Kotlin 
 
 1. Android binds `crow.system.CrowAppFunctionService`. The process entry has already run.
 2. Crow finds the function by name and checks that it is on.
-3. Crow checks every argument and reports all problems at once, by name: `priority must be Low, Normal or High, not "urgent"`, or `item.title is missing` for a nested one. Unknown parameters are ignored and logged in debug builds.
-4. The function runs as a coroutine on the main thread, where Crow's state lives. Slow work moves off it as anywhere else in a Crow app. Two calls can overlap, like two button handlers.
+3. Crow checks every argument, by its actual type and not through Android's typed getters, and reports all problems at once, by name: `priority must be Low, Normal or High, not "urgent"`, or `item.title is missing` for a nested one. Unknown parameters are ignored and logged in debug builds.
+4. The function runs as a coroutine on the main thread, where Crow's state lives. Android 16 calls on a background thread, so Crow always switches. Slow work moves off it as anywhere else in a Crow app. Two calls can overlap, like two button handlers.
 5. The result goes back exactly once, even if the caller gives up as the function finishes. Giving up cancels the coroutine.
 
 | What happens | Assistant gets |
@@ -130,9 +144,9 @@ In a data class used as input, only a nullable property is optional. Its Kotlin 
 | `invalidArgument`, or a failed check | 1001 and the message |
 | The function is off | 1002 |
 | Unknown name, or never registered | 1003. The log says it wasn't registered in the process entry. |
-| `notFound` | 1500 and the message. Google's library uses this code; the platform has no constant for it (AF0 checks that it arrives). |
+| `notFound` | 1500 and the message. Google's library uses this code; the platform has no constant for it. |
 | The caller gave up | 2001 |
-| Any other exception, or a result too big to send | 3000 and "createTask failed". The details go to the app's log, never to the caller. |
+| Any other exception | 3000 and "createTask failed". The details go to the app's log, never to the caller. |
 
 ## 6. How the build does it
 
@@ -140,7 +154,7 @@ The compiler does the work; packaging only collects it.
 
 1. **Compile.** `crow-compiler` checks each `@AppFunction` and makes its class implement an internal interface, with code that checks the arguments, calls the function and encodes the result. `register` uses that interface, so there is no reflection and nothing for R8 to be told. For an omitted argument the code evaluates a copy of the parameter's own default expression, in order, so a default may use the parameters before it.
 2. **Describe.** The compiler also reads the function's KDoc and stores shape and text as JSON in an annotation on the function, kept in the class file and out of the release app. One per function, because a class-file string can't pass 64 KB.
-3. **Package.** Both build paths read those annotations from the app's compiled classes, before R8, and write `assets/crow_app_functions.xml` next to Google's schema file. One shared writer in `crow-codegen` does this for `crow-build` and Gradle, so they can't drift. It needs a class-file reader there (ASM), its first dependency.
+3. **Package.** Both build paths read those annotations from the app's compiled classes, before R8, and write two files next to Google's schema file: `assets/crow_app_functions.xml` with everything, and `assets/crow_app_functions_v1.xml` with only names and on/off defaults, without which Android 16 finds nothing. One shared writer in `crow-codegen` does this for `crow-build` and Gradle, so they can't drift. It needs a class-file reader there (ASM), its first dependency.
 4. **Manifest.** `CrowSystemManifestContributor` adds the service when `appFunctions` is on (§7).
 
 The build runs in this order: manifest, then compile, then schema. The manifest step can't know whether the code has functions, which is why there is a config flag.
@@ -149,9 +163,9 @@ The build runs in this order: manifest, then compile, then schema. The manifest 
 
 **Only function KDoc is used.** Text on data classes and enums isn't passed on in the first version; it sits in other files, where the same staleness would return.
 
-**Work this needs in `crow-build`:** a release bundle packs its assets before Kotlin compiles, so `AabPackager` must also take files made afterwards. Gradle already does the same for symbol fonts ([symbol-fonts.gradle.kts](../../gradle/symbol-fonts.gradle.kts)). `checkBuildParity` compares asset names only, in the APK only; it must compare the contents of these two files, in the bundle too.
+**Work this needs in `crow-build`:** a release bundle packs its assets before Kotlin compiles, so `AabPackager` must also take files made afterwards. Gradle already does the same for symbol fonts ([symbol-fonts.gradle.kts](../../gradle/symbol-fonts.gradle.kts)). `checkBuildParity` compares asset names only, in the APK only; it must compare the contents of these files, in the bundle too.
 
-**Google's schema file** (`app_functions_schema.xsd`, Apache 2.0) ships inside `crow-codegen`, is credited in ACKNOWLEDGMENTS and NOTICE, and is packed only into apps with `appFunctions` on.
+**Google's schema file** (`app_functions_schema.xsd`, Apache 2.0) ships inside `crow-codegen`, is credited in ACKNOWLEDGMENTS and NOTICE, and is packed only into apps with `appFunctions` on. Despite its name it isn't standard XML Schema (it uses `xs:documentType` and `cardinality`), so ordinary validators reject it.
 
 **Build errors:** two functions with one name; `@AppFunction` without `appFunctions` in the config, or the reverse; no KDoc on a function (an assistant can't choose a function that isn't described). **Warning:** a parameter without KDoc.
 
@@ -182,7 +196,7 @@ The build runs in this order: manifest, then compile, then schema. The manifest 
 
 `FakeAppFunctions` is what `process.appFunctions` is in tests, like `FakeWork` for jobs. `call` runs the same generated checks as a real call and copies Android's habits: whole numbers arrive as `Long`, empty lists as absent.
 
-On a device, `crow functions` lists what Android actually registered, and `crow functions call createTask '{"title":"Milk"}'` runs one. If Android dropped the schema, the command finds the reason in the system log and prints it. It takes the CLI's usual `--device`, `--flavor` and `--json`, and says so when the device is older than Android 16.
+On a device, `crow functions` lists what Android actually registered, and `crow functions call createTask '{"title":"Milk"}'` runs one. If Android dropped the schema, the command finds the reason in the system log and prints it. It takes the CLI's usual `--device`, `--flavor` and `--json`, and needs Android 17: Android 16 has no such command, and `crow functions` says so.
 
 ## 9. Alternatives
 
@@ -199,10 +213,10 @@ On a device, `crow functions` lists what Android actually registered, and `crow 
 
 | Slice | What | Proof |
 |---|---|---|
-| AF0 | Unknowns, before any product code. On Android 16 (needs a system image download): the manifest properties, the `<id>` rule, error 1500, `cmd app_function`. On both versions: does a wrong type look different from an omitted value? If not, a wrong type for an *optional* parameter silently becomes its default, and the docs must say so. | Answers in §2, or this design changes. |
+| AF0 | Done 2026-12-26: Android 16, wrong types, error 1500, large results. It added the second file and the thread switch. | §2. |
 | AF1 | API, compiler checks, generated code and recorded lookups, for simple types and enums. `FakeAppFunctions`. | Compiler tests for every error. Property test: any JSON input gives a value or an error, never a crash. Robolectric tests with real `GenericDocument`s, and on API 34 that nothing loads an Android 16 class. |
-| AF2 | Schema writer, manifest and config, in both build paths, bundles included. One function in the Showcase. | The XML is valid against Google's schema file in a JVM test. `checkBuildParity` with the content checks of §6. Incremental tests: edit KDoc, a parameter, an enum; add and remove a function. Listed and called on an emulator, debug and R8 release. |
-| AF3 | Data classes, lists, `setEnabled`, `crow functions`. Docs page and skill. | An incremental test with a nested type. Emulator runs of §2's table, plus a result too big to send and a locked phone. |
+| AF2 | Schema writer, manifest and config, in both build paths, bundles included. One function in the Showcase. | A JVM test reads Google's schema file and checks every element, type and count in our XML against it, and that each nested element has an `<id>`. `checkBuildParity` with the content checks of §6. Incremental tests: edit KDoc, a parameter, an enum; add and remove a function. Listed and called on an Android 17 emulator, debug and R8 release; called on an Android 16 one. |
+| AF3 | Data classes, lists, `setEnabled`, `crow functions`. Docs page and skill. | An incremental test with a nested type. Emulator runs of §2's tables, plus a locked phone. |
 | AF4 | Dates; files and images; asking the user to continue on a screen; the same functions as tools for an app's own agent (`crow-agent`). Each designed when an app needs it. | |
 
 A Gemini test comes whenever there is a Play account. Raven is the first user, with a function such as "ask a raven".
