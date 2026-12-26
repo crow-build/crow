@@ -56,7 +56,6 @@ A throwaway app with a hand-written service and schema, built with `crow build` 
 | Google's `app_functions_schema.xsd` left out | Calls still work, but parameters vanish from what assistants see. |
 | Turning a function on or off from the app | Works. A disabled call never reaches the app. |
 | After installing | Functions are listed within 2 to 6 seconds, but after more than 20 right after a boot. Two calls right after that failed with a system error (2000). |
-
 | Error 1500, which the platform has no constant for | Arrives with its message, on both versions. |
 | A result of 3 million characters | Arrives, on both versions. |
 
