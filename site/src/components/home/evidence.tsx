@@ -120,12 +120,15 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
             <p className="panel-note">
               Same offline dataset in all three apps ({pokedex.coldStart.runs}{" "}
               cold starts, {pokedex.jankyFramesPerRunMedian.scrollRuns} scroll
-              runs at 35.8–36.1 °C). Compose scrolls slightly smoother (p50{" "}
-              {pokedex.frameP50Ms.compose} vs {pokedex.frameP50Ms.crow} ms, p99{" "}
-              {pokedex.frameP99Ms.compose} vs {pokedex.frameP99Ms.crow} ms, janky{" "}
+              runs at 33.2–34.1 °C, light theme). Scrolling between Compose and
+              Crow is too close to call (p50 {pokedex.frameP50Ms.compose} vs{" "}
+              {pokedex.frameP50Ms.crow} ms, p99 {pokedex.frameP99Ms.compose} vs{" "}
+              {pokedex.frameP99Ms.crow} ms, janky{" "}
               {pokedex.jankyFramesPerRunMedian.composePct.toFixed(2)}% vs{" "}
               {pokedex.jankyFramesPerRunMedian.crowPct.toFixed(2)}%). Crow wins
-              cold start and memory.
+              cold start and memory. Views had an unrepresentative bad session
+              here ({pokedex.jankyFramesPerRunMedian.viewsPct.toFixed(2)}% janky
+              vs 0.74% hours earlier with the same APK).
             </p>
             <div
               className="bench-table-wrap"

@@ -1060,6 +1060,7 @@ internal class GlassSurface(
         sh.setTranslationX(r[0] - margin)
         sh.setTranslationY(r[1] - margin)
         val outline = Outline()
+        outline.alpha = 1f // 0 by default, which casts no shadow
         outline.setRoundRect(
             0,
             0,

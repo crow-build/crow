@@ -13,7 +13,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 ## Performance
 
 - Scrolling a Raven chat within 8.33 ms (the chat's own glass sits at the budget), card interaction p99 under 6 ms, card streaming's total p99, and the first tall block of a reply. Numbers so far: [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [GENUI.md](benchmarks/GENUI.md), [STREAM.md](benchmarks/STREAM.md).
-- Pokédex scrolling against Compose: frame time p50 is 9 ms against 7, p99 12 against 11 ([2026-12-26](benchmarks/phone-sd695-2026-12-26/README.md)). Trace both first to see where the 2 ms goes.
+- Pokédex scrolling against Compose is [too close to call](benchmarks/pokedex-sd695-2026-12-26/README.md) on the SD695, probably because the GPU changes clock mid-run. A phone with root, or another chip, would settle it.
 - Glass frame tail against HooshOne and Kyant: p99 22 ms against 14 and 15, unchanged since 2026-12-13 ([GLASS.md](benchmarks/GLASS.md)).
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
