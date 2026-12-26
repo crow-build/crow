@@ -1,5 +1,7 @@
 # Screen transitions: what they cost
 
+**Latest numbers: [2026-12-26](phone-sd695-2026-12-26/README.md)**, every phone benchmark repeated on one build. This page keeps the method and the history.
+
 Question: do Crow's animated screen transitions (Crow UI's `SlideNavTransition`, which moves layers and draws frames without visiting the tree) add jank compared with switching screens instantly?
 
 ## Method

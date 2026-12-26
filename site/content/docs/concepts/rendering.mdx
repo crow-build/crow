@@ -89,7 +89,7 @@ When a user taps a button on Android:
 4. **Measure and layout (only if layout-dirty):** `CrowView` re-measures only dirty paths whose constraints changed.
 5. **Record and draw:** dirty `RenderNode` layers and chunks re-record; clean `RenderNode`s replay on the GPU without running Kotlin code.
 
-In the E1 release benchmark on a Snapdragon 695 phone, updating 1 of 1,000 non-lazy rows measured **3.16 ms** in Crow vs **103.22 ms** in Jetpack Compose (**32.7× faster**, [Benchmarks](/docs/reference/benchmarks)).
+In the E1 release benchmark on a Snapdragon 695 phone, updating 1 of 1,000 non-lazy rows took **1.32 ms** in Crow vs **53.8 ms** in Jetpack Compose (**40.7×**). In each framework's lazy list—the layout most apps use—updating 1 visible row took **1.40 ms** vs **2.03 ms** (**1.4×**), and updating 10 visible rows took **6.1 ms** vs **15.8 ms** (**2.6×**; [Benchmarks](/docs/reference/benchmarks)).
 
 ## Next
 

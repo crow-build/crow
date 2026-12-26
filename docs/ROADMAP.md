@@ -6,15 +6,15 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Now
 
-1. **Measure again on the phone.** The published comparisons with Compose and Views predate the text shaping work of 2026-12-19. Snapdragon 695 at 120 Hz, release builds, phone cool: E1, Pokédex, glass-lab, stream-md, transitions, Showcase Stack. New in E1: updates inside a lazy list (`benchmarks/e1/run.sh 3 1000 lazy-update`), because the published update numbers come from a list that isn't lazy. Update the README and site from the results.
-2. **Split `LNode`** (`crow-ui`), with E1 and Pokédex numbers before and after, so it waits for item 1.
-3. **Release 0.1.5** with everything merged since 0.1.4. The first release to publish `maven-metadata.xml` on `maven.crow.build`, so Gradle version ranges and update bots can see Crow's versions. Maven Central gets at most one release a month, the founder's pick.
-4. **Daily use of Raven on a released build**, on the founder's phone. The one part of the 0.1 bar still open.
+1. **Split `LNode`** (`crow-ui`), with E1 and Pokédex numbers before and after, both builds in one session ([2026-12-26](benchmarks/phone-sd695-2026-12-26/README.md) is the current record).
+2. **Release 0.1.5** with everything merged since 0.1.4. The first release to publish `maven-metadata.xml` on `maven.crow.build`, so Gradle version ranges and update bots can see Crow's versions. Maven Central gets at most one release a month, the founder's pick.
+3. **Daily use of Raven on a released build**, on the founder's phone. The one part of the 0.1 bar still open.
 
 ## Performance
 
 - Scrolling a Raven chat within 8.33 ms (the chat's own glass sits at the budget), card interaction p99 under 6 ms, card streaming's total p99, and the first tall block of a reply. Numbers so far: [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [GENUI.md](benchmarks/GENUI.md), [STREAM.md](benchmarks/STREAM.md).
-- Glass frame tail against HooshOne and Kyant ([GLASS.md](benchmarks/GLASS.md)).
+- Pokédex scrolling against Compose: frame time p50 is 9 ms against 7, p99 12 against 11 ([2026-12-26](benchmarks/phone-sd695-2026-12-26/README.md)). Trace both first to see where the 2 ms goes.
+- Glass frame tail against HooshOne and Kyant: p99 22 ms against 14 and 15, unchanged since 2026-12-13 ([GLASS.md](benchmarks/GLASS.md)).
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
 - Compiler output: app classes at or below 1.0× Compose (1.12× now, [E2.md](benchmarks/E2.md)), with a single `ThunkTable` (CC5 in [CORE-COMPLETION.md](proposal/CORE-COMPLETION.md)).
@@ -26,7 +26,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - `TextField`: check the input-method matrix on devices.
 - Splash: deep-link launches and API 26–30 recordings ([SPLASH.md](benchmarks/SPLASH.md)).
 - Headless: `delay()` on the virtual clock, and `File` images, which abort Robolectric's native runtime in the chat UI (`java/nio/IntBuffer`).
-- App functions: let assistants such as Gemini call a Crow app's functions, from one annotation. Proposed ([APP-FUNCTIONS.md](proposal/APP-FUNCTIONS.md)), after the phone measurements. Checked on Android 16 and 17; next is slice AF1.
+- App functions: let assistants such as Gemini call a Crow app's functions, from one annotation. Proposed ([APP-FUNCTIONS.md](proposal/APP-FUNCTIONS.md)). Checked on Android 16 and 17; next is slice AF1.
 - Agent bridge: a recording of a real model driving the mixer demo on a phone; app work that runs during an act still lands in that act's `changes` ([AGENT-BRIDGE.md](proposal/AGENT-BRIDGE.md)).
 - `crow-lens`: refocus and rename, waiting for the founder's direction.
 - 0.2: remove the `TestProcessHost` and `TestAppHost` aliases from `crow-ui-test`.

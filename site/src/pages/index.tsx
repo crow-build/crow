@@ -55,14 +55,14 @@ export default function Home() {
 
   const proofItems = [
     {
-      value: `${e1.updateOne.crowMs} ms`,
-      label: "Update 1 of 1,000 rows",
-      note: `${e1.updateOne.speedupX}× vs Compose · E1`,
+      value: `${e1.lazyUpdateTen.crowMs.toFixed(1)} ms`,
+      label: "Update 10 visible rows",
+      note: `${e1.lazyUpdateTen.speedupX.toFixed(1)}× vs Compose · lazy list`,
     },
     {
-      value: `${pokedex.jankyFramesPerRunMedian.crowPct}%`,
-      label: "Median jank at 120 Hz",
-      note: `${pokedex.jankyFramesPerRunMedian.ratioX}× vs Compose · Pokédex`,
+      value: `${pokedex.pssMb.crow.toFixed(1)} MB`,
+      label: "Pokédex memory (PSS)",
+      note: `vs ${pokedex.pssMb.compose.toFixed(1)} MB Compose · 120 Hz`,
     },
     {
       value: `${hotReload.editToUiMedianMs} ms`,

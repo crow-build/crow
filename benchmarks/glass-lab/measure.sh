@@ -10,6 +10,7 @@ set -euo pipefail
 #
 # Usage:
 #   ANDROID_SERIAL=<serial> benchmarks/glass-lab/measure.sh <out-dir> [start-runs] [scroll-runs] [--perfetto]
+#   FLAVORS="crow hooshone kyant" measures only those flavors.
 
 OUT_DIR="${1:-/tmp/glass-lab-run}"
 START_RUNS="${2:-3}"
@@ -19,7 +20,7 @@ SERIAL="${ANDROID_SERIAL:-emulator-5554}"
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 APK_ROOT="$SCRIPT_DIR/build/outputs/apk"
-FLAVORS=(crow hooshone kyant haze cloudy)
+read -r -a FLAVORS <<<"${FLAVORS:-crow hooshone kyant haze cloudy}"
 
 mkdir -p "$OUT_DIR"
 
@@ -126,7 +127,9 @@ EOF
     gfx_p90=$(echo "$gfx" | awk '/90th percentile:/ {gsub("ms","",$3); print $3; exit}')
     gfx_p99=$(echo "$gfx" | awk '/99th percentile:/ {gsub("ms","",$3); print $3; exit}')
 
-    echo "{\"type\":\"scroll\",\"flavor\":\"$flavor\",\"run\":$r,\"frameMetrics\":$fm_line,\"gfxFrames\":${gfx_total:-0},\"gfxJanky\":${gfx_janky:-0},\"gfxP50Ms\":${gfx_p50:-0},\"gfxP90Ms\":${gfx_p90:-0},\"gfxP99Ms\":${gfx_p99:-0}}" >> "$OUT_DIR/$flavor.jsonl"
+    temp=$(adb_cmd shell dumpsys battery | awk '/^ *temperature:/ {printf "%.1f", $2 / 10; exit}')
+
+    echo "{\"type\":\"scroll\",\"flavor\":\"$flavor\",\"run\":$r,\"batteryTempC\":${temp:-null},\"frameMetrics\":$fm_line,\"gfxFrames\":${gfx_total:-0},\"gfxJanky\":${gfx_janky:-0},\"gfxP50Ms\":${gfx_p50:-0},\"gfxP90Ms\":${gfx_p90:-0},\"gfxP99Ms\":${gfx_p99:-0}}" >> "$OUT_DIR/$flavor.jsonl"
     echo "  scroll run $r [$flavor]: gfx p50=${gfx_p50:-0}ms p90=${gfx_p90:-0}ms p99=${gfx_p99:-0}ms janky=${gfx_janky:-0}/${gfx_total:-0}"
   done
 done

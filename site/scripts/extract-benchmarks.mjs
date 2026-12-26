@@ -49,14 +49,16 @@ function round(n, decimals = 1) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. E1 microbenchmark — newest real-phone session matching current compiler
-//    (LocalGraph + modifier fusion + binding fusion + pooled per-depth scopes)
+// 1. E1 microbenchmark — 2026-12-26 session (docs/benchmarks/phone-sd695-2026-12-26/README.md)
 // ---------------------------------------------------------------------------
-const E1_CREATE_FILE = "e1-create-phone-sd695-pooledscopes-2026-11-21.jsonl";
-const E1_UPDATE_FILE = "e1-update-phone-sd695-pooledscopes-2026-11-21.jsonl";
+const E1_CREATE_FILE = "phone-sd695-2026-12-26/e1-create.jsonl";
+const E1_UPDATE_FILE = "phone-sd695-2026-12-26/e1-update.jsonl";
+// The same rows in each framework's lazy column: one visible row, then ten.
+const E1_LAZY_FILE = "phone-sd695-2026-12-26/e1-lazy-update.jsonl";
 
 const e1CreateRows = readJsonl(E1_CREATE_FILE);
 const e1UpdateRows = readJsonl(E1_UPDATE_FILE);
+const e1LazyRows = readJsonl(E1_LAZY_FILE);
 
 function e1Key(row) {
   if (row.framework === "compose") {
@@ -78,11 +80,11 @@ function groupBy(rows, keyFn) {
 const createByConfig = groupBy(e1CreateRows, e1Key);
 const updateByConfig = groupBy(e1UpdateRows, e1Key);
 
-const crowCreateRows = createByConfig.get("photon-compiled");
+const crowCreateRows = createByConfig.get("crow-compiled");
 const composeGapCreateRows = createByConfig.get("compose-gap");
 const composeLinkCreateRows = createByConfig.get("compose-link");
 
-const crowUpdateRows = updateByConfig.get("photon-compiled");
+const crowUpdateRows = updateByConfig.get("crow-compiled");
 const composeGapUpdateRows = updateByConfig.get("compose-gap");
 const composeLinkUpdateRows = updateByConfig.get("compose-link");
 
@@ -125,15 +127,36 @@ const composeUpdateTenthUs = Math.min(
   median(composeLinkUpdateRows.map((r) => r.tenth.uiMedianUs)),
 );
 
-// ---------------------------------------------------------------------------
-// 2. Pokédex real-app benchmark — 2026-11-23 session (120 Hz, Snapdragon 695)
-//    Same aggregation as benchmarks/pokedex/summarize.py
-// ---------------------------------------------------------------------------
-const POKEDEX_CROW_FILE = "pokedex-photon-phone-sd695-2026-11-23.jsonl";
-const POKEDEX_COMPOSE_FILE = "pokedex-compose-phone-sd695-2026-11-23.jsonl";
+const lazyByConfig = groupBy(e1LazyRows, e1Key);
 
-function summarizePokedex(relPath) {
-  const rows = readJsonl(relPath);
+function lazyUs(kind) {
+  const of = (config) =>
+    median(lazyByConfig.get(config).map((r) => r[kind].uiMedianUs));
+  return {
+    crow: of("crow-compiled"),
+    compose: Math.min(of("compose-gap"), of("compose-link")),
+  };
+}
+
+const lazyOneUs = lazyUs("one");
+const lazyTenUs = lazyUs("ten");
+
+function lazySummary({ crow, compose }) {
+  return {
+    crowMs: round(crow / 1000, 1),
+    composeMs: round(compose / 1000, 1),
+    speedupX: round(compose / crow, 1),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Pokédex real-app benchmark — 2026-12-26 session (120 Hz, Snapdragon 695), every app
+//    on the same offline data. Same aggregation as benchmarks/pokedex/summarize.py
+// ---------------------------------------------------------------------------
+const POKEDEX_FILE = "phone-sd695-2026-12-26/pokedex.jsonl";
+
+function summarizePokedex(app) {
+  const rows = readJsonl(POKEDEX_FILE).filter((r) => r.app === app);
   const cold = rows
     .filter((r) => r.metric === "ttid")
     .map((r) => r.ms);
@@ -159,8 +182,9 @@ function summarizePokedex(relPath) {
   };
 }
 
-const pokedexCrow = summarizePokedex(POKEDEX_CROW_FILE);
-const pokedexCompose = summarizePokedex(POKEDEX_COMPOSE_FILE);
+const pokedexCrow = summarizePokedex("crow");
+const pokedexCompose = summarizePokedex("compose");
+const pokedexViews = summarizePokedex("views");
 
 // ---------------------------------------------------------------------------
 // 3. crow dev hot reload — 2026-11-28 phone session (Snapdragon 695, 20 runs)
@@ -177,10 +201,11 @@ const hotReloadStateKept = hotReloadRows.filter((r) => r.statePreserved).length;
 const data = {
   comparisonLabel: "vs Jetpack Compose · release · Snapdragon 695",
   e1: {
-    session: "pooledscopes (2026-11-21)",
+    session: "2026-12-26",
     sources: [
       `docs/benchmarks/${E1_CREATE_FILE}`,
       `docs/benchmarks/${E1_UPDATE_FILE}`,
+      `docs/benchmarks/${E1_LAZY_FILE}`,
     ],
     rows: 1000,
     create: {
@@ -198,6 +223,8 @@ const data = {
       composeMs: round(composeUpdateTenthUs / 1000, 1),
       speedupX: round(composeUpdateTenthUs / crowUpdateTenthUs, 1),
     },
+    lazyUpdateOne: lazySummary(lazyOneUs),
+    lazyUpdateTen: lazySummary(lazyTenUs),
     javaHeap: {
       crowKb: Math.round(crowJavaHeapKb),
       composeKb: Math.round(composeJavaHeapKb),
@@ -213,14 +240,12 @@ const data = {
     },
   },
   pokedex: {
-    session: "2026-11-23 · 120 Hz",
-    sources: [
-      `docs/benchmarks/${POKEDEX_CROW_FILE}`,
-      `docs/benchmarks/${POKEDEX_COMPOSE_FILE}`,
-    ],
+    session: "2026-12-26 · 120 Hz",
+    sources: [`docs/benchmarks/${POKEDEX_FILE}`],
     coldStart: {
       crowMs: round(pokedexCrow.coldStartMedianMs, 1),
       composeMs: round(pokedexCompose.coldStartMedianMs, 1),
+      viewsMs: round(pokedexViews.coldStartMedianMs, 1),
       ratioX: round(
         pokedexCrow.coldStartMedianMs / pokedexCompose.coldStartMedianMs,
         2,
@@ -230,6 +255,7 @@ const data = {
     jankyFramesPerRunMedian: {
       crowPct: round(pokedexCrow.jankPerRunMedianPct, 2),
       composePct: round(pokedexCompose.jankPerRunMedianPct, 2),
+      viewsPct: round(pokedexViews.jankPerRunMedianPct, 2),
       ratioX: round(
         pokedexCrow.jankPerRunMedianPct / pokedexCompose.jankPerRunMedianPct,
         2,
@@ -239,14 +265,17 @@ const data = {
     frameP50Ms: {
       crow: Math.round(pokedexCrow.p50MedianMs),
       compose: Math.round(pokedexCompose.p50MedianMs),
+      views: Math.round(pokedexViews.p50MedianMs),
     },
     frameP99Ms: {
       crow: Math.round(pokedexCrow.p99MedianMs),
       compose: Math.round(pokedexCompose.p99MedianMs),
+      views: Math.round(pokedexViews.p99MedianMs),
     },
     pssMb: {
       crow: round(pokedexCrow.pssMedianMb, 1),
       compose: round(pokedexCompose.pssMedianMb, 1),
+      views: round(pokedexViews.pssMedianMb, 1),
       ratioX: round(pokedexCrow.pssMedianMb / pokedexCompose.pssMedianMb, 2),
     },
   },
