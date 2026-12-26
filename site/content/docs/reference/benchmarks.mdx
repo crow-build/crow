@@ -6,99 +6,67 @@ description: "Measured Android release benchmarks for Crow vs Jetpack Compose an
 Every performance number on this page comes from committed raw `.jsonl` logs under `docs/benchmarks/`, measured on release builds on real Android hardware.
 
 <Callout type="info">
-All real-device numbers below come from one phone: a **Xiaomi Redmi Note 11 Pro 5G** (`2201116SG`, Snapdragon 695: 2 × Cortex-A78 + 6 × Cortex-A55, Android 13, 1080 × 2400 at 440 dpi, 120 Hz display). Multi-device runs across additional hardware are planned.
+All real-device numbers below come from one phone: a **Xiaomi Redmi Note 11 Pro 5G** (`2201116SG`, Snapdragon 695: 2 × Cortex-A78 + 6 × Cortex-A55, Android 13, 1080 × 2400 at 440 dpi, 120 Hz display), plugged in at thermal status `0`. E1, Pokédex, Glass, and Screen transitions were all measured in one session (`2026-12-26`, Crow `main` `16b87bc4`); compare numbers within a session, never across sessions. Earlier phone sessions stay in [`docs/benchmarks/`](https://github.com/crow-build/crow/tree/main/docs/benchmarks).
 </Callout>
 
 ## E1: Creation, updates, and heap
 
 E1 measures 1,000 non-lazy rows in a vertical scroll column. Each row contains an avatar circle, a title, a `"N likes"` counter, a clickable like dot, two local signals, and one derived label.
 
-- **Date & device:** `2026-11-21`, Snapdragon 695 phone.
-- **Build:** Release APKs with R8 full mode, AOT-compiled with `cmd package compile -m speed -f`.
-- **Baseline:** Jetpack Compose BOM `2026.11.01` (UI `1.13.0`), measured with both the gap-buffer composer and the link-table composer.
-- **Session:** `pooledscopes-2026-11-21` (`LocalGraph`, conditional liveness, modifier fusion, binding fusion, pooled per-depth scopes). 3 processes per configuration; 5 warm-up + 25 measured creation iterations per process (75 samples total), and 10 warm-up + 40 measured update rounds per process.
-- **Raw data:** `docs/benchmarks/e1-create-phone-sd695-pooledscopes-2026-11-21.jsonl`, `docs/benchmarks/e1-update-phone-sd695-pooledscopes-2026-11-21.jsonl`. Harness: `benchmarks/e1/`.
+- **Date & device:** `2026-12-26`, Snapdragon 695 phone, 32.9–34.8 °C.
+- **Build:** Crow `main` `16b87bc4`. Release APKs with R8 full mode, AOT-compiled with `cmd package compile -m speed -f`. Because MIUI refuses new packages over USB, E1 ran under package ID `photon.bench.e1` already on the phone; only the ID differs.
+- **Baseline:** Jetpack Compose BOM `2026.11.01`, measured with both the gap-buffer composer and the link-table composer.
+- **Method:** Medians of 3 processes per configuration, alternating Crow and the two Compose builds; 5 warm-up + 25 measured creation iterations per process (75 samples total), and 10 warm-up + 40 measured update rounds per process.
+- **Raw data:** `docs/benchmarks/phone-sd695-2026-12-26/e1-create.jsonl`, `docs/benchmarks/phone-sd695-2026-12-26/e1-update.jsonl`. Summary: `docs/benchmarks/phone-sd695-2026-12-26/README.md`. Harness: `benchmarks/e1/`.
 
-Ratios compare compiled Crow against the faster of the two Compose configurations on each row, computed from the unrounded medians in the raw logs.
+Ratios compare compiled Crow against the faster of the two Compose configurations on each row.
 
-| Metric (median of 3 runs) | Crow (compiled) | Compose (gap) | Compose (link table) | Crow vs best Compose |
+| Metric (median of 3 processes) | Crow (compiled) | Compose (gap) | Compose (link table) | Best Compose / Crow |
 | --- | --- | --- | --- | --- |
-| Create 1,000 rows (total wall) | **73.6 ms** | 471.5 ms | 477.9 ms | **0.16× (6.41× faster)** |
-| — Build | 2.3 ms | 149.0 ms | 144.2 ms | 0.02× |
-| — Measure + layout | 55.2 ms | 268.2 ms | 279.0 ms | 0.21× |
-| — Draw recording | 15.5 ms | 56.8 ms | 58.5 ms | 0.27× |
-| Thread CPU (creation) | 72.7 ms | 457.6 ms | 463.6 ms | 0.16× |
-| GC pauses during mount | **0 / 75** | 75 / 75 | 75 / 75 | — |
-| Java heap retained | **1,309 KB** | 20,649 KB | 20,649 KB | **0.06× (15.77× less)** |
-| Native heap retained | **701 KB** | 1,933 KB | 1,933 KB | **0.36× (2.76× less)** |
-| Total heap retained | **2,010 KB** | 22,582 KB | 22,582 KB | **0.09× (11.23× less)** |
-| Update 1 of 1,000 rows (UI thread) | **3.16 ms** | 103.22 ms | 104.00 ms | **0.031× (32.7× faster)** |
-| Update every 10th row (UI thread) | **26.19 ms** | 114.91 ms | 112.50 ms | **0.233× (4.30× faster)** |
+| Create, total | **23.7 ms** | 350.0 ms | 339.8 ms | **14.4×** |
+| — Build | 2.3 ms | 104.1 ms | 99.1 ms | |
+| — Measure + layout | 20.6 ms | 196.4 ms | 194.3 ms | |
+| — Draw recording | 0.7 ms | 46.1 ms | 46.7 ms | |
+| Update 1 row (UI thread) | **1.32 ms** | 53.8 ms | 58.8 ms | **40.7×** |
+| Update every 10th row (UI thread) | **16.2 ms** | 68.2 ms | 65.0 ms | **4.0×** |
+| Java / native heap | **1.3 / 0.04 MB** | 20.2 / 1.9 MB | 20.2 / 1.9 MB | **16× / 45×** |
+| Iterations with a GC | **0 / 75** | 75 / 75 | 75 / 75 | |
 
-**Caveats:** E1 mounts all 1,000 rows eagerly (non-lazy) and updates the same rows across repeated rounds, which favors Crow's automatic `RenderNode` layer promotion (matching counters, timers, and progress indicators more than one-off mutations).
+**Caveats:** Crow's draw recording at creation is small because Crow does not record off-screen chunks of a scroll column, while Compose records all 1,000 rows. That saves work on mount, and off-screen rows still have to be recorded when they scroll in. E1 also mounts all 1,000 rows eagerly and updates the same rows across repeated rounds, which favors Crow's automatic `RenderNode` layer promotion.
 
-## Pokédex: real app at 120 Hz
+### E1: the same rows in a lazy list
 
-`benchmarks/pokedex-crow` rebuilds `skydoves/pokedex-compose` screen for screen in Crow (~650 lines): a two-column `LazyVerticalGrid` with palette-tinted cards, `crow-query` `infiniteQuery` pagination with disk caching, a details screen with `Modifier.sharedElement` artwork transitions, and a Material 3 app bar and settings dialog.
+Measures the same rows in each framework's lazy column, updating rows that are currently on screen. Most apps use lazy lists, so read this table before the eager 40.7× update figure above.
 
-### Online baseline (`2026-11-23`)
+- **Raw data:** `docs/benchmarks/phone-sd695-2026-12-26/e1-lazy-update.jsonl` (same `2026-12-26` session, medians of 3 processes).
 
-- **Date & device:** `2026-11-23`, Snapdragon 695 phone at 120 Hz (battery 35.6–36.4 °C, thermal status `0`, governor `schedutil`).
-- **Build:** Release APKs with R8 and AOT compilation (`cmd package compile -m speed -f`). Views from `skydoves/Pokedex` (`d98a630`), Compose from `skydoves/pokedex-compose` (`c2d2d85`), Crow from `benchmarks/pokedex-crow` (`a9e06ec`).
-- **Method:** One warm-up scroll pass each, then 10 force-stopped `am start -W` cold starts and 5 scroll runs (8 flings down, 4 up; `dumpsys gfxinfo` and `dumpsys meminfo` total PSS in decimal MB).
-- **Raw data:** `docs/benchmarks/pokedex-views-phone-sd695-2026-11-23.jsonl`, `docs/benchmarks/pokedex-compose-phone-sd695-2026-11-23.jsonl`, `docs/benchmarks/pokedex-photon-phone-sd695-2026-11-23.jsonl`. Summary: `docs/benchmarks/POKEDEX.md`.
-
-| Metric (medians, 120 Hz) | Views | Compose | **Crow** | Crow / Compose |
+| UI thread (ms) | Crow (compiled) | Compose (gap) | Compose (link table) | Best Compose / Crow |
 | --- | --- | --- | --- | --- |
-| Cold start (TTID, 10 launches) | 507.5 ms | 462.5 ms | **394 ms** | **0.85×** |
-| Janky frames (per-run median, 5 runs) | 0.39% | 0.88% | **0.39%** | **0.44×** |
-| Janky frames (sum across ~5,100 frames) | 0.41% (21 / 5,144) | 2.50% (128 / 5,118)¹ | **0.37% (19 / 5,160)** | 0.15×¹ |
-| Frame time p50 | 9 ms | 14 ms | **11 ms** | **0.79×** |
-| Frame time p90 | 14 ms | 18 ms | **15 ms** | **0.83×** |
-| Frame time p99 | 17 ms | 29 ms | **23 ms** | **0.79×** |
-| Memory after scrolling (PSS) | 133.0 MB | 175.1 MB | **156.9 MB** | **0.90×** |
+| Update 1 visible row | **1.40** | 2.15 | 2.03 | **1.4×** |
+| Update 10 visible rows | **6.1** | 15.8 | 15.9 | **2.6×** |
 
-¹ Compose run 2 hit a whole-run frame-time spike (p50 22 ms vs 14 ms median, 98 of Compose's 128 janky frames, at thermal status `0`). Crow quotes the **per-run median jank (0.39% vs 0.88%, 0.44×)** so one outlier run does not skew the comparison. Excluding Compose run 2, Compose's remaining 4 runs totaled 30 janky frames across 4,085 frames (0.73%) vs Crow's 19 across 5,160 frames (0.37%).
+## Pokédex: offline real app at 120 Hz
 
-**Caveats:** Full AOT compilation (`-m speed`) removes baseline-profile differences (`pokedex-compose` ships a baseline profile; Crow does not yet). The harness measures home-screen cold start and vertical flinging only; Crow omits the details screen's stat-bar progress animation and renders settings as a `ModalRoute` card instead of `AlertDialog`.
+`benchmarks/pokedex-crow` rebuilds the Pokédex screen for screen in Crow: a two-column `LazyVerticalGrid` with palette-tinted cards, `crow-query` `infiniteQuery` pagination with disk caching, a details screen with `Modifier.sharedElement` artwork transitions, and a Material 3 app bar and settings dialog.
 
-### Offline dataset and memory pass (`2026-12-13`)
+All three apps fetch Google's 307 fake names and identical 300 × 300 gradient PNGs offline via `benchmarks/pokedex/mock_server.py` over `adb reverse`, so every app scrolls the same cards and artwork.
 
-A second Pokédex suite serves Google's 307 fake names and identical 300 × 300 gradient PNGs offline via `benchmarks/pokedex/mock_server.py` over `adb reverse`, so Views (AndroidX hero target `PokedexViewsHomeActivity`), Compose (`PokedexActivity` with shared elements off), and Crow scroll the exact same cards and artwork.
+- **Date & device:** `2026-12-26`, Snapdragon 695 phone at 120 Hz, thermal status `0`, plugged in.
+- **Builds:** Release APKs with R8 and AOT compilation (`cmd package compile -m speed -f`). Views is the AndroidX hero target (`PokedexViewsHomeActivity`), Compose is `PokedexActivity` with shared elements off (`apiUrl`, `enableSharedTransitionScope=false`, `enableSharedElementTransitions=false`), and Crow is `benchmarks/pokedex-crow` at `16b87bc4` (installed under existing package ID `photon.pokedex` due to MIUI USB install restrictions).
+- **Method:** 3 rounds in rotated app order. Before each app, the script waited for battery temperature ≤ 36.0 °C, keeping every scroll run at 35.8–36.1 °C. Per app per round: 5 force-stopped `am start -W` cold starts (TTID) and 3 scroll runs (8 flings down, 4 up; `dumpsys gfxinfo`, then `dumpsys meminfo` total PSS in decimal MB). Medians of 15 cold starts and 9 scroll runs per app.
+- **Raw data:** `docs/benchmarks/phone-sd695-2026-12-26/pokedex.jsonl`. Summary: `docs/benchmarks/phone-sd695-2026-12-26/README.md`.
 
-- **Date & device:** `2026-12-13`, Snapdragon 695 phone at 120 Hz, thermal status `0`, release AOT (`cmd package compile -m speed -f`).
-- **Method:** 3 rounds with rotated app order; per app per round, 5 cold starts (TTID) and 3 scroll runs (8 flings down, 4 up; 9 scroll runs and 15 starts total per app).
-- **Raw data:** `docs/benchmarks/pokedex-offline-sd695-2026-12-13/pokedex-4way.jsonl` and `crow-3way-36c.jsonl`.
-
-**4-way all-rounds medians** (9 scroll runs / 15 starts):
-
-| App | TTID ms | p50 | p90 | p99 | Janky % | PSS MB [min–max] |
-| --- | --- | --- | --- | --- | --- | --- |
-| Views | 629 | 12 ms | 17 ms | 19 ms | 31.3% | 146.9 [141.8–152.2] |
-| Compose | 549 | 11 ms | 12 ms | 15 ms | 0.2% | 173.9 [135.9–179.6] |
-| Crow (`crow-main`) | 504 | 11 ms | 11 ms | 12 ms | 0.2% | 146.0 [142.0–148.7] |
-| Crow (`crow-perf`, node-memory) | 486 | 11 ms | 12 ms | 18 ms | 0.4% | **105.0 [102.9–113.2]** |
-
-**Round 1 only** (battery 32–36 °C, before heat accumulated):
-
-| App | TTID ms | p99 per run | Janky frames per run |
+| Metric (medians, 120 Hz) | Views | Compose | Crow |
 | --- | --- | --- | --- |
-| Views | 406 | 18, 18, 16 ms | 168, 172, 163 |
-| Compose | 499 | 15, 11, 15 ms | 5, 1, 2 |
-| Crow (`crow-main`) | 398 | 12, 12, 12 ms | 4, 3, 5 |
-| Crow (`crow-perf`) | 433 | 12, 19, 12 ms | 3, 8, 4 |
+| Cold start (TTID, 15 launches) | 362 ms | 388 ms | **342 ms** |
+| Frame time p50 / p90 / p99 | 9 / 12 / 17 ms | **7 / 9 / 11 ms** | 9 / 11 / 12 ms |
+| Janky frames (per-run median, 9 runs) | 0.74% | **0.10%** | 0.20% |
+| Memory after scrolling (PSS, decimal MB) | 149.1 MB | 182.0 MB | **113.6 MB** |
 
-**Caveats (heat and unsettled frame times):** Across the 50-minute 4-way session, battery temperature climbed from 32 °C to 41 °C. Views' janky frames grew from ~170 to 450–1,240 per run in rounds 2–3, Crow runs became bimodal (p99 12 ms or 18–21 ms), and TTID drifted with heat—so frame times and all-rounds TTID medians from the 4-way run are not settled.
-
-**Follow-up at a steady 36 °C** (Crow-only 3-way run, waiting until battery ≤ 36.0 °C before each app; every scroll run 35.9–36.3 °C, 3 rotated rounds, `crow-3way-36c.jsonl`):
-
-| Build | TTID median | Runs with p99 ≤ 12 ms | Slow runs (p99 17–19 ms) | PSS MB median [min–max] |
-| --- | --- | --- | --- | --- |
-| `crow-main` | 420 ms | 6 of 9 | 3 | 145.4 [142.7–148.2] |
-| `crow-perf` | 415 ms | 6 of 9 | 3 | **105.1 [101.9–110.8]** |
-| `crow-mount` | 411 ms | 6 of 9 | 3 | 108.5 [101.8–112.6] |
-
-At an even 36 °C, all three Crow builds scroll identically (the extra slow `crow-perf` runs in the 4-way run came from heat), and the **−28% memory reduction holds** (`145.4 → 105.1 MB` median PSS, non-overlapping ranges; −40% vs Compose's 173.9 MB in the 4-way run).
+- **Compose scrolls slightly smoother than Crow here.** Compose's frame times are 1–2 ms shorter (p50 7 vs 9 ms, p99 11 vs 12 ms) and its per-run median jank is 0.10% vs Crow's 0.20% (about 2 janky frames per run vs Crow's 4, out of ~2,000 frames).
+- **Crow wins cold start and memory.** Crow starts 12% faster than Compose (342 vs 388 ms) and uses 38% less memory (113.6 vs 182.0 MB PSS). Individual cold starts overlap: 306–435 ms for Crow, 359–449 ms for Compose.
+- **Visual difference:** Google's Compose app draws cards on a plain dark background. Views and Crow tint each card from its artwork.
+- **Caveats:** Full AOT compilation (`-m speed`) removes baseline-profile differences. The harness measures home-screen cold start and vertical flinging only.
 
 ## `crow dev` hot reload
 
@@ -148,32 +116,64 @@ Measured with 21 interleaved cold starts per app (`am start -W` TotalTime) on th
 
 ## Screen transitions
 
-Measures whether `SlideNavTransition` adds jank compared with instant screen switches across 10 push/pop cycles of a 100-line detail screen (`benchmarks/e1/transitions-ab.sh`, 3 alternating runs each, release build on the Snapdragon 695 phone).
+Measures animated (`SlideNavTransition`) vs instant screen switches in the E1 demo across 10 push/pop cycles of a 100-line detail screen (`benchmarks/e1/transitions-ab.sh`, `QUIET_HOME=true`, 3 alternating runs each, release build on the Snapdragon 695 phone at 120 Hz, Crow only).
 
-- **Raw data:** `docs/benchmarks/transitions-phone.jsonl`. Summary: `docs/benchmarks/TRANSITIONS.md`.
+- **Date & raw data:** `2026-12-26`, `docs/benchmarks/phone-sd695-2026-12-26/transitions.jsonl`. Summary: `docs/benchmarks/phone-sd695-2026-12-26/README.md`.
 
-| Mode (3 runs each) | Frames | Janky frames | Slow UI thread frames | p50 / p90 / p99 |
+| Mode (3 runs each) | Frames | Janky | Slow UI-thread frames | p50 / p90 / p99 |
 | --- | --- | --- | --- | --- |
-| Animated (`SlideNavTransition`) | 800, 800, 800 | 16, 20, 21 | 11, 13, 14 | 15–17 / 20–21 / 25–28 ms |
-| Instant (no transition) | 20, 20, 20 | 15, 13, 10 | 15, 12, 10 | 20–22 / 27–44 / 38–53 ms |
+| Animated (`SlideNavTransition`) | 1,587–1,589 | 79, 80, 179 | 22, 27, 39 | 11–12 / 16–17 / 21–22 ms |
+| Instant (no transition) | 20 | 17–19 | 17–18 | 16–17 / 18–21 / 20–22 ms |
 
-Animating ~780 extra frames added about 5 janky frames per 10-cycle run and no extra slow UI-thread frames; the remaining jank comes from mounting the destination screen on the first frame.
+Instant switches miss the 120 Hz frame budget on 17–19 of 20 frames while mounting the destination screen, and animated runs record 79–179 janky frames and 22–39 slow UI-thread frames across ~1,588 rendered frames.
+
+## Glass
+
+Compares real-time refractive backdrop blur across six floating glass surfaces over a 400-row scrolling list (`benchmarks/glass-lab/`): Crow's `Modifier.glass` + `GlassGroup` against Jetpack Compose with HooshOne and Kyant backdrop implementations.
+
+- **Date & device:** `2026-12-26`, Snapdragon 695 phone at 120 Hz, release R8 AOT builds, five interleaved rounds of 12 swipes at 36.1–36.9 °C. Medians of per-run `FrameMetrics` values, in ms.
+- **Raw data:** `docs/benchmarks/phone-sd695-2026-12-26/glass-lab.jsonl`. Summary: `docs/benchmarks/phone-sd695-2026-12-26/README.md`.
+
+| Implementation | Total p50 / p90 / p99 (ms) | RenderThread p50 (ms) | GPU p50 / p99 (ms) | Frames over 16 ms, per run |
+| --- | --- | --- | --- | --- |
+| Crow | 11.7 / 13.0 / **22.4** | **4.8** | 5.7 / 7.8 | 12, 101, 119, 230, 320 |
+| HooshOne | **11.4** / 12.3 / 14.3 | 5.4 | 5.1 / 6.6 | 3, 4, 7, 16, 24 |
+| Kyant | 11.6 / 12.7 / 14.9 | 6.3 | 4.5 / 6.3 | 3, 4, 8, 8, 138 |
+
+The medians are level, while **Crow's glass has a longer tail than HooshOne and Kyant**: Crow's p99 is about 8 ms longer (22.4 ms vs 14.3 / 14.9 ms), and four of its five runs have over 100 frames above 16 ms.
 
 ## Reproduce locally
 
-Every harness and raw `.jsonl` log is committed in the repository:
+Every harness and raw `.jsonl` log is committed in the repository.
 
 ```bash
-# Re-summarize the committed Pokédex 2026-11-23 session
-python3 -I benchmarks/pokedex/summarize.py --label "Phone, medians" \
-  docs/benchmarks/pokedex-views-phone-sd695-2026-11-23.jsonl \
-  docs/benchmarks/pokedex-compose-phone-sd695-2026-11-23.jsonl \
-  docs/benchmarks/pokedex-photon-phone-sd695-2026-11-23.jsonl
-
-# Build and run E1 on a connected device
+# Build, install, AOT-compile, and run E1 on a connected device
 gradle :benchmarks:e1:assembleGapRelease :benchmarks:e1:assembleLinkRelease
+adb install -r benchmarks/e1/build/outputs/apk/gap/release/e1-gap-release.apk
+adb install -r benchmarks/e1/build/outputs/apk/link/release/e1-link-release.apk
+adb shell cmd package compile -m speed -f crow.bench.e1
+adb shell cmd package compile -m speed -f crow.bench.e1.link
 benchmarks/e1/run.sh 3 1000 create
 benchmarks/e1/run.sh 3 1000 update
+benchmarks/e1/run.sh 3 1000 lazy-update
+
+# Run Pokédex offline against mock_server.py (repeat per installed app)
+python3 -I benchmarks/pokedex/mock_server.py &
+adb reverse tcp:8907 tcp:8907
+gradle :benchmarks:pokedex-crow:assembleRelease
+START_ARGS="--es apiUrl http://127.0.0.1:8907/api/v2/" \
+  ANDROID_SERIAL=<serial> benchmarks/pokedex/measure.sh crow.pokedex crow.pokedex.MainActivity 5 3
+
+# Run screen transitions A/B (requires the E1 release APK installed)
+ANDROID_SERIAL=<serial> benchmarks/e1/transitions-ab.sh
+
+# Build and run Glass Lab (Crow, HooshOne, Kyant)
+gradle :benchmarks:glass-lab:assembleCrowRelease \
+  :benchmarks:glass-lab:assembleHooshoneRelease \
+  :benchmarks:glass-lab:assembleKyantRelease
+FLAVORS="crow hooshone kyant" ANDROID_SERIAL=<serial> \
+  benchmarks/glass-lab/measure.sh /tmp/glass-lab 5 5
+python3 -I benchmarks/glass-lab/summarize.py /tmp/glass-lab
 
 # Run synthetic E2 code-size sweep
 benchmarks/e2/sweep.sh
