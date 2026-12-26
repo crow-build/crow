@@ -18,7 +18,9 @@ private val backgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint
 private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
 private val layerOverlayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 private val layerEdgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
-private val scratchOutline = Outline()
+// Opaque: a new Outline has alpha 0, and the platform casts no shadow from a transparent outline.
+// `setEmpty` keeps the alpha, so setting it once is enough.
+private val scratchOutline = Outline().apply { alpha = 1f }
 private val scratchPath = Path()
 private val scratchClipRect = Rect()
 private val scratchRadii = FloatArray(8)
