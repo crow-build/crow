@@ -15,6 +15,7 @@ import android.text.style.UnderlineSpan
 import crow.ui.node.LNode
 import crow.ui.node.TextNode
 import crow.ui.node.TextNodeStyle
+import crow.ui.node.measure
 import java.util.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse

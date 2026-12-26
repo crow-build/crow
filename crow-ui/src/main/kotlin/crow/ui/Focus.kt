@@ -4,6 +4,8 @@ import crow.runtime.Ui
 import crow.runtime.currentUiScope
 import crow.style.Interaction
 import crow.ui.node.LNode
+import crow.ui.node.addOnFocusChangedWithOwner
+import crow.ui.node.addOnKeyEventWithOwner
 import crow.ui.node.hostFocus
 
 internal class FocusableModifier(

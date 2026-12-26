@@ -5,7 +5,9 @@ import crow.runtime.Ui
 import crow.signals.reaction
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
+import crow.ui.node.anchorSurface
 import crow.ui.node.platformDrawContentAndChildren
+import crow.ui.node.setDraw
 import kotlin.math.min
 
 /**

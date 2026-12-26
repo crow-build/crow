@@ -18,7 +18,10 @@ import crow.signals.runWithOwner
 import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformHost
+import crow.ui.node.anchorSurface
 import crow.ui.node.hostBeforeDraw
+import crow.ui.node.obtainShaderCache
+import crow.ui.node.setBrushBackground
 import crow.ui.node.visibleBoundsInRoot
 import kotlin.math.max
 

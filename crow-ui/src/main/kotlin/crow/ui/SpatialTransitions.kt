@@ -18,8 +18,10 @@ import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.PlatformHost
+import crow.ui.node.addNestedScrollConnection
 import crow.ui.node.hostInvalidateLayers
 import crow.ui.node.hostOverlays
+import crow.ui.node.setDragHandler
 import kotlin.math.abs
 import kotlin.time.Duration.Companion.milliseconds
 

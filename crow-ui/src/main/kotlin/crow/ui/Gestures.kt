@@ -8,6 +8,19 @@ import crow.style.Interaction
 import crow.ui.node.Drag2DHandler
 import crow.ui.node.DragHandler
 import crow.ui.node.LNode
+import crow.ui.node.addOnHoveredChangedWithOwner
+import crow.ui.node.anchorSurface
+import crow.ui.node.clickLabel
+import crow.ui.node.clickOwner
+import crow.ui.node.doubleClickLabel
+import crow.ui.node.hapticOnLongClick
+import crow.ui.node.longClickLabel
+import crow.ui.node.onDoubleClick
+import crow.ui.node.setClickStage
+import crow.ui.node.setClickable
+import crow.ui.node.setCombinedClickOptions
+import crow.ui.node.setDrag2DHandler
+import crow.ui.node.setDragHandler
 import kotlin.math.abs
 
 // --- Combined clickable (click, long-press, double-tap) -------------------------------------

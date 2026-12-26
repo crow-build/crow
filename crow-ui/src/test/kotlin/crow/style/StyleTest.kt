@@ -18,6 +18,8 @@ import crow.ui.node.Oklab
 import crow.ui.node.TextNode
 import crow.ui.node.TextNodeStyle
 import crow.ui.node.draw
+import crow.ui.node.measure
+import crow.ui.node.place
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertTrue

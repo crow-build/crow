@@ -11,6 +11,7 @@ import crow.ui.node.LNode
 import crow.ui.node.MountProbe
 import crow.ui.node.TextNode
 import crow.ui.node.activeMountProbe
+import crow.ui.node.measure
 import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
 import kotlin.test.assertEquals

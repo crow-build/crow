@@ -13,9 +13,12 @@ import crow.signals.reaction
 import crow.signals.renderEffect
 import crow.style.Interaction
 import crow.ui.node.LNode
+import crow.ui.node.anchorSurface
+import crow.ui.node.hasIndication
 import crow.ui.node.hostIsVisible
 import crow.ui.node.hostRoot
 import crow.ui.node.platformClipCanvasToShape
+import crow.ui.node.setIndication
 
 /**
  * Draws visual feedback for a node's interaction states (press, hover, focus) in the node's draw

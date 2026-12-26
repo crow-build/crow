@@ -21,6 +21,7 @@ import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.ui.node.LNode
 import crow.ui.node.TextNode
+import crow.ui.node.offsetY
 import crow.ui.test.headless
 import kotlin.test.Test
 import kotlin.test.assertEquals

@@ -30,6 +30,12 @@ import crow.signals.untrack
 import crow.signals.untrackOr
 import crow.ui.node.SemanticsAction
 import crow.ui.node.TextNode
+import crow.ui.node.contentInsetLeft
+import crow.ui.node.contentInsetTop
+import crow.ui.node.lastPointerLocalX
+import crow.ui.node.lastPointerLocalY
+import crow.ui.node.replaceSemanticsActions
+import crow.ui.node.setLastPointerLocal
 import kotlin.math.roundToInt
 
 /**

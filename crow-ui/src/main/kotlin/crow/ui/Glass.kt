@@ -11,10 +11,12 @@ import crow.signals.runWithOwner
 import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformGlassSurface
+import crow.ui.node.anchorSurface
 import crow.ui.node.attachPlatformBalloonGlass
 import crow.ui.node.attachPlatformGlass
 import crow.ui.node.attachPlatformGlassGroup
 import crow.ui.node.attachPlatformScrollEdge
+import crow.ui.node.setGlassStage
 import crow.ui.node.updatePlatformGlassStyle
 
 /** The soft shadow under a glass surface. */

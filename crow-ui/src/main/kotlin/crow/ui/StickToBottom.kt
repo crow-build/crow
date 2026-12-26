@@ -7,6 +7,7 @@ import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.ui.node.LNode
+import crow.ui.node.addNestedScrollConnection
 
 /**
  * Reactive scroll-pinning primitive (ui-sdk's `createStickToBottom`) over [LazyListState] for

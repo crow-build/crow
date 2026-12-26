@@ -17,6 +17,7 @@ import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
 import crow.ui.node.LNode
+import crow.ui.node.addRelativeDynamicPadding
 
 /**
  * Adaptive 1-, 2-, and 3-pane navigation host (`Single` ↔ `Dual` ↔ `Triple`, NAVIGATION-MOTION.md

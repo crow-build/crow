@@ -4,6 +4,7 @@ import crow.signals.Lane
 import crow.signals.Signal
 import crow.signals.externalSignal
 import crow.ui.node.LNode
+import crow.ui.node.onInteractionDisabledChanged
 
 /**
  * Reactive interaction-state bitset for one interactive node (RFC §13.1): pressed, focused,

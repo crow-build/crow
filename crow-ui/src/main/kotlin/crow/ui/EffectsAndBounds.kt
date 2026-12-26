@@ -12,6 +12,9 @@ import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.ui.node.LNode
 import crow.ui.node.TransformHandler
+import crow.ui.node.setBoundsTranslation
+import crow.ui.node.setLayerRenderEffect
+import crow.ui.node.setTransformHandler
 
 // --- Hardware Layer Blur & AGSL Subtree Content Shaders (API 31+ RenderEffect) --------------
 
