@@ -19,7 +19,6 @@ import crow.ui.AnchorRef
 import crow.ui.BalloonState
 import crow.ui.Box
 import crow.ui.Column
-import crow.ui.GlassStyle
 import crow.ui.Modifier
 import crow.ui.PopupSide
 import crow.ui.SelectionGroupState
@@ -82,30 +81,11 @@ class LensAuditFixesTest {
         return out
     }
 
-    private fun glassStyleOf(node: LNode): GlassStyle? {
-        val getGlass =
-            LNode::class.java.declaredMethods.firstOrNull { it.name.startsWith("getGlassSurface") }
-                ?: return null
-        getGlass.isAccessible = true
-        val surface = getGlass.invoke(node) ?: return null
-        val styleField =
-            surface.javaClass.declaredFields.firstOrNull { it.type == GlassStyle::class.java }
-                ?: return null
-        styleField.isAccessible = true
-        return styleField.get(surface) as? GlassStyle
-    }
-
     private fun textColorOf(node: LNode): Int {
         val target = if (node is TextFieldNode) node.textNode else node
         val f = TextNode::class.java.getDeclaredField("contentColor")
         f.isAccessible = true
         return f.getInt(target)
-    }
-
-    private fun offsetXOf(node: LNode): Int {
-        val m = LNode::class.java.declaredMethods.first { it.name.startsWith("getOffsetX") }
-        m.isAccessible = true
-        return m.invoke(node) as Int
     }
 
     private fun screenLeftPx(node: LNode): Int {

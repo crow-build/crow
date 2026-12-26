@@ -56,20 +56,6 @@ class LensApiConsistencyTest {
         error("No ROLE_BUTTON ancestor found")
     }
 
-    private fun glassStyleOf(node: LNode): crow.ui.GlassStyle? {
-        val getGlass =
-            LNode::class.java.declaredMethods.firstOrNull { it.name.startsWith("getGlassSurface") }
-                ?: return null
-        getGlass.isAccessible = true
-        val surface = getGlass.invoke(node) ?: return null
-        val styleField =
-            surface.javaClass.declaredFields.firstOrNull {
-                it.type == crow.ui.GlassStyle::class.java
-            } ?: return null
-        styleField.isAccessible = true
-        return styleField.get(surface) as? crow.ui.GlassStyle
-    }
-
     @Test
     fun menuItemSupportsModifierEnabledDestructiveInteractionAndLiveText() {
         val anchorRef = AnchorRef()
@@ -225,8 +211,9 @@ class LensApiConsistencyTest {
                     0.02f,
                     "Disabled ToolbarButton must use 0.38f alpha",
                 )
-                assertFalse(
-                    glassStyleOf(btn)?.interactive == true,
+                assertEquals(
+                    false,
+                    glassStyleOf(btn)?.interactive,
                     "Disabled ToolbarButton must disable glass interactivity",
                 )
                 app.tap("Add")
