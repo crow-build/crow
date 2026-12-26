@@ -1,5 +1,7 @@
 # Showcase 3D Stack on December 12, 2026
 
+**Latest numbers: [2026-12-26](phone-sd695-2026-12-26/README.md)**, every phone benchmark repeated on one build. This page keeps the method and the history.
+
 On a Xiaomi 2201116SG (Snapdragon 695, Android 13, 1080 × 2400), the median frame took 32% less time during a push and 47% less during drag-back. Pushes still missed 82% of Android's reported frame deadlines. The data covers one screen on one phone.
 
 ## Matched comparison

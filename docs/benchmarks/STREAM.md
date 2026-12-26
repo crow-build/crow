@@ -1,5 +1,7 @@
 # Streaming Markdown on a Real Phone
 
+**Latest numbers: [2026-12-26](phone-sd695-2026-12-26/README.md)**, every phone benchmark repeated on one build. This page keeps the method and the history.
+
 **Status:** baseline and one fix measured, 2026-12-06, on a Snapdragon 695 phone. · **Harness:** [benchmarks/stream-md](../../benchmarks/stream-md/) · **Raw:** [baseline](stream-md-phone-sd695-2026-12-06.jsonl), [after the code typeface fix](stream-md-phone-sd695-2026-12-06-code-typeface.jsonl)
 
 ## What it measures
