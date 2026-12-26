@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.ComponentCallbacks2
 import android.content.res.Configuration
 import android.os.Bundle
+import crow.ui.enableEdgeToEdge
 import crow.ui.node.CrowView
 import crow.ui.saveInstanceState
 import crow.ui.setContent
@@ -16,6 +17,9 @@ class MainActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         intent.getStringExtra("apiUrl")?.let { PokeApi.apiUrl = it }
+        // As in pokedex-compose. It also lets the renderer turn the full-screen backgrounds into one
+        // clear, instead of painting them over each other.
+        enableEdgeToEdge()
         host = CrowView(this)
         setContentView(host)
         host.setContent(savedInstanceState) { PokedexApp(graph) }

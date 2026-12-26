@@ -415,7 +415,8 @@ internal fun HomeScreen(
     homeMountObserver?.invoke()
     val pages = PokemonPages(repo)
     val items by { pages().flatMap { it.items } }
-    Column(Modifier.fillMaxSize().background(colors.background)) {
+    // No background of its own: PokedexApp already paints the same color behind every screen.
+    Column(Modifier.fillMaxSize()) {
         TopAppBar(
             title = {
                 Text("Pokedex", style = TextStyle(fontSizeSp = 18f, fontWeight = FontWeight.Bold))
