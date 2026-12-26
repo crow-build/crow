@@ -58,6 +58,7 @@ A throwaway app with a hand-written service and schema, built with `crow build` 
 | After installing | Functions are listed within 2 to 6 seconds, but after more than 20 right after a boot. Two calls right after that failed with a system error (2000). |
 | Error 1500, which the platform has no constant for | Arrives with its message, on both versions. |
 | A result of 3 million characters | Arrives, on both versions. |
+| Phone locked with a PIN | **The function runs and its result comes back**, on both versions. Called with `adb` on Android 17 and by the app itself on both; an assistant may add its own check. |
 
 Android 16 differs in ways that matter:
 
@@ -87,6 +88,8 @@ Not tested: a physical phone, Android 17.2's access levels, and Gemini itself, w
 annotation class AppFunction(
     /** Off until the app turns it on: for functions that need a signed-in user. */
     val enabledByDefault: Boolean = true,
+    /** Refuses calls while the phone is locked: for functions that show or change private data. */
+    val requireUnlocked: Boolean = false,
 )
 
 val ProcessHost.appFunctions: AppFunctions
@@ -142,6 +145,7 @@ In a data class used as input, only a nullable property is optional. Its Kotlin 
 | A value | The value |
 | `invalidArgument`, or a failed check | 1001 and the message |
 | The function is off | 1002 |
+| `requireUnlocked`, and the phone is locked | 1000 and "unlock the phone first" |
 | Unknown name, or never registered | 1003. The log says it wasn't registered in the process entry. |
 | `notFound` | 1500 and the message. Google's library uses this code; the platform has no constant for it. |
 | The caller gave up | 2001 |
@@ -177,7 +181,7 @@ The build runs in this order: manifest, then compile, then schema. The manifest 
 - **Off unless asked for,** twice: the config flag and the annotation.
 - **Only trusted callers.** Other apps need `EXECUTE_APP_FUNCTIONS`, which Android gives to authorized assistants. Only the system can bind the service, which `BIND_APP_FUNCTION_SERVICE` guards.
 - **Off before Android 16.** There that permission doesn't exist, so another app could define it, bind the service and crash the app on a missing class. The service is enabled through a resource that is true only from API 36.
-- **The phone may be locked.** A function runs with no screen and nobody watching. The docs will say so, and tell apps to refuse private data on a locked phone.
+- **The phone may be locked.** A function runs with no screen and nobody watching. Android doesn't stop it (§2), so anyone holding the phone could ask an assistant for private data. `requireUnlocked` refuses such calls, as it already does for notification actions. It is off by default, because adding milk to a list from the lock screen is useful; the docs will say when to turn it on.
 - **The app still decides.** An assistant can misunderstand, or be steered by text it read somewhere. The docs will say: offer what's easy to undo, never payments or deletion without a screen to confirm on, and return no more than the question needs.
 - **No leaks through errors** (§5).
 - **Crow doesn't pass on who is calling.** Android advises against behaving differently per caller.
@@ -215,10 +219,10 @@ On a device, `crow functions` lists what Android actually registered, and `crow 
 | AF0 | Done 2026-12-26: Android 16, wrong types, error 1500, large results. It added the second file and the thread switch. | §2. |
 | AF1 | API, compiler checks, generated code and recorded lookups, for simple types and enums. `FakeAppFunctions`. | Compiler tests for every error. Property test: any JSON input gives a value or an error, never a crash. Robolectric tests with real `GenericDocument`s, and on API 34 that nothing loads an Android 16 class. |
 | AF2 | Schema writer, manifest and config, in both build paths, bundles included. One function in the Showcase. | A JVM test reads Google's schema file and checks every element, type and count in our XML against it, and that each nested element has an `<id>`. `checkBuildParity` with the content checks of §6. Incremental tests: edit KDoc, a parameter, an enum; add and remove a function. Listed and called on an Android 17 emulator, debug and R8 release; called on an Android 16 one. |
-| AF3 | Data classes, lists, `setEnabled`, `crow functions`. Docs page and skill. | An incremental test with a nested type. Emulator runs of §2's tables, plus a locked phone. |
+| AF3 | Data classes, lists, `setEnabled`, `requireUnlocked`, `crow functions`. Docs page and skill. | An incremental test with a nested type. Emulator runs of §2's tables, and `requireUnlocked` on a locked emulator. |
 | AF4 | Dates; files and images; asking the user to continue on a screen; the same functions as tools for an app's own agent (`crow-agent`). Each designed when an app needs it. | |
 
-A Gemini test comes whenever there is a Play account. Raven is the first user, with a function such as "ask a raven".
+Before Gemini, Google's open-source [testing agent](https://github.com/android/appfunctions) can find and call the functions on a device. Gemini itself needs an app on Play and Google's approval, so that test comes when an app is going there anyway. Raven is the first user, with a function such as "ask a raven".
 
 The roadmap puts performance first and new features only when listed. This one is listed (B4), but it doesn't go ahead of the phone measurements.
 
