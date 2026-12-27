@@ -1,5 +1,7 @@
 package crow.lens
 
+import android.os.SystemClock
+import android.view.MotionEvent
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -152,7 +154,7 @@ class LensTest {
     }
 
     @Test
-    fun tabBarOnlyBouncesTheNewlySelectedTabIcon() {
+    fun theTabBarsLensLeavesForAPressedTabAtOnceAndSelectsItOnRelease() {
         var tab by signal(0)
         headless(widthDp = 360, heightDp = 120, density = 1f) {
                 LensTheme {
@@ -170,22 +172,40 @@ class LensTest {
             }
             .use { app ->
                 app.settle()
-                val icons = ArrayList<crow.ui.node.LNode>()
+                val found = ArrayList<LNode>()
                 app.findAll {
-                    if (it.javaClass.simpleName == "IconNode") icons += it
+                    if (it.measuredHeight == 62 && it.measuredWidth < 200 && it.childCount == 0) found += it
                     false
                 }
-                assertEquals(3, icons.size)
-                val getScale = icons[0].javaClass.getMethod("getEffectScale")
+                val lens = found.single()
+                fun center(): Float {
+                    val at = IntArray(2)
+                    lens.positionInRoot(at)
+                    return at[0] + lens.measuredWidth / 2f
+                }
+                val home = app.find("Home")
+                val library = app.find("Library")
+                assertEquals(home.centerX, center(), 2f)
+                assertTrue(lens.layerProperties()[0] == 0f, "at rest there's only the pill")
 
-                app.tap("Library")
+                fun touch(action: Int) {
+                    val now = SystemClock.uptimeMillis()
+                    val event =
+                        MotionEvent.obtain(now, now, action, library.centerX, library.centerY, 0)
+                    app.host.dispatchTouchEvent(event)
+                    event.recycle()
+                }
+                touch(MotionEvent.ACTION_DOWN)
+                repeat(40) { app.frame() }
+                assertEquals(library.centerX, center(), 2f, "the lens doesn't wait for the release")
+                assertTrue(lens.layerProperties()[0] == 1f, "it stays up while held")
+                assertEquals(0, tab, "nothing is selected yet")
+
+                touch(MotionEvent.ACTION_UP)
+                app.settle()
                 assertEquals(1, tab)
-                repeat(6) { app.frame(dtMillis = 16L) }
-
-                val scales = icons.map { getScale.invoke(it) as Float }
-                assertEquals(1f, scales[0], "deselected Home tab must not bounce: $scales")
-                assertTrue(scales[1] > 1.05f, "newly selected Library tab must bounce: $scales")
-                assertEquals(1f, scales[2], "untouched Search tab must not bounce: $scales")
+                assertEquals(library.centerX, center(), 2f)
+                assertTrue(lens.layerProperties()[0] == 0f, "it settled back into the pill")
             }
     }
 

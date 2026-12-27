@@ -723,6 +723,8 @@ public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTra
 
 public final class crow/ui/ContentDrawScope : crow/ui/DrawScope {
 	public final fun drawContent ()V
+	public final fun drawContentAsLight (F)V
+	public static synthetic fun drawContentAsLight$default (Lcrow/ui/ContentDrawScope;FILjava/lang/Object;)V
 }
 
 public final class crow/ui/ContentScale : java/lang/Enum {
@@ -832,6 +834,7 @@ public abstract interface class crow/ui/DraggableState {
 public final class crow/ui/DrawKt {
 	public static final fun Canvas (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static final fun drawBehind (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static final fun drawThroughGlass (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function2;)Lcrow/ui/Modifier;
 	public static final fun drawWithContent (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
 }
 
@@ -853,6 +856,9 @@ public final class crow/ui/DrawPath {
 public class crow/ui/DrawScope {
 	public final fun clipRect (FFFFLkotlin/jvm/functions/Function1;)V
 	public static synthetic fun clipRect$default (Lcrow/ui/DrawScope;FFFFLkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun clipRoundRect (FFFFFZLkotlin/jvm/functions/Function1;)V
+	public static synthetic fun clipRoundRect$default (Lcrow/ui/DrawScope;FFFFFZLkotlin/jvm/functions/Function1;ILjava/lang/Object;)V
+	public final fun clipToRoundRect (FFFFFZ)V
 	public final fun drawArc (IFFZFFFFLcrow/ui/DrawStyle;)V
 	public final fun drawArc (Lcrow/ui/Brush;FFZFFFFLcrow/ui/DrawStyle;)V
 	public static synthetic fun drawArc$default (Lcrow/ui/DrawScope;IFFZFFFFLcrow/ui/DrawStyle;ILjava/lang/Object;)V
@@ -1131,12 +1137,27 @@ public final class crow/ui/GlassKt {
 	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static final fun getLocalSurfaceTone ()Lcrow/signals/Context;
-	public static final fun glass (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static final fun glass (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static synthetic fun glass$default (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
-	public static synthetic fun glass$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun glass (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static final fun glass (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static synthetic fun glass$default (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static synthetic fun glass$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static final fun scrollEdgeEffect-0GSBrbA (Lcrow/ui/Modifier;Lcrow/ui/ScrollEdge;FLkotlin/jvm/functions/Function0;)Lcrow/ui/Modifier;
 	public static synthetic fun scrollEdgeEffect-0GSBrbA$default (Lcrow/ui/Modifier;Lcrow/ui/ScrollEdge;FLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/ui/Modifier;
+}
+
+public final class crow/ui/GlassMorphScope {
+	public final fun getScaleX ()F
+	public final fun getScaleY ()F
+	public final fun setScaleX (F)V
+	public final fun setScaleY (F)V
+}
+
+public final class crow/ui/GlassRefraction : java/lang/Enum {
+	public static final field Inward Lcrow/ui/GlassRefraction;
+	public static final field Outward Lcrow/ui/GlassRefraction;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/GlassRefraction;
+	public static fun values ()[Lcrow/ui/GlassRefraction;
 }
 
 public final class crow/ui/GlassShadow {
@@ -1157,8 +1178,8 @@ public final class crow/ui/GlassShadow {
 public final class crow/ui/GlassStyle {
 	public static final field Companion Lcrow/ui/GlassStyle$Companion;
 	public fun <init> ()V
-	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-r2nrmko ()F
 	public final fun component10 ()F
 	public final fun component11 ()F
@@ -1166,6 +1187,10 @@ public final class crow/ui/GlassStyle {
 	public final fun component13 ()I
 	public final fun component14 ()Z
 	public final fun component15 ()Z
+	public final fun component16 ()Lcrow/ui/GlassRefraction;
+	public final fun component17 ()I
+	public final fun component18 ()F
+	public final fun component19-r2nrmko ()F
 	public final fun component2-r2nrmko ()F
 	public final fun component3-r2nrmko ()F
 	public final fun component4 ()F
@@ -1174,17 +1199,21 @@ public final class crow/ui/GlassStyle {
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9-r2nrmko ()F
-	public final fun copy-jLAGmkQ (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZ)Lcrow/ui/GlassStyle;
-	public static synthetic fun copy-jLAGmkQ$default (Lcrow/ui/GlassStyle;FFFFFFIIFFFLcrow/ui/GlassShadow;IZZILjava/lang/Object;)Lcrow/ui/GlassStyle;
+	public final fun copy-qb6hUTU (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFF)Lcrow/ui/GlassStyle;
+	public static synthetic fun copy-qb6hUTU$default (Lcrow/ui/GlassStyle;FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFILjava/lang/Object;)Lcrow/ui/GlassStyle;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBlur-r2nrmko ()F
 	public final fun getContinuousCorners ()Z
 	public final fun getDepth ()F
+	public final fun getDiffusion ()F
+	public final fun getDiffusionRadius-r2nrmko ()F
 	public final fun getDispersion ()F
 	public final fun getFallback ()I
 	public final fun getFresnel ()F
 	public final fun getInteractive ()Z
 	public final fun getLightAngle ()F
+	public final fun getOutline ()I
+	public final fun getRefraction ()Lcrow/ui/GlassRefraction;
 	public final fun getRefractionAmount-r2nrmko ()F
 	public final fun getRefractionHeight-r2nrmko ()F
 	public final fun getRim ()I

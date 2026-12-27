@@ -452,7 +452,7 @@ private fun ExploreGallery(
                             alpha = ((f - 0.45f) / 0.55f).coerceIn(0f, 1f)
                             translationY = (1f - f) * 8f
                         }
-                        .glass(style = { LensGlass.Chrome }, shape = FloatingPillShape)
+                        .glass(style = { Lens.glass.chrome }, shape = FloatingPillShape)
                         .padding(start = 10.dp, end = 14.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -471,7 +471,7 @@ private fun ExploreGallery(
 
                 Box(
                     Modifier.size(44.dp)
-                        .glass(style = { LensGlass.Chrome }, shape = CircleShape)
+                        .glass(style = { Lens.glass.chrome }, shape = CircleShape)
                         .clickable {
                             haptics.perform(HapticType.Selection)
                             store.darkTheme.value = !store.darkTheme.peek()

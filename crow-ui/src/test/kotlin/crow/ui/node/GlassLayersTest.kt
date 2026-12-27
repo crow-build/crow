@@ -244,7 +244,7 @@ class GlassLayersTest {
         )
         assertTrue(
             GlassShaders.LiquidSingle.contains("uniform float4 rect;") &&
-                GlassShaders.LiquidSingle.contains("sdgShape(coord, rect, radii)"),
+                GlassShaders.LiquidSingle.contains("sdgShape(coord, rect, radii, corner)"),
             "LiquidSingle must evaluate a single rect directly",
         )
     }

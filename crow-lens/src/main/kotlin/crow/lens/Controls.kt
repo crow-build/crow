@@ -4,6 +4,7 @@ import crow.motion.animateFloat
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -140,6 +141,12 @@ public fun SegmentedControl(
         animateFloat(LensMotion.snappy) {
             if (dragging) dragIndex.coerceIn(0f, maxIdx) else selected.toFloat()
         }
+    // The pill lifts into the lens while it's dragged, and lands as it's let go.
+    val lift by
+        animateFloat(GlidingLens.LiftSpring, threshold = 0.002f) {
+            if (dragging && GlidingLens.SeesThrough) 1f else 0f
+        }
+    val lensUp by derived { lift > 0.004f }
     fun rubberBand(v: Float): Float =
         when {
             v < 0f -> -0.18f * tanh(-v * 2.5f)
@@ -190,8 +197,7 @@ public fun SegmentedControl(
             )
             .padding(2.dp)
     ) {
-        // Resting pill: crisp elevated card at 120 fps (no blur shader churn on tap); hides while
-        // the drag lens is lifted.
+        // Resting pill: a crisp elevated card, no glass on a tap; fades as the drag lens lifts.
         Box(
             Modifier.height(32.dp)
                 .width { ((width / density - 4f) / n).coerceAtLeast(0f).dp }
@@ -199,7 +205,7 @@ public fun SegmentedControl(
                     val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
                     Offset(at * (width - 4f * density) / n * sign, 0f)
                 }
-                .graphicsLayer { alpha = if (dragging) 0f else 1f }
+                .graphicsLayer { alpha = 1f - lift.coerceIn(0f, 1f) }
                 .shadow(2.dp, SegmentedPillShape)
                 .background(
                     if (Lens.colors.dark) 0xFF636366.toInt() else Lens.colors.card,
@@ -239,22 +245,23 @@ public fun SegmentedControl(
                 }
             }
         }
-        // Clear refractive Liquid Glass lens gliding OVER the labels while dragging (zero blur FBO,
-        // pure refraction).
-        if (dragging) {
+        // The clear lens over the labels, a little larger than the track while it's up.
+        if (lensUp) {
             Box(
-                Modifier.height(36.dp)
-                    .width { ((width / density - 4f) / n + 6f).coerceAtLeast(0f).dp }
+                Modifier.height(32.dp)
+                    .width { ((width / density - 4f) / n).coerceAtLeast(0f).dp }
                     .offset {
                         val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                        Offset(
-                            (dragIndex * (width - 4f * density) / n - 3f * density) * sign,
-                            -2f * density,
-                        )
+                        Offset(at * (width - 4f * density) / n * sign, 0f)
                     }
                     .glass(
-                        LensGlass.Lens.copy(interactive = false, tint = 0x12FFFFFF),
+                        { clearLens(lift, lip = 7f) },
                         SegmentedTrackShape,
+                        morph = {
+                            val segment = ((width - 4f * density) / n).coerceAtLeast(1f)
+                            scaleX = 1f + 10f * density * lift / segment
+                            scaleY = 1f + 0.36f * lift
+                        },
                     )
             )
         }

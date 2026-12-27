@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <application>
+        <!-- The glass tab bar alone, over a picture:
+             am start -n crow.bench.glasslab.crow/crow.bench.glasslab.TabsActivity -e scene grid|white|black|file [-ez light true]
+             (file: files/scene.png in the app's external files folder). -->
+        <activity
+            android:name=".TabsActivity"
+            android:exported="true"
+            android:label="GlassLab Tabs" />
+    </application>
+</manifest>

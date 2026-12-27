@@ -452,7 +452,7 @@ private fun ParallaxHero(
             )
 
             Box(
-                Modifier.size(44.dp).glass(style = { LensGlass.Chrome }, shape = CircleShape),
+                Modifier.size(44.dp).glass(style = { Lens.glass.chrome }, shape = CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(

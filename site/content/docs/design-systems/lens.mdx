@@ -83,6 +83,8 @@ fun LensAppShell() {
 
 `TabBar` floats 16 dp from the horizontal edges and 10 dp above the navigation bar on its own, and `innerPadding` stops above it. Pass `navigationBarInsets = false` if an ancestor already pads for the navigation bar.
 
+On touch, `TabBar`'s selection pill lifts into a clear lens. It leaves for a tab on finger-down, follows a drag, and selects on release. `SegmentedControl`'s pill lifts into the same lens when dragged. Below Android 12, the pill moves without the lens.
+
 Tokens provided by `LensTheme`:
 
 - **[`Lens.colors`](/api/crow-lens/crow.lens/-lens-colors/index.html):** Neutral Zinc surfaces (`background`, `secondaryBackground`, `groupedBackground`, `card`, `separator`/`border`) and layered foregrounds (`label`/`foreground`, `secondaryLabel`/`mutedForeground`). `Lens.colors.accent` adapts your accent's OKLCH lightness via `ColorContrast.ensureContrast` to reach at least WCAG AA (`4.5:1`) on every Lens surface, and `onAccent` selects dark or white ink. Call `LensColors.fromSeed(wallpaperColor())` to borrow the wallpaper hue while keeping neutral surfaces.
@@ -138,6 +140,76 @@ fun FloatingGlassControls(onSearch: () -> Unit, onAdd: () -> Unit) {
 - **Reactive `style = { ... }` overload:** Always use the lambda overload when reading `Lens.glass.chrome`, `Lens.glass.control`, or a color signal so theme switches update the shader in place.
 - **[`GlassGroup`](/api/crow-ui/crow.ui/-glass-group.html):** Merges members closer than `spacing` in a single shader pass with spring morphing keyed by `id`. Members share one style, so keep a separately tinted prominent action outside the group.
 - **[`GlassTone`](/api/crow-ui/crow.ui/-glass-tone/index.html):** Tracks luminance behind glass with hysteresis (`prefersDarkContent` flips to `true` above `0.6f` and back to `false` below `0.45f`). Wrap uniform backgrounds in `LocalSurfaceTone(luminance) { ... }` to skip backdrop sampling.
+
+### Build a clear lens
+
+Combine `GlassRefraction.Outward`, `GlassStyle.diffusion`, `morph`, and `Modifier.drawThroughGlass` to build a gliding clear lens over a glass bar:
+
+```kotlin title="GlidingLensPill.kt"
+import crow.lens.* // hide
+import crow.motion.animateFloat // hide
+import crow.runtime.Ui // hide
+import crow.signals.derived // hide
+import crow.signals.getValue // hide
+import crow.ui.* // hide
+
+@Ui
+fun GlidingLensPill(held: Boolean, label: String) {
+    val lift by animateFloat(LensMotion.snappy) { if (held) 1f else 0f }
+    val barStyle = GlassStyle.Regular.copy(diffusion = 0.7f, diffusionRadius = 20.dp)
+    val lensStyle = GlassStyle(
+        blur = 0.dp,
+        refraction = GlassRefraction.Outward,
+        refractionHeight = 10.dp,
+        refractionAmount = 5.dp,
+        dispersion = 0.18f,
+        tint = 0x14FFFFFF,
+        rim = 0x40FFFFFF,
+        outline = 0x80000000.toInt(),
+        fresnel = 0f,
+    )
+
+    Box(Modifier.fillMaxWidth().height(52.dp), contentAlignment = Alignment.Center) {
+        Box(
+            Modifier.fillMaxSize().glass(barStyle, shape = LensShape.Capsule),
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(Modifier.drawThroughGlass { through -> if (!through) drawContent() }) {
+                Text(label)
+            }
+            Box(
+                // The same label again: screen readers should hear it once.
+                Modifier.clearAndSetSemantics {}.drawThroughGlass { through ->
+                    if (through) {
+                        if (Lens.colors.dark) drawContentAsLight() else drawContent()
+                    }
+                }
+            ) {
+                LocalContentColor(derived { Lens.colors.accent }) { Text(label) }
+            }
+        }
+        Box(
+            Modifier
+                .size(96.dp, 44.dp)
+                .graphicsLayer { alpha = lift }
+                .glass(
+                    lensStyle,
+                    shape = LensShape.Capsule,
+                    morph = {
+                        scaleX = 1f + 0.15f * lift
+                        scaleY = 1f + 0.2f * lift
+                    },
+                )
+        )
+    }
+}
+```
+
+- **Clear glass sees glass:** A `Modifier.glass` surface with `blur = 0.dp` replays glass beneath it live. Any non-zero `blur` shows glass beneath it as frost.
+- **`GlassRefraction.Outward`:** Bends the edge into a lip (`refractionHeight` wide, pulling up to `refractionAmount`) that folds in what lies just outside and splits it by `dispersion`. Add `outline` for an edge hairline. Applies to single shapes on Android 13+; inside a `GlassGroup`, surfaces bend inward.
+- **`GlassStyle.diffusion` and `diffusionRadius`:** Mixes a wider blur (`diffusionRadius`, default `20.dp`) into the backdrop (`0f` to `1f`). Large shapes beneath stay readable while busy detail calms down.
+- **`morph` block:** Scales the glass shape around its center (`scaleX`, `scaleY`) with no layout, tracked like `graphicsLayer`. Scaling the node itself with `graphicsLayer` turns live glass to frost. Providing `morph` replaces `GlassStyle.interactive` touch effects.
+- **`Modifier.drawThroughGlass`:** Like `drawWithContent`, passing `throughGlass = true` when drawing for clear glass above the node and `false` on screen. Call `drawContentAsLight()` inside the `throughGlass` branch to brighten symbols over dark glass, or `clipRoundRect(..., outside = ...)` to split a resting pill from its surroundings. Below Android 12, `throughGlass` is always `false`.
 
 ### Surface and shape rules
 

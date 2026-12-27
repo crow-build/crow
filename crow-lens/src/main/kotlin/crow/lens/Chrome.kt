@@ -1,16 +1,12 @@
 package crow.lens
 
-import crow.motion.animateFloat
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Context
 import crow.signals.contextOf
 import crow.signals.derived
-import crow.signals.getValue
 import crow.signals.renderEffect
-import crow.signals.setValue
-import crow.signals.signal
 import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.style
@@ -32,15 +28,16 @@ import crow.ui.Row
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.Symbol
-import crow.ui.SymbolEffect
 import crow.ui.SymbolStyle
 import crow.ui.Text
 import crow.ui.ToggleBase
 import crow.ui.TypeaheadState
-import crow.ui.background
+import crow.ui.clearAndSetSemantics
 import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.draggable
+import crow.ui.drawBehind
+import crow.ui.drawThroughGlass
 import crow.ui.fillMaxWidth
 import crow.ui.glass
 import crow.ui.graphicsLayer
@@ -57,8 +54,6 @@ import crow.ui.rovingItem
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
-import kotlin.math.roundToInt
-import kotlin.math.tanh
 
 private val SelectedTab = SymbolStyle(weight = 600f, fill = 1f)
 private val LocalLensToolbarRoving: Context<RovingFocusState<Any>?> = contextOf(null)
@@ -85,33 +80,12 @@ public fun TabBar(
     @Once action: (@Ui () -> Unit)? = null,
     @Once navigationBarInsets: Boolean = true,
 ) {
-    var width by signal(0)
-    var dragging by signal(false)
-    var dragIndex by signal(0f)
-    var rawIndex = 0f
     val density = displayDensity()
     val dir = layoutDirection()
     val n = items.size.coerceAtLeast(1)
-    val maxIdx = (n - 1).toFloat()
-    val at by
-        animateFloat(LensMotion.snappy) {
-            if (dragging) dragIndex.coerceIn(0f, maxIdx) else selected.toFloat()
-        }
-    val activeTab = derived {
-        if (dragging) dragIndex.roundToInt().coerceIn(0, n - 1) else selected
-    }
-    fun rubberBand(v: Float): Float =
-        when {
-            v < 0f -> -0.18f * tanh(-v * 2.5f)
-            v > maxIdx -> maxIdx + 0.18f * tanh((v - maxIdx) * 2.5f)
-            else -> v
-        }
-    val dragState = DraggableState { deltaPx ->
-        val segW = ((width - 8f * density) / n).coerceAtLeast(1f)
-        val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-        rawIndex += (deltaPx * sign) / segW
-        dragIndex = rubberBand(rawIndex)
-    }
+    val lens = GlidingLens(n, density) { selected.coerceIn(0, n - 1) }
+    val rtl = { dir.value == LayoutDirection.Rtl }
+    val dragState = DraggableState { delta -> lens.drag(if (rtl()) -delta else delta) }
     val tone = chromeTone()
     val actionTone = chromeTone()
     val roving =
@@ -129,115 +103,136 @@ public fun TabBar(
             .let { if (navigationBarInsets) it.navigationBarsPadding() else it }
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Keep the action orb as a crisp separate circle (12 dp gap > 6 dp * 1.5 smooth-union
-        // radius) at rest, subtly kissing only when pulled together under a finger.
+        // The action orb is a separate circle at rest; the bar, swelling while it's held, just
+        // reaches it and the two melt together at that point.
         GlassGroup(
             style = { Lens.glass.chrome },
             modifier = Modifier.fillMaxWidth(),
-            spacing = 6.dp,
+            spacing = 3.dp,
         ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     Modifier.weight(1f)
-                        .height(62.dp)
+                        .height(TabBarHeight.dp)
                         .glass(
                             { Lens.glass.chrome },
                             shape = LensShape.Capsule,
                             tone = tone,
+                            morph = {
+                                scaleX = lens.swell
+                                scaleY = lens.swell
+                            },
                         )
-                        .onSizeChanged { w, _ -> width = w }
+                        .onSizeChanged { w, _ -> lens.width = w }
                         .draggable(
                             state = dragState,
                             orientation = Orientation.Horizontal,
                             startDragImmediately = false,
-                            onDragStarted = { started ->
-                                val segW = ((width - 8f * density) / n).coerceAtLeast(1f)
-                                val localX =
-                                    if (dir.value == LayoutDirection.Rtl) {
-                                        (width - 4f * density) - started.x
-                                    } else {
-                                        started.x - 4f * density
-                                    }
-                                rawIndex = (localX / segW - 0.5f).coerceIn(0f, maxIdx)
-                                dragIndex = rawIndex
-                                dragging = true
+                            onDragStarted = { at ->
+                                lens.startDrag(if (rtl()) lens.width - at.x else at.x)
                             },
-                            onDragStopped = {
-                                val target = rawIndex.roundToInt().coerceIn(0, n - 1)
-                                dragging = false
+                            onDragStopped = { velocity ->
+                                val target = lens.endDrag(if (rtl()) -velocity else velocity)
                                 if (target != untrack { selected }) onSelect(target)
                             },
                         )
-                        .padding(4.dp)
                 ) {
                     Box(
-                        Modifier.height(54.dp)
-                            .width { ((width / density - 8f) / n).coerceAtLeast(0f).dp }
-                            .offset {
-                                val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                                Offset(at * (width - 8f * density) / n * sign, 0f)
-                            }
-                            .graphicsLayer { alpha = if (dragging) 0f else 1f }
-                            .background(Lens.colors.tertiaryFill, LensShape.Capsule)
-                    )
-                    Row(
-                        Modifier.fillMaxWidth().height(54.dp).rovingFocus(roving),
-                        verticalAlignment = Alignment.CenterVertically,
+                        Modifier.fillMaxWidth().height(TabBarHeight.dp).graphicsLayer {
+                            scaleX = lens.swell
+                            scaleY = lens.swell
+                        }
                     ) {
-                        for ((i, item) in items.withIndex()) {
-                            var bounceCount by signal(0)
-                            renderEffect({ selected == i }) { isSelected, prev ->
-                                if (isSelected && prev == false) bounceCount++
+                        // The pill, fading as it lifts into the lens.
+                        Box(
+                            Modifier.fillMaxWidth().height(TabBarHeight.dp).drawBehind {
+                                val fill = if (Lens.colors.dark) 0x4D000000 else 0x21000000
+                                val shown =
+                                    if (GlidingLens.SeesThrough) 1f - lens.lift else 1f
+                                if (shown <= 0f) return@drawBehind
+                                val color = GlidingLens.fade(fill, shown.coerceAtMost(1f))
+                                with(lens) {
+                                    inLens { l, t, r, b, radius ->
+                                        drawRoundRect(color, radius, l, t, r, b)
+                                    }
+                                }
                             }
-                            ToggleBase(
-                                checked = activeTab.value == i,
-                                onCheckedChange = { onSelect(i) },
-                                modifier =
-                                    Modifier.weight(1f)
-                                        .height(54.dp)
-                                        .rovingItem(
-                                            state = roving,
-                                            key = i,
-                                            label = { item.label },
-                                        ),
-                                role = LNode.ROLE_TAB,
-                            ) {
-                                Column(Modifier.fillMaxWidth().height(54.dp)) {
-                                    LocalContentColor(
-                                        derived {
-                                            if (activeTab.value == i) Lens.colors.accent
-                                            else onGlass(tone)
+                        )
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .height(TabBarHeight.dp)
+                                .drawThroughGlass { through ->
+                                    if (through) return@drawThroughGlass
+                                    if (lens.isUp) drawContent()
+                                    else
+                                        with(lens) {
+                                            inLens { l, t, r, b, radius ->
+                                                clipRoundRect(radius, l, t, r, b, outside = true) {
+                                                    drawContent()
+                                                }
+                                            }
                                         }
+                                }
+                                .padding(horizontal = TabRowInset.dp)
+                                .rovingFocus(roving),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            for ((i, item) in items.withIndex()) {
+                                val interaction = Interaction()
+                                renderEffect({ interaction.has(Interaction.PRESSED) }) { down, _ ->
+                                    if (down) lens.pressed = i
+                                    else if (untrack { lens.pressed } == i) lens.pressed = -1
+                                }
+                                ToggleBase(
+                                    checked = selected == i,
+                                    onCheckedChange = { onSelect(i) },
+                                    modifier =
+                                        Modifier.weight(1f)
+                                            .height(GlidingLens.PillHeight.dp)
+                                            .rovingItem(
+                                                state = roving,
+                                                key = i,
+                                                label = { item.label },
+                                            ),
+                                    interaction = interaction,
+                                    role = LNode.ROLE_TAB,
+                                ) {
+                                    LocalContentColor(derived { onGlass(tone) }) { TabFace(item) }
+                                }
+                            }
+                        }
+                        // The same tabs in the accent color: on screen only inside the resting pill,
+                        // and all the lens sees, a little enlarged.
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .height(TabBarHeight.dp)
+                                .clearAndSetSemantics {}
+                                .drawThroughGlass { through ->
+                                    if (through) {
+                                        // Dark glass lights the symbols up; on light glass that
+                                        // would wash them out.
+                                        if (Lens.colors.dark) drawContentAsLight() else drawContent()
+                                    } else if (!lens.isUp)
+                                        with(lens) {
+                                            inLens { l, t, r, b, radius ->
+                                                clipRoundRect(radius, l, t, r, b) { drawContent() }
+                                            }
+                                        }
+                                }
+                                .padding(horizontal = TabRowInset.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            LocalContentColor(derived { Lens.colors.accent }) {
+                                for (item in items) {
+                                    Box(
+                                        Modifier.weight(1f)
+                                            .height(GlidingLens.PillHeight.dp)
+                                            .graphicsLayer {
+                                                scaleX = 1f + GlidingLens.Zoom * lens.lift
+                                                scaleY = 1f + GlidingLens.Zoom * lens.lift
+                                            }
                                     ) {
-                                        Box(
-                                            Modifier.fillMaxWidth().padding(top = 6.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            // Selecting a tab fills its symbol and bolds it on
-                                            // springs (with the variable fonts), and bounces only
-                                            // the newly selected tab.
-                                            Icon(
-                                                item.icon,
-                                                size = 26.dp,
-                                                style =
-                                                    if (activeTab.value == i) SelectedTab
-                                                    else SymbolStyle.Regular,
-                                                effect = SymbolEffect.Bounce,
-                                                trigger = bounceCount,
-                                            )
-                                        }
-                                        Box(
-                                            Modifier.fillMaxWidth(),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            Text(
-                                                item.label,
-                                                style =
-                                                    Lens.typography.caption2.copy(
-                                                        fontWeight = crow.ui.FontWeight.Medium
-                                                    ),
-                                            )
-                                        }
+                                        TabFace(item)
                                     }
                                 }
                             }
@@ -246,8 +241,8 @@ public fun TabBar(
                 }
                 if (action != null) {
                     Box(
-                        Modifier.padding(start = 12.dp)
-                            .size(62.dp)
+                        Modifier.padding(start = 8.dp)
+                            .size(TabBarHeight.dp)
                             .glass({ Lens.glass.chrome }, shape = CircleShape, tone = actionTone),
                         contentAlignment = Alignment.Center,
                     ) {
@@ -256,21 +251,42 @@ public fun TabBar(
                 }
             }
         }
-        // While dragging across tabs: clear refractive Liquid Glass lens (outside GlassGroup,
-        // blur = 0 dp) gliding smoothly over the tab icons & labels.
-        if (dragging) {
-            Box(
-                Modifier.padding(start = 4.dp, top = 2.dp)
-                    .height(58.dp)
-                    .width { ((width / density - 8f) / n + 8f).coerceAtLeast(0f).dp }
-                    .offset {
-                        val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                        Offset((dragIndex * (width - 8f * density) / n - 4f * density) * sign, 0f)
-                    }
-                    .glass(
-                        LensGlass.Lens.copy(interactive = false, tint = 0x10FFFFFF),
-                        LensShape.Capsule,
-                    )
+        // The lens. At rest it's invisible, which costs nothing, and ready for the next touch.
+        Box(
+            Modifier.height(TabBarHeight.dp)
+                .width { (lens.lensWidth / density).dp }
+                .offset {
+                    val x = lens.shownCenter - lens.lensWidth / 2f
+                    Offset(if (rtl()) -x else x, 0f)
+                }
+                .graphicsLayer { alpha = if (lens.isUp) 1f else 0f }
+                .glass(
+                    lens::style,
+                    LensShape.Capsule,
+                    morph = {
+                        scaleX = lens.shownWidth / lens.lensWidth.coerceAtLeast(1f)
+                        scaleY = lens.shownHeight / (TabBarHeight * density) // taller than the bar
+                    },
+                )
+        )
+    }
+}
+
+private const val TabBarHeight = 62f
+
+/** The pill's room at the bar's ends, less how far it reaches over an item's edges. */
+private const val TabRowInset = 7.67f
+
+@Ui
+private fun TabFace(@Once item: TabItem) {
+    Column(Modifier.fillMaxWidth().height(GlidingLens.PillHeight.dp)) {
+        Box(Modifier.fillMaxWidth().padding(top = 3.dp), contentAlignment = Alignment.Center) {
+            Icon(item.icon, size = 32.dp, style = SelectedTab)
+        }
+        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            Text(
+                item.label,
+                style = Lens.typography.caption2.copy(fontWeight = crow.ui.FontWeight.Medium),
             )
         }
     }

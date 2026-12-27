@@ -1,7 +1,6 @@
 package crow.showcase.chrome
 
 import crow.lens.Lens
-import crow.lens.LensGlass
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.symbols.Symbols
@@ -46,7 +45,7 @@ internal fun FloatingGlassBackPill(
     Row(
         modifier
             .height(44.dp)
-            .glass(style = { LensGlass.Chrome }, shape = FloatingPillShape)
+            .glass(style = { Lens.glass.chrome }, shape = FloatingPillShape)
             .clickable {
                 haptics.perform(HapticType.Light)
                 onBack()

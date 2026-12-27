@@ -197,6 +197,7 @@ public final class crow/lens/LensColors$Companion {
 public final class crow/lens/LensGlass {
 	public static final field INSTANCE Lcrow/lens/LensGlass;
 	public final fun getChrome ()Lcrow/ui/GlassStyle;
+	public final fun getChromeDark ()Lcrow/ui/GlassStyle;
 	public final fun getControl ()Lcrow/ui/GlassStyle;
 	public final fun getLens ()Lcrow/ui/GlassStyle;
 	public final fun getPanel ()Lcrow/ui/GlassStyle;

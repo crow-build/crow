@@ -2,7 +2,9 @@ package crow.ui
 
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.onCleanup
 import crow.signals.reaction
+import crow.ui.node.GlassSurface
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.anchorSurface
@@ -319,6 +321,43 @@ public open class DrawScope internal constructor() {
         }
     }
 
+    /**
+     * Draws [block] clipped to a rounded rectangle, or with [outside] to everything but it: two
+     * looks of the same content, one inside a moving shape and one around it, meet at its edge.
+     */
+    public inline fun clipRoundRect(
+        cornerRadius: Float,
+        left: Float = 0f,
+        top: Float = 0f,
+        right: Float = width,
+        bottom: Float = height,
+        outside: Boolean = false,
+        block: DrawScope.() -> Unit,
+    ) {
+        val count = canvas.save()
+        clipToRoundRect(cornerRadius, left, top, right, bottom, outside)
+        try {
+            block()
+        } finally {
+            canvas.restoreToCount(count)
+        }
+    }
+
+    private var clipPath: PlatformPath? = null
+
+    @PublishedApi
+    internal fun clipToRoundRect(
+        radius: Float,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        outside: Boolean,
+    ) {
+        val path = clipPath?.also { it.rewind() } ?: PlatformPath().also { clipPath = it }
+        platformClipToRoundRect(path, radius, left, top, right, bottom, outside)
+    }
+
     /** Draws [block] clipped to (left, top, right, bottom). */
     public inline fun clipRect(
         left: Float = 0f,
@@ -362,6 +401,15 @@ public class ContentDrawScope internal constructor() : DrawScope() {
         } finally {
             c.restoreToCount(count)
         }
+    }
+
+    /**
+     * Draws the node's content as light rather than paint: added to what's beneath, of which
+     * [backdrop] (0..1) still shows through it. Symbols seen through clear glass brighten with what
+     * they lie on this way. Costs two offscreen layers; before Android 10 it draws plainly.
+     */
+    public fun drawContentAsLight(backdrop: Float = 0.5f) {
+        platformDrawAsLight(backdrop) { drawContent() }
     }
 }
 
@@ -412,6 +460,34 @@ public fun Modifier.drawBehind(onDraw: DrawScope.() -> Unit): Modifier =
  */
 public fun Modifier.drawWithContent(onDraw: ContentDrawScope.() -> Unit): Modifier =
     DrawModifier(this, null, onDraw)
+
+/**
+ * Like [Modifier.drawWithContent], for content that looks different through clear glass than around
+ * it: `throughGlass` is true while the node is drawn for a glass surface with no blur above it, and
+ * false on screen. A tab bar's icons turn the accent color only inside the lens gliding over them,
+ * and bend with it, because the lens sees an accent-colored row the screen never shows:
+ * ```
+ * Row(Modifier.drawThroughGlass { through -> if (!through) drawContent() }) { … }  // plain icons
+ * Row(Modifier.drawThroughGlass { through -> if (through) drawContent() }) { … }   // accent icons
+ * ```
+ *
+ * Below Android 12 nothing is seen through glass, so the block only runs with false.
+ */
+public fun Modifier.drawThroughGlass(
+    onDraw: ContentDrawScope.(throughGlass: Boolean) -> Unit
+): Modifier =
+    ThroughGlassModifier(
+        DrawModifier(this, null, withContent = { onDraw(GlassSurface.replayingLive) })
+    )
+
+private class ThroughGlassModifier(outer: Modifier) : Modifier(outer) {
+    override fun applySelf(node: LNode, env: UiEnv) {
+        // Counted like glass: a backdrop then draws this node itself, never its on-screen layer.
+        node.addGlassBelow(1)
+        node.ext().throughGlassReaction = reaction { node.invalidateDraw() }
+        onCleanup { node.addGlassBelow(-1) }
+    }
+}
 
 /**
  * Leaf drawing box whose [onDraw] paints directly into [modifier]'s sized area in the draw phase

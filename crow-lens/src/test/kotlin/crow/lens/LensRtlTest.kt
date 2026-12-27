@@ -377,14 +377,15 @@ class LensRtlTest {
                 val settings = app.find("Settings")
                 assertTrue(home.left > settings.left, "RTL TabBar item 0 must sit right of item 2")
 
-                // The resting pill: the capsule's only childless 54 dp node (tab items have
-                // content).
-                val restingPill =
-                    collectNodes(app.root) { it.measuredHeight == 54 && it.childCount == 0 }
+                // The lens, invisible at rest, waits where the pill is.
+                val lens =
+                    collectNodes(app.root) {
+                            it.measuredHeight == 62 && it.measuredWidth < 200 && it.childCount == 0
+                        }
                         .single()
                 assertTrue(
-                    abs(absCenterX(restingPill) - home.centerX) < 16f,
-                    "RTL TabBar pill for tab 0 must align with Home: pill=${absCenterX(restingPill)} home=${home.centerX}",
+                    abs(absCenterX(lens) - home.centerX) < 16f,
+                    "RTL TabBar pill for tab 0 must align with Home: pill=${absCenterX(lens)} home=${home.centerX}",
                 )
 
                 // Drag LEFT from Home to Settings -> selects tab 2 in RTL!
@@ -397,8 +398,8 @@ class LensRtlTest {
                 app.settle()
                 assertEquals(2, selected, "Dragging RTL TabBar left must advance to tab 2")
                 assertTrue(
-                    abs(absCenterX(restingPill) - settings.centerX) < 16f,
-                    "RTL TabBar pill for tab 2 must align with Settings: pill=${absCenterX(restingPill)} settings=${settings.centerX}",
+                    abs(absCenterX(lens) - settings.centerX) < 16f,
+                    "RTL TabBar pill for tab 2 must align with Settings: pill=${absCenterX(lens)} settings=${settings.centerX}",
                 )
             }
     }
