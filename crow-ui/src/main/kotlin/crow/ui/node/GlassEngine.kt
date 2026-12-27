@@ -270,6 +270,9 @@ internal class GlassSurface(
 
     private fun isStripEligible(scale: Float): Boolean {
         if (!active || frostOnly || edge != EDGE_NONE || scale <= 0f) return false
+        // The scatter is drawn from this surface's own backdrop, which a strip records with gutters
+        // around it: the scatter would land in the wrong place.
+        if (scatters) return false
         val maxW = if (scale == 0.25f) 320 else 192
         return blurWidth(scale) in 1..maxW && blurHeight(scale) in 1..128
     }

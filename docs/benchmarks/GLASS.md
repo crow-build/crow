@@ -1,6 +1,6 @@
 # Glass Lab — Liquid Glass Benchmark Harness
 
-**Latest numbers: [2026-12-26](phone-sd695-2026-12-26/README.md)**, every phone benchmark repeated on one build. This page keeps the method and the history.
+**Latest numbers: [2026-12-27](glass-lab-sd695-2026-12-27/README.md)**, with the toolbar blur corrected and a warning about comparisons made from `gfx` traces. This page keeps the method and the history.
 
 **Status:** measured on a real phone (Snapdragon 695, Android 13, 60 Hz) on 2026-12-06; first built and smoke-tested on the `Pixel_10_Pro` emulator on 2026-11-23. · **Harness:** [benchmarks/glass-lab](../../benchmarks/glass-lab/)
 

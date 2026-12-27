@@ -176,6 +176,26 @@ class GlassLayersTest {
     }
 
     @Test
+    fun blurredGlassThatAlsoScattersKeepsItsOwnBackdrop() {
+        val both = GlassStyle(blur = 12.dp, diffusion = 0.7f)
+        headless(widthDp = 400, heightDp = 300, density = 2f) {
+            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(both))
+            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(both))
+        }.use { app ->
+            app.settle()
+            val surfaces = List(2) { checkNotNull(app.root.child(it).glassSurface) }
+            for (s in surfaces) s.prepare(1f / 60f, 0f)
+            GlassSurface.shareBlurs(surfaces, ArrayList())
+            for (s in surfaces) s.recordLensLayer()
+            assertTrue(surfaces[0].blurLayer !== surfaces[1].blurLayer)
+            assertTrue(
+                surfaces.all { it.blurX == 0 && it.blurY == 0 },
+                "a strip's gutters would shift the scatter drawn from the same backdrop",
+            )
+        }
+    }
+
+    @Test
     fun theLensLayerIsTheShapeNotTheBlursPadding() {
         glassApp(GlassStyle(blur = 12.dp, refractionAmount = 28.dp)).use { app ->
             val s = app.preparedSurface()
