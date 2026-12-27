@@ -258,10 +258,11 @@ internal fun LNode.intrinsicSumChildHeight(
 }
 
 /**
- * Main-axis intrinsic sum for [ROW] and [COLUMN], matching Compose's weighted intrinsic rule:
- * `fixed + (weightUnitSpace * totalWeight).roundToInt() + gaps`, where `weightUnitSpace` is the
- * maximum of `(childIntrinsic / child.weight).roundToInt()` across all `weight > 0f` children
- * (including `weight(fill = false)` children, matching `measureRow`/`measureColumn`).
+ * Main-axis intrinsic sum for [ROW][LNode.ROW] and [COLUMN][LNode.COLUMN], matching Compose's
+ * weighted intrinsic rule: `fixed + (weightUnitSpace * totalWeight).roundToInt() + gaps`, where
+ * `weightUnitSpace` is the maximum of `(childIntrinsic / child.weight).roundToInt()` across all
+ * `weight > 0f` children (including `weight(fill = false)` children, matching
+ * `measureRow`/`measureColumn`).
  */
 internal fun LNode.intrinsicMainSum(
     list: ArrayList<LNode>,
@@ -299,9 +300,9 @@ internal fun LNode.intrinsicMainSum(
 }
 
 /**
- * Cross-axis intrinsic height for [ROW] given [maxWidth], allocating nothing: pass 1 measures fixed
- * children against the running remaining width and totals weights; pass 2 assigns each weighted
- * child (including `weight(fill = false)`) its proportional share of what remains.
+ * Cross-axis intrinsic height for [ROW][LNode.ROW] given [maxWidth], allocating nothing: pass 1
+ * measures fixed children against the running remaining width and totals weights; pass 2 assigns
+ * each weighted child (including `weight(fill = false)`) its proportional share of what remains.
  */
 internal fun LNode.intrinsicRowHeight(list: ArrayList<LNode>, max: Boolean, maxWidth: Int): Int {
     if (maxWidth == INFINITE) return intrinsicMaxChildHeight(list, max, INFINITE)
@@ -339,9 +340,9 @@ internal fun LNode.intrinsicRowHeight(list: ArrayList<LNode>, max: Boolean, maxW
 }
 
 /**
- * Cross-axis intrinsic width for [COLUMN] given [maxHeight], matching [measureColumn]: unweighted
- * non-filling children receive `INFINITE` height, while weighted children and unweighted
- * height-filling children split the remaining height proportionally.
+ * Cross-axis intrinsic width for [COLUMN][LNode.COLUMN] given [maxHeight], matching
+ * [measureColumn]: unweighted non-filling children receive `INFINITE` height, while weighted
+ * children and unweighted height-filling children split the remaining height proportionally.
  */
 internal fun LNode.intrinsicColumnWidth(list: ArrayList<LNode>, max: Boolean, maxHeight: Int): Int {
     if (maxHeight == INFINITE) return intrinsicMaxChildWidth(list, max, INFINITE)

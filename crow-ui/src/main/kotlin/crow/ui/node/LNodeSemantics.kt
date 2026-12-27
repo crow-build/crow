@@ -14,8 +14,8 @@ import kotlin.math.min
 private var nextAccessibilityId = 1
 
 /**
- * Custom action label for [onLongClick] in accessibility services, or null for the platform
- * default.
+ * Custom action label for [onLongClick][LNode.onLongClick] in accessibility services, or null for
+ * the platform default.
  */
 internal var LNode.longClickLabel: String?
     get() = extOrNull?.longClickLabel
@@ -26,7 +26,8 @@ internal var LNode.longClickLabel: String?
     }
 
 /**
- * Custom action label for [onClick] in accessibility services, or null for the platform default.
+ * Custom action label for [onClick][LNode.onClick] in accessibility services, or null for the
+ * platform default.
  */
 internal val LNode.clickLabel: String?
     get() = extOrNull?.clickLabel
@@ -39,7 +40,10 @@ internal val LNode.onDoubleClick: (() -> Unit)?
 internal val LNode.doubleClickLabel: String?
     get() = extOrNull?.doubleClickLabel
 
-/** Whether [onLongClick] also responds to touch long-presses (false for semantics-only actions). */
+/**
+ * Whether [onLongClick][LNode.onLongClick] also responds to touch long-presses (false for
+ * semantics-only actions).
+ */
 internal val LNode.hasTouchLongClick: Boolean
     get() = extOrNull?.touchLongClick == true
 
@@ -164,7 +168,10 @@ internal fun LNode.clampAndSnapRangeValue(raw: Float): Float {
     return if (kotlin.math.abs(snapped - max) <= step * 1e-4f) max else snapped
 }
 
-/** Two-endpoint range info (`[currentStart, currentEnd, min, max]`) for [ROLE_RANGE_SLIDER]. */
+/**
+ * Two-endpoint range info (`[currentStart, currentEnd, min, max]`) for
+ * [ROLE_RANGE_SLIDER][LNode.ROLE_RANGE_SLIDER].
+ */
 internal var LNode.rangeBoundsInfo: FloatArray?
     get() = extOrNull?.rangeBoundsInfo
     set(value) {
@@ -190,7 +197,8 @@ internal val LNode.rangeSetBounds: ((Float, Float) -> Unit)?
     get() = extOrNull?.rangeSetBounds
 
 /**
- * Expanded state for disclosures and popup triggers ([NOT_EXPANDABLE], [COLLAPSED], [EXPANDED]).
+ * Expanded state for disclosures and popup triggers ([NOT_EXPANDABLE][LNode.NOT_EXPANDABLE],
+ * [COLLAPSED][LNode.COLLAPSED], [EXPANDED][LNode.EXPANDED]).
  */
 internal var LNode.expanded: Int
     get() = extOrNull?.expanded ?: NOT_EXPANDABLE

@@ -38,7 +38,10 @@ internal val LNode.layerPivotX: Float
 internal val LNode.layerPivotY: Float
     get() = extOrNull?.takeIf { it.hasLayerProps }?.layerPivotY ?: 0.5f
 
-/** Dynamic layer corner clip radii in px, resolved to physical left/right using [effectiveRtl]. */
+/**
+ * Dynamic layer corner clip radii in px, resolved to physical left/right using
+ * [effectiveRtl][LNode.effectiveRtl].
+ */
 internal val LNode.layerCornerTopLeft: Float
     get() =
         extOrNull
@@ -106,7 +109,8 @@ internal val LNode.isLayerInvisible: Boolean
 
 /**
  * The placement offset (px) this node is drawn *and hit-tested* at, on top of where layout put it
- * ([setPlacementOffset]); unlike [layerTranslationX], input and accessibility follow it.
+ * ([setPlacementOffset][LNode.setPlacementOffset]); unlike [layerTranslationX], input and
+ * accessibility follow it.
  */
 internal val LNode.offsetX: Int
     get() = extOrNull?.placeDx ?: 0
