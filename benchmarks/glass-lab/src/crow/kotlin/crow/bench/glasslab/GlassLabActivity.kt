@@ -2,6 +2,8 @@ package crow.bench.glasslab
 
 import android.app.Activity
 import android.os.Bundle
+import crow.lens.LensGlass
+import crow.runtime.Once
 import crow.runtime.Ui
 import crow.ui.Alignment
 import crow.ui.Arrangement
@@ -49,7 +51,11 @@ class GlassLabActivity : Activity() {
         val host = CrowView(this)
         setContentView(host)
         enableEdgeToEdge()
-        host.setContent { CrowGlassLabScreen() }
+        // -e glass chrome: the same scene with the glass of Lens's bars instead of the comparison's.
+        val chrome = intent.getStringExtra("glass") == "chrome"
+        val glass = if (chrome) LensGlass.Chrome else LabGlassStyle
+        val panel = if (chrome) LensGlass.Chrome else LabPanelStyle
+        host.setContent { CrowGlassLabScreen(glass, panel) }
     }
 
     override fun onDestroy() {
@@ -77,7 +83,7 @@ private val LabPanelStyle =
     )
 
 @Ui
-private fun CrowGlassLabScreen() {
+private fun CrowGlassLabScreen(@Once glass: GlassStyle, @Once panel: GlassStyle) {
     val rows = SceneData.rows
     Box(Modifier.fillMaxSize().background(0xFFEAECEF.toInt())) {
         // 400-row scrolling list of artwork + text rows.
@@ -147,7 +153,7 @@ private fun CrowGlassLabScreen() {
             Row(
                 Modifier.fillMaxWidth()
                     .height(56.dp)
-                    .glass(LabGlassStyle, RoundedCornerShape(28.dp))
+                    .glass(glass, RoundedCornerShape(28.dp))
                     .padding(horizontal = 20.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
@@ -180,7 +186,7 @@ private fun CrowGlassLabScreen() {
         ) {
             Column(
                 Modifier.size(width = 188.dp, height = 74.dp)
-                    .glass(LabPanelStyle, RoundedCornerShape(22.dp))
+                    .glass(panel, RoundedCornerShape(22.dp))
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Text(
@@ -205,10 +211,10 @@ private fun CrowGlassLabScreen() {
             Modifier.fillMaxSize().navigationBarsPadding().padding(start = 16.dp, bottom = 84.dp),
             contentAlignment = Alignment.BottomStart,
         ) {
-            GlassGroup {
+            GlassGroup(style = glass) {
                 Row(
                     Modifier.height(48.dp)
-                        .glass(LabGlassStyle, RoundedCornerShape(24.dp))
+                        .glass(glass, RoundedCornerShape(24.dp))
                         .padding(horizontal = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -254,7 +260,7 @@ private fun CrowGlassLabScreen() {
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Box(
-                    Modifier.size(52.dp).glass(LabGlassStyle, CircleShape),
+                    Modifier.size(52.dp).glass(glass, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -268,7 +274,7 @@ private fun CrowGlassLabScreen() {
                     )
                 }
                 Box(
-                    Modifier.size(52.dp).glass(LabGlassStyle, CircleShape),
+                    Modifier.size(52.dp).glass(glass, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -294,7 +300,7 @@ private fun CrowGlassLabScreen() {
             Row(
                 Modifier.fillMaxWidth()
                     .height(60.dp)
-                    .glass(LabGlassStyle, RoundedCornerShape(30.dp))
+                    .glass(glass, RoundedCornerShape(30.dp))
                     .padding(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically,
