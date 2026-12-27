@@ -30,6 +30,7 @@ class FrameMetricsRecorder(private val activity: Activity, private val flavor: S
     private var receiver: BroadcastReceiver? = null
 
     fun start() {
+        GpuLoad.start(activity.intent.getIntExtra("load", 0))
         val ht = HandlerThread("glass-lab-metrics").apply { start() }
         thread = ht
         val l = Window.OnFrameMetricsAvailableListener { _, fm, _ ->
