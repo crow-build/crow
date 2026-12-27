@@ -6,14 +6,14 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Now
 
-1. **Split `LNode`** (`crow-ui`), with E1 and Pokédex numbers before and after, both builds in one session ([2026-12-26](benchmarks/phone-sd695-2026-12-26/README.md) is the current record).
+1. **Make Crow the fastest wherever we measure it.** First Pokédex scrolling: after one late frame the app stays a frame behind the display for up to hundreds of frames, in Crow and in Compose ([traces](benchmarks/lnode-split-sd695-2026-12-26/README.md)). Detect that and catch up. Then glass p99 (22 ms, the best library has 14), then cold start (346 ms, goal under 300).
 2. **Release 0.1.5** with everything merged since 0.1.4. The first release to publish `maven-metadata.xml` on `maven.crow.build`, so Gradle version ranges and update bots can see Crow's versions. Maven Central gets at most one release a month, the founder's pick.
 3. **Daily use of Raven on a released build**, on the founder's phone. The one part of the 0.1 bar still open.
 
 ## Performance
 
 - Scrolling a Raven chat within 8.33 ms (the chat's own glass sits at the budget), card interaction p99 under 6 ms, card streaming's total p99, and the first tall block of a reply. Numbers so far: [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [GENUI.md](benchmarks/GENUI.md), [STREAM.md](benchmarks/STREAM.md).
-- Pokédex scrolling against Compose is [too close to call](benchmarks/pokedex-sd695-2026-12-26/README.md) on the SD695, probably because the GPU changes clock mid-run. A phone with root, or another chip, would settle it.
+- Pokédex scrolling against Compose is [too close to call](benchmarks/pokedex-sd695-2026-12-26/README.md) on the SD695. Item 1 above is the way forward.
 - Glass frame tail against HooshOne and Kyant: p99 22 ms against 14 and 15, unchanged since 2026-12-13 ([GLASS.md](benchmarks/GLASS.md)).
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).

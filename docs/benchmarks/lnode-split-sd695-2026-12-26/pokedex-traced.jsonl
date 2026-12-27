@@ -1,0 +1,10 @@
+{"build": "after", "round": 1, "frames": 2020, "over16": 181, "mean": 10.61, "p50": 9, "p90": 16, "p99": 18, "gpuMean": 6.5, "gpuP50": 7, "gpuP90": 9, "batteryTempC": 33.1}
+{"build": "before", "round": 2, "frames": 2013, "over16": 202, "mean": 10.33, "p50": 9, "p90": 17, "p99": 19, "gpuMean": 6.43, "gpuP50": 7, "gpuP90": 9, "batteryTempC": 33.2}
+{"build": "before", "round": 3, "frames": 2002, "over16": 44, "mean": 9.11, "p50": 9, "p90": 11, "p99": 17, "gpuMean": 6.17, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.2}
+{"build": "after", "round": 4, "frames": 2008, "over16": 256, "mean": 12.54, "p50": 13, "p90": 17, "p99": 19, "gpuMean": 7.15, "gpuP50": 7, "gpuP90": 9, "batteryTempC": 33.3}
+{"build": "after", "round": 5, "frames": 2014, "over16": 149, "mean": 10.87, "p50": 9, "p90": 16, "p99": 18, "gpuMean": 6.49, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.4}
+{"build": "before", "round": 6, "frames": 2010, "over16": 328, "mean": 12.62, "p50": 14, "p90": 17, "p99": 19, "gpuMean": 6.99, "gpuP50": 7, "gpuP90": 9, "batteryTempC": 33.5}
+{"build": "before", "round": 7, "frames": 2023, "over16": 47, "mean": 9.57, "p50": 9, "p90": 15, "p99": 17, "gpuMean": 6.1, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.5}
+{"build": "after", "round": 8, "frames": 2020, "over16": 199, "mean": 11.08, "p50": 10, "p90": 16, "p99": 18, "gpuMean": 6.48, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.6}
+{"build": "after", "round": 9, "frames": 2017, "over16": 187, "mean": 10.59, "p50": 9, "p90": 16, "p99": 18, "gpuMean": 6.35, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.7}
+{"build": "before", "round": 10, "frames": 2018, "over16": 118, "mean": 9.6, "p50": 9, "p90": 16, "p99": 18, "gpuMean": 6.37, "gpuP50": 7, "gpuP90": 8, "batteryTempC": 33.7}

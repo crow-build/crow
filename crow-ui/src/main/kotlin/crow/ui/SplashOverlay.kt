@@ -17,6 +17,8 @@ import crow.signals.renderEffect
 import crow.ui.node.CrowView
 import crow.ui.node.InternalUiTestApi
 import crow.ui.node.LNode
+import crow.ui.node.layerDx
+import crow.ui.node.layerDy
 import kotlin.math.min
 import kotlin.math.pow
 import kotlin.time.Duration.Companion.milliseconds

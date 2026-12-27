@@ -1,6 +1,7 @@
 package crow.ui
 
 import crow.ui.node.LNode
+import crow.ui.node.addNestedScrollConnection
 import kotlin.jvm.JvmInline
 
 private fun packFloats(x: Float, y: Float): Long {

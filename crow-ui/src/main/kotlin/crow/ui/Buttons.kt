@@ -13,6 +13,8 @@ import crow.style.Style
 import crow.style.applyStyle
 import crow.style.contentColor
 import crow.ui.node.LNode
+import crow.ui.node.addOnHoveredChanged
+import crow.ui.node.setInteraction
 
 /**
  * Feeds the host's press, hover and focus notifications into [interaction] (presses ignored while

@@ -11,6 +11,9 @@ import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
+import crow.ui.node.addSemanticsActions
+import crow.ui.node.expanded
+import crow.ui.node.notifyAccessibilityChange
 import kotlin.time.Duration.Companion.milliseconds
 
 /**

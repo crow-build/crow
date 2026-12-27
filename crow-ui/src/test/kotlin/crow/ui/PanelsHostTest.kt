@@ -11,6 +11,8 @@ import crow.signals.flush
 import crow.signals.onCleanup
 import crow.ui.node.CrowView
 import crow.ui.node.LNode
+import crow.ui.node.layerScrimAlpha
+import crow.ui.node.layerTranslationX
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

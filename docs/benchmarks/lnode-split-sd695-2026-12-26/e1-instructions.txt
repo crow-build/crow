@@ -1,0 +1,5 @@
+before instructions:u 865,786,214 cpu-cycles:u 2,042,655,669  "one":{"n":40,"uiMedianUs":1441,"uiP90Us":3628,"frameTotalMedianUs":9208},"tenth":{"n":40,"uiMedianUs":16140,"uiP90Us":20534,"frameTotalMedianUs":2319
+after instructions:u 874,614,633 cpu-cycles:u 2,053,278,330  "one":{"n":40,"uiMedianUs":1219,"uiP90Us":2426,"frameTotalMedianUs":7664},"tenth":{"n":40,"uiMedianUs":13230,"uiP90Us":19592,"frameTotalMedianUs":1982
+after instructions:u 873,782,393 cpu-cycles:u 2,018,548,788  "one":{"n":40,"uiMedianUs":1303,"uiP90Us":2551,"frameTotalMedianUs":9354},"tenth":{"n":40,"uiMedianUs":15590,"uiP90Us":19316,"frameTotalMedianUs":2229
+before instructions:u 871,692,676 cpu-cycles:u 1,988,443,119  "one":{"n":40,"uiMedianUs":1344,"uiP90Us":3550,"frameTotalMedianUs":10499},"tenth":{"n":40,"uiMedianUs":16129,"uiP90Us":20303,"frameTotalMedianUs":243
+before instructions:u 871,638,550 cpu-cycles:u 2,047,229,194  "one":{"n":40,"uiMedianUs":1234,"uiP90Us":3494,"frameTotalMedianUs":10318},"tenth":{"n":40,"uiMedianUs":15819,"uiP90Us":20799,"frameTotalMedianUs":244

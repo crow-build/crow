@@ -25,6 +25,10 @@ import crow.signals.root
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
+import crow.ui.node.pagerCount
+import crow.ui.node.pagerCurrentPage
+import crow.ui.node.pagerLabelProvider
+import crow.ui.node.pagerSelectPage
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.floor

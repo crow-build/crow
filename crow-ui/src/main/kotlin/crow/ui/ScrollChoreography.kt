@@ -15,6 +15,7 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformHost
+import crow.ui.node.addNestedScrollConnection
 import crow.ui.node.hostBeforeDraw
 import crow.ui.node.hostInvalidate
 import crow.ui.node.hostTouchDownHooks

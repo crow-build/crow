@@ -37,19 +37,6 @@ class LensGlassAndEmptyTest {
         return checkNotNull(cur) { "\"$label\" has no button" }
     }
 
-    private fun glassStyleOf(node: LNode): GlassStyle? {
-        val getGlass =
-            LNode::class.java.declaredMethods.firstOrNull { it.name.startsWith("getGlassSurface") }
-                ?: return null
-        getGlass.isAccessible = true
-        val surface = getGlass.invoke(node) ?: return null
-        val styleField =
-            surface.javaClass.declaredFields.firstOrNull { it.type == GlassStyle::class.java }
-                ?: return null
-        styleField.isAccessible = true
-        return styleField.get(surface) as? GlassStyle
-    }
-
     @Test
     fun theGlassAppearanceRestylesLensChromeAndControlsInPlace() {
         var appearance by signal(LensGlassAppearance.Liquid)

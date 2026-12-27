@@ -21,6 +21,7 @@ import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.ui.node.ImageNode
 import crow.ui.node.crowProcessHost
+import crow.ui.node.hasLayoutChain
 
 /**
  * Ambient [ImageLoader] context used by [Image] and [imageResource] (IMAGE-V2.md §3.4).
