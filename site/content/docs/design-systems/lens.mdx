@@ -178,7 +178,8 @@ fun GlidingLensPill(held: Boolean, label: String) {
                 Text(label)
             }
             Box(
-                Modifier.drawThroughGlass { through ->
+                // The same label again: screen readers should hear it once.
+                Modifier.clearAndSetSemantics {}.drawThroughGlass { through ->
                     if (through) {
                         if (Lens.colors.dark) drawContentAsLight() else drawContent()
                     }
