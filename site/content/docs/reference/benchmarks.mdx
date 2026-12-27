@@ -132,16 +132,16 @@ Instant switches miss the 120 Hz frame budget on 17–19 of 20 frames while moun
 
 Compares real-time refractive backdrop blur across six floating glass surfaces over a 400-row scrolling list (`benchmarks/glass-lab/`): Crow's `Modifier.glass` + `GlassGroup` against Jetpack Compose with HooshOne and Kyant backdrop implementations.
 
-- **Date & device:** `2026-12-26`, Snapdragon 695 phone at 120 Hz, release R8 AOT builds, five interleaved rounds of 12 swipes at 36.1–36.9 °C. Medians of per-run `FrameMetrics` values, in ms.
-- **Raw data:** `docs/benchmarks/phone-sd695-2026-12-26/glass-lab.jsonl`. Summary: `docs/benchmarks/phone-sd695-2026-12-26/README.md`.
+- **Date & device:** `2026-12-27`, Snapdragon 695 phone at 120 Hz, release R8 AOT builds, five interleaved rounds of 12 swipes at 32.5–33.9 °C. Medians of per-run `FrameMetrics` values, in ms.
+- **Raw data:** `docs/benchmarks/glass-lab-sd695-2026-12-27/lab.jsonl`. Summary: `docs/benchmarks/glass-lab-sd695-2026-12-27/README.md`.
 
-| Implementation | Total p50 / p90 / p99 (ms) | RenderThread p50 (ms) | GPU p50 / p99 (ms) | Frames over 16 ms, per run |
+| Implementation | Total p50 / p90 / p99 (ms) | RenderThread p50 (ms) | GPU p50 / p90 / p99 (ms) | Frames over 16 ms, per run |
 | --- | --- | --- | --- | --- |
-| Crow | 11.7 / 13.0 / **22.4** | **4.8** | 5.7 / 7.8 | 12, 101, 119, 230, 320 |
-| HooshOne | **11.4** / 12.3 / 14.3 | 5.4 | 5.1 / 6.6 | 3, 4, 7, 16, 24 |
-| Kyant | 11.6 / 12.7 / 14.9 | 6.3 | 4.5 / 6.3 | 3, 4, 8, 8, 138 |
+| Crow | 12.0 / 14.5 / 22.5 | **4.0** | 7.2 / 9.7 / 11.5 | 2, 2, 85, 122, 124 |
+| HooshOne | 10.5 / **11.5** / **13.7** | 4.5 | 5.2 / 5.9 / **6.8** | 5, 6, 11, 110, 114 |
+| Kyant | **10.2** / 11.7 / 19.8 | 5.1 | **4.4** / **5.5** / 6.9 | 2, 6, 33, 86, 107 |
 
-The medians are level, while **Crow's glass has a longer tail than HooshOne and Kyant**: Crow's p99 is about 8 ms longer (22.4 ms vs 14.3 / 14.9 ms), and four of its five runs have over 100 frames above 16 ms.
+Crow uses the least RenderThread time (4.0 ms) and the most GPU time. Its GPU p90 (9.7 ms) is over the 8.33 ms a frame has at 120 Hz, while HooshOne (5.9 ms) and Kyant (5.5 ms) stay under 6 ms. Crow's median frame is about 1.5–2 ms longer, and its p99 (22.5 ms) is longer than HooshOne's (13.7 ms) and Kyant's (19.8 ms). Runs vary a lot: every library had runs with around 100 slow frames. Earlier Crow numbers were measured with a lighter blur (3 dp instead of 12 dp) on one of the six surfaces, corrected in this session.
 
 ## Reproduce locally
 
