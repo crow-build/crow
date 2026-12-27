@@ -396,7 +396,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         blockedTouch = false
         actionMode?.finish()
         actionMode = null
-        scroller.abortAnimation()
+        scroller.stop()
         flingTarget = null
         velocity?.recycle()
         velocity = null
@@ -1318,7 +1318,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         blockedTouch = false
     }
 
-    private val scroller = android.widget.OverScroller(context)
+    private val scroller = Fling(context)
     private val scrollAncestors = ArrayList<LNode>(8)
 
     private var activePointerId = MotionEvent.INVALID_POINTER_ID
@@ -1471,7 +1471,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 tracker.addMovement(event)
                 // A touch during a fling stops it, and is not a click.
                 val stoppedFling = !scroller.isFinished
-                scroller.abortAnimation()
+                scroller.stop()
                 flingTarget = null
                 val x = ex.toInt()
                 val y = ey.toInt()
@@ -2071,29 +2071,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                     // deltas until it ends or no scroller/connection in the chain
                                     // can consume further.
                                     val nodeVel = (-remAxis).toInt()
-                                    if (dragHorizontal) {
-                                        scroller.fling(
-                                            0,
-                                            0,
-                                            nodeVel,
-                                            0,
-                                            Int.MIN_VALUE / 2,
-                                            Int.MAX_VALUE / 2,
-                                            0,
-                                            0,
-                                        )
-                                    } else {
-                                        scroller.fling(
-                                            0,
-                                            0,
-                                            0,
-                                            nodeVel,
-                                            0,
-                                            0,
-                                            Int.MIN_VALUE / 2,
-                                            Int.MAX_VALUE / 2,
-                                        )
-                                    }
+                                    scroller.start(nodeVel.toFloat())
                                     lastFlingPos = 0
                                     pendingDelta = 0f
                                     ancestorPendingDelta = 0f
@@ -2217,7 +2195,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     /** Cancels an active fling targeting [node] so programmatic scrolls never fight it. */
     internal fun cancelFling(node: LNode) {
         if (flingTarget === node) {
-            scroller.abortAnimation()
+            scroller.stop()
             flingTarget = null
         }
     }
@@ -2268,7 +2246,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             cancelFling(target)
             return
         }
-        if (!scroller.computeScrollOffset()) {
+        if (!scroller.advance()) {
             flingTarget = null
             pendingDelta = 0f
             ancestorPendingDelta = 0f
@@ -2276,7 +2254,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             dispatchPostFling(target, consumed, crow.ui.Velocity.Zero)
             return
         }
-        val curr = if (flingHorizontal) scroller.currX else scroller.currY
+        val curr = scroller.position
         val nodeDelta = curr - lastFlingPos
         lastFlingPos = curr
         if (nodeDelta != 0) {
@@ -2296,7 +2274,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     if (!flingScrolledAny) {
                         flingInitialAxisVelocity
                     } else {
-                        val rawSpeed = scroller.currVelocity
+                        val rawSpeed = scroller.speed
                         val speed =
                             if (rawSpeed.isNaN() || rawSpeed < 0f) 0f
                             else minOf(rawSpeed, kotlin.math.abs(flingInitialAxisVelocity))
@@ -2305,7 +2283,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 val consumedAxis = flingInitialAxisVelocity - leftoverAxis
                 val consumedVel = axisVelocity(consumedAxis, flingHorizontal)
                 val leftoverVel = axisVelocity(leftoverAxis, flingHorizontal)
-                scroller.abortAnimation() // reached an end
+                scroller.stop() // reached an end
                 flingTarget = null
                 pendingDelta = 0f
                 ancestorPendingDelta = 0f
