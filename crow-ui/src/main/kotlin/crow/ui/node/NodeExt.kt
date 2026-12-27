@@ -1366,6 +1366,13 @@ internal class NodeExt {
             visualExtra().drawReaction = value
         }
 
+    var throughGlassReaction: crow.signals.Reaction?
+        get() = visual?.extra?.throughGlassReaction
+        set(value) {
+            if (value == null && visual?.extra == null) return
+            visualExtra().throughGlassReaction = value
+        }
+
     var drawScope: crow.ui.DrawScope?
         get() = visual?.extra?.drawScope
         set(value) {
@@ -1632,6 +1639,7 @@ internal class NodeVisualExtra {
     var drawWithContentOwner: crow.signals.Owner? = null
     var contentStage: Int = -1
     var drawReaction: crow.signals.Reaction? = null
+    var throughGlassReaction: crow.signals.Reaction? = null
     var drawScope: crow.ui.DrawScope? = null
     var contentDrawScope: crow.ui.ContentDrawScope? = null
     var drawDensity: Float = 1f

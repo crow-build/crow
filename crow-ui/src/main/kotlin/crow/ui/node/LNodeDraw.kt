@@ -641,8 +641,11 @@ private fun LNode.roundedPath(
  */
 internal fun LNode.drawSelf(canvas: Canvas, ox: Float, oy: Float) {
     val e = extOrNull
-    val reaction = e?.drawReaction
-    if (reaction == null) return drawSelfBody(canvas, ox, oy)
+    // What clear glass sees may read other signals than the screen's drawing: each keeps its own.
+    val reaction =
+        if (e == null) null
+        else (if (GlassSurface.replayingLive) e.throughGlassReaction else null) ?: e.drawReaction
+    if (e == null || reaction == null) return drawSelfBody(canvas, ox, oy)
     // One tracked pass per draw covers every draw block of the node (tracking twice would make
     // the second run forget what the first read). The pass lambda is made once per node.
     e.passCanvas = canvas
@@ -946,6 +949,8 @@ private fun LNode.intersectsBackdrop(
 @TargetApi(29)
 private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
     if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
+    // Seen through clear glass the glass inside draws as it is: not the recording that frost shares.
+    if (GlassSurface.replayingLive) return draw(canvas, ox, oy)
     val e = ext()
     val r =
         e.replayLayer

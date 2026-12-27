@@ -10,6 +10,7 @@ import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
 import crow.ui.Dp
+import crow.ui.GlassShadow
 import crow.ui.GlassStyle
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
@@ -187,7 +188,23 @@ public fun Button(
 /** Tactile Liquid Glass presets reserved for floating bars, sheets, popovers, and pill actions. */
 public object LensGlass {
     /** Floating chrome over scrolling content: toolbars, floating bars, and tab capsules. */
-    public val Chrome: GlassStyle = GlassStyle.Regular.copy(interactive = true)
+    public val Chrome: GlassStyle =
+        GlassStyle.Regular.copy(
+            blur = 1.dp,
+            diffusion = 0.7f,
+            refractionHeight = 20.dp,
+            refractionAmount = 32.dp,
+            saturation = 1.5f,
+            tint = 0x88F4F4F4.toInt(),
+            rim = 0x66FFFFFF,
+            fresnel = 0.12f,
+            outline = 0x40000000,
+            shadow = GlassShadow(color = 0x0D000000),
+            interactive = true,
+        )
+
+    /** [Chrome] for dark themes: smoked instead of milky, so white labels stay legible on it. */
+    public val ChromeDark: GlassStyle = Chrome.copy(tint = 0x6B696969, outline = 0)
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle =

@@ -85,6 +85,8 @@ configurations
 
 dependencies {
     "crowImplementation"(project(":crow-ui"))
+    "crowImplementation"(project(":crow-lens")) // TabsActivity
+    "crowImplementation"(project(":crow-symbols"))
     // Satisfies the Compose compiler plugin applied to the module without packaging Compose in
     // Crow's APK.
     "crowCompileOnly"(platform(libs.compose.bom))

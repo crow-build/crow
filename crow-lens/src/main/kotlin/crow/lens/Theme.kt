@@ -316,7 +316,7 @@ internal constructor(private val appearanceRead: Read<LensGlassAppearance>) {
 
     /** Floating chrome over scrolling content: bars, toolbar buttons, title pills, composers. */
     public val chrome: GlassStyle
-        get() = resolve(LensGlass.Chrome)
+        get() = resolve(if (Lens.colors.dark) LensGlass.ChromeDark else LensGlass.Chrome)
 
     /** Tactile controls: glass buttons, sliding indicators, steppers. */
     public val control: GlassStyle

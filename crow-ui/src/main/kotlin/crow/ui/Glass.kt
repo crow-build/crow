@@ -16,6 +16,7 @@ import crow.ui.node.attachPlatformBalloonGlass
 import crow.ui.node.attachPlatformGlass
 import crow.ui.node.attachPlatformGlassGroup
 import crow.ui.node.attachPlatformScrollEdge
+import crow.ui.node.morphPlatformGlass
 import crow.ui.node.setGlassStage
 import crow.ui.node.updatePlatformGlassStyle
 
@@ -29,6 +30,23 @@ public data class GlassShadow(
      */
     val color: Int = 0x99000000.toInt(),
 )
+
+/** Which way a glass surface's edge bends what's beneath it (see [GlassStyle.refraction]). */
+public enum class GlassRefraction {
+    /**
+     * A dome: the edge shows what's further in, pulled outward. The usual look of bars and buttons.
+     */
+    Inward,
+
+    /**
+     * A lip: the edge shows what's just outside the glass, folded back in and split into colors.
+     * The look of a clear lens gliding over a control, such as the held selection of a tab bar.
+     * [GlassStyle.refractionHeight] is the lip's width and [GlassStyle.refractionAmount] how far out
+     * it reaches at most; [GlassStyle.dispersion] smears the light into a spectrum along the edge.
+     * One shape only: in a [GlassGroup] it bends inward. Android 13+.
+     */
+    Outward,
+}
 
 /**
  * How a glass surface looks (docs/proposal/LENS.md §2.2). The defaults are Liquid Glass's regular
@@ -73,6 +91,22 @@ public data class GlassStyle(
     val interactive: Boolean = false,
     /** Apple's continuous (squircle-like) corners instead of circular arcs. */
     val continuousCorners: Boolean = true,
+    /** Which way the edge bends what's beneath. */
+    val refraction: GlassRefraction = GlassRefraction.Inward,
+    /**
+     * A hairline at the very edge (ARGB) that sets the glass off from what it lies on: all around
+     * [GlassRefraction.Outward] glass; around other glass strongest at the sides, where [rim]
+     * doesn't light the edge. Android 13+.
+     */
+    val outline: Int = 0,
+    /**
+     * How much of the light is scattered wide, 0 for none up to 1: a second, much wider blur
+     * ([diffusionRadius]) mixed over the picture. Large shapes beneath stay readable through the
+     * glass while small busy detail calms down, so labels on it stay legible without heavy frost.
+     */
+    val diffusion: Float = 0f,
+    /** How far [diffusion] scatters the light. */
+    val diffusionRadius: Dp = 20.dp,
 ) {
     /** Built-in [GlassStyle] presets. */
     public companion object {
@@ -192,6 +226,15 @@ private fun bindGlassToneThemeSync(env: UiEnv, tone: GlassTone?) {
     }
 }
 
+/** Where a [Modifier.glass] `morph` block says how its shape is drawn. */
+public class GlassMorphScope internal constructor() {
+    /** Horizontal scale of the shape about its center. */
+    public var scaleX: Float = 1f
+
+    /** Vertical scale of the shape about its center. */
+    public var scaleY: Float = 1f
+}
+
 internal class GlassModifier(
     outer: Modifier,
     private val style: GlassStyle,
@@ -199,6 +242,7 @@ internal class GlassModifier(
     private val shape: Shape,
     private val id: Any?,
     private val tone: GlassTone?,
+    private val morph: (GlassMorphScope.() -> Unit)?,
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         val stage = node.anchorSurface()
@@ -207,6 +251,24 @@ internal class GlassModifier(
         val initialStyle = styleProvider?.let { untrack(it) } ?: style
         val detach = attachPlatformGlass(node, env, initialStyle, shape, id, tone, group)
         bindGlassToneThemeSync(env, tone)
+        if (morph != null) {
+            val scope = GlassMorphScope()
+            // Both scales in one value, so either changing applies once.
+            renderEffect({
+                scope.scaleX = 1f
+                scope.scaleY = 1f
+                morph.invoke(scope)
+                (scope.scaleX.toRawBits().toLong() shl 32) or
+                    (scope.scaleY.toRawBits().toLong() and 0xFFFFFFFFL)
+            }) { bits, _ ->
+                morphPlatformGlass(
+                    node,
+                    env,
+                    Float.fromBits((bits ushr 32).toInt()),
+                    Float.fromBits(bits.toInt()),
+                )
+            }
+        }
         if (styleProvider != null) {
             renderEffect(styleProvider) { next, prev ->
                 if (prev != null) {
@@ -245,13 +307,22 @@ internal class GlassModifier(
  * Android 13+: the full effect in one shader pass after the blur. Android 12: blur, vibrancy, tint
  * and rim, without the lens or merging. Older versions and software rendering: a frosted fill and
  * the rim. Video in a `SurfaceView` isn't part of the app's drawing and shows as the frosted fill.
+ *
+ * Glass with no blur, like a lens, shows other glass beneath it as it is; blurred glass shows it as
+ * a frosted fill.
+ *
+ * A [morph] block scales the shape about its center with no layout, tracked like a `graphicsLayer`
+ * block: a control that swells while held drives it from its own animation, and scales what's on the
+ * glass by the same amount. It replaces how [GlassStyle.interactive] glass answers touch: no swell, no
+ * pull, no glow. (Scaling the node itself with `graphicsLayer` would turn the glass to frost.)
  */
 public fun Modifier.glass(
     style: GlassStyle = GlassStyle.Regular,
     shape: Shape = RoundedCornerShape(24.dp),
     id: Any? = null,
     tone: GlassTone? = null,
-): Modifier = GlassModifier(this, style, null, shape, id, tone)
+    morph: (GlassMorphScope.() -> Unit)? = null,
+): Modifier = GlassModifier(this, style, null, shape, id, tone, morph)
 
 /**
  * Reactive overload of [Modifier.glass] whose [style] lambda is tracked on the render lane and
@@ -264,7 +335,8 @@ public fun Modifier.glass(
     shape: Shape = RoundedCornerShape(24.dp),
     id: Any? = null,
     tone: GlassTone? = null,
-): Modifier = GlassModifier(this, GlassStyle.Regular, style, shape, id, tone)
+    morph: (GlassMorphScope.() -> Unit)? = null,
+): Modifier = GlassModifier(this, GlassStyle.Regular, style, shape, id, tone, morph)
 
 internal class BalloonGlassModifier(
     outer: Modifier,

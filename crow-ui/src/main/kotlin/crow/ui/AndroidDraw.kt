@@ -275,3 +275,34 @@ internal fun DrawScope.platformDrawPortablePath(path: DrawPath, color: Int, styl
 internal fun DrawScope.platformDrawPortablePath(path: DrawPath, brush: Brush, style: DrawStyle) {
     withBrushPaint(brush, style) { canvas.drawPath(path.platform, it) }
 }
+
+internal fun DrawScope.platformClipToRoundRect(
+    path: PlatformPath,
+    radius: Float,
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    outside: Boolean,
+) {
+    path.addRoundRect(left, top, right, bottom, radius, radius, android.graphics.Path.Direction.CW)
+    if (outside) canvas.clipOutPath(path) else canvas.clipPath(path)
+}
+
+internal inline fun DrawScope.platformDrawAsLight(backdrop: Float, content: () -> Unit) {
+    if (android.os.Build.VERSION.SDK_INT < 29) return content()
+    // The content's shape in black darkens what's beneath, then its colors are added on top.
+    val dim = 1f - backdrop.coerceIn(0f, 1f)
+    if (dim > 0f) {
+        val shade = android.graphics.Paint()
+        val matrix = android.graphics.ColorMatrix(FloatArray(20).also { it[18] = dim })
+        shade.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
+        val count = canvas.saveLayer(0f, 0f, width, height, shade)
+        content()
+        canvas.restoreToCount(count)
+    }
+    val add = android.graphics.Paint().apply { blendMode = android.graphics.BlendMode.PLUS }
+    val count = canvas.saveLayer(0f, 0f, width, height, add)
+    content()
+    canvas.restoreToCount(count)
+}

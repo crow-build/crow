@@ -123,18 +123,68 @@ internal class GlassSurface(
             if (field == value) return
             // Tint, lighting and lens uniforms do not change the blur kernel. updateContent
             // checks the padded dimensions and shift separately after prepare recomputes them.
-            if (field.blur != value.blur) contentW = -1
+            if (
+                field.blur != value.blur ||
+                    field.diffusion != value.diffusion ||
+                    field.diffusionRadius != value.diffusionRadius
+            )
+                contentW = -1
             field = value
             effectDirty = true
             shadowsDirty = true
             node.invalidateDraw()
         }
 
+    /** The app's own scale of this surface's shape ([crow.ui.GlassMorphScope]), once it set one. */
+    private var morphed = false
+    private var morphX = 1f
+    private var morphY = 1f
+    private var morphDirty = false
+
+    /** Scales the shape about its center; returns whether that needs a frame. */
+    fun morphTo(scaleX: Float, scaleY: Float): Boolean {
+        val changed = !morphed || morphX != scaleX || morphY != scaleY
+        morphed = true
+        morphX = scaleX
+        morphY = scaleY
+        if (changed) (if (drawnByGroup) group else this)?.morphDirty = true
+        return changed
+    }
+
+    private var morphRoom = 0
+
+    /**
+     * How far past the node the morphed shape has reached (px). It only grows, in steps: a new
+     * margin records the layers again, which a swelling shape mustn't do every frame.
+     */
+    private fun morphRoom(): Int {
+        if (!morphed) return 0
+        val past =
+            max(node.measuredWidth * (morphX - 1f), node.measuredHeight * (morphY - 1f)) / 2f
+        val step = MORPH_STEP * density
+        // One step from the start: most morphs stay within it.
+        val room = (ceil(max(1f, past / step)) * step).toInt()
+        if (room > morphRoom) morphRoom = room
+        return morphRoom
+    }
+
+    /** Clear glass shows the glass beneath it as it is, not as frost. */
+    private val seesGlass: Boolean
+        get() = edge == EDGE_NONE && style.blur.value <= 0f
+
+    private val scatters: Boolean
+        get() = edge == EDGE_NONE && style.diffusion > 0f && style.diffusionRadius.value > 0f
+
+    private val bendsOutward: Boolean
+        get() = !isGroup && style.refraction == crow.ui.GlassRefraction.Outward
+
     private var backdrop: Any? = null // RenderNode, typed loosely so old ART never resolves it here
     private var content: Any? = null
     private var blurred: Any? =
         null // the small layer holding the downscaled, blurred backdrop (regular and frosted glass)
     private var blurInner: Any? = null // the node in it that blurs
+    private var haze: Any? = null // the small layer holding the widely scattered backdrop
+    private var hazeInner: Any? = null // the node in it that blurs
     private var contentScale = -1f
 
     /** Backing blur layer identity for headless checks without a hardware canvas. */
@@ -418,6 +468,8 @@ internal class GlassSurface(
         downX = px
         downY = py
         pressed = shapes.lastOrNull { !it.ghost && it.contains(px, py) }
+        // A shape the app morphs shows the touch itself: no swell, no glow.
+        if ((pressed?.member ?: this).morphed) return
         highlight.target = 1f
         press.target = 1f
     }
@@ -489,6 +541,8 @@ internal class GlassSurface(
             shadowsDirty = true
             blurred = null
             blurInner = null
+            haze = null
+            hazeInner = null
             shadowNode = null
             shadows.clear()
             node.invalidateDraw()
@@ -526,7 +580,8 @@ internal class GlassSurface(
                 effectDirty = true
             }
         }
-        if (shapeMoving) {
+        if (shapeMoving || morphDirty) {
+            morphDirty = false // the app's animation asks for its own frames
             effectDirty = true
             shadowsDirty = true
             moved = true
@@ -639,7 +694,10 @@ internal class GlassSurface(
 
     private fun computeMargin(w: Int, h: Int): Int {
         // The backdrop and the blur sample past the edge by the blur's radius.
-        val blur = ceil(style.blur.value * density).toInt()
+        // The scattered light comes from further out: a bright thing nearing the glass already glows
+        // in it. That room is only ever drawn at the haze's low resolution.
+        val wide = if (scatters) max(style.blur.value, style.diffusionRadius.value) else style.blur.value
+        val blur = ceil(wide * density).toInt()
         return max(blur + arrowTip(w, h) + 1, computeLensMargin(w, h))
     }
 
@@ -648,9 +706,16 @@ internal class GlassSurface(
         // Interactive shapes swell up to 5% total (2.5% per side) and pull up to 8 dp under the
         // finger.
         val swell = if (style.interactive) (max(w, h) * 0.025f + 8f * density).toInt() else 0
-        // A lens stronger than the surface is wide can pull from past its far edge.
-        val reach = max(0f, style.refractionAmount.value * density - min(w, h)).toInt()
-        return max(swell, reach) + arrowTip(w, h) + 1
+        // The app's own morph, of this shape or a group's largest.
+        var morph = 0
+        for (i in shapes.indices) morph = max(morph, (shapes[i].member ?: this).morphRoom())
+        val amount = style.refractionAmount.value * density
+        val reach =
+            // A lip samples past the edge by its strength, the blue fringe furthest.
+            if (bendsOutward) ceil(amount * (1f + 3f * style.dispersion)).toInt()
+            // A lens stronger than the surface is wide can pull from past its far edge.
+            else max(0f, amount - min(w, h)).toInt()
+        return max(swell, morph + reach) + arrowTip(w, h) + 1
     }
 
     /** How far a balloon's arrow reaches out of the node: kept inside the drawn area. */
@@ -802,6 +867,7 @@ internal class GlassSurface(
         bd.setPosition(0, 0, width, height)
         val canvas = bd.beginRecording()
         replayingBackdrop = true
+        replayingLive = seesGlass
         var drewInline = false
         try {
             val base = canvas.save()
@@ -829,6 +895,7 @@ internal class GlassSurface(
             canvas.restoreToCount(base)
         } finally {
             replayingBackdrop = false
+            replayingLive = false
             bd.endRecording()
             chain.clear()
         }
@@ -861,13 +928,18 @@ internal class GlassSurface(
             scale > 0f &&
                 ((blurred as RenderNode?)?.hasDisplayList() != true ||
                     (blurInner as RenderNode?)?.hasDisplayList() != true)
+        val hazeMissing =
+            scatters &&
+                ((haze as RenderNode?)?.hasDisplayList() != true ||
+                    (hazeInner as RenderNode?)?.hasDisplayList() != true)
         if (
             contentW != cw ||
                 contentH != ch ||
                 contentShift != shift ||
                 contentScale != scale ||
                 !cn.hasDisplayList() ||
-                blurMissing
+                blurMissing ||
+                hazeMissing
         ) {
             contentW = cw
             contentH = ch
@@ -876,6 +948,7 @@ internal class GlassSurface(
             cn.setPosition(0, 0, cw, ch)
             val rec = cn.beginRecording()
             rec.translate(-shift.toFloat(), -shift.toFloat())
+            val base = rec.save()
             val strip = sharedBlur
             if (strip != null) {
                 blurInner = strip.inner
@@ -916,10 +989,46 @@ internal class GlassSurface(
                 blurInner = null
                 rec.drawRenderNode(bd)
             }
+            rec.restoreToCount(base)
+            if (scatters) {
+                val scattered = recordHaze(bd, bw, bh)
+                rec.scale(1f / HAZE_SCALE, 1f / HAZE_SCALE)
+                rec.drawRenderNode(scattered)
+            } else {
+                haze = null
+                hazeInner = null
+            }
             cn.endRecording()
             effectDirty = true
             node.invalidateDraw() // the node's recording places the content by its margin
         }
+    }
+
+    /**
+     * The backdrop scattered wide ([GlassStyle.diffusion]), in its own small layer: an eighth of the
+     * resolution loses nothing under a blur this wide and costs next to nothing. Drawn over the
+     * sharper picture, its opacity is how much of the light scatters.
+     */
+    @TargetApi(31)
+    private fun recordHaze(bd: RenderNode, w: Int, h: Int): RenderNode {
+        val layer = (haze as RenderNode?) ?: RenderNode("crow-glass-haze").also { haze = it }
+        val inner = (hazeInner as RenderNode?) ?: RenderNode("crow-glass-haze-blur").also { hazeInner = it }
+        val sw = ceil(w * HAZE_SCALE).toInt()
+        val sh = ceil(h * HAZE_SCALE).toInt()
+        inner.setPosition(0, 0, sw, sh)
+        val radius = max(0.5f, style.diffusionRadius.value * density * HAZE_SCALE)
+        inner.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+        inner.beginRecording().apply {
+            scale(HAZE_SCALE, HAZE_SCALE)
+            drawRenderNode(bd)
+        }
+        inner.endRecording()
+        layer.setPosition(0, 0, sw, sh)
+        layer.setUseCompositingLayer(true, null)
+        layer.setAlpha(style.diffusion.coerceIn(0f, 1f))
+        layer.beginRecording().drawRenderNode(inner)
+        layer.endRecording()
+        return layer
     }
 
     /**
@@ -928,6 +1037,7 @@ internal class GlassSurface(
      */
     internal fun shouldUseSingleShader(): Boolean =
         shapes.size == 1 &&
+            !bendsOutward &&
             !hasArrow &&
             style.dispersion <= 0f &&
             highlight.value <= 0.001f &&
@@ -953,7 +1063,14 @@ internal class GlassSurface(
             cn.setClipToOutline(false)
             return
         }
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (Build.VERSION.SDK_INT >= 33 && bendsOutward) {
+            val rs = // only this line writes it, always with a RuntimeShader
+                lipShader as RuntimeShader?
+                    ?: RuntimeShader(GlassShaders.Lip).also { lipShader = it }
+            GlassEffects.setLipUniforms(rs, this, style, density, lightAngle)
+            cn.setRenderEffect(GlassEffects.lens(rs))
+            cn.setClipToOutline(false)
+        } else if (Build.VERSION.SDK_INT >= 33) {
             val useSingle = shouldUseSingleShader()
             // Set before obtaining: host tests can't compile the AGSL, but still read the choice.
             selectedSingleShader = useSingle
@@ -1080,6 +1197,7 @@ internal class GlassSurface(
         sh.endRecording()
     }
 
+    private var lipShader: Any? = null // RuntimeShader for outward glass (Android 13+)
     private var shadowShader: Any? = null // RuntimeShader for the shadow (Android 13+)
     private var shadowNode: Any? = null // RenderNode drawing it, in padded coordinates
     private var hasShadow = false
@@ -1093,7 +1211,15 @@ internal class GlassSurface(
         var y = s.y.value
         var w = s.w.value
         var h = s.h.value
-        if (s === pressed || (pressed == null && own === s && press.value > 0.001f)) {
+        val source = s.member ?: this
+        if (source.morphed) {
+            val nw = w * source.morphX
+            val nh = h * source.morphY
+            x += (w - nw) / 2f
+            y += (h - nh) / 2f
+            w = nw
+            h = nh
+        } else if (s === pressed || (pressed == null && own === s && press.value > 0.001f)) {
             val grow = 1f + 0.05f * press.value
             // Stretched along the drag: longer that way, a little thinner across.
             val sx = 1f + abs(pullX.value) / max(1f, w) * 0.8f
@@ -1130,6 +1256,8 @@ internal class GlassSurface(
                 edge != EDGE_NONE ->
                     if (replayingBackdrop) drawEdgeFade(canvas, ox, oy, w.toFloat(), h.toFloat())
                     else drawEdge(canvas, ox, oy, w, h)
+                // Beneath clear glass: the glass itself, by reference to what it draws on screen.
+                replayingLive && active && !frostOnly -> drawHardware(canvas, ox, oy, w, h)
                 replayingBackdrop || frostOnly -> drawFrost(canvas, ox, oy)
                 else -> drawHardware(canvas, ox, oy, w, h)
             }
@@ -1355,6 +1483,14 @@ internal class GlassSurface(
             private set
 
         /**
+         * True while the backdrop recorded is a clear glass's: glass beneath it draws as it is, and
+         * `drawThroughGlass` blocks draw what's seen through it (UI thread only).
+         */
+        @JvmStatic
+        var replayingLive: Boolean = false
+            private set
+
+        /**
          * Pauses a replay while a glass-free node records its own layer: that recording is the one
          * the screen shows too, so nothing in it is replay-only. Returns the state for
          * [resumeReplay].
@@ -1393,6 +1529,9 @@ internal class GlassSurface(
 
         /** Shapes one surface draws at most (the shader's uniform arrays). */
         const val MAX_SHAPES = 8
+
+        private const val HAZE_SCALE = 0.125f
+        private const val MORPH_STEP = 6f
 
         // Batch compatible blurred surfaces (half-res small controls and quarter-res surfaces)
         // into strips of up to three, even when an incompatible surface sits between them in
@@ -1671,6 +1810,7 @@ internal object GlassEffects {
         rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform("rimColor", style.rim)
+        rs.setColorUniform("outline", style.outline)
         // What shows where nothing was drawn beneath: the style's frost, translucent.
         rs.setColorUniform(
             "frost",
@@ -1712,10 +1852,36 @@ internal object GlassEffects {
         rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform("rimColor", style.rim)
+        rs.setColorUniform("outline", style.outline)
         rs.setColorUniform(
             "frost",
             (GlassSurface.frostColor(style) and 0x00FFFFFF) or (0x8C shl 24),
         )
+        rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
+        val a = Math.toRadians(lightAngle.toDouble())
+        rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
+    }
+
+    /** The uniforms of [GlassShaders.Lip]. */
+    @TargetApi(33)
+    fun setLipUniforms(
+        rs: RuntimeShader,
+        surface: GlassSurface,
+        style: GlassStyle,
+        density: Float,
+        lightAngle: Float,
+    ) {
+        fillShapes(surface, surface.lensShift.toFloat()) // zeroes when there's no shape to draw
+        rs.setFloatUniform("rect", rects[0], rects[1], rects[2], rects[3])
+        rs.setFloatUniform("radii", radii[0], radii[1], radii[2], radii[3])
+        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        rs.setFloatUniform("band", max(1f, style.refractionHeight.value * density))
+        rs.setFloatUniform("amount", style.refractionAmount.value * density)
+        rs.setFloatUniform("dispersion", style.dispersion)
+        rs.setFloatUniform("saturation", style.saturation)
+        rs.setColorUniform("tint", style.tint)
+        rs.setColorUniform("rimColor", style.rim)
+        rs.setColorUniform("outline", style.outline)
         rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
         val a = Math.toRadians(lightAngle.toDouble())
         rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
@@ -2106,6 +2272,7 @@ uniform float fresnel;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 rimColor;
 layout(color) uniform half4 frost;
+layout(color) uniform half4 outline;
 uniform float rimWidth;
 uniform float2 light;
 uniform float3 touch;
@@ -2167,6 +2334,8 @@ half4 main(float2 coord) {
     c = c + half3(glow * (0.14 + 0.45 * edge));
     // Keep the vertical ends dark, including the wider reflection under the fine line.
     float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
+    // The hairline shows at the ends, where the rim's light doesn't.
+    c = mix(c, outline.rgb, outline.a * half(rim * (1.0 - 0.8 * rimFacing(normal))));
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
     // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
     c = clamp(c, half3(0.0), half3(1.0));
@@ -2174,37 +2343,15 @@ half4 main(float2 coord) {
 }
 """
 
-    /**
-     * Specialized single-shape lens shader: mathematically identical to [Liquid] when there is one
-     * non-arrow shape with zero dispersion and zero touch glow, but compiles without the 8-shape
-     * uniform array loop, triangle SDF, dispersion texture fetches, or touch exponential (lower GPU
-     * register pressure and higher occupancy on mobile tiled GPUs).
-     */
-    const val LiquidSingle: String =
-        Rim +
-            """
-uniform float4 rect;
-uniform float4 radii;
-uniform float corner;
-uniform shader content;
-
-uniform float refractionHeight;
-uniform float refractionAmount;
-uniform float depth;
-uniform float saturation;
-uniform float fresnel;
-layout(color) uniform half4 tint;
-layout(color) uniform half4 rimColor;
-layout(color) uniform half4 frost;
-uniform float rimWidth;
-uniform float2 light;
-
+    /** One shape's signed distance (z) and gradient (xy), as in [Field]. */
+    private const val SingleShape: String =
+        """
 float radiusAt(float2 p, float4 r) {
     if (p.x >= 0.0) return p.y <= 0.0 ? r.y : r.z;
     return p.y <= 0.0 ? r.x : r.w;
 }
 
-float3 sdgShape(float2 p, float4 rect, float4 r) {
+float3 sdgShape(float2 p, float4 rect, float4 r, float corner) {
     float2 hs = rect.zw * 0.5;
     float2 q0 = p - (rect.xy + hs);
     float2 sg = float2(q0.x >= 0.0 ? 1.0 : -1.0, q0.y >= 0.0 ? 1.0 : -1.0);
@@ -2223,9 +2370,106 @@ float3 sdgShape(float2 p, float4 rect, float4 r) {
     }
     return q.x > q.y ? float3(sg.x, 0.0, q.x - rad) : float3(0.0, sg.y, q.y - rad);
 }
+"""
+
+    /**
+     * Clear glass whose edge is a lip ([crow.ui.GlassRefraction.Outward]): within `band` of the edge
+     * it shows what lies further out. The reach rises from nothing at the edge to `amount` halfway
+     * and falls back to nothing where the flat middle begins, so an edge beneath it appears twice,
+     * folded, before the picture straightens. The light splits into a spectrum, red reaching least
+     * and blue most, and slides along the edge as it does: seven samples, three for each color, so
+     * the colors run into each other instead of doubling the picture.
+     */
+    const val Lip: String =
+        Rim +
+            SingleShape +
+            """
+uniform float4 rect;
+uniform float4 radii;
+uniform float corner;
+uniform shader content;
+
+uniform float band;
+uniform float amount;
+uniform float dispersion;
+uniform float saturation;
+layout(color) uniform half4 tint;
+layout(color) uniform half4 rimColor;
+layout(color) uniform half4 outline;
+uniform float rimWidth;
+uniform float2 light;
 
 half4 main(float2 coord) {
-    float3 f = sdgShape(coord, rect, radii);
+    float3 f = sdgShape(coord, rect, radii, corner);
+    float depth = -f.z;
+    float coverage = clamp(0.5 + depth, 0.0, 1.0);
+    if (coverage <= 0.0) return half4(0.0);
+
+    half4 s;
+    if (depth >= band) {
+        s = content.eval(coord);
+    } else {
+        float rise = sin(3.14159265 * max(depth, 0.0) / band);
+        float2 reach = f.xy * (rise * rise * amount);
+        if (dispersion > 0.0) {
+            // The slide along the edge is full strength across most of the lip.
+            float u = max(depth, 0.0) / band;
+            float slide = smoothstep(0.0, 0.25, u) * (1.0 - smoothstep(0.75, 1.0, u)) * amount;
+            float2 split = (reach - 2.0 * slide * f.yx) * dispersion * 0.5;
+            float2 at = coord + reach;
+            half4 c3 = content.eval(at - split);
+            half4 c4 = content.eval(at);
+            half4 c5 = content.eval(at + split);
+            s = c4;
+            s.r = (content.eval(at - 3.0 * split).r + content.eval(at - 2.0 * split).r + c3.r) / 3.0;
+            s.g = (c3.g + c4.g + c5.g) / 3.0;
+            s.b = (c5.b + content.eval(at + 2.0 * split).b + content.eval(at + 3.0 * split).b) / 3.0;
+        } else {
+            s = content.eval(coord + reach);
+        }
+    }
+    half3 c = s.rgb / max(s.a, 0.0001);
+    half3 backdrop = c;
+    half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
+    c = mix(half3(lum), c, half(saturation));
+    c = mix(c, tint.rgb, tint.a);
+    float rim = clamp(1.0 - depth / rimWidth, 0.0, 1.0);
+    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(f.xy, light, backdrop);
+    c = mix(c, outline.rgb, outline.a * half(rim));
+    c = clamp(c, half3(0.0), half3(1.0));
+    return half4(c * s.a, s.a) * half(coverage);
+}
+"""
+
+    /**
+     * Specialized single-shape lens shader: mathematically identical to [Liquid] when there is one
+     * non-arrow shape with zero dispersion and zero touch glow, but compiles without the 8-shape
+     * uniform array loop, triangle SDF, dispersion texture fetches, or touch exponential (lower GPU
+     * register pressure and higher occupancy on mobile tiled GPUs).
+     */
+    const val LiquidSingle: String =
+        Rim +
+            SingleShape +
+            """
+uniform float4 rect;
+uniform float4 radii;
+uniform float corner;
+uniform shader content;
+
+uniform float refractionHeight;
+uniform float refractionAmount;
+uniform float depth;
+uniform float saturation;
+uniform float fresnel;
+layout(color) uniform half4 tint;
+layout(color) uniform half4 rimColor;
+layout(color) uniform half4 frost;
+layout(color) uniform half4 outline;
+uniform float rimWidth;
+uniform float2 light;
+
+half4 main(float2 coord) {
+    float3 f = sdgShape(coord, rect, radii, corner);
     float sd = f.z;
     float coverage = clamp(0.5 - sd, 0.0, 1.0);
     if (coverage <= 0.0) return half4(0.0);
@@ -2264,6 +2508,8 @@ half4 main(float2 coord) {
     float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
     c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(normal)));
     float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
+    // The hairline shows at the ends, where the rim's light doesn't.
+    c = mix(c, outline.rgb, outline.a * half(rim * (1.0 - 0.8 * rimFacing(normal))));
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);

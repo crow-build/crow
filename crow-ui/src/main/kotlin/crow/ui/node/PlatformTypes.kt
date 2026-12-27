@@ -299,6 +299,11 @@ internal fun updatePlatformGlassStyle(node: LNode, style: crow.ui.GlassStyle) {
     node.glassSurface?.style = style
 }
 
+internal fun morphPlatformGlass(node: LNode, env: UiEnv, scaleX: Float, scaleY: Float) {
+    val surface = node.glassSurface ?: return
+    if (surface.morphTo(scaleX, scaleY)) env.overlays?.view?.invalidateEffects()
+}
+
 internal fun attachPlatformGlassGroup(
     node: LNode,
     env: UiEnv,
