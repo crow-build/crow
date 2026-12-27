@@ -28,6 +28,8 @@ Replaces the Pokédex part of [the session earlier that day](../phone-sd695-2026
 
 ## Why the frame medians say little
 
+> **Corrected 2026-12-27:** the GPU-clock explanation below is wrong, or at best a small part. Frame-by-frame traces show the app waiting in `dequeueBuffer` for the display to release a buffer, for up to hundreds of frames after one late frame. See [the `LNode` split record](../lnode-split-sd695-2026-12-26/README.md#why-frame-times-vary-so-much-between-runs).
+
 In [Perfetto traces](gpu-frames.csv) of the earlier builds (three per app), GPU time per frame sits near 4 ms or near 8 ms for seconds at a time, in both apps, on the same kind of content. That is what a GPU clock switching by a factor of two looks like. Reading or fixing the clock needs root, so this is an inference, not a measurement. `cmd power set-fixed-performance-mode-enabled` did not remove the split.
 
 If it is right, a run's median mostly tells which clock the phone chose. The same Compose APK gave mean GPU times from 5.1 to 8.4 ms in the four rounds below. On the UI thread, which this doesn't affect in the same way, Crow's frame took 1.2–1.5 ms (p50) and Compose's 1.8–2.1 ms in those traces.
