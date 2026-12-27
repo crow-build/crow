@@ -6,7 +6,7 @@ description: "Measured Android release benchmarks for Crow vs Jetpack Compose an
 Every performance number on this page comes from committed raw `.jsonl` logs under `docs/benchmarks/`, measured on release builds on real Android hardware.
 
 <Callout type="info">
-All real-device numbers below come from one phone: a **Xiaomi Redmi Note 11 Pro 5G** (`2201116SG`, Snapdragon 695: 2 × Cortex-A78 + 6 × Cortex-A55, Android 13, 1080 × 2400 at 440 dpi, 120 Hz display), plugged in at thermal status `0`. E1, Glass, and Screen transitions were measured in one session (`2026-12-26`, Crow `main` `16b87bc4`); Pokédex was measured in its own session the same day (`383ab508`). Compare numbers within a session, never across sessions. Earlier phone sessions stay in [`docs/benchmarks/`](https://github.com/crow-build/crow/tree/main/docs/benchmarks).
+All real-device numbers below come from one phone: a **Xiaomi Redmi Note 11 Pro 5G** (`2201116SG`, Snapdragon 695: 2 × Cortex-A78 + 6 × Cortex-A55, Android 13, 1080 × 2400 at 440 dpi, 120 Hz display), plugged in at thermal status `0`. E1 and Screen transitions were measured in one session (`2026-12-26`, Crow `main` `16b87bc4`); Glass (`2026-12-27`) and Pokédex (`2026-12-27`, `e2de5933`) were measured in their own sessions. Compare numbers within a session, never across sessions. Earlier phone sessions stay in [`docs/benchmarks/`](https://github.com/crow-build/crow/tree/main/docs/benchmarks).
 </Callout>
 
 ## E1: Creation, updates, and heap
@@ -51,23 +51,24 @@ Measures the same rows in each framework's lazy column, updating rows that are c
 
 All three apps fetch Google's 307 fake names and identical 300 × 300 gradient PNGs offline via `benchmarks/pokedex/mock_server.py` over `adb reverse`, so every app scrolls the same cards and artwork. This session replaces an earlier run the same day in which Crow's cards had no shadow, Crow did not draw edge to edge, and the themes could differ.
 
-- **Date & device:** `2026-12-26`, Snapdragon 695 phone at 120 Hz, thermal status `0`, plugged in.
-- **Builds:** Release APKs with R8 and AOT compilation (`cmd package compile -m speed -f`). Views is the AndroidX hero target (`PokedexViewsHomeActivity`), Compose is `PokedexActivity` with shared elements off (`apiUrl`, `enableSharedTransitionScope=false`, `enableSharedElementTransitions=false`), and Crow is `benchmarks/pokedex-crow` at `383ab508` (installed under existing package ID `photon.pokedex` due to MIUI USB install restrictions).
-- **Method:** Light theme forced with `cmd uimode night no`. 3 rounds in rotated app order, 33.2–34.1 °C while scrolling. Per app per round: 5 force-stopped `am start -W` cold starts (TTID) and 3 scroll runs (8 flings down, 4 up; `dumpsys gfxinfo`, then `dumpsys meminfo` total PSS in decimal MB). Medians of 15 cold starts and 9 scroll runs per app.
-- **Raw data:** `docs/benchmarks/pokedex-sd695-2026-12-26/pokedex.jsonl`. Summary: `docs/benchmarks/pokedex-sd695-2026-12-26/README.md`.
+- **Date & device:** `2026-12-27`, Snapdragon 695 phone at 120 Hz, thermal status `0`, plugged in.
+- **Builds:** Release APKs with R8 and AOT compilation (`cmd package compile -m speed -f`). Views is the AndroidX hero target (`PokedexViewsHomeActivity`), Compose is `PokedexActivity` with shared elements off (`apiUrl`, `enableSharedTransitionScope=false`, `enableSharedElementTransitions=false`), and Crow is `benchmarks/pokedex-crow` at `e2de5933` (with Crow's own fling curve and render-thread warm-up; installed under existing package ID `photon.pokedex` due to MIUI USB install restrictions).
+- **Method:** Light theme forced with `cmd uimode night no`. 5 rounds in random app order, 33.5–33.7 °C while scrolling, nothing reinstalled between rounds. Per app per round: 4 force-stopped `am start -W` cold starts (TTID) and 1 scroll run (8 flings down, 4 up; `dumpsys gfxinfo`, Perfetto frame timeline, and `dumpsys meminfo` total PSS in decimal MB). Medians of 20 cold starts and 5 scroll runs per app.
+- **Raw data:** `docs/benchmarks/pokedex-sd695-2026-12-27/pokedex.jsonl`. Summary: `docs/benchmarks/pokedex-sd695-2026-12-27/README.md`.
 
 | Metric (medians, 120 Hz) | Views | Compose | Crow |
 | --- | --- | --- | --- |
-| Cold start (TTID, 15 launches) | 375 ms | 411 ms | **346 ms** |
-| Frame time p50 / p90 / p99 | 12 / 17 / 20 ms | **7** / 11 / 13 ms | 9 / **10 / 12 ms** |
-| Janky frames (per-run median, 9 runs) | 10.89% | **0.10%** | 0.15% |
-| Memory after scrolling (PSS, decimal MB) | 146.9 MB | 179.9 MB | **110.3 MB** |
+| Cold start (TTID, 20 launches) | 448.5 ms | 464.5 ms | **348.5 ms** |
+| Frame time p50 / p90 / p99 | 12 / 17 / 19 ms | 8 / 12 / 15 ms | **5 / 6 / 8 ms** |
+| GPU time p50 / p90 / p99 | 9 / 11 / 14 ms | 6 / 10 / 12 ms | **3 / 4 / 6 ms** |
+| Janky frames (per-run median, 5 runs) | 13.06% | 0.05% | **0.00%** |
+| Memory after scrolling (PSS, decimal MB) | 150.5 MB | 180.4 MB | **115.1 MB** |
 
-- **Scrolling between Compose and Crow is too close to call.** Compose vs Crow: median frame 7 vs 9 ms, p90 11 vs 10, p99 13 vs 12, median janky frames 0.10% vs 0.15%. After a late frame, frames queue behind the display and both apps wait for a free buffer. Frame time includes that wait, so it varies between runs and mostly shows queuing, not smoothness. A `2026-12-27` session counted refreshes with no new frame during a fling (96 flings each): Compose 9, Crow 7, and Crow with a later scrolling change 5. That is about one per 12-fling run for each (`docs/benchmarks/scroll-gaps-sd695-2026-12-27/README.md`). Limit: a repeated picture counts as a new frame.
-- **Views had an unrepresentative bad session.** Its median janky-frame rate was 10.89% here compared to 0.74% hours earlier with the same APK, so the Views jank number in this table is not representative.
-- **Crow wins cold start and memory.** Crow starts 16% faster than Compose (346 vs 411 ms) and uses 39% less memory (110.3 vs 179.9 MB PSS). Individual cold starts overlap: 319–407 ms for Crow, 375–453 ms for Compose.
-- **Visual differences:** Views and Crow tint each card from its artwork; Google's Compose app does not. Views does not draw behind the navigation bar.
-- **Caveats:** Full AOT compilation (`-m speed`) removes baseline-profile differences. Compose drew about 1,420 frames per run in round 1 vs ~2,020 in the other rounds for an unknown reason (without round 1 its medians are p50 7.5 ms and p99 13.5 ms). The harness measures home-screen cold start and vertical flinging only.
+- **Scrolling:** Crow leads Compose on every frame-time percentile (p50 5 vs 8 ms, p90 6 vs 12 ms, p99 8 vs 15 ms) and stays inside the 8.33 ms 120 Hz frame budget at p99, with 0–1 janky frames per run (0.00% median) vs Compose's 1–2 (0.05% median). Replacing Android's `OverScroller` with Crow's own fling curve stopped Qualcomm's `ScrollOptimizer` from queuing an extra waiting frame on this phone.
+- **Cold start & render warm-up:** Crow starts 25% faster than Compose (348.5 vs 464.5 ms) and 22% faster than Views (448.5 ms), with individual launches overlapping at the top end (Crow 331–443 ms, Compose 417–700 ms). In a controlled 6-round A/B (`docs/benchmarks/pokedex-sd695-2026-12-27/start-ab.jsonl`, `docs/benchmarks/START.md`), an empty Android `View` app takes 325.0 ms with saved shaders (329.5 ms uncached) on this phone; `RenderWarmup` cut Crow's cold start from 338.0 → **324.5 ms** with saved shaders (matching the empty-app floor) and 396.5 → **370.0 ms** on fresh installs without saved shaders.
+- **Memory:** Crow uses 36% less memory after scrolling than Compose (115.1 vs 180.4 MB PSS, decimal MB).
+- **Views:** recorded 13.06% janky frames in `gfxinfo` (188–317 of ~1,976 frames per run, p90 17 ms, p99 19 ms) despite 0–1 missed refreshes per run.
+- **Visual differences & caveats:** Views and Crow tint each card from its artwork; Google's Compose app does not. Views does not draw behind the navigation bar. Full AOT compilation (`-m speed`) removes baseline-profile differences. The harness measures home-screen cold start and vertical flinging only.
 
 ## `crow dev` hot reload
 

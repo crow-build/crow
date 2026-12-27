@@ -39,10 +39,14 @@ public object AndroidScheduler : Scheduler {
 
     /**
      * Installs this scheduler as `Reactivity.scheduler` for the process. Call once on the main
-     * thread.
+     * thread, as early as possible: in `Application.onCreate` if the app has its own.
+     *
+     * In a process started to show UI, this also prepares the GPU for the first frame in the
+     * background, which is why earlier is better.
      */
     public fun install() {
         Reactivity.scheduler = this
+        RenderWarmup.startIfForeground()
     }
 }
 

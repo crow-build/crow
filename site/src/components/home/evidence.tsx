@@ -120,15 +120,16 @@ export function Evidence({ benchmarksHref }: { benchmarksHref: string }) {
             <p className="panel-note">
               Same offline dataset in all three apps ({pokedex.coldStart.runs}{" "}
               cold starts, {pokedex.jankyFramesPerRunMedian.scrollRuns} scroll
-              runs at 33.2–34.1 °C, light theme). Scrolling between Compose and
-              Crow is too close to call (p50 {pokedex.frameP50Ms.compose} vs{" "}
-              {pokedex.frameP50Ms.crow} ms, p99 {pokedex.frameP99Ms.compose} vs{" "}
-              {pokedex.frameP99Ms.crow} ms, janky{" "}
-              {pokedex.jankyFramesPerRunMedian.composePct.toFixed(2)}% vs{" "}
-              {pokedex.jankyFramesPerRunMedian.crowPct.toFixed(2)}%). Crow wins
-              cold start and memory. Views had an unrepresentative bad session
-              here ({pokedex.jankyFramesPerRunMedian.viewsPct.toFixed(2)}% janky
-              vs 0.74% hours earlier with the same APK).
+              runs at 33.5–33.7 °C, light theme). Crow leads Compose on frame
+              times (p50 {pokedex.frameP50Ms.crow} vs{" "}
+              {pokedex.frameP50Ms.compose} ms, p99 {pokedex.frameP99Ms.crow} vs{" "}
+              {pokedex.frameP99Ms.compose} ms), janky frames (
+              {pokedex.jankyFramesPerRunMedian.crowPct.toFixed(2)}% vs{" "}
+              {pokedex.jankyFramesPerRunMedian.composePct.toFixed(2)}%), cold
+              start, and memory. Views recorded{" "}
+              {pokedex.jankyFramesPerRunMedian.viewsPct.toFixed(2)}% janky
+              frames in <code>gfxinfo</code> (p99 {pokedex.frameP99Ms.views}{" "}
+              ms).
             </p>
             <div
               className="bench-table-wrap"

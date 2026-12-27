@@ -150,17 +150,19 @@ function lazySummary({ crow, compose }) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Pokédex real-app benchmark — 2026-12-26 session (120 Hz, Snapdragon 695), every app
+// 2. Pokédex real-app benchmark — 2026-12-27 session (120 Hz, Snapdragon 695), every app
 //    on the same offline data. Same aggregation as benchmarks/pokedex/summarize.py
 // ---------------------------------------------------------------------------
-const POKEDEX_FILE = "pokedex-sd695-2026-12-26/pokedex.jsonl";
+const POKEDEX_FILE = "pokedex-sd695-2026-12-27/pokedex.jsonl";
 
 function summarizePokedex(app) {
   const rows = readJsonl(POKEDEX_FILE).filter((r) => r.app === app);
-  const cold = rows
-    .filter((r) => r.metric === "ttid")
-    .map((r) => r.ms);
-  const scrolls = rows.filter((r) => r.metric === "scroll");
+  const cold = rows.flatMap((r) =>
+    Array.isArray(r.ttid) ? r.ttid : r.metric === "ttid" ? [r.ms] : [],
+  );
+  const scrolls = rows.filter(
+    (r) => r.metric === "scroll" || typeof r.frames === "number",
+  );
   const jankPcts = scrolls.map((r) => (100 * r.janky) / r.frames);
   const p50s = scrolls.map((r) => r.p50);
   const p90s = scrolls.map((r) => r.p90);
@@ -240,7 +242,7 @@ const data = {
     },
   },
   pokedex: {
-    session: "2026-12-26 · 120 Hz",
+    session: "2026-12-27 · 120 Hz",
     sources: [`docs/benchmarks/${POKEDEX_FILE}`],
     coldStart: {
       crowMs: round(pokedexCrow.coldStartMedianMs, 1),

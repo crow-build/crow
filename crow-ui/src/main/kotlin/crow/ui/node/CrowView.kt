@@ -961,7 +961,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
-        hasDrawnOnce = true
+        if (!hasDrawnOnce) {
+            hasDrawnOnce = true
+            RenderWarmup.appIsDrawing = true
+        }
         val hw = canvas.isHardwareAccelerated
         // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
         if (hw) recordDirtyLayers()
@@ -2776,6 +2779,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     private var actionMode: android.view.ActionMode? = null
 
     init {
+        RenderWarmup.start()
         setWillNotDraw(false)
         isFocusable = true
         isFocusableInTouchMode = true

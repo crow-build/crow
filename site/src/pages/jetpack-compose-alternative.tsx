@@ -74,17 +74,16 @@ export default function Compare() {
         <h2 className="section-title">What does a device run tell us?</h2>
         <p>
           In the repository’s offline Pokédex release comparison on one
-          Snapdragon 695 phone at 120 Hz, scrolling between Compose and Crow was
-          too close to call across {frames.scrollRuns} scroll runs: Compose had
-          the shorter median frame ({frameP50Ms.compose} vs {frameP50Ms.crow}{" "}
-          ms), Crow had the shorter p99 ({frameP99Ms.crow} vs{" "}
-          {frameP99Ms.compose} ms), and median janky frames were{" "}
-          {frames.composePct.toFixed(2)}% for Compose vs{" "}
-          {frames.crowPct.toFixed(2)}% for Crow. Crow led on cold start across{" "}
-          {coldStart.runs} launches ({coldStart.crowMs} vs {coldStart.composeMs}{" "}
-          ms, with overlapping ranges) and memory after scrolling (
-          {pssMb.crow.toFixed(1)} vs {pssMb.compose.toFixed(1)} MB PSS). Crow
-          tints cards from their artwork; Compose does not.
+          Snapdragon 695 phone at 120 Hz across {frames.scrollRuns} randomized
+          scroll runs, Crow led Compose on frame times (p50 {frameP50Ms.crow} vs{" "}
+          {frameP50Ms.compose} ms, p99 {frameP99Ms.crow} vs{" "}
+          {frameP99Ms.compose} ms) and median janky frames (
+          {frames.crowPct.toFixed(2)}% vs {frames.composePct.toFixed(2)}%). Crow
+          also led on cold start across {coldStart.runs} launches (
+          {coldStart.crowMs} vs {coldStart.composeMs} ms, with overlapping upper
+          ranges) and memory after scrolling ({pssMb.crow.toFixed(1)} vs{" "}
+          {pssMb.compose.toFixed(1)} MB PSS). Crow tints cards from their
+          artwork; Compose does not.
         </p>
         <p>
           These results describe two implementations of one workload. Measure

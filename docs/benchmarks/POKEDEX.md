@@ -1,6 +1,6 @@
 # Pokédex: Crow vs Compose on the app Google benchmarks
 
-**Latest numbers: [2026-12-26](pokedex-sd695-2026-12-26/README.md)**, with card shadows, edge to edge, and one theme for every app. This page keeps the method and the history.
+**Latest numbers: [2026-12-27](pokedex-sd695-2026-12-27/README.md)**, after Crow's own fling (`Fling.kt`) and render-thread warm-up (`RenderWarmup.kt`), with card shadows, edge to edge, and one theme for every app. This page keeps the method and the history.
 
 Google's Compose performance page measures scroll jank on skydoves' open-source Pokédex, comparing its Views version ([skydoves/Pokedex](https://github.com/skydoves/Pokedex)) with its Compose version ([skydoves/pokedex-compose](https://github.com/skydoves/pokedex-compose)). We rebuilt the Compose version in Crow, screen for screen, and measured all three the same way on the same phone.
 
