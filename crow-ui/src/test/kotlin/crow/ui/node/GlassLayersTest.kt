@@ -60,138 +60,16 @@ class GlassLayersTest {
                 field.isAccessible = true
                 return field.get(s) as RenderNode
             }
-            val names = listOf("backdrop", "blurInner", "blurred", "content")
+            val names = listOf("backdrop", "blurred", "content")
             val layers = names.map(::layer)
-            assertEquals(4, layers.distinct().size)
+            assertEquals(3, layers.distinct().size)
             // Each recording sets its node's position. Leave a marker to distinguish a new
             // display list from reuse of the same RenderNode with its old list.
             for (layer in layers) layer.setPosition(1, 0, layer.width + 1, layer.height)
             s.prepare(1f / 60f, 0f)
             s.recordLensLayer(generation = 2L)
             assertEquals(layers, names.map(::layer))
-            assertEquals(listOf(0, 1, 1, 1), layers.map { it.left })
-        }
-    }
-
-    @Test
-    fun compatibleControlsShareOnlyTheBlurAndSplitWhenTheKernelChanges() {
-        headless(widthDp = 300, heightDp = 100, density = 1f) {
-            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(GlassStyle.Regular))
-            crow.ui.Box(Modifier.size(44.dp, 44.dp).glass(GlassStyle.Regular))
-        }.use { app ->
-            app.settle()
-            val controls = List(2) { checkNotNull(app.root.child(it).glassSurface) }
-            val (first, second) = controls
-            fun prepare() {
-                for (s in controls) s.prepare(1f / 60f, 0f)
-                GlassSurface.shareBlurs(controls, ArrayList())
-                for (s in controls) s.recordLensLayer()
-            }
-            prepare()
-            val layer = checkNotNull(first.blurLayer)
-            assertTrue(layer === second.blurLayer, "compatible controls must share a blur target")
-            assertEquals(82, first.lensLayerWidth)
-            assertEquals(46, second.lensLayerWidth)
-            prepare()
-            assertTrue(layer === first.blurLayer)
-            second.style = second.style.copy(blur = 4.dp)
-            prepare()
-            assertTrue(first.blurLayer !== second.blurLayer)
-        }
-    }
-
-    @Test
-    fun stripSlotsKeepDisjointKernelSupportAtOddSizesAndAfterReordering() {
-        headless(widthDp = 300, heightDp = 200, density = 1f) {
-            crow.ui.Box(Modifier.size(77.dp, 45.dp).glass())
-            crow.ui.Box(Modifier.size(55.dp, 63.dp).glass())
-            crow.ui.Box(Modifier.size(142.dp, 35.dp).glass())
-            crow.ui.Box(Modifier.size(49.dp, 44.dp).glass())
-        }.use { app ->
-            app.settle()
-            val controls = List(4) { checkNotNull(app.root.child(it).glassSurface) }
-            for (s in controls) s.prepare(1f / 60f, 0f)
-            GlassSurface.shareBlurs(controls, ArrayList())
-            for (s in controls) s.recordLensLayer()
-            assertTrue(controls.take(3).all { it.blurLayer === controls.first().blurLayer })
-            assertTrue(controls.last().blurLayer !== controls.first().blurLayer, "strip exceeded three lenses")
-            val random = kotlin.random.Random(695)
-            repeat(50) {
-                val radius = random.nextInt(2, 7)
-                val slots = controls.shuffled(random).take(random.nextInt(2, 4))
-                for (s in slots) {
-                    s.style = s.style.copy(blur = radius.dp)
-                    s.prepare(1f / 60f, 0f)
-                }
-                GlassSurface.shareBlurs(slots, ArrayList())
-                val support = kotlin.math.ceil(1.5 * radius).toInt() + 1
-                var end = 0
-                for (s in slots) {
-                    assertTrue(s.blurX - support >= end, "neighbouring kernels overlap")
-                    end = s.blurX + (s.node.measuredWidth + 2 * s.margin + 1) / 2 + support
-                    assertTrue(s.blurY >= 0)
-                }
-            }
-        }
-    }
-
-    @Test
-    fun quarterResSurfacesShareBlurStripsAcrossNonConsecutiveSiblings() {
-        val blur12 = GlassStyle(blur = 12.dp, refractionAmount = 28.dp)
-        val blur14 = GlassStyle(blur = 14.dp, refractionAmount = 20.dp)
-        headless(widthDp = 400, heightDp = 800, density = 2f) {
-            crow.ui.Box(Modifier.size(360.dp, 56.dp).glass(blur12)) // 0: top bar (12dp)
-            crow.ui.Box(Modifier.size(188.dp, 74.dp).glass(blur14)) // 1: panel (14dp)
-            crow.ui.Box(Modifier.size(160.dp, 48.dp).glass(blur12)) // 2: toolbar (12dp)
-            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(blur12)) // 3: fab 1 (12dp)
-            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(blur12)) // 4: fab 2 (12dp)
-            crow.ui.Box(Modifier.size(360.dp, 60.dp).glass(blur12)) // 5: bottom bar (12dp)
-        }.use { app ->
-            app.settle()
-            val surfaces = List(6) { checkNotNull(app.root.child(it).glassSurface) }
-            for (s in surfaces) s.prepare(1f / 60f, 0f)
-            GlassSurface.shareBlurs(surfaces, ArrayList())
-            for (s in surfaces) s.recordLensLayer()
-
-            val strip1 = checkNotNull(surfaces[0].blurLayer)
-            assertTrue(surfaces[2].blurLayer === strip1, "12dp toolbar must join 12dp top bar past 14dp panel")
-            assertTrue(surfaces[3].blurLayer === strip1, "12dp fab 1 must join strip 1")
-            val panelLayer = checkNotNull(surfaces[1].blurLayer)
-            assertTrue(panelLayer !== strip1, "14dp panel must keep its own blur kernel")
-            val strip2 = checkNotNull(surfaces[4].blurLayer)
-            assertTrue(strip2 !== strip1 && strip2 !== panelLayer, "4th/5th 12dp surfaces form strip 2")
-            assertTrue(surfaces[5].blurLayer === strip2, "bottom bar must share strip 2 with fab 2")
-
-            // Quarter-res gutter: 2 extra sigmas per side (on top of each slot's 1-sigma margin)
-            // keeps 3-sigma separation without inflating backdrop width: ceil(2 * 12 * 2 * 0.25) + 1 = 13.
-            val support = kotlin.math.ceil(2.0 * 12.0 * 2.0 * 0.25).toInt() + 1
-            var end = 0
-            for (s in listOf(surfaces[0], surfaces[2], surfaces[3])) {
-                assertTrue(s.blurX - support >= end, "quarter-res kernels must stay disjoint")
-                val sw = kotlin.math.ceil((s.node.measuredWidth + 2 * s.margin) * 0.25).toInt()
-                end = s.blurX + sw + support
-                assertTrue(s.blurY >= 0)
-            }
-        }
-    }
-
-    @Test
-    fun blurredGlassThatAlsoScattersKeepsItsOwnBackdrop() {
-        val both = GlassStyle(blur = 12.dp, diffusion = 0.7f)
-        headless(widthDp = 400, heightDp = 300, density = 2f) {
-            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(both))
-            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(both))
-        }.use { app ->
-            app.settle()
-            val surfaces = List(2) { checkNotNull(app.root.child(it).glassSurface) }
-            for (s in surfaces) s.prepare(1f / 60f, 0f)
-            GlassSurface.shareBlurs(surfaces, ArrayList())
-            for (s in surfaces) s.recordLensLayer()
-            assertTrue(surfaces[0].blurLayer !== surfaces[1].blurLayer)
-            assertTrue(
-                surfaces.all { it.blurX == 0 && it.blurY == 0 },
-                "a strip's gutters would shift the scatter drawn from the same backdrop",
-            )
+            assertEquals(listOf(0, 1, 1), layers.map { it.left })
         }
     }
 
@@ -270,75 +148,19 @@ class GlassLayersTest {
     }
 
     @Test
-    fun quarterResInteractiveStripPreservesThreeSigmaSeparationFromLensBoundary() {
-        val interactiveBlur12 =
-            GlassStyle(blur = 12.dp, refractionAmount = 28.dp, interactive = true)
-        headless(widthDp = 400, heightDp = 300, density = 2f) {
-            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(interactiveBlur12))
-            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(interactiveBlur12))
-        }.use { app ->
-            app.settle()
-            val surfaces = List(2) { checkNotNull(app.root.child(it).glassSurface) }
-            for (s in surfaces) s.prepare(1f / 60f, 0f)
-            GlassSurface.shareBlurs(surfaces, ArrayList())
-            for (s in surfaces) s.recordLensLayer()
-
-            val (s0, s1) = surfaces
-            assertTrue(s0.blurLayer === s1.blurLayer, "interactive 12dp controls share a quarter-res strip")
-            assertEquals(0, s0.lensShift, "interactive swell makes lensMargin == margin (lensShift == 0)")
-
-            val sigma3 = kotlin.math.ceil(3.0 * 12.0 * 2.0 * 0.25).toInt() + 1
-            val sw0 = kotlin.math.ceil((s0.node.measuredWidth + 2 * s0.margin) * 0.25).toInt()
-            val slot0LensRight = s0.blurX + sw0 - kotlin.math.floor(s0.lensShift * 0.25).toInt()
-            val slot1BackdropLeft = (s0.blurX + sw0 + s1.blurX) / 2
-            val separation = slot1BackdropLeft - slot0LensRight
-            assertTrue(
-                separation >= sigma3,
-                "quarter-res interactive lens edge must stay >= 3 sigmas ($sigma3 texels) from neighbor backdrop, got $separation",
-            )
-        }
-    }
-
-    @Test
-    fun blurStripRebuildsWhenOnlyBlurRadiusChangesWithSameSlotWidths() {
-        // Interactive swell margin on 80x44 at density=1 is 11px, which dominates both 4dp (5px)
-        // and 6dp (7px) blur margins: slot widths, heights, scale (0.5), and gutter stay identical,
-        // isolating BlurStrip.matches' radius check.
-        val interactive4 = GlassStyle(blur = 4.dp, interactive = true)
-        headless(widthDp = 300, heightDp = 120, density = 1f) {
-            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(interactive4))
-            crow.ui.Box(Modifier.size(80.dp, 44.dp).glass(interactive4))
-        }.use { app ->
-            app.settle()
-            val controls = List(2) { checkNotNull(app.root.child(it).glassSurface) }
-            val (first, second) = controls
-            fun runFrame(gen: Long) {
-                for (s in controls) s.prepare(1f / 60f, 0f)
-                GlassSurface.shareBlurs(controls, ArrayList())
-                for (s in controls) s.recordLensLayer(gen)
-            }
-
-            runFrame(1L)
-            val stripBefore = checkNotNull(first.blurLayer)
-            assertTrue(stripBefore === second.blurLayer, "controls must share initial half-res strip")
-            val marginBefore = first.margin
-
-            val interactive6 = interactive4.copy(blur = 6.dp)
-            first.style = interactive6
-            second.style = interactive6
-            runFrame(2L)
-
-            assertEquals(
-                marginBefore,
-                first.margin,
-                "test setup requires identical margin/slot width across the blur radius change",
-            )
-            val stripAfter = checkNotNull(first.blurLayer)
-            assertTrue(stripAfter === second.blurLayer, "controls still share a strip at 6dp")
-            assertTrue(
-                stripAfter !== stripBefore,
-                "changing only blur radius while slot widths match must rebuild BlurStrip",
-            )
+    fun aNewBlurRadiusAloneUpdatesTheBlur() {
+        // The room to swell is wider than either blur, so no size changes with the radius.
+        glassApp(GlassStyle(blur = 4.dp, interactive = true)).use { app ->
+            val s = app.preparedSurface()
+            s.recordLensLayer()
+            val before = s.margin
+            val blur = checkNotNull(s.blurLayer) as RenderNode
+            blur.setPosition(1, 0, blur.width + 1, blur.height) // recording sets it back
+            s.style = s.style.copy(blur = 6.dp)
+            s.prepare(1f / 60f, 0f)
+            s.recordLensLayer(generation = 2L)
+            assertEquals(before, s.margin, "the test needs the same sizes")
+            assertEquals(0, (s.blurLayer as RenderNode).left, "the blur kept its old radius")
         }
     }
 

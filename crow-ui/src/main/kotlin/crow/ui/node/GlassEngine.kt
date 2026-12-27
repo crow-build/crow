@@ -182,112 +182,16 @@ internal class GlassSurface(
     private var content: Any? = null
     private var blurred: Any? =
         null // the small layer holding the downscaled, blurred backdrop (regular and frosted glass)
-    private var blurInner: Any? = null // the node in it that blurs
     private var haze: Any? = null // the small layer holding the widely scattered backdrop
-    private var hazeInner: Any? = null // the node in it that blurs
     private var contentScale = -1f
 
     /** Backing blur layer identity for headless checks without a hardware canvas. */
     internal val blurLayer: Any?
         get() = blurred
 
-    // Coordinates in the half-resolution strip. A standalone blur starts at (0, 0).
-    private var sharedBlur: BlurStrip? = null
-    internal var blurX: Int = 0
-        private set
-    internal var blurY: Int = 0
-        private set
-
-    // Render compatible backdrops side by side into one blur pass (half-res or quarter-res).
-    // Only the blur is shared: each lens still sees its own view of the tree and keeps its own
-    // shape and uniforms.
-    @TargetApi(31)
-    private class BlurStrip(controls: List<GlassSurface>) {
-        val inner = RenderNode("crow-glass-strip-blur")
-        val small = RenderNode("crow-glass-strip")
-        private val slots = controls.toList()
-        private val first = slots.first()
-        val scale = GlassEffects.blurScale(first.style, first.density)
-        val invScale = if (scale == 0.25f) 4 else 2
-        private val widths = IntArray(slots.size) { slots[it].blurWidth(scale) }
-        private val heights = IntArray(slots.size) { slots[it].blurHeight(scale) }
-        private val radius = first.style.blur.value * first.density
-        val height = heights.max()
-        // Skia's blur samples three sigmas on either side (+1 texel for filtering). At quarter-res,
-        // a slot's unused blur margin (lensShift) can supply up to one sigma per side; any missing
-        // margin (e.g. interactive swell or strong refraction) is made up in the gutter so kernels
-        // stay 3-sigma disjoint from neighboring slots.
-        val gutter = computeStripGutter(slots, scale, radius)
-
-        fun matches(controls: List<GlassSurface>): Boolean {
-            if (
-                controls.size != slots.size ||
-                    scale != GlassEffects.blurScale(first.style, first.density) ||
-                    radius != first.style.blur.value * first.density ||
-                    gutter != computeStripGutter(controls, scale, radius) ||
-                    !inner.hasDisplayList() ||
-                    !small.hasDisplayList()
-            ) return false
-            for (i in slots.indices) {
-                val s = controls[i]
-                if (
-                    slots[i] !== s ||
-                        widths[i] != s.blurWidth(scale) ||
-                        heights[i] != s.blurHeight(scale)
-                ) return false
-            }
-            return true
-        }
-
-        init {
-            val width = widths.sum() + slots.size * 2 * gutter
-            inner.setPosition(0, 0, width, height)
-            inner.setRenderEffect(GlassEffects.blur(first.style, first.density, scale))
-            val c = inner.beginRecording()
-            c.scale(scale, scale)
-            for (i in slots.indices) {
-                val s = slots[i]
-                c.drawRenderNode(s.backdropNode())
-                c.translate(invScale * (widths[i] + 2 * gutter).toFloat(), 0f)
-            }
-            inner.endRecording()
-            small.setPosition(0, 0, width, height)
-            small.setUseCompositingLayer(true, null)
-            small.beginRecording().drawRenderNode(inner)
-            small.endRecording()
-        }
-    }
-
     @TargetApi(31)
     private fun backdropNode(): RenderNode =
         (backdrop as RenderNode?) ?: RenderNode("crow-glass-backdrop").also { backdrop = it }
-
-    private fun blurWidth(scale: Float = GlassEffects.blurScale(style, density)): Int =
-        if (scale <= 0f) 0 else ceil((node.measuredWidth + 2 * margin) * scale).toInt()
-
-    private fun blurHeight(scale: Float = GlassEffects.blurScale(style, density)): Int =
-        if (scale <= 0f) 0 else ceil((node.measuredHeight + 2 * margin) * scale).toInt()
-
-    private fun isStripEligible(scale: Float): Boolean {
-        if (!active || frostOnly || edge != EDGE_NONE || scale <= 0f) return false
-        // The scatter is drawn from this surface's own backdrop, which a strip records with gutters
-        // around it: the scatter would land in the wrong place.
-        if (scatters) return false
-        val maxW = if (scale == 0.25f) 320 else 192
-        return blurWidth(scale) in 1..maxW && blurHeight(scale) in 1..128
-    }
-
-    private fun assignBlur(strip: BlurStrip?, x: Int) {
-        val y = if (strip == null) 0 else (strip.height - blurHeight(strip.scale)) / 2
-        if (sharedBlur === strip && blurX == x && blurY == y) return
-        sharedBlur = strip
-        blurX = x
-        blurY = y
-        recordedGeneration = -1L
-        contentW = -1
-        blurred = null
-        blurInner = null
-    }
 
     // RuntimeShaders (typed Any? so this class loads below API 33), each compiled at most once per
     // surface: a press or a second shape switches between them, and keeping both means a tap and
@@ -543,9 +447,7 @@ internal class GlassSurface(
             effectDirty = true
             shadowsDirty = true
             blurred = null
-            blurInner = null
             haze = null
-            hazeInner = null
             shadowNode = null
             shadows.clear()
             node.invalidateDraw()
@@ -856,15 +758,10 @@ internal class GlassSurface(
             gy = sy + c.y + c.offsetY + c.layerTranslationY
         }
         val bd = backdropNode()
-        // Include actual neighbouring pixels in the gutters in the same replay. Stretching
-        // the edge in a second draw would replay the text and the rest of the subtree twice.
-        val strip = sharedBlur
-        val inv = strip?.invScale ?: 1
-        val extra = (strip?.gutter ?: 0) * inv
-        val width = if (strip == null) w + 2 * m else inv * blurWidth(strip.scale) + 2 * extra
-        val height = if (strip == null) h + 2 * m else inv * strip.height
-        val clipL = gx - m - extra
-        val clipT = gy - m - inv * blurY
+        val width = w + 2 * m
+        val height = h + 2 * m
+        val clipL = gx - m
+        val clipT = gy - m
         val clipR = clipL + width
         val clipB = clipT + height
         bd.setPosition(0, 0, width, height)
@@ -875,7 +772,7 @@ internal class GlassSurface(
         try {
             val base = canvas.save()
             canvas.clipRect(0, 0, width, height)
-            canvas.translate(m + extra - gx, m + inv * blurY - gy)
+            canvas.translate(m - gx, m - gy)
             var ox = root.x.toFloat()
             var oy = root.y.toFloat()
             var ancestorHasLayer = false
@@ -929,12 +826,10 @@ internal class GlassSurface(
         val ch = h + 2 * lm
         val blurMissing =
             scale > 0f &&
-                ((blurred as RenderNode?)?.hasDisplayList() != true ||
-                    (blurInner as RenderNode?)?.hasDisplayList() != true)
+                (blurred as RenderNode?)?.hasDisplayList() != true
         val hazeMissing =
             scatters &&
-                ((haze as RenderNode?)?.hasDisplayList() != true ||
-                    (hazeInner as RenderNode?)?.hasDisplayList() != true)
+                (haze as RenderNode?)?.hasDisplayList() != true
         if (
             contentW != cw ||
                 contentH != ch ||
@@ -952,44 +847,22 @@ internal class GlassSurface(
             val rec = cn.beginRecording()
             rec.translate(-shift.toFloat(), -shift.toFloat())
             val base = rec.save()
-            val strip = sharedBlur
-            if (strip != null) {
-                blurInner = strip.inner
-                blurred = strip.small
-                rec.scale(1f / scale, 1f / scale)
-                rec.clipRect(0, 0, blurWidth(scale), blurHeight(scale))
-                rec.translate(-blurX.toFloat(), -blurY.toFloat())
-                rec.drawRenderNode(strip.small)
-            } else if (scale > 0f) {
-                // The small layer (its own offscreen buffer) holds a node that blurs the
-                // scaled-down backdrop, so the blur runs at that size while the layers are
-                // rendered, before the frame's main pass. Without this layer the blur still runs
-                // small but during the main pass, which cost 0.75 ms more GPU time on a tiled
-                // phone GPU (docs/benchmarks/GLASS.md).
-                val sw = ceil(bw * scale).toInt()
-                val sh = ceil(bh * scale).toInt()
+            if (scale > 0f) {
+                // This node blurs the scaled-down backdrop at that size. No layer around it: a
+                // wrapper costs a render pass and saves nothing (docs/benchmarks/GLASS.md).
                 val small =
                     (blurred as RenderNode?)
-                        ?: RenderNode("crow-glass-blur-layer").also { blurred = it }
-                val inner =
-                    (blurInner as RenderNode?)
-                        ?: RenderNode("crow-glass-blur").also { blurInner = it }
-                inner.setPosition(0, 0, sw, sh)
-                inner.setRenderEffect(GlassEffects.blur(style, density, scale))
-                val ir = inner.beginRecording()
-                ir.scale(scale, scale)
-                ir.drawRenderNode(bd)
-                inner.endRecording()
-                small.setPosition(0, 0, sw, sh)
-                small.setUseCompositingLayer(true, null)
+                        ?: RenderNode("crow-glass-blur").also { blurred = it }
+                small.setPosition(0, 0, ceil(bw * scale).toInt(), ceil(bh * scale).toInt())
+                small.setRenderEffect(GlassEffects.blur(style, density, scale))
                 val sr = small.beginRecording()
-                sr.drawRenderNode(inner)
+                sr.scale(scale, scale)
+                sr.drawRenderNode(bd)
                 small.endRecording()
                 rec.scale(1f / scale, 1f / scale)
                 rec.drawRenderNode(small)
             } else {
                 blurred = null
-                blurInner = null
                 rec.drawRenderNode(bd)
             }
             rec.restoreToCount(base)
@@ -999,7 +872,6 @@ internal class GlassSurface(
                 rec.drawRenderNode(scattered)
             } else {
                 haze = null
-                hazeInner = null
             }
             cn.endRecording()
             effectDirty = true
@@ -1015,21 +887,16 @@ internal class GlassSurface(
     @TargetApi(31)
     private fun recordHaze(bd: RenderNode, w: Int, h: Int): RenderNode {
         val layer = (haze as RenderNode?) ?: RenderNode("crow-glass-haze").also { haze = it }
-        val inner = (hazeInner as RenderNode?) ?: RenderNode("crow-glass-haze-blur").also { hazeInner = it }
         val sw = ceil(w * HAZE_SCALE).toInt()
         val sh = ceil(h * HAZE_SCALE).toInt()
-        inner.setPosition(0, 0, sw, sh)
+        layer.setPosition(0, 0, sw, sh)
         val radius = max(0.5f, style.diffusionRadius.value * density * HAZE_SCALE)
-        inner.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
-        inner.beginRecording().apply {
+        layer.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+        layer.setAlpha(style.diffusion.coerceIn(0f, 1f))
+        layer.beginRecording().apply {
             scale(HAZE_SCALE, HAZE_SCALE)
             drawRenderNode(bd)
         }
-        inner.endRecording()
-        layer.setPosition(0, 0, sw, sh)
-        layer.setUseCompositingLayer(true, null)
-        layer.setAlpha(style.diffusion.coerceIn(0f, 1f))
-        layer.beginRecording().drawRenderNode(inner)
         layer.endRecording()
         return layer
     }
@@ -1536,83 +1403,6 @@ internal class GlassSurface(
         private const val HAZE_SCALE = 0.125f
         private const val MORPH_STEP = 6f
 
-        // Batch compatible blurred surfaces (half-res small controls and quarter-res surfaces)
-        // into strips of up to three, even when an incompatible surface sits between them in
-        // registration order. Limit the height so a tall outlier cannot force the other slots
-        // to replay a full screen of content.
-        private const val STRIP_CAPACITY = 3
-        private var stripVisited = BooleanArray(16)
-
-        private fun computeStripGutter(
-            controls: List<GlassSurface>,
-            scale: Float,
-            radius: Float,
-        ): Int {
-            if (scale != 0.25f) return ceil(3f * radius * scale).toInt() + 1
-            var minShift = radius
-            for (i in controls.indices) {
-                val shift = controls[i].lensShift.toFloat()
-                if (shift < minShift) minShift = shift
-            }
-            val missing = max(0f, radius - max(0f, minShift))
-            return ceil((2f * radius + missing) * scale).toInt() + 1
-        }
-
-        @TargetApi(31)
-        fun shareBlurs(surfaces: List<GlassSurface>, controls: MutableList<GlassSurface>) {
-            val n = surfaces.size
-            if (stripVisited.size < n) stripVisited = BooleanArray(n)
-            stripVisited.fill(false, 0, n)
-            controls.clear()
-            for (i in 0 until n) {
-                if (stripVisited[i]) continue
-                val first = surfaces[i]
-                val scale = GlassEffects.blurScale(first.style, first.density)
-                if (!first.isStripEligible(scale)) {
-                    first.assignBlur(null, 0)
-                    continue
-                }
-                stripVisited[i] = true
-                controls.add(first)
-                var j = i + 1
-                while (j < n && controls.size < STRIP_CAPACITY) {
-                    if (!stripVisited[j]) {
-                        val s = surfaces[j]
-                        if (
-                            s.density == first.density &&
-                                s.style.blur == first.style.blur &&
-                                s.isStripEligible(scale)
-                        ) {
-                            stripVisited[j] = true
-                            controls.add(s)
-                        }
-                    }
-                    j++
-                }
-                finishStrip(controls)
-            }
-        }
-
-        // HWUI visits the strip's subtree through each lens that references it. Limit a
-        // strip to three controls so prepareTree doesn't give back the saved blur passes.
-        @TargetApi(31)
-        private fun finishStrip(controls: MutableList<GlassSurface>) {
-            if (controls.size < 2) {
-                controls.firstOrNull()?.assignBlur(null, 0)
-                controls.clear()
-                return
-            }
-            val strip =
-                controls.first().sharedBlur?.takeIf { it.matches(controls) } ?: BlurStrip(controls)
-            var x = strip.gutter
-            for (i in controls.indices) {
-                val s = controls[i]
-                s.assignBlur(strip, x)
-                x += s.blurWidth(strip.scale) + 2 * strip.gutter
-            }
-            controls.clear()
-        }
-
         const val EDGE_NONE = 0
         const val EDGE_TOP = 1
         const val EDGE_BOTTOM = 2
@@ -1973,7 +1763,6 @@ internal class GlassLight(context: Context, private val onChange: () -> Unit) :
  */
 internal class GlassRegistry(private val host: CrowView) {
     private val surfaces = ArrayList<GlassSurface>()
-    private val controls = ArrayList<GlassSurface>(3)
     private var hooked = false
     private var lastNanos = 0L
     private val light = GlassLight(host.context) { host.invalidateEffects() }
@@ -2039,7 +1828,6 @@ internal class GlassRegistry(private val host: CrowView) {
         lastNanos = now
         var moving = false
         for (i in surfaces.indices) if (surfaces[i].prepare(dt, light.offset)) moving = true
-        GlassSurface.shareBlurs(surfaces, controls)
         val mainGen = host.mainContentGeneration
         val allGen = host.contentGeneration
         val mainStruct = host.mainStructureGeneration
