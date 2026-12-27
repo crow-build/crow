@@ -86,7 +86,7 @@ crow preview --out build/previews --json
 | --- | --- |
 | **Frame loop** | `frame(dtMillis = 16L)`, `frames(count)`, `settle(maxFrames = 600)`, `hasPendingWork()` |
 | **Finding & inspecting** | `find(text)`, `findOrNull(text, onScreenOnly = false)`, `findAll(predicate)`, `isOnScreen(bounds)`, `dump(includeAnchors = false)`, `png(file)`, `agent()` (`HeadlessAgent` for semantic `AgentBridge` assertions) |
-| **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(triggers `OverScroller` momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `keyChar(text)`, `back()` |
+| **Touch & keyboard input** | `tap(text)`, `tap(xDp, yDp)`, `drag(...)` *(0 release velocity)*, `fling(...)` *(coasts with momentum)*, `type(text)`, `imeAction(action)`, `key(keyCode, metaState)`, `keyChar(text)`, `back()` |
 | **Host & config events** | `resize(widthDp, heightDp)`, `windowInsets(statusBars, navigationBars, ime)` *(in dp; zero until set)*, `setDarkTheme(Boolean)`, `setFontScale(Float)`, `setLayoutDirection(LayoutDirection)`, `setReducedMotion(Boolean)`, `setInPictureInPicture(Boolean)`, `setLifecycle(HostLifecycle)`, `trimMemory(MemoryPressure)`, `openDeepLink(uri)`, `setPermission(permission, status)` |
 
 ## Rules and limits

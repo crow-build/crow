@@ -1,8 +1,48 @@
-# Glass on the SD695, 2026-12-27: where the gap really is
+# Glass on the SD695, 2026-12-27
 
 **Device:** Xiaomi 2201116SG (Snapdragon 695, Android 13), 120 Hz, plugged in. Release, R8, `-m speed`. Builds in turn or in random order.
 
-## Glass lab, corrected scene
+## Result: level with HooshOne and Kyant
+
+Five interleaved rounds of 8 swipes with no trace running and nothing installed in between, 36.7–36.8 °C ([raw](fling.jsonl), session `final`). Medians of the per-run values, in ms.
+
+| | Total p50 / p90 / p99 | RenderThread p50 | GPU p50 / p90 / p99 | Frames over 16 ms, per run |
+|---|---|---|---|---|
+| Crow | **11.1** / 12.2 / 14.3 | **5.1** | 4.9 / 5.8 / 7.6 | 2, 3, 6, 7, 117 |
+| HooshOne | 11.3 / **12.1 / 14.0** | 5.2 | 5.2 / 5.8 / 6.7 | 2, 2, 3, 9, 13 |
+| Kyant | 11.3 / 12.2 / 15.1 | 6.1 | **4.5 / 5.1 / 6.2** | 2, 3, 5, 35, 66 |
+
+Before and after, four rounds in random order (session `before and after`; every Crow run reinstalls the app first, which slows Crow's runs here): total 13.4 / 22.4 / 26.6 → 11.5 / 16.6 / 22.4 ms, GPU p50 7.1 → 4.9 ms. Missed refreshes stayed level, 8.5 a run in both, 9 for HooshOne and 8 for Kyant. Raven's chat, flung, measured the same before and after.
+
+Two changes did it.
+
+### 1. Fling without `OverScroller`
+
+With the glass switched off, Crow's GPU time still jumped between 2 and 6.8 ms from one swipe to the next. At every second touch the app drew an extra frame 3 ms after the last, without a vsync, and that frame stayed queued until the next touch or so. The reported GPU time then includes waiting for the display.
+
+This phone's `framework.jar` shows the cause: `OverScroller.fling` calls Qualcomm's `BoostFramework.ScrollOptimizer`, and `Choreographer.scheduleFrameLocked` asks it whether to wait for vsync at all (`ro.vendor.perf.scroll_opt` is 1). Compose computes its own fling and never triggers it. Clearing the flag right after the fling (session `fling flag`) didn't stop the extra frames.
+
+Crow now computes the platform's curve itself (`Fling.kt`). The extra frames are gone, and GPU time is flat across swipes. A test holds it to `OverScroller`'s path; on this phone the same swipe ended 59 px from where it did before, of about 6,000.
+
+### 2. One small blur per surface
+
+Sharing a blur between surfaces, and the layer wrapped around each blur, are both gone. Four rounds in random order without a load (session `deciding`), still on `OverScroller`:
+
+| | Total p50 / p90 / p99 | GPU p50 / p90 |
+|---|---|---|
+| Shared, wrapped (`main`) | 12.5 / 14.3 / 16.2 | 7.2 / 9.3 |
+| Not shared | 11.8 / 13.1 / 15.1 | 5.6 / 7.1 |
+| Not shared, no wrapper | **11.5 / 12.9 / 14.7** | **5.4 / 7.1** |
+
+The pictures match (4 of 255 levels at most). A single full-size layer per surface, as HooshOne draws it, was no better than this.
+
+### GPU times need a held clock
+
+Removing shadows made GPU time go *up*, and adding unrelated GPU work made Crow's frames *shorter* (total p50 13.4 → 11.4 ms): the GPU slows its clock when there's little to do. `--ei load 60` runs a small steady load beside the app, and logs its own pace to show the clock was the same. Compare GPU work with it on, and frame times with it off.
+
+**So the numbers in the next section overstate Crow's GPU work.** They are what the phone reported, but include a lower clock and the queued frame.
+
+## Earlier the same day: corrected scene, before both changes
 
 The Crow scene's grouped toolbar was drawn with `GlassGroup`'s default 3 dp blur, because a group's own style is the look of its surfaces. The other libraries drew 12 dp. Older Crow numbers have that lighter toolbar. It is 12 dp here.
 
@@ -13,8 +53,6 @@ The Crow scene's grouped toolbar was drawn with `GlassGroup`'s default 3 dp blur
 | Crow | 12.0 / 14.5 / 22.5 | **4.0** | 7.2 / 9.7 / 11.5 | 2, 2, 85, 122, 124 |
 | HooshOne | 10.5 / **11.5 / 13.7** | 4.5 | 5.2 / 5.9 / 6.8 | 5, 6, 11, 110, 114 |
 | Kyant | **10.2** / 11.7 / 19.8 | 5.1 | **4.4 / 5.5** / 6.9 | 2, 6, 33, 86, 107 |
-
-Crow has the cheapest RenderThread and the most GPU time: its GPU p90 is over the 8.33 ms budget, the others' is not. **The next thing to cut is GPU time, not layers.**
 
 ## Tried and dropped: more surfaces in one blur pass
 
@@ -34,7 +72,7 @@ The strips that share a blur were raised from three surfaces to six, and Lens's 
 | Raven, `none` | 6–10 | 14 | 5 |
 
 - **No fewer missed refreshes, and more GPU time.** Dropped.
-- **Sharing nothing did as well as `main` or slightly better.** The strips came in on 2026-12-12 for a throttled phone, so compare on a hot one before removing them.
+- **Sharing nothing did as well as `main` or slightly better.** Sharing is gone now, see above.
 - GPU times here depend on the GPU clock, which this phone doesn't let us read. Sessions `j` and `k` asked for Android's fixed performance mode; whether it held the clock is unknown.
 
 ## A trace of GPU operations misleads
@@ -43,4 +81,4 @@ A first round recorded atrace's `gfx` category, which logs every Skia operation 
 
 ## Fixed on the way
 
-Two matching surfaces with both a blur and a scatter shared a strip, and their scatter was then drawn from a backdrop recorded with the strip's gutters, in the wrong place. Such glass now keeps its own layers.
+Two matching surfaces with both a blur and a scatter shared a strip, and their scatter was then drawn from a backdrop recorded with the strip's gutters, in the wrong place. Without strips it can't happen.

@@ -76,7 +76,7 @@ When iterating on a running app without an emulator or physical phone (including
 - **`settle()` with continuous animations:** `settle()` throws `AssertionError` if an indeterminate spinner (`CircularProgressIndicator`, `ActivityIndicator`), continuous `SymbolEffect.Pulse`/`Breathe`, or AGSL `uTime` shader keeps requesting frames. Use `app.frames(20)` instead of `settle()`, or set `Motion.timeScale = 0f` when appropriate.
 - **`type()` requires focus first:** `app.type("hello")` throws `IllegalStateException` unless a `TextFieldNode` is tapped/focused first (`app.tap(app.findAll { it is TextFieldNode }.first().let { ... })` or tap its placeholder/label).
 - **Async coroutines under Robolectric:** Robolectric's manual looper does not wait for background threads. Prefer fake synchronous/zero-delay dependencies (e.g., `createGraph<AppGraph> { replace<Api>(FakeApi()) }`, `InMemoryStoreBackend()`, test `CoroutineDispatcher` for `TourController`), or advance frames after awaiting completion.
-- **`drag()` vs `fling()`:** `drag()` pauses 200ms before lifting so release velocity is 0 (no momentum); use `fling()` to test `OverScroller` momentum and snap physics.
+- **`drag()` vs `fling()`:** `drag()` pauses 200ms before lifting so release velocity is 0 (no momentum); use `fling()` to test momentum and snap physics.
 - **Multi-device `adb` safety:** Always pass `-s <serial>` (e.g., `-s emulator-5554`). Never touch a physical phone without explicit request and foreground-activity verification.
 - **Shared harness rule (contributors):** Write tests against `HeadlessApp`'s public API; only extend `Headless.kt` when a real harness gap is demonstrated.
 
