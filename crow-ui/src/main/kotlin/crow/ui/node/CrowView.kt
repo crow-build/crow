@@ -2101,7 +2101,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                     flingHorizontal = dragHorizontal
                                     flingInitialAxisVelocity = remAxis
                                     flingScrolledAny = false
-                                    postInvalidateOnAnimation()
+                                    requestFlingFrame()
                                 } else if (hasConnections) {
                                     dispatchPostFling(target, crow.ui.Velocity.Zero, remainingVel)
                                 }
@@ -2233,6 +2233,35 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         return interrupted
     }
 
+    private var flingFramePosted = false
+
+    /**
+     * Steps the fling at the start of a frame, before layout. Leaving that to [computeScroll] would
+     * be too late: the platform calls it while drawing, so a list would be laid out at its new
+     * position only in the next frame, one refresh behind.
+     */
+    private val flingFrame: (Long) -> Unit = {
+        flingFramePosted = false
+        if (flingTarget != null) {
+            computeScroll()
+            flush()
+        }
+    }
+
+    private fun requestFlingFrame() {
+        val clock = crow.motion.Motion.clock
+        if (clock == null) {
+            postInvalidateOnAnimation()
+        } else if (!flingFramePosted) {
+            flingFramePosted = true
+            clock.requestFrame(flingFrame)
+        }
+    }
+
+    /**
+     * Moves a running fling to the current frame's time. Does nothing the second time in a frame,
+     * so the platform calling it again while drawing is harmless.
+     */
     override fun computeScroll() {
         val target = flingTarget ?: return
         if (target.isUnshownInTree() || target.hostOf(target) !== this) {
@@ -2296,7 +2325,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 return
             }
         }
-        postInvalidateOnAnimation()
+        requestFlingFrame()
     }
 
     // --- Nested-scroll boundary hooks (AndroidX-free; overridden by interop subclasses) -----
