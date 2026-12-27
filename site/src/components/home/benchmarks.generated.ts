@@ -51,39 +51,39 @@ export const LANDING_BENCHMARKS = {
     }
   },
   "pokedex": {
-    "session": "2026-12-26 · 120 Hz",
+    "session": "2026-12-27 · 120 Hz",
     "sources": [
-      "docs/benchmarks/pokedex-sd695-2026-12-26/pokedex.jsonl"
+      "docs/benchmarks/pokedex-sd695-2026-12-27/pokedex.jsonl"
     ],
     "coldStart": {
-      "crowMs": 346,
-      "composeMs": 411,
-      "viewsMs": 375,
-      "ratioX": 0.84,
-      "runs": 15
+      "crowMs": 348.5,
+      "composeMs": 464.5,
+      "viewsMs": 448.5,
+      "ratioX": 0.75,
+      "runs": 20
     },
     "jankyFramesPerRunMedian": {
-      "crowPct": 0.15,
-      "composePct": 0.1,
-      "viewsPct": 10.89,
-      "ratioX": 1.5,
-      "scrollRuns": 9
+      "crowPct": 0,
+      "composePct": 0.05,
+      "viewsPct": 13.06,
+      "ratioX": 0,
+      "scrollRuns": 5
     },
     "frameP50Ms": {
-      "crow": 9,
-      "compose": 7,
+      "crow": 5,
+      "compose": 8,
       "views": 12
     },
     "frameP99Ms": {
-      "crow": 12,
-      "compose": 13,
-      "views": 20
+      "crow": 8,
+      "compose": 15,
+      "views": 19
     },
     "pssMb": {
-      "crow": 110.3,
-      "compose": 179.9,
-      "views": 146.9,
-      "ratioX": 0.61
+      "crow": 115.1,
+      "compose": 180.4,
+      "views": 150.5,
+      "ratioX": 0.64
     }
   },
   "hotReload": {
