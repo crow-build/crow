@@ -15,6 +15,7 @@ Crow is a clean-slate framework, but almost none of its ideas are new. These pro
 - [Material Design 3](https://m3.material.io): `crow-material3`.
 - Google [Material Symbols](https://fonts.google.com/icons): variable-font icon catalog and path data in `crow-symbols` (see `NOTICE`).
 - Apple's [Human Interface Guidelines](https://developer.apple.com/design/human-interface-guidelines) and Liquid Glass: glass surfaces in `crow-lens`.
+- [React Bits](https://reactbits.dev/components/glass-surface) Glass Surface: the look and motion of `crow-lens`'s tab bar lens, matched by measuring its live demo. None of its code is used.
 - [Haze](https://github.com/chrisbanes/haze), [Backdrop](https://github.com/Kyant0/AndroidLiquidGlass) and [Cloudy](https://github.com/skydoves/Cloudy): backdrop blur and liquid glass on Android, and the comparison flavors in `benchmarks/glass-lab`.
 - [TipKit](https://developer.apple.com/documentation/tipkit) and [Balloon](https://github.com/skydoves/Balloon): tips, balloons and guided tours (`crow-guide`).
 - [Appyx](https://github.com/bumble-tech/appyx), [Decompose](https://github.com/arkivanov/Decompose) and Material 3 predictive back: navigation motion and predictive back.

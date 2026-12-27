@@ -1,9 +1,11 @@
 package crow.lens
 
+import android.os.Build
 import crow.motion.Animatable
 import crow.motion.Spring
 import crow.motion.animateFloat
 import crow.motion.bindToOwner
+import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.renderEffect
 import crow.signals.setValue
@@ -65,6 +67,12 @@ internal class GlidingLens(
             val target = if (held) Float.NaN else centerOf(selected())
             if (held || abs(target - center) > step * 0.12f) 1f else 0f
         }
+
+    /**
+     * Whether the lens is there at all. It's opaque: while it's up nothing beneath it has to follow
+     * its shape, so the control stands still and only the lens draws each frame.
+     */
+    val isUp: Boolean by derived { SeesThrough && lift > 0.004f }
 
     /** How much larger the whole control is while held. */
     val swell by animateFloat(SwellSpring, threshold = 0.0001f) { if (held) 1f + Swell else 1f }
@@ -157,19 +165,13 @@ internal class GlidingLens(
         block(c - w / 2f, (height - h) / 2f, c + w / 2f, (height + h) / 2f, h / 2f)
     }
 
-    /** Clear glass that grows in as the pill lifts; at 0 it changes nothing beneath it. */
-    fun style(): GlassStyle {
-        val up = lift.coerceIn(0f, 1f)
-        return Clear.copy(
-            refractionAmount = (Clear.refractionAmount.value * up).dp,
-            tint = fade(Clear.tint, up),
-            rim = fade(Clear.rim, up),
-            outline = fade(Clear.outline, up),
-            shadow = GlassShadow(elevation = 12.dp, color = fade(0x38000000, up)),
-        )
-    }
+    /** The lens's glass. */
+    fun style(): GlassStyle = clearLens(lift)
 
     companion object {
+        /** Below Android 12 glass can't show what's beneath it: the pill does all the moving. */
+        val SeesThrough: Boolean = Build.VERSION.SDK_INT >= 31
+
         const val PillHeight = 54f
         const val LensHeight = 73f
         const val Inset = 4f
@@ -184,25 +186,39 @@ internal class GlidingLens(
 
         private val GlideSpring = Spring(310.milliseconds, bounce = 0.2f)
         private val FollowSpring = Spring(140.milliseconds)
-        private val LiftSpring = Spring(240.milliseconds, bounce = 0.12f)
+        val LiftSpring = Spring(240.milliseconds, bounce = 0.12f)
         private val SwellSpring = Spring(290.milliseconds, bounce = 0.36f)
-
-        private val Clear =
-            GlassStyle(
-                blur = 0.dp,
-                refraction = GlassRefraction.Outward,
-                refractionHeight = 11.dp,
-                refractionAmount = 5.5f.dp,
-                dispersion = 0.18f,
-                saturation = 1f,
-                tint = 0x14FFFFFF,
-                rim = 0x40FFFFFF,
-                outline = 0x80000000.toInt(),
-                rimWidth = 0.8f.dp,
-                fresnel = 0f,
-            )
 
         fun fade(color: Int, by: Float): Int =
             (color and 0x00FFFFFF) or (((color ushr 24) * by).toInt() shl 24)
     }
 }
+
+/**
+ * Clear glass that grows in as a selection lifts off its control: at a [lift] of 0 it changes
+ * nothing beneath it, at 1 it's the full lens, with a lip [lip] dp wide.
+ */
+internal fun clearLens(lift: Float, lip: Float = 11f): GlassStyle {
+    val up = lift.coerceIn(0f, 1f)
+    return Clear.copy(
+        refractionHeight = lip.dp,
+        refractionAmount = (lip * 0.5f * up).dp,
+        tint = GlidingLens.fade(Clear.tint, up),
+        rim = GlidingLens.fade(Clear.rim, up),
+        outline = GlidingLens.fade(Clear.outline, up),
+        shadow = GlassShadow(elevation = 12.dp, color = GlidingLens.fade(0x38000000, up)),
+    )
+}
+
+private val Clear =
+    GlassStyle(
+        blur = 0.dp,
+        refraction = GlassRefraction.Outward,
+        dispersion = 0.18f,
+        saturation = 1f,
+        tint = 0x14FFFFFF,
+        rim = 0x40FFFFFF,
+        outline = 0x80000000.toInt(),
+        rimWidth = 0.8f.dp,
+        fresnel = 0f,
+    )

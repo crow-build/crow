@@ -147,11 +147,10 @@ public fun TabBar(
                         Box(
                             Modifier.fillMaxWidth().height(TabBarHeight.dp).drawBehind {
                                 val fill = if (Lens.colors.dark) 0x4D000000 else 0x21000000
-                                val color =
-                                    GlidingLens.fade(
-                                        fill,
-                                        (1f - lens.lift).coerceIn(0f, 1f),
-                                    )
+                                val shown =
+                                    if (GlidingLens.SeesThrough) 1f - lens.lift else 1f
+                                if (shown <= 0f) return@drawBehind
+                                val color = GlidingLens.fade(fill, shown.coerceAtMost(1f))
                                 with(lens) {
                                     inLens { l, t, r, b, radius ->
                                         drawRoundRect(color, radius, l, t, r, b)
@@ -163,7 +162,9 @@ public fun TabBar(
                             Modifier.fillMaxWidth()
                                 .height(TabBarHeight.dp)
                                 .drawThroughGlass { through ->
-                                    if (!through)
+                                    if (through) return@drawThroughGlass
+                                    if (lens.isUp) drawContent()
+                                    else
                                         with(lens) {
                                             inLens { l, t, r, b, radius ->
                                                 clipRoundRect(radius, l, t, r, b, outside = true) {
@@ -200,8 +201,8 @@ public fun TabBar(
                                 }
                             }
                         }
-                        // The same tabs in the accent color: on screen only inside the pill, and
-                        // all the lens sees, a little enlarged.
+                        // The same tabs in the accent color: on screen only inside the resting pill,
+                        // and all the lens sees, a little enlarged.
                         Row(
                             Modifier.fillMaxWidth()
                                 .height(TabBarHeight.dp)
@@ -211,7 +212,7 @@ public fun TabBar(
                                         // Dark glass lights the symbols up; on light glass that
                                         // would wash them out.
                                         if (Lens.colors.dark) drawContentAsLight() else drawContent()
-                                    } else
+                                    } else if (!lens.isUp)
                                         with(lens) {
                                             inLens { l, t, r, b, radius ->
                                                 clipRoundRect(radius, l, t, r, b) { drawContent() }
@@ -258,7 +259,7 @@ public fun TabBar(
                     val x = lens.shownCenter - lens.lensWidth / 2f
                     Offset(if (rtl()) -x else x, 0f)
                 }
-                .graphicsLayer { alpha = if (lens.lift > 0.004f) 1f else 0f }
+                .graphicsLayer { alpha = if (lens.isUp) 1f else 0f }
                 .glass(
                     lens::style,
                     LensShape.Capsule,

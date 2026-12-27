@@ -203,3 +203,14 @@ Rules distilled from on-device hardware testing for all `crow-lens` components a
 5. **Respect `GlassGroup` shared-style semantics.** All members inside a `GlassGroup` share the group's single `GlassStyle` so they merge smoothly in one pass. Do not place an independently accent-tinted (`LensGlass.prominent(...)`) pill inside a `LensGlass.Control` `GlassGroup` expecting a separate tint — render individually styled pills outside `GlassGroup`.
 6. **Integrated collapsing parallax headers.** When pairing a parallax hero with a collapsible top bar, make the hero artwork itself the single `Modifier.collapsible(..., CollapseMode.Shrink)` region (fading cleanly out at full collapse) with floating glass pills over it — never two disconnected bars/cards and never a blur slab behind the collapsed pills.
 
+## 16. The gliding lens (2026-12-27)
+
+`TabBar` and `SegmentedControl` share one selection: a flat pill at rest that lifts into a clear lens. In the tab bar it leaves for a tab on finger-down, follows a drag, and selects on release.
+
+- **Clear glass sees glass.** Glass with no blur replays the glass beneath it as it is. Any blur still gets the frost of §12.
+- **`GlassRefraction.Outward`** bends the edge the other way: a lip shows what's just outside the lens, folded in and spread into a spectrum along the edge. Seven samples, only inside the lip.
+- **`GlassStyle.diffusion`** mixes a wide blur into a nearly sharp backdrop, drawn at an eighth of the resolution. Chrome uses 70% over 20 dp: shapes stay readable, busy detail calms down.
+- **`Modifier.glass(morph = …)`** scales the shape with no layout; scaling the node would turn it to frost.
+- **`Modifier.drawThroughGlass`** draws something else for the lens than for the screen: the accent icons exist only inside it. Each of the two drawings keeps its own signals.
+- The lens is opaque, so while it's up the bar beneath it stands still and only the lens redraws. Clipping the rows to it every frame made the drag drop more frames.
+- Below Android 12 the pill does all the moving.

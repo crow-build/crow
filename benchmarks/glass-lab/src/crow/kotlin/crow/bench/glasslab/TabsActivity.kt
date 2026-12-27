@@ -7,6 +7,7 @@ import android.graphics.Paint
 import android.graphics.Rect
 import android.os.Bundle
 import crow.lens.LensTheme
+import crow.lens.SegmentedControl
 import crow.lens.TabBar
 import crow.lens.TabItem
 import crow.runtime.Ui
@@ -27,8 +28,10 @@ import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.enableEdgeToEdge
 import crow.ui.fillMaxSize
+import crow.ui.fillMaxWidth
 import crow.ui.node.AndroidScheduler
 import crow.ui.node.CrowView
+import crow.ui.padding
 import crow.ui.setContent
 import java.io.File
 
@@ -94,6 +97,13 @@ private fun TabsScreen(scene: String, picture: Bitmap?, light: Boolean) {
             },
             contentAlignment = Alignment.BottomCenter,
         ) {
+            var day by signal(0)
+            SegmentedControl(
+                listOf("Day", "Week", "Month"),
+                day,
+                onSelect = { day = it },
+                Modifier.padding(horizontal = 24.dp).padding(bottom = 160.dp).fillMaxWidth(),
+            )
             TabBar(
                 listOf(
                     TabItem("Home", Symbols.Rounded.Home),
