@@ -107,21 +107,18 @@ class GlassLayersTest {
             crow.ui.Box(Modifier.size(55.dp, 63.dp).glass())
             crow.ui.Box(Modifier.size(142.dp, 35.dp).glass())
             crow.ui.Box(Modifier.size(49.dp, 44.dp).glass())
-            crow.ui.Box(Modifier.size(31.dp, 31.dp).glass())
-            crow.ui.Box(Modifier.size(64.dp, 40.dp).glass())
-            crow.ui.Box(Modifier.size(40.dp, 40.dp).glass())
         }.use { app ->
             app.settle()
-            val controls = List(7) { checkNotNull(app.root.child(it).glassSurface) }
+            val controls = List(4) { checkNotNull(app.root.child(it).glassSurface) }
             for (s in controls) s.prepare(1f / 60f, 0f)
             GlassSurface.shareBlurs(controls, ArrayList())
             for (s in controls) s.recordLensLayer()
-            assertTrue(controls.take(6).all { it.blurLayer === controls.first().blurLayer })
-            assertTrue(controls.last().blurLayer !== controls.first().blurLayer, "strip exceeded six lenses")
+            assertTrue(controls.take(3).all { it.blurLayer === controls.first().blurLayer })
+            assertTrue(controls.last().blurLayer !== controls.first().blurLayer, "strip exceeded three lenses")
             val random = kotlin.random.Random(695)
             repeat(50) {
                 val radius = random.nextInt(2, 7)
-                val slots = controls.shuffled(random).take(random.nextInt(2, 7))
+                val slots = controls.shuffled(random).take(random.nextInt(2, 4))
                 for (s in slots) {
                     s.style = s.style.copy(blur = radius.dp)
                     s.prepare(1f / 60f, 0f)
@@ -161,14 +158,15 @@ class GlassLayersTest {
             assertTrue(surfaces[3].blurLayer === strip1, "12dp fab 1 must join strip 1")
             val panelLayer = checkNotNull(surfaces[1].blurLayer)
             assertTrue(panelLayer !== strip1, "14dp panel must keep its own blur kernel")
-            assertTrue(surfaces[4].blurLayer === strip1, "12dp fab 2 must join strip 1")
-            assertTrue(surfaces[5].blurLayer === strip1, "12dp bottom bar must join strip 1")
+            val strip2 = checkNotNull(surfaces[4].blurLayer)
+            assertTrue(strip2 !== strip1 && strip2 !== panelLayer, "4th/5th 12dp surfaces form strip 2")
+            assertTrue(surfaces[5].blurLayer === strip2, "bottom bar must share strip 2 with fab 2")
 
             // Quarter-res gutter: 2 extra sigmas per side (on top of each slot's 1-sigma margin)
             // keeps 3-sigma separation without inflating backdrop width: ceil(2 * 12 * 2 * 0.25) + 1 = 13.
             val support = kotlin.math.ceil(2.0 * 12.0 * 2.0 * 0.25).toInt() + 1
             var end = 0
-            for (s in surfaces - surfaces[1]) {
+            for (s in listOf(surfaces[0], surfaces[2], surfaces[3])) {
                 assertTrue(s.blurX - support >= end, "quarter-res kernels must stay disjoint")
                 val sw = kotlin.math.ceil((s.node.measuredWidth + 2 * s.margin) * 0.25).toInt()
                 end = s.blurX + sw + support
@@ -178,44 +176,22 @@ class GlassLayersTest {
     }
 
     @Test
-    fun clearChromeSharesItsWideScatter() {
-        val chrome = GlassStyle(blur = 1.dp, diffusion = 0.7f, diffusionRadius = 20.dp)
-        headless(widthDp = 400, heightDp = 600, density = 2f) {
-            crow.ui.Box(Modifier.size(360.dp, 56.dp).glass(chrome))
-            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(chrome))
-            crow.ui.Box(Modifier.size(360.dp, 60.dp).glass(chrome))
-            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(chrome.copy(diffusion = 0.4f)))
+    fun blurredGlassThatAlsoScattersKeepsItsOwnBackdrop() {
+        val both = GlassStyle(blur = 12.dp, diffusion = 0.7f)
+        headless(widthDp = 400, heightDp = 300, density = 2f) {
+            crow.ui.Box(Modifier.size(200.dp, 50.dp).glass(both))
+            crow.ui.Box(Modifier.size(52.dp, 52.dp).glass(both))
         }.use { app ->
             app.settle()
-            val surfaces = List(4) { checkNotNull(app.root.child(it).glassSurface) }
-            fun frame() {
-                for (s in surfaces) s.prepare(1f / 60f, 0f)
-                GlassSurface.shareBlurs(surfaces, ArrayList())
-                for (s in surfaces) s.recordLensLayer()
-            }
-            frame()
-            val shared = checkNotNull(surfaces[0].hazeLayer)
-            assertTrue(surfaces[1].hazeLayer === shared && surfaces[2].hazeLayer === shared)
-            assertTrue(surfaces[3].hazeLayer !== shared, "a different opacity is its own layer")
-            assertTrue(surfaces.all { it.blurLayer == null }, "the sharp picture has no blur layer")
-
-            // Three sigmas around every slot, in texels an eighth of the size. The slot's own
-            // margin is one of them.
-            val support = kotlin.math.ceil(2.0 * 20.0 * 2.0 * 0.125).toInt() + 1
-            var end = 0
-            for (s in surfaces.take(3)) {
-                assertTrue(s.blurX - support >= end, "neighbouring scatter leaks in")
-                val width = s.node.measuredWidth + 2 * s.margin
-                end = s.blurX + kotlin.math.ceil(width * 0.125).toInt() + support
-            }
-
-            // Glass with both a blur and a scatter draws two pictures of its backdrop, which one
-            // slot can't hold: each keeps its own layers.
-            for (s in surfaces) s.style = chrome.copy(blur = 12.dp)
-            frame()
-            assertEquals(4, surfaces.map { it.hazeLayer }.toSet().size)
-            assertEquals(4, surfaces.map { it.blurLayer }.toSet().size)
-            assertTrue(surfaces.all { it.blurX == 0 && it.blurY == 0 })
+            val surfaces = List(2) { checkNotNull(app.root.child(it).glassSurface) }
+            for (s in surfaces) s.prepare(1f / 60f, 0f)
+            GlassSurface.shareBlurs(surfaces, ArrayList())
+            for (s in surfaces) s.recordLensLayer()
+            assertTrue(surfaces[0].blurLayer !== surfaces[1].blurLayer)
+            assertTrue(
+                surfaces.all { it.blurX == 0 && it.blurY == 0 },
+                "a strip's gutters would shift the scatter drawn from the same backdrop",
+            )
         }
     }
 

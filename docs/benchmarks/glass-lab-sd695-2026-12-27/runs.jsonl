@@ -1,0 +1,52 @@
+{"session": "e", "run": 1, "scene": "lab", "build": "kyant", "refreshes": 1269, "missed": 16, "missed2plus": 6, "frameMs": [11, 13, 27], "gpuMs": [5, 6, 7], "batteryC": 36.2}
+{"session": "e", "run": 2, "scene": "lab", "build": "shared", "refreshes": 1401, "missed": 14, "missed2plus": 2, "frameMs": [12, 16, 19], "gpuMs": [7, 10, 12], "batteryC": 36.4}
+{"session": "e", "run": 3, "scene": "lab", "build": "main", "refreshes": 1397, "missed": 19, "missed2plus": 4, "frameMs": [12, 17, 20], "gpuMs": [7, 9, 11], "batteryC": 36.5}
+{"session": "e", "run": 4, "scene": "lab", "build": "hooshone", "refreshes": 1282, "missed": 15, "missed2plus": 0, "frameMs": [11, 12, 18], "gpuMs": [5, 6, 7], "batteryC": 36.6}
+{"session": "e", "run": 5, "scene": "lab", "build": "kyant", "refreshes": 1284, "missed": 9, "missed2plus": 1, "frameMs": [11, 12, 19], "gpuMs": [5, 5, 7], "batteryC": 36.8}
+{"session": "e", "run": 6, "scene": "lab", "build": "hooshone", "refreshes": 1309, "missed": 23, "missed2plus": 3, "frameMs": [11, 13, 27], "gpuMs": [5, 6, 7], "batteryC": 37.0}
+{"session": "e", "run": 7, "scene": "lab", "build": "shared", "refreshes": 1402, "missed": 11, "missed2plus": 5, "frameMs": [13, 16, 19], "gpuMs": [7, 9, 11], "batteryC": 37.1}
+{"session": "e", "run": 8, "scene": "lab", "build": "main", "refreshes": 1402, "missed": 18, "missed2plus": 5, "frameMs": [12, 14, 18], "gpuMs": [7, 9, 11], "batteryC": 37.2}
+{"session": "e", "run": 9, "scene": "lab", "build": "kyant", "refreshes": 1274, "missed": 11, "missed2plus": 7, "frameMs": [12, 14, 24], "gpuMs": [5, 5, 7], "batteryC": 37.2}
+{"session": "e", "run": 10, "scene": "lab", "build": "hooshone", "refreshes": 1286, "missed": 9, "missed2plus": 0, "frameMs": [11, 12, 13], "gpuMs": [5, 6, 7], "batteryC": 37.3}
+{"session": "e", "run": 11, "scene": "lab", "build": "main", "refreshes": 1403, "missed": 17, "missed2plus": 3, "frameMs": [12, 14, 18], "gpuMs": [7, 9, 11], "batteryC": 37.4}
+{"session": "e", "run": 12, "scene": "lab", "build": "shared", "refreshes": 1489, "missed": 25, "missed2plus": 3, "frameMs": [12, 13, 15], "gpuMs": [7, 9, 11], "batteryC": 37.4}
+{"session": "e", "run": 13, "scene": "lab", "build": "main", "refreshes": 1404, "missed": 13, "missed2plus": 2, "frameMs": [12, 13, 15], "gpuMs": [7, 9, 11], "batteryC": 37.4}
+{"session": "e", "run": 14, "scene": "lab", "build": "shared", "refreshes": 1405, "missed": 16, "missed2plus": 3, "frameMs": [12, 14, 15], "gpuMs": [7, 9, 11], "batteryC": 37.5}
+{"session": "e", "run": 15, "scene": "lab", "build": "kyant", "refreshes": 1290, "missed": 6, "missed2plus": 1, "frameMs": [11, 13, 15], "gpuMs": [5, 5, 7], "batteryC": 37.5}
+{"session": "e", "run": 16, "scene": "lab", "build": "hooshone", "refreshes": 1287, "missed": 10, "missed2plus": 1, "frameMs": [11, 12, 15], "gpuMs": [5, 6, 7], "batteryC": 37.5}
+{"session": "h", "run": 1, "scene": "lab-chrome", "build": "main", "refreshes": 1402, "missed": 9, "missed2plus": 1, "frameMs": [12, 13, 15], "gpuMs": [5, 6, 7], "batteryC": 37.6}
+{"session": "h", "run": 2, "scene": "lab-chrome", "build": "shared", "refreshes": 1370, "missed": 25, "missed2plus": 20, "frameMs": [13, 17, 30], "gpuMs": [8, 10, 11], "batteryC": 37.6}
+{"session": "h", "run": 3, "scene": "lab-chrome", "build": "main", "refreshes": 1407, "missed": 13, "missed2plus": 4, "frameMs": [12, 14, 15], "gpuMs": [5, 6, 7], "batteryC": 37.7}
+{"session": "h", "run": 4, "scene": "lab-chrome", "build": "shared", "refreshes": 1405, "missed": 10, "missed2plus": 5, "frameMs": [13, 14, 16], "gpuMs": [8, 9, 11], "batteryC": 37.7}
+{"session": "h", "run": 5, "scene": "lab-chrome", "build": "shared", "refreshes": 1405, "missed": 11, "missed2plus": 4, "frameMs": [13, 14, 16], "gpuMs": [8, 9, 10], "batteryC": 37.7}
+{"session": "h", "run": 6, "scene": "lab-chrome", "build": "main", "refreshes": 1409, "missed": 12, "missed2plus": 3, "frameMs": [12, 13, 14], "gpuMs": [5, 6, 7], "batteryC": 37.7}
+{"session": "h", "run": 7, "scene": "lab-chrome", "build": "shared", "refreshes": 1404, "missed": 8, "missed2plus": 4, "frameMs": [13, 15, 18], "gpuMs": [8, 9, 11], "batteryC": 37.8}
+{"session": "h", "run": 8, "scene": "lab-chrome", "build": "main", "refreshes": 1406, "missed": 15, "missed2plus": 3, "frameMs": [12, 13, 15], "gpuMs": [5, 6, 7], "batteryC": 37.8}
+{"session": "i", "run": 1, "scene": "lab", "build": "main", "refreshes": 1403, "missed": 11, "missed2plus": 7, "frameMs": [12, 17, 19], "gpuMs": [7, 10, 11], "batteryC": 37.2}
+{"session": "i", "run": 2, "scene": "lab", "build": "none", "refreshes": 1403, "missed": 12, "missed2plus": 6, "frameMs": [12, 14, 17], "gpuMs": [6, 7, 9], "batteryC": 37.3}
+{"session": "i", "run": 3, "scene": "lab", "build": "shared", "refreshes": 1407, "missed": 15, "missed2plus": 4, "frameMs": [12, 15, 20], "gpuMs": [7, 9, 11], "batteryC": 37.3}
+{"session": "i", "run": 4, "scene": "lab", "build": "main", "refreshes": 1404, "missed": 11, "missed2plus": 4, "frameMs": [13, 16, 19], "gpuMs": [8, 9, 11], "batteryC": 37.4}
+{"session": "i", "run": 5, "scene": "lab", "build": "shared", "refreshes": 1407, "missed": 14, "missed2plus": 1, "frameMs": [13, 17, 19], "gpuMs": [8, 10, 11], "batteryC": 37.5}
+{"session": "i", "run": 6, "scene": "lab", "build": "none", "refreshes": 1407, "missed": 7, "missed2plus": 1, "frameMs": [12, 15, 18], "gpuMs": [6, 7, 9], "batteryC": 37.6}
+{"session": "i", "run": 7, "scene": "lab", "build": "none", "refreshes": 1407, "missed": 19, "missed2plus": 3, "frameMs": [12, 14, 17], "gpuMs": [6, 7, 8], "batteryC": 37.7}
+{"session": "i", "run": 8, "scene": "lab", "build": "shared", "refreshes": 1412, "missed": 15, "missed2plus": 3, "frameMs": [12, 13, 15], "gpuMs": [7, 9, 11], "batteryC": 37.7}
+{"session": "i", "run": 9, "scene": "lab", "build": "main", "refreshes": 1406, "missed": 12, "missed2plus": 6, "frameMs": [13, 14, 16], "gpuMs": [7, 9, 10], "batteryC": 37.8}
+{"session": "u", "run": 1, "scene": "raven", "build": "shared", "refreshes": 1091, "missed": 10, "missed2plus": 8, "frameMs": [13, 16, 30], "gpuMs": [6, 8, 13], "batteryC": 31.6}
+{"session": "u", "run": 2, "scene": "raven", "build": "main", "refreshes": 1098, "missed": 15, "missed2plus": 3, "frameMs": [12, 14, 24], "gpuMs": [5, 6, 13], "batteryC": 31.7}
+{"session": "u", "run": 3, "scene": "raven", "build": "none", "refreshes": 1106, "missed": 6, "missed2plus": 2, "frameMs": [12, 14, 21], "gpuMs": [5, 6, 12], "batteryC": 31.8}
+{"session": "u", "run": 4, "scene": "raven", "build": "main", "refreshes": 1103, "missed": 10, "missed2plus": 2, "frameMs": [12, 13, 20], "gpuMs": [5, 6, 12], "batteryC": 31.9}
+{"session": "u", "run": 5, "scene": "raven", "build": "none", "refreshes": 1107, "missed": 10, "missed2plus": 2, "frameMs": [12, 14, 20], "gpuMs": [5, 6, 8], "batteryC": 32.0}
+{"session": "u", "run": 6, "scene": "raven", "build": "shared", "refreshes": 1101, "missed": 13, "missed2plus": 4, "frameMs": [13, 15, 23], "gpuMs": [6, 7, 12], "batteryC": 32.1}
+{"session": "u", "run": 7, "scene": "raven", "build": "main", "refreshes": 1103, "missed": 13, "missed2plus": 3, "frameMs": [12, 14, 23], "gpuMs": [5, 6, 12], "batteryC": 32.2}
+{"session": "u", "run": 8, "scene": "raven", "build": "none", "refreshes": 1105, "missed": 9, "missed2plus": 4, "frameMs": [12, 14, 19], "gpuMs": [5, 6, 12], "batteryC": 32.4}
+{"session": "u", "run": 9, "scene": "raven", "build": "shared", "refreshes": 1091, "missed": 18, "missed2plus": 5, "frameMs": [12, 15, 26], "gpuMs": [6, 8, 10], "batteryC": 32.5}
+{"session": "j", "run": 1, "scene": "lab-chrome", "build": "shared", "refreshes": 1415, "missed": 12, "missed2plus": 3, "frameMs": [12, 16, 18], "gpuMs": [8, 10, 12], "batteryC": 29.8, "fixedPerformanceRequested": true}
+{"session": "j", "run": 2, "scene": "lab-chrome", "build": "main", "refreshes": 1404, "missed": 9, "missed2plus": 1, "frameMs": [11, 14, 18], "gpuMs": [6, 7, 9], "batteryC": 30.0, "fixedPerformanceRequested": true}
+{"session": "j", "run": 3, "scene": "lab-chrome", "build": "main", "refreshes": 1403, "missed": 16, "missed2plus": 3, "frameMs": [11, 14, 16], "gpuMs": [6, 7, 9], "batteryC": 30.3, "fixedPerformanceRequested": true}
+{"session": "j", "run": 4, "scene": "lab-chrome", "build": "shared", "refreshes": 1399, "missed": 11, "missed2plus": 4, "frameMs": [12, 16, 19], "gpuMs": [8, 11, 13], "batteryC": 30.5, "fixedPerformanceRequested": true}
+{"session": "k", "run": 1, "scene": "lab", "build": "hooshone", "refreshes": 1279, "missed": 9, "missed2plus": 1, "frameMs": [10, 11, 13], "gpuMs": [6, 6, 7], "batteryC": 30.7, "fixedPerformanceRequested": true}
+{"session": "k", "run": 2, "scene": "lab", "build": "none", "refreshes": 1412, "missed": 11, "missed2plus": 2, "frameMs": [11, 14, 17], "gpuMs": [6, 8, 10], "batteryC": 30.9, "fixedPerformanceRequested": true}
+{"session": "k", "run": 3, "scene": "lab", "build": "shared", "refreshes": 1400, "missed": 6, "missed2plus": 3, "frameMs": [11, 15, 19], "gpuMs": [7, 10, 12], "batteryC": 31.1, "fixedPerformanceRequested": true}
+{"session": "k", "run": 4, "scene": "lab", "build": "none", "refreshes": 1406, "missed": 19, "missed2plus": 6, "frameMs": [12, 16, 22], "gpuMs": [7, 9, 10], "batteryC": 31.1, "fixedPerformanceRequested": true}
+{"session": "k", "run": 5, "scene": "lab", "build": "shared", "refreshes": 1406, "missed": 10, "missed2plus": 1, "frameMs": [12, 15, 18], "gpuMs": [8, 10, 12], "batteryC": 31.3, "fixedPerformanceRequested": true}
+{"session": "k", "run": 6, "scene": "lab", "build": "hooshone", "refreshes": 1279, "missed": 12, "missed2plus": 1, "frameMs": [10, 11, 14], "gpuMs": [6, 6, 8], "batteryC": 31.6, "fixedPerformanceRequested": true}
