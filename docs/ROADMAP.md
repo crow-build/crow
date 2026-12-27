@@ -6,7 +6,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Now
 
-1. **Make Crow the fastest wherever we measure it.** First Pokédex scrolling: after one late frame the app stays a frame behind the display for up to hundreds of frames, in Crow and in Compose ([traces](benchmarks/lnode-split-sd695-2026-12-26/README.md)). Detect that and catch up. Then glass p99 (22 ms, the best library has 14), then cold start (346 ms, goal under 300).
+1. **Make Crow the fastest wherever we measure it.** Pokédex scrolling is level with Compose during a fling, about one missed refresh per run each ([2026-12-27](benchmarks/scroll-gaps-sd695-2026-12-27/README.md)); next there is touch latency, and the CPU and GPU work per frame. First glass p99 (22 ms, the best library has 14), then cold start (346 ms, goal under 300).
 2. **Release 0.1.5** with everything merged since 0.1.4. The first release to publish `maven-metadata.xml` on `maven.crow.build`, so Gradle version ranges and update bots can see Crow's versions. Maven Central gets at most one release a month, the founder's pick.
 3. **Daily use of Raven on a released build**, on the founder's phone. The one part of the 0.1 bar still open.
 
