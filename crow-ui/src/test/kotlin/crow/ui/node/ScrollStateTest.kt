@@ -23,6 +23,7 @@ import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.size
 import crow.ui.test.headless
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
@@ -31,6 +32,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowLooper
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -42,6 +44,42 @@ class ScrollStateTest {
     fun tearDown() {
         Motion.clock = previousClock
         Motion.timeScale = previousTimeScale
+    }
+
+    /**
+     * The platform lays out before it draws, so a fling moved while drawing shows one refresh late.
+     * No draw and no [CrowView.computeScroll] call here: the frame clock alone must move it.
+     */
+    @Test
+    fun aFlingMovesOnTheFrameClockBeforeLayoutAndDraw() {
+        val state = ScrollState()
+        headless(widthDp = 400, heightDp = 400, density = 1f) {
+                VerticalScroll(Modifier.fillMaxSize(), state = state) {
+                    repeat(40) { Box(Modifier.fillMaxWidth().height(50.dp)) }
+                }
+            }
+            .use { app ->
+                app.frames(2)
+                val harnessClock = Motion.clock
+                val due = ArrayList<(Long) -> Unit>()
+                Motion.clock = FrameClock { due.add(it) }
+                try {
+                    app.fling(200f, 340f, 200f, 200f, durationMs = 60L)
+                    var last = untrack { state.value }
+                    repeat(3) {
+                        ShadowLooper.idleMainLooper(16L, TimeUnit.MILLISECONDS)
+                        val now = due.toList()
+                        due.clear()
+                        assertEquals(1, now.size, "one step per frame")
+                        now.forEach { it(0L) }
+                        val value = untrack { state.value }
+                        assertTrue(value > last, "the clock must move the fling: $last -> $value")
+                        last = value
+                    }
+                } finally {
+                    Motion.clock = harnessClock
+                }
+            }
     }
 
     @Test
