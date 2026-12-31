@@ -72,6 +72,36 @@ private val OtpSlotHeight: Dp = 50.dp
 private val OtpTotalHeight: Dp = Dp(OtpSlotHeight.value + RingWidth.value * 2f)
 
 /**
+ * The 3 dp ring around a focused field, drawn just outside it like shadcn/ui's: it takes no room,
+ * so a field lines up with the buttons and rows around it.
+ */
+private fun Modifier.focusRing(@Once alpha: Read<Float>, @Once hasError: () -> Boolean): Modifier {
+    var strokeWidth = -1f
+    var stroke = Stroke(1f)
+    return drawBehind {
+        val visible = alpha.value
+        if (visible > 0.005f) {
+            val ringPx = RingWidth.toPx()
+            if (ringPx != strokeWidth) {
+                strokeWidth = ringPx
+                stroke = Stroke(ringPx)
+            }
+            val half = ringPx * 0.5f
+            val color = if (hasError()) Lens.colors.destructive.withAlpha(0.4f) else Lens.colors.ring
+            drawRoundRect(
+                color = scaleAlpha(color, visible),
+                cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
+                left = -half,
+                top = -half,
+                right = width + half,
+                bottom = height + half,
+                style = stroke,
+            )
+        }
+    }
+}
+
+/**
  * Lens's single-line form field (shadcn/ui's `Input`): a 1 dp [LensColors.border] around a rounded
  * surface, a 3 dp [LensColors.ring] that fades in on focus, [LensColors.destructive] border and an
  * error message when [error] is non-null, optional [leading] and [trailing] slots, and a muted
@@ -121,40 +151,8 @@ public fun Input(
         if (enabled) Lens.colors.tertiaryBackground else Lens.colors.tertiaryFill
     }
 
-    var cachedRingStrokeWidth = -1f
-    var cachedRingStroke = Stroke(1f)
-
     Column(modifier.fillMaxWidth()) {
-        // 3 dp outer padding holds the focus ring so it never clips against siblings or scroll
-        // viewports.
-        Box(
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    val alpha = ringAlpha.value
-                    if (alpha > 0.005f) {
-                        val ringPx = RingWidth.toPx()
-                        if (ringPx != cachedRingStrokeWidth) {
-                            cachedRingStrokeWidth = ringPx
-                            cachedRingStroke = Stroke(ringPx)
-                        }
-                        val half = ringPx * 0.5f
-                        val baseRing =
-                            if (error != null) Lens.colors.destructive.withAlpha(0.4f)
-                            else Lens.colors.ring
-                        val color = scaleAlpha(baseRing, alpha)
-                        drawRoundRect(
-                            color = color,
-                            cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
-                            left = half,
-                            top = half,
-                            right = width - half,
-                            bottom = height - half,
-                            style = cachedRingStroke,
-                        )
-                    }
-                }
-                .padding(RingWidth)
-        ) {
+        Box(Modifier.fillMaxWidth().focusRing(ringAlpha) { error != null }) {
             Row(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 44.dp)
@@ -190,7 +188,7 @@ public fun Input(
                 }
             }
         }
-        ErrorMessage(error = error, startPadding = 7.dp)
+        ErrorMessage(error = error, startPadding = 4.dp)
     }
 }
 
@@ -276,38 +274,8 @@ public fun TextArea(
     val minHeight = (minLines * lineHeightDp).dp
     val maxHeight = (maxLines * lineHeightDp).dp
 
-    var cachedRingStrokeWidth = -1f
-    var cachedRingStroke = Stroke(1f)
-
     Column(modifier.fillMaxWidth()) {
-        Box(
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    val alpha = ringAlpha.value
-                    if (alpha > 0.005f) {
-                        val ringPx = RingWidth.toPx()
-                        if (ringPx != cachedRingStrokeWidth) {
-                            cachedRingStrokeWidth = ringPx
-                            cachedRingStroke = Stroke(ringPx)
-                        }
-                        val half = ringPx * 0.5f
-                        val baseRing =
-                            if (error != null) Lens.colors.destructive.withAlpha(0.4f)
-                            else Lens.colors.ring
-                        val color = scaleAlpha(baseRing, alpha)
-                        drawRoundRect(
-                            color = color,
-                            cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
-                            left = half,
-                            top = half,
-                            right = width - half,
-                            bottom = height - half,
-                            style = cachedRingStroke,
-                        )
-                    }
-                }
-                .padding(RingWidth)
-        ) {
+        Box(Modifier.fillMaxWidth().focusRing(ringAlpha) { error != null }) {
             Box(
                 Modifier.fillMaxWidth()
                     .background(containerColor.value, InputShape)
@@ -332,7 +300,7 @@ public fun TextArea(
                 }
             }
         }
-        ErrorMessage(error = error, startPadding = 7.dp)
+        ErrorMessage(error = error, startPadding = 4.dp)
     }
 }
 

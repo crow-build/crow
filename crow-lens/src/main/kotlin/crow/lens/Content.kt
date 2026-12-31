@@ -31,6 +31,7 @@ import crow.ui.minimumTouchTarget
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.weight
+import crow.ui.widthIn
 
 /**
  * An inset grouped list section: an optional [header], rows inside a hairline-bordered card
@@ -145,6 +146,9 @@ public fun SwitchRow(
     }
 }
 
+/** How wide a row's leading slot is at least: an [IconTile]. */
+private val LeadingWidth = 30.dp
+
 /** What [ListRow] and [SwitchRow] share: the text beside its slots, tighter with two lines. */
 @Ui
 private fun RowContent(
@@ -164,7 +168,16 @@ private fun RowContent(
                 get() = top
         }
     Row(Modifier.fillMaxWidth().padding(padding), verticalAlignment = Alignment.CenterVertically) {
-        if (leading != null) Box(Modifier.padding(end = 12.dp)) { leading() }
+        if (leading != null) {
+            // At least an IconTile wide, so the text of a row with a small icon lines up with its
+            // neighbours' and with the divider.
+            Box(
+                Modifier.padding(end = 12.dp).widthIn(min = LeadingWidth),
+                contentAlignment = Alignment.Center,
+            ) {
+                leading()
+            }
+        }
         Column(Modifier.weight(1f)) {
             Text(title, style = Lens.typography.body)
             if (subtitle != null) {
@@ -192,7 +205,7 @@ private fun RowDivider(@Once inset: Boolean) {
 @Ui
 public fun IconTile(@Once icon: Symbol, color: Int) {
     Box(
-        Modifier.size(30.dp)
+        Modifier.size(LeadingWidth)
             .background(color, RoundedCornerShape(LensRadius.concentric(LensRadius.sm, 0.dp))),
         contentAlignment = Alignment.Center,
     ) {

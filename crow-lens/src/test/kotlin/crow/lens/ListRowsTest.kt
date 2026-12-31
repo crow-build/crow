@@ -4,6 +4,10 @@ import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
 import crow.ui.node.LNode
+import crow.ui.Box
+import crow.ui.Modifier
+import crow.ui.dp
+import crow.ui.size
 import crow.ui.test.headless
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -99,6 +103,22 @@ class ListRowsTest {
                 app.tap("Uses fal")
                 app.settle()
                 assertEquals(1, picked)
+            }
+    }
+
+    @Test
+    fun rowsLineUpWhateverTheSizeOfTheirIcon() {
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme {
+                    ListGroup {
+                        ListRow("Small", leading = { Box(Modifier.size(20.dp)) {} })
+                        ListRow("Tile", leading = { Box(Modifier.size(30.dp)) {} })
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertEquals(app.find("Tile").left, app.find("Small").left)
             }
     }
 }
