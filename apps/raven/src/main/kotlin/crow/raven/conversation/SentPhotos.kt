@@ -43,12 +43,14 @@ internal fun SentPhotos(@Once files: List<File>, @Once onOpen: (File) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(GAP),
     ) {
         For(files, key = { it.path }) { file ->
+            // Several are told apart by their place: a screen reader hears nothing else of them.
+            val place = if (single) "" else " ${files.indexOf(file) + 1} of ${files.size}"
             val size = if (single) singleSize(file) else TILE to TILE
             val shape = Modifier.size(size.first, size.second)
             if (file.exists()) {
                 Image(
                     source = file,
-                    contentDescription = "Photo you sent",
+                    contentDescription = "Photo$place you sent",
                     modifier =
                         shape
                             .sharedElement(photoKey(file))
@@ -60,7 +62,7 @@ internal fun SentPhotos(@Once files: List<File>, @Once onOpen: (File) -> Unit) {
             } else {
                 Box(
                     shape.background(Lens.colors.secondaryBackground, PhotoShape).semantics {
-                        contentDescription = "Photo deleted"
+                        contentDescription = "Photo$place deleted"
                     },
                     contentAlignment = Alignment.Center,
                 ) {
