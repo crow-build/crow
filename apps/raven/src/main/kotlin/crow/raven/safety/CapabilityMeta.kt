@@ -8,6 +8,7 @@ import crow.agent.InterAgentTools
 import crow.agent.ScopeMode
 import crow.agent.VaultAuditEntry
 import crow.agent.VaultAuditOutcome
+import crow.agent.WebSearchTools
 import crow.agent.android.AgentActivityEntry
 import crow.raven.ravens.RavenScopes
 import crow.schema.JsonParser
@@ -96,6 +97,12 @@ internal object CapabilityMeta {
                 label = "Calendar",
                 shortLabel = "Calendar",
                 description = "Read events from the phone's calendar",
+            ),
+            CapabilityInfo(
+                capability = Capability.WebSearch,
+                label = "Web search",
+                shortLabel = "Web search",
+                description = "Search the web through OpenRouter, paid from your credits",
             ),
             CapabilityInfo(
                 capability = Capability.ImageGeneration,
@@ -196,6 +203,7 @@ internal object CapabilityMeta {
         if (states[Capability.Location] == CapabilityGrantState.Allowed) parts += "Location"
         if (states[Capability.Contacts] == CapabilityGrantState.Allowed) parts += "Contacts"
         if (states[Capability.Calendar] == CapabilityGrantState.Allowed) parts += "Calendar"
+        if (states[Capability.WebSearch] == CapabilityGrantState.Allowed) parts += "Web search"
         if (states[Capability.ImageGeneration] == CapabilityGrantState.Allowed) parts += "Images"
         if (states[Capability.Vault] == CapabilityGrantState.Allowed) parts += "Vault"
         val shellState = states[Capability.WorkspaceShell]
@@ -540,6 +548,7 @@ internal object ActivityFormatter {
                 InterAgentTools.TOOL_SEND_TO_RAVEN ->
                     if (targetRaven != null) "Couldn't message $targetRaven" else "Couldn't message another raven"
                 "generate_image" -> "Couldn't generate image"
+                WebSearchTools.TOOL_WEB_SEARCH -> "Web search failed"
                 else -> INTENT_WORDS[toolName]?.failed ?: "Couldn't use $toolName"
             }
         } else {
@@ -557,6 +566,7 @@ internal object ActivityFormatter {
                 InterAgentTools.TOOL_SEND_TO_RAVEN ->
                     if (targetRaven != null) "Messaged $targetRaven" else "Messaged another raven"
                 "generate_image" -> "Generated an image"
+                WebSearchTools.TOOL_WEB_SEARCH -> "Searched the web"
                 else -> INTENT_WORDS[toolName]?.done ?: "Used $toolName"
             }
         }
@@ -582,6 +592,7 @@ internal object ActivityFormatter {
             InterAgentTools.TOOL_SEND_TO_RAVEN ->
                 if (targetRaven != null) "Messaging $targetRaven" else "Messaging another raven"
             "generate_image" -> "Generating an image"
+            WebSearchTools.TOOL_WEB_SEARCH -> "Searching the web"
             else -> INTENT_WORDS[toolName]?.pending ?: "Using $toolName"
         }
     }
@@ -624,6 +635,7 @@ internal object ActivityFormatter {
             InterAgentTools.TOOL_SEND_TO_RAVEN ->
                 if (targetRaven != null) "message $targetRaven" else "message another raven"
             "generate_image" -> "generate an image"
+            WebSearchTools.TOOL_WEB_SEARCH -> "search the web"
             null -> "run an action"
             else -> INTENT_WORDS[toolName]?.action ?: "use $toolName"
         }

@@ -36,6 +36,7 @@ internal object RavenScopes {
             Capability.Location,
             Capability.Contacts,
             Capability.Calendar,
+            Capability.WebSearch,
             Capability.ImageGeneration,
             Capability.Vault,
         )
@@ -63,6 +64,9 @@ internal object RavenScopes {
             Capability.Location to CapabilityGrantState.Ask,
             Capability.Contacts to CapabilityGrantState.Ask,
             Capability.Calendar to CapabilityGrantState.Ask,
+            // Each search spends the person's credits, so the first one says so and asks; "always"
+            // is one tap away. Ravens made before this scope existed read as Ask too.
+            Capability.WebSearch to CapabilityGrantState.Ask,
             Capability.ImageGeneration to CapabilityGrantState.Allowed,
             Capability.Vault to CapabilityGrantState.Ask,
         )
@@ -81,6 +85,7 @@ internal object RavenScopes {
             Capability.Location to CapabilityGrantState.Ask,
             Capability.Contacts to CapabilityGrantState.Ask,
             Capability.Calendar to CapabilityGrantState.Ask,
+            Capability.WebSearch to CapabilityGrantState.Ask,
             Capability.Vault to CapabilityGrantState.Ask,
         )
 

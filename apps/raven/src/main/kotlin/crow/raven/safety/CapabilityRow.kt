@@ -20,6 +20,7 @@ import crow.symbols.rounded.Shield
 import crow.symbols.rounded.Terminal
 import crow.symbols.rounded.TextFields
 import crow.symbols.rounded.Timer
+import crow.symbols.rounded.TravelExplore
 import crow.ui.Icon
 import crow.ui.Symbol
 import crow.ui.dp
@@ -70,6 +71,7 @@ private val Capability.symbol: Symbol
             Capability.Location -> Symbols.Rounded.LocationOn
             Capability.Contacts -> Symbols.Rounded.Contacts
             Capability.Calendar -> Symbols.Rounded.CalendarMonth
+            Capability.WebSearch -> Symbols.Rounded.TravelExplore
             Capability.ImageGeneration -> Symbols.Rounded.Image
             Capability.Vault -> Symbols.Rounded.Lock
             else -> Symbols.Rounded.Shield

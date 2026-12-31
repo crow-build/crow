@@ -28,6 +28,7 @@ import crow.raven.data.ChatErrorKind
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
+import crow.raven.data.ReplySource
 import crow.raven.data.StepState
 import crow.raven.safety.PhonePermissions
 import crow.runtime.For
@@ -56,17 +57,21 @@ import crow.ui.Column
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
+import crow.ui.Role
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SymbolStyle
 import crow.ui.SelectionContainer
 import crow.ui.SelectionContainerState
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.background
 import crow.ui.border
+import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
+import crow.ui.semantics
 import crow.ui.weight
 import java.io.File
 import kotlinx.coroutines.delay
@@ -232,6 +237,9 @@ internal fun MessageRow(
                                 StepState.Done -> TraceStatus.Completed
                                 StepState.Failed -> TraceStatus.Error
                             },
+                        description = step.detail,
+                        hasDetails = step.sources.isNotEmpty(),
+                        details = { SourceList(step.sources, onOpenLink) },
                     )
                 }
                 if (message.resuming.value && message.status.value == MessageStatus.Streaming) {
@@ -355,6 +363,37 @@ private fun SenderWakePill(label: String) {
             style = Lens.typography.caption1.copy(fontWeight = FontWeight.Medium),
             color = Lens.colors.mutedForeground,
         )
+    }
+}
+
+/** The pages a step read: each opens on a tap, after [onOpenLink] has had the person confirm it. */
+@Ui
+private fun SourceList(sources: List<ReplySource>, @Once onOpenLink: (url: String) -> Unit) {
+    Column(Modifier.fillMaxWidth()) {
+        For(sources, key = { it.url }) { source ->
+            Column(
+                Modifier.fillMaxWidth()
+                    .clickable { onOpenLink(source.url) }
+                    .semantics(mergeDescendants = true) { role = Role.Button }
+                    .padding(vertical = 6.dp)
+            ) {
+                Text(
+                    text = source.title,
+                    style = Lens.typography.subheadline,
+                    color = Lens.colors.foreground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                // The title is the page's own word for itself; where it leads is the host.
+                Text(
+                    text = source.host,
+                    style = Lens.typography.caption1,
+                    color = Lens.colors.mutedForeground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
     }
 }
 

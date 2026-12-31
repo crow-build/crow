@@ -4,6 +4,7 @@ import crow.genui.GenUiSpec
 import crow.genui.GenUiValue
 import crow.schema.JsonParser
 import crow.schema.JsonValue
+import crow.schema.ParseResult
 import crow.store.ReactiveStore
 import crow.store.StoreCodec
 import crow.store.StoreCodecs
@@ -163,7 +164,8 @@ internal object ConversationCodec : StoreCodec<Conversation> {
 /**
  * Message records. Field positions are kept from earlier layouts so old records still decode: 9 and
  * 11 are retired (always empty), 10 held the parent message in schema 1. 13 holds the reply's steps,
- * one per line as `<state>|<title>`; 14 is `1` when the person started fresh after the message;
+ * one per line as `<state>|<title>`, then a tab and `{"detail":…,"sources":[[title,url],…]}` when it
+ * has any; 14 is `1` when the person started fresh after the message;
  * 15 holds the durable `runId` for raven runs; 16 holds the timer label when a timer woke the reply;
  * 17 holds the sender raven's name when another raven woke the reply (`RAVEN-R8.md` §7); 18 is `1`
  * when the reply was written after reading outside content and 19 lists where it came from, one per
@@ -187,7 +189,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 "",
                 "",
                 value.imagePrompt.orEmpty(),
-                value.steps.joinToString("\n") { "${it.state.name}|${it.title.replace('\n', ' ')}" },
+                value.steps.joinToString("\n", transform = ::encodeStep),
                 if (value.freshAfter) "1" else "",
                 value.runId.orEmpty(),
                 value.timerLabel.orEmpty(),
@@ -239,10 +241,39 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 val state = StepState.entries.firstOrNull { line.startsWith(it.name + "|") }
                 // A step still running when the process died never finished.
                 val stored = state ?: StepState.Done
+                val text = if (state == null) line else line.substring(state.name.length + 1)
+                val extra =
+                    text.substringAfter('\t', "").ifEmpty { null }
+                        ?.let { ((JsonParser.parse(it) as? ParseResult.Success)?.value as? JsonValue.Obj)?.fields }
                 ReplyStep(
-                    title = if (state == null) line else line.substring(state.name.length + 1),
+                    title = text.substringBefore('\t'),
                     state = if (stored == StepState.Running) StepState.Failed else stored,
+                    detail = (extra?.get("detail") as? JsonValue.Str)?.value.orEmpty(),
+                    sources =
+                        (extra?.get("sources") as? JsonValue.Arr)?.elements.orEmpty().mapNotNull { source ->
+                            val pair = (source as? JsonValue.Arr)?.elements.orEmpty()
+                            val title = (pair.getOrNull(0) as? JsonValue.Str)?.value ?: return@mapNotNull null
+                            val url = (pair.getOrNull(1) as? JsonValue.Str)?.value ?: return@mapNotNull null
+                            ReplySource(title, url)
+                        },
                 )
             }
             .toList()
+
+    /** One line: titles lose their line breaks and tabs, and JSON escapes its own. */
+    private fun encodeStep(step: ReplyStep): String {
+        val line = "${step.state.name}|${step.title.replace('\n', ' ').replace('\t', ' ')}"
+        if (step.detail.isEmpty() && step.sources.isEmpty()) return line
+        val extra =
+            JsonValue.Obj(
+                linkedMapOf(
+                    "detail" to JsonValue.Str(step.detail),
+                    "sources" to
+                        JsonValue.Arr(
+                            step.sources.map { JsonValue.Arr(listOf(JsonValue.Str(it.title), JsonValue.Str(it.url))) }
+                        ),
+                )
+            )
+        return "$line\t${extra.toJsonString()}"
+    }
 }

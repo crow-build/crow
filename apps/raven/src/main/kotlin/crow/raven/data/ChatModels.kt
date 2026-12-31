@@ -1,5 +1,7 @@
 package crow.raven.data
 
+import java.net.URI
+
 /** Role of a message participant in a conversation. */
 public enum class MessageRole {
     User,
@@ -250,7 +252,18 @@ public data class ReplyStep(
     public val state: StepState = StepState.Done,
     /** The tool call this step shows, while the reply runs; not stored. */
     public val callId: String = "",
+    /** What came of it, in a few words: "5 sources · $0.01". */
+    public val detail: String = "",
+    /** The web pages it read. */
+    public val sources: List<ReplySource> = emptyList(),
 )
+
+/** A web page a [ReplyStep] read. The page's owner wrote [title], so it promises nothing. */
+public data class ReplySource(public val title: String, public val url: String) {
+    /** Where [url] leads: "example.com". */
+    public val host: String
+        get() = runCatching { URI(url).host }.getOrNull()?.removePrefix("www.") ?: url
+}
 
 /** Where a [ReplyStep] is. */
 public enum class StepState {

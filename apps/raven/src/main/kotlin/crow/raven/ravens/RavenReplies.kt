@@ -28,6 +28,7 @@ import crow.agent.NotificationBackend
 import crow.agent.NotificationReadOutcome
 import crow.agent.NotificationTools
 import crow.agent.OpenRouterProvider
+import crow.agent.OpenRouterWebSearch
 import crow.agent.PendingApproval
 import crow.agent.PhonePoolState
 import crow.agent.PrivacyReceipt
@@ -44,6 +45,9 @@ import crow.agent.ToolExecutionResult
 import crow.agent.ToolRisk
 import crow.agent.VaultPlaceholders
 import crow.agent.VaultStore
+import crow.agent.WebSearchBackend
+import crow.agent.WebSearchResult
+import crow.agent.WebSearchTools
 import crow.agent.WorkspaceTools
 import crow.agent.android.AgentForegroundConfig
 import crow.agent.android.AgentHost
@@ -59,6 +63,7 @@ import crow.genui.GenUiStandard
 import crow.raven.backend.BackendModelProvider
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.ChatRequest
+import crow.raven.backend.FakeWebSearch
 import crow.raven.backend.FalImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
@@ -80,6 +85,7 @@ import crow.raven.data.ImageStore
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
+import crow.raven.data.ReplySource
 import crow.raven.data.ReplyStep
 import crow.raven.data.StepState
 import crow.raven.safety.CapabilityMeta
@@ -104,6 +110,8 @@ import crow.system.Importance
 import crow.system.biometrics
 import crow.system.notifications
 import java.io.File
+import java.math.BigDecimal
+import java.math.RoundingMode
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
@@ -194,6 +202,8 @@ public class RavenReplies(
     private val notificationBackend: NotificationBackend? = null,
     /** Whether a model takes pictures; one that doesn't is told a picture was there instead. */
     private val seesPictures: (modelId: String) -> Boolean = { true },
+    /** Searches the web for `web_search`, per backend mode and model; tests pass a scripted one. */
+    webSearches: ((BackendMode, modelId: String) -> WebSearchBackend)? = null,
 ) : AutoCloseable {
 
     private val effectivePhonePool: () -> PhonePoolState =
@@ -205,6 +215,13 @@ public class RavenReplies(
                 val openRouter = OpenRouterProvider({ keys.openRouter.getKey() })
                 val fake = BackendModelProvider(backends.fakeChat)
                 ({ mode -> if (mode == BackendMode.Fake) fake else openRouter })
+            }
+
+    private val webSearchFor: (BackendMode, String) -> WebSearchBackend =
+        webSearches
+            ?: { mode, model ->
+                if (mode == BackendMode.Fake) FakeWebSearch(model)
+                else OpenRouterWebSearch({ keys.openRouter.getKey() }, model)
             }
 
     private val scopeDispatcher: CoroutineContext =
@@ -784,7 +801,10 @@ public class RavenReplies(
             bubble.thinkingStartedAtMs = null
             bubble.newTurn = ownText.isNotEmpty()
             bubble.message.steps.value =
-                rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
+                keepResults(
+                    rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames()),
+                    bubble.message.steps.peek(),
+                )
             bubble.confirmingJob?.cancel()
             bubble.confirmingJob = null
             bubble.approvalLookupJob?.cancel()
@@ -809,7 +829,10 @@ public class RavenReplies(
                 val prior = priorRunBubbles(conversationId, event.runId, excludeId = bubble.message.id)
                 if (live.toolCalls.isNotEmpty()) {
                     bubble.message.steps.value =
-                        rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
+                        keepResults(
+                            rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames()),
+                            bubble.message.steps.peek(),
+                        )
                 }
                 if (bubble.message.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
                     val ownText = stripPriorBubbleText(live.streamingText, prior)
@@ -985,8 +1008,21 @@ public class RavenReplies(
                     }
                 if (idx >= 0) {
                     val state = if (event.isError) StepState.Failed else StepState.Done
+                    val found =
+                        if (event.isError || event.toolName != WebSearchTools.TOOL_WEB_SEARCH) null
+                        else WebSearchTools.parseOutput(event.output)
                     reply.steps.value =
-                        steps.toMutableList().also { it[idx] = it[idx].copy(state = state) }
+                        steps.toMutableList().also {
+                            it[idx] =
+                                it[idx].copy(
+                                    state = state,
+                                    detail = found?.let(::searchDetail).orEmpty(),
+                                    sources = found?.sources.orEmpty().map { page -> ReplySource(page.title, page.url) },
+                                )
+                        }
+                    // Its links are on screen from here, so they confirm like any outside link even
+                    // if the reply is stopped before the model says another word.
+                    if (found != null) applyTaint(reply, listOfNotNull(event.source))
                 }
                 if (!event.isError && bubble.imageCallId == event.callId && reply.image.peek() != null) {
                     splitRunBubble(ravenId, bubble, fromImageSplit = true)
@@ -1068,7 +1104,10 @@ public class RavenReplies(
                     val prior = priorRunBubbles(conversationId, result.runId, excludeId = reply.id)
                     if (live.toolCalls.isNotEmpty()) {
                         reply.steps.value =
-                            rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames())
+                            keepResults(
+                                rebuildStepsForBubble(live.toolCalls, prior, currentRavenNames()),
+                                reply.steps.peek(),
+                            )
                     }
                     if (reply.text.peek().isEmpty() && live.streamingText.isNotEmpty()) {
                         val ownText = stripPriorBubbleText(live.streamingText, prior)
@@ -1215,6 +1254,11 @@ public class RavenReplies(
                     filterMode = settings::sensitiveFilterMode,
                 ).all()
             } ?: emptyList()
+        val webSearchTools =
+            WebSearchTools(
+                backend = webSearchFor(mode, model),
+                onReceipt = { receipt -> host.recordReceipt(profile.id, receipt) },
+            ).all()
         val interAgentTools =
             InterAgentTools(
                 currentAgentId = profile.id,
@@ -1229,6 +1273,7 @@ public class RavenReplies(
                 deviceDataTools +
                 notificationTools +
                 interAgentTools +
+                webSearchTools +
                 listOfNotNull(
                     if (process.isDebug && debugBiometricEnabled && mode == BackendMode.Fake) {
                         DebugBiometricCheckTool
@@ -1977,12 +2022,40 @@ public class RavenReplies(
 
         private const val SUMMARY_LIMIT = 600
         private const val TITLE_LIMIT = 80
+        private const val SEARCH_PRICE =
+            "OpenRouter charges your credits: about 1¢ a search, plus what the model costs to read the pages."
         private val IDLE_SIGNAL: Read<Boolean> = signal(false)
 
         fun imageArtifactFile(store: ImageStore, idempotencyKey: String): File {
             val safe = idempotencyKey.replace(Regex("[^A-Za-z0-9._-]"), "_")
             return File(store.dir, "$safe.png")
         }
+
+        /** What a search came to: "5 sources · $0.01". */
+        fun searchDetail(found: WebSearchResult): String {
+            val count = found.sources.size
+            val pages =
+                when (count) {
+                    0 -> "No sources"
+                    1 -> "1 source"
+                    else -> "$count sources"
+                }
+            val cost = found.costUsd?.takeIf { it.signum() > 0 } ?: return pages
+            return "$pages · " + if (cost < CENT) "<$0.01" else "$" + cost.setScale(2, RoundingMode.HALF_UP).toPlainString()
+        }
+
+        private val CENT = BigDecimal("0.01")
+
+        /**
+         * [rebuilt] with what [shown] already knew about the same steps. Rebuilt steps come from
+         * the run's tool calls, which don't hold results, so a search would lose its sources when
+         * the reply pauses for an approval or resumes.
+         */
+        fun keepResults(rebuilt: List<ReplyStep>, shown: List<ReplyStep>): List<ReplyStep> =
+            rebuilt.mapIndexed { i, step ->
+                val old = shown.getOrNull(i)?.takeIf { it.title == step.title } ?: return@mapIndexed step
+                step.copy(detail = old.detail, sources = old.sources)
+            }
 
         fun rebuildSteps(
             toolCalls: List<AgentToolCallState>,
@@ -2036,6 +2109,10 @@ public class RavenReplies(
                             else "Sends a message to $targetName."
                         "Message $targetName?" to bodySummary
                     }
+                    // The whole query, never clipped: it leaves the phone, so its end must show too.
+                    WebSearchTools.TOOL_WEB_SEARCH ->
+                        "Search the web?" to
+                            "“${clip(args.text("query"), WebSearchTools.MAX_QUERY_LENGTH)}”\n\n$SEARCH_PRICE"
                     IMAGE_TOOL -> "Make an image?" to clip(args.text("prompt"), SUMMARY_LIMIT)
                     DEBUG_BIOMETRIC_TOOL ->
                         "Confirm ${args.text("action").ifBlank { "sensitive action" }}?" to
@@ -2163,6 +2240,7 @@ public class RavenReplies(
                     "It read a notification from ${nameOfApp(source.removePrefix(TaintSources.PREFIX_NOTIFICATION), appName)} in this conversation"
                 source.startsWith(TaintSources.PREFIX_SCREEN) ->
                     "It read what was on screen in ${nameOfApp(source.removePrefix(TaintSources.PREFIX_SCREEN), appName)} in this conversation"
+                source == TaintSources.WEB_SEARCH -> "It read web search results in this conversation"
                 source.startsWith(TaintSources.PREFIX_WEB) ->
                     "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
                 source.startsWith(TaintSources.PREFIX_RAVEN) -> {
@@ -2201,6 +2279,7 @@ public class RavenReplies(
                     "a notification from ${nameOfApp(source.removePrefix(TaintSources.PREFIX_NOTIFICATION), appName)}"
                 source.startsWith(TaintSources.PREFIX_SCREEN) ->
                     "what was on screen in ${nameOfApp(source.removePrefix(TaintSources.PREFIX_SCREEN), appName)}"
+                source == TaintSources.WEB_SEARCH -> "web search results"
                 source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
                 source.startsWith(TaintSources.PREFIX_RAVEN) -> {
                     val senderId = source.removePrefix(TaintSources.PREFIX_RAVEN)
@@ -2255,6 +2334,7 @@ public class RavenReplies(
                         val targetName = ravenNames[targetId]?.takeIf { it.isNotBlank() } ?: targetId
                         if (targetName.isNotBlank()) "Messaged $targetName" else "Messaged a raven"
                     }
+                    WebSearchTools.TOOL_WEB_SEARCH -> "Search the web for “${args.text("query")}”"
                     "set_alarm" -> "Set alarm ${clockTime(args)}"
                     "set_countdown" -> "Countdown ${duration(args.number("seconds"))}"
                     "insert_calendar_event" -> "Draft event “${args.text("title")}”"

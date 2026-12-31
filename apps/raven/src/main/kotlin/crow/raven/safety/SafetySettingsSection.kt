@@ -67,7 +67,7 @@ internal fun SafetySettingsSection(
         )
         SwitchRow(
             title = "Hide 2FA codes and money amounts",
-            subtitle = "In web pages and other outside text, before a model reads it",
+            subtitle = "In outside text, before a model reads it. Web search results keep their prices.",
             checked = settings.hideSensitive.value,
             onCheckedChange = { settings.hideSensitive.value = it },
         )

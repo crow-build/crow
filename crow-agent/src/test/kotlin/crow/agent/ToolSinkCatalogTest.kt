@@ -77,6 +77,8 @@ class ToolSinkCatalogTest {
             "reply_notification" to ToolSinkClass.OffDeviceSink,
             // InterAgentTools (cross-raven inbox relay, RAVEN-R8.md §7 & decision 2).
             "send_to_raven" to ToolSinkClass.OffDeviceSink,
+            // WebSearchTools (the query goes to a search engine, and each search costs money).
+            "web_search" to ToolSinkClass.OffDeviceSink,
         )
 
     private fun buildShippedTools(): List<AgentTool<*>> {
@@ -146,7 +148,10 @@ class ToolSinkCatalogTest {
                 currentAgentId = "catalog-agent",
                 relay = RavenRelay { _, _ -> RavenRelayOutcome.Delivered("Other") },
             ).all()
-        return workspaceTools + timerTools + intentTools + deviceDataTools + notificationTools + interAgentTools
+        val webSearchTools =
+            WebSearchTools(OpenRouterWebSearch(apiKeyProvider = { "" }, model = "test/model")).all()
+        return workspaceTools + timerTools + intentTools + deviceDataTools + notificationTools + interAgentTools +
+            webSearchTools
     }
 
     @Test
