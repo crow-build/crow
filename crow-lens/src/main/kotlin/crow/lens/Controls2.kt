@@ -711,7 +711,7 @@ internal val LensDisabledFadeStyle: Style = style {
 private val LensCheckboxBoxStyle: Style = style {
     shape(RoundedCornerShape(CheckboxCornerRadius))
     background(0)
-    border(1.5f.dp) { Lens.colors.border }
+    border(1.5f.dp) { Lens.colors.gray } // 3:1 on every surface, so an empty control is seen
     selected {
         background { Lens.colors.primary }
         border(1.5f.dp) { Lens.colors.primary }
@@ -820,7 +820,7 @@ public fun Checkbox(
 
 private val LensRadioRingStyle: Style = style {
     shape(CircleShape)
-    border(1.5f.dp) { Lens.colors.border }
+    border(1.5f.dp) { Lens.colors.gray } // 3:1 on every surface, so an empty control is seen
     selected { border(1.5f.dp) { Lens.colors.primary } }
 }
 
