@@ -2,6 +2,8 @@ package crow.raven.safety
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import crow.agent.NotificationBackend
 import crow.agent.android.AndroidNotificationBackend
 import crow.agent.android.AndroidNotificationStore
@@ -44,6 +46,9 @@ public interface NotificationAccessStore {
 
     /** Loads eligible installed launcher apps, excluding hard-excluded packages, sorted alphabetically. */
     public suspend fun loadEligibleApps(): List<NotificationAppInfo>
+
+    /** The app's launcher icon, or `null` when there is none to show. */
+    public suspend fun loadIcon(packageName: String): Drawable? = null
 }
 
 /**
@@ -60,6 +65,7 @@ public class RavenNotificationAccess(
     /** Backend wired into `NotificationTools`, or `null` when [store] is absent. */
     public val backend: NotificationBackend? = store?.let(::AndroidNotificationBackend),
     private val installedAppsLoader: suspend () -> List<NotificationAppInfo> = { emptyList() },
+    private val iconLoader: suspend (packageName: String) -> Drawable? = { null },
 ) : NotificationAccessStore, AutoCloseable {
     private val fallbackAllowed: Read<Set<String>> = signal(emptySet())
     private val fallbackRecentCount: Read<Int> = signal(0)
@@ -86,6 +92,8 @@ public class RavenNotificationAccess(
     override suspend fun loadEligibleApps(): List<NotificationAppInfo> =
         filterAndSortNotificationApps(installedAppsLoader(), ::isHardExcluded)
 
+    override suspend fun loadIcon(packageName: String): Drawable? = iconLoader(packageName)
+
     override fun close() {
         store?.close()
     }
@@ -93,11 +101,13 @@ public class RavenNotificationAccess(
 
 /**
  * Filters out blank and hard-excluded packages, deduplicates by [NotificationAppInfo.packageName],
- * and sorts alphabetically by display label (case-insensitive, tie-breaking on package name).
+ * and sorts alphabetically by display label (case-insensitive, tie-breaking on package name), with
+ * the apps in [first] ahead of the rest.
  */
 internal fun filterAndSortNotificationApps(
     rawApps: List<NotificationAppInfo>,
     isHardExcluded: (String) -> Boolean,
+    first: Set<String> = emptySet(),
 ): List<NotificationAppInfo> =
     rawApps
         .asSequence()
@@ -109,7 +119,8 @@ internal fun filterAndSortNotificationApps(
         .filter { app -> app.packageName.isNotEmpty() && !isHardExcluded(app.packageName) }
         .distinctBy { it.packageName }
         .sortedWith(
-            compareBy<NotificationAppInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.label }
+            compareByDescending<NotificationAppInfo> { it.packageName in first }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
                 .thenBy { it.packageName }
         )
         .toList()
@@ -138,4 +149,23 @@ internal suspend fun queryLauncherApps(context: Context): List<NotificationAppIn
                     ?: pkg
             NotificationAppInfo(packageName = pkg, label = label)
         }
+    }
+
+/** [packageName]'s launcher icon, read off the UI thread, or `null` when the app is gone. */
+internal suspend fun loadAppIcon(context: Context, packageName: String): Drawable? =
+    withContext(Dispatchers.IO) {
+        try {
+            context.packageManager.getApplicationIcon(packageName)
+        } catch (_: PackageManager.NameNotFoundException) {
+            null
+        }
+    }
+
+/** [packageName]'s name as the launcher shows it, or `null` when the app is gone. */
+internal fun appLabel(context: Context, packageName: String): String? =
+    try {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
     }

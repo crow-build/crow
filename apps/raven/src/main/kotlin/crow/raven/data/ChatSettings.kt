@@ -58,11 +58,11 @@ public class ChatSettings(
             StoreKeys.enum("settings.reasoningEffort", ChatEffort.entries, ChatEffort.Default)
         )
     public val accent: Signal<ChatAccent> =
-        store.state(StoreKeys.enum("settings.accent", ChatAccent.entries, ChatAccent.Blue))
+        store.state(StoreKeys.enum("settings.accent", ChatAccent.entries, ChatAccent.Raven))
     public val glass: Signal<GlassLook> =
         store.state(StoreKeys.enum("settings.glass", GlassLook.entries, GlassLook.Liquid))
     public val theme: Signal<ThemeMode> =
-        store.state(StoreKeys.enum("settings.theme", ThemeMode.entries, ThemeMode.Dark))
+        store.state(StoreKeys.enum("settings.theme", ThemeMode.entries, ThemeMode.System))
     public val backend: Signal<BackendMode> =
         store.state(StoreKeys.enum("settings.backend", BackendMode.entries, defaultBackend))
 

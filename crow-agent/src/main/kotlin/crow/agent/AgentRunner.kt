@@ -3,6 +3,7 @@ package crow.agent
 import crow.schema.JsonParser
 import crow.schema.JsonValue
 import crow.schema.ParseResult
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -12,9 +13,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Lifecycle state of an [AgentRunner] or replayed run. */
 public enum class AgentRunStatus {
@@ -176,6 +177,11 @@ public data class AgentReplayState(
      * a tool call, oldest first. Dropped when the run ends.
      */
     val queuedUiToolRequests: List<AgentEvent.UiToolRequested> = emptyList(),
+    /**
+     * Per message in [messages]: the pictures that came with it, not read yet (replaying a log
+     * reads no other file). Aligned 1-to-1 with [messages].
+     */
+    val messageImages: List<List<AgentImage>> = List(messages.size) { emptyList() },
 ) {
     /** Returns the turn-scoped key identifying [callId] within [currentTurnSeq]. */
     public fun turnCallKey(callId: String): String = "$currentTurnSeq:$callId"
@@ -247,6 +253,7 @@ public object AgentReplay {
         val messageTainted = ArrayList<Boolean>()
         val messageTaintSources = ArrayList<List<String>>()
         val messageHiddenItems = ArrayList<List<HiddenItem>>()
+        val messageImages = ArrayList<List<AgentImage>>()
         val deferredUserMessages = ArrayList<DeferredReplayMessage>()
         val receipts = ArrayList<PrivacyReceipt>()
         val absorbedIds = LinkedHashSet<String>()
@@ -279,6 +286,7 @@ public object AgentReplay {
             tainted: Boolean,
             sources: List<String> = emptyList(),
             hiddenItems: List<HiddenItem> = emptyList(),
+            images: List<AgentImage> = emptyList(),
         ) {
             messages += message
             messageTainted += tainted
@@ -286,12 +294,19 @@ public object AgentReplay {
                 if (tainted) TaintSources.collect(sources).ifEmpty { listOf(TaintSources.UNLABELED) }
                 else emptyList()
             messageHiddenItems += hiddenItems
+            messageImages += listOf(images)
         }
 
         fun flushDeferredIfReady() {
             if (requestedCalls.isEmpty() && deferredUserMessages.isNotEmpty()) {
                 for (deferred in deferredUserMessages) {
-                    add(deferred.message, deferred.tainted, deferred.sources, deferred.hiddenItems)
+                    add(
+                        deferred.message,
+                        deferred.tainted,
+                        deferred.sources,
+                        deferred.hiddenItems,
+                        deferred.images,
+                    )
                 }
                 deferredUserMessages.clear()
             }
@@ -339,20 +354,31 @@ public object AgentReplay {
                     if (activeRunId != null && e.hopCount > activeRunHopCount) {
                         activeRunHopCount = e.hopCount
                     }
-                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg =
+                        ModelMessage(
+                            role = ModelRole.User,
+                            content = e.text,
+                            sentAtMillis = e.timestampMillis,
+                        )
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     // Never interleave a user message between an Assistant(toolCalls) turn and its
                     // pending Tool results; buffer it until the turn's tool calls finish.
                     if (requestedCalls.isNotEmpty()) {
-                        deferredUserMessages += DeferredReplayMessage(msg, tainted, sources, e.hiddenItems)
+                        deferredUserMessages +=
+                            DeferredReplayMessage(msg, tainted, sources, e.hiddenItems, e.images)
                     } else {
-                        add(msg, tainted, sources, e.hiddenItems)
+                        add(msg, tainted, sources, e.hiddenItems, e.images)
                     }
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
-                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg =
+                        ModelMessage(
+                            role = ModelRole.User,
+                            content = e.text,
+                            sentAtMillis = e.timestampMillis,
+                        )
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     if (requestedCalls.isNotEmpty()) {
@@ -565,6 +591,7 @@ public object AgentReplay {
             taskGrantedCapabilities = taskGrantedCapabilities,
             messageTaintSources = messageTaintSources,
             messageHiddenItems = messageHiddenItems,
+            messageImages = messageImages,
             resolvedPhonePoolApprovals = resolvedPhonePoolByCallKey,
             resolvedApprovalIds = resolvedApprovalIds,
             activeRunHopCount = activeRunHopCount,
@@ -578,6 +605,7 @@ public object AgentReplay {
         val tainted: Boolean,
         val sources: List<String>,
         val hiddenItems: List<HiddenItem>,
+        val images: List<AgentImage> = emptyList(),
     )
 }
 
@@ -669,6 +697,20 @@ public class AgentRunner(
      * filtered.
      */
     private val sensitiveFilterMode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
+    /**
+     * The person's time zone. When set, every user message and event the model sees starts with the
+     * moment it was sent ([MessageTime.stamp]) and the system prompt says so: without it a model has
+     * no idea what day it is, so "tomorrow at 9" or "last week" is a guess. The time goes on the
+     * messages and not in the system prompt because a prompt that changes every minute can never be
+     * reused from a provider's cache, while a sent message's time stays as it is.
+     */
+    private val timeZone: (() -> ZoneId)? = null,
+    /**
+     * Reads a message's picture for the model, usually [AgentHome.readImage]; it returns `null` for
+     * one that's gone. Leave it `null` for a model that takes only text: the message then says a
+     * picture was there, where sending it would fail every request of the conversation.
+     */
+    private val readImage: ((AgentImage) -> ByteArray?)? = null,
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
@@ -1101,8 +1143,11 @@ public class AgentRunner(
 
                     // 2d. Build redacted ModelRequest + PrivacyReceipt and call provider.
                     val secretValues = vault.knownSecretValues()
+                    val zone = timeZone?.invoke()
                     val safeSystemPrompt =
-                        VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues)
+                        VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues).let {
+                            if (zone == null) it else "$it\n\n${MessageTime.PROMPT}".trimStart()
+                        }
                     val windowStart =
                         AgentReplay.windowStart(state.messages, contextExchanges, contextChars, state.contextStart)
                     // Tainted when anything the model will see came from outside (RAVEN-R5C.md §3.1).
@@ -1128,8 +1173,15 @@ public class AgentRunner(
                         if (safeSystemPrompt.isNotBlank()) {
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
-                        for (i in windowStart until state.messages.size) {
-                            add(scrubModelMessage(state.messages[i], secretValues))
+                        val recent =
+                            AgentImages.attach(
+                                messages = state.messages.subList(windowStart, state.messages.size),
+                                images = state.messageImages.subList(windowStart, state.messages.size),
+                                read = readImage,
+                            )
+                        for (recentMessage in recent) {
+                            val message = scrubModelMessage(recentMessage, secretValues)
+                            add(if (zone == null) message else MessageTime.stamped(message, zone))
                         }
                     }
                     val request =
@@ -1154,7 +1206,7 @@ public class AgentRunner(
                             provider = provider.providerId,
                             model = model,
                             destination = provider.endpoint,
-                            requestPayloadRedacted = wirePayload,
+                            requestPayloadRedacted = AgentImages.withoutBytes(wirePayload, modelMessages),
                             substitutedSecrets = emptyList(),
                             timestampMillis = clock.nowMillis(),
                             turnIndex = turnIndex,
@@ -1402,6 +1454,7 @@ public class AgentRunner(
                                 source = source,
                                 hiddenItems = mergedHidden,
                                 hopCount = ev.hopCount,
+                                images = ev.images,
                             )
                         )
                         appendedAny = true

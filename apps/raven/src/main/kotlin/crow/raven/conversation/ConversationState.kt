@@ -39,13 +39,19 @@ public class ConversationState(
     /** Where card answers wait [ReplyCards.SAVE_DELAY_MS] before saving; `null` saves at once. */
     cardScope: CoroutineScope? = null,
 ) : CardActions {
-    private val cards = ReplyCards(repository, this, cardScope)
+    private val cards =
+        ReplyCards(repository, this, cardScope) { source ->
+            ravenReplies?.sourceName(source) ?: RavenReplies.shortTaintLabel(source)
+        }
 
     /** A card's action waiting for the person to confirm it, or `null` (`RAVEN-R10.md` §5). */
     public val cardConfirm: Signal<CardConfirm?> = signal(null)
 
     /** The live cards for [message]'s reply text ([ReplyCards]). */
     internal fun cardsFor(message: LiveMessage, tainted: Boolean): LensGenUiCards = cards.cardsFor(message, tainted)
+
+    /** Opens a link tapped in [message]'s text, asking first when the reply read outside content. */
+    internal fun openLink(message: LiveMessage, url: String): Unit = cards.openLink(message, url)
 
     /** Does the confirmed card action, or drops it when [confirmed] is `false`. */
     public fun answerCard(confirmed: Boolean) {
@@ -74,6 +80,14 @@ public class ConversationState(
     /** Saved conversations, newest first. */
     public val conversations: Read<List<Conversation>>
         get() = repository.conversations.items
+
+    /** Every saved message of every conversation, for searching. */
+    internal val allMessages: Read<List<ChatMessage>>
+        get() = repository.messages.items
+
+    /** What [conversationId] is called. */
+    internal fun titleOf(conversationId: String): String =
+        repository.conversation(conversationId)?.title ?: Turns.DEFAULT_TITLE
 
     /** The open conversation's id, or `null` for an unsent new chat. */
     public val activeConversationId: Signal<String?> = signal(null)
@@ -225,7 +239,16 @@ public class ConversationState(
         val now = nextTime()
         val displayText = if (text.isNotEmpty()) text else checkNotNull(share).bubbleSummary()
         val conversation = touch(preview = displayText, now = now)
-        val user = LiveMessage(ids(), conversation.id, MessageRole.User, now, initialText = displayText)
+        val user =
+            LiveMessage(
+                ids(),
+                conversation.id,
+                MessageRole.User,
+                now,
+                // Pictures speak for themselves: no "2 photos" bubble under two photos.
+                initialText = if (text.isEmpty() && share?.hasTextContent == false) "" else displayText,
+                photos = share?.images.orEmpty().map { it.workspaceRelativePath },
+            )
         repository.saveMessage(user.toSnapshot(), conversation)
         val updated = messages.peek() + user
         messages.value = updated

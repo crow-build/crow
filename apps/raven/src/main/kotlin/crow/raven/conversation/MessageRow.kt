@@ -7,6 +7,7 @@ import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.MessageRole as AgentMessageRole
 import crow.agent.ui.MessageStatus as AgentMessageStatus
 import crow.agent.ui.TraceStatus
+import crow.color.withAlpha
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
@@ -20,6 +21,7 @@ import crow.lens.agent.LensGenUiCards
 import crow.lens.agent.MessageStatusIndicator
 import crow.lens.agent.ReasoningBlock
 import crow.lens.agent.TraceRow
+import crow.markdown.MarkdownCallbacks
 import crow.markdown.MarkdownComponents
 import crow.markdown.RemoteImagePolicy
 import crow.raven.data.ChatErrorKind
@@ -34,7 +36,11 @@ import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.Signal
+import crow.signals.currentCoroutineScope
+import crow.signals.effect
 import crow.signals.getValue
+import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
@@ -52,12 +58,20 @@ import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.SymbolStyle
+import crow.ui.SelectionContainer
+import crow.ui.SelectionContainerState
 import crow.ui.Text
 import crow.ui.background
 import crow.ui.border
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
+import crow.ui.weight
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Markdown component policy for Raven replies: remote images render as a tap-to-load placeholder
@@ -79,6 +93,8 @@ internal fun MessageRow(
     @Once onCopy: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
+    /** Opens a link in the reply's text. */
+    @Once onOpenLink: (url: String) -> Unit = {},
     /** Answers the approval the reply waits for ([LiveMessage.approval]). */
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit = { _, _ -> },
     @Once onStartFresh: () -> Unit = {},
@@ -91,7 +107,28 @@ internal fun MessageRow(
      * card fences as code.
      */
     @Once cards: ((tainted: Boolean) -> LensGenUiCards)? = null,
+    /** The file behind one of the message's [LiveMessage.photos], or `null` outside a raven's chat. */
+    @Once photoFile: (path: String) -> File? = { null },
+    @Once onOpenPhoto: (File) -> Unit = {},
+    /** A search result to show in this chat; cleared once its words are selected on screen. */
+    @Once focus: Signal<MessageFocusRequest?>? = null,
 ) {
+    val selection = SelectionContainerState()
+    if (focus != null) {
+        val scope = currentCoroutineScope()
+        effect({ focus.value?.takeIf { it.messageId == message.id } }) { request, _ ->
+            if (request == null) return@effect
+            val job =
+                scope.launch {
+                    // The row was only just scrolled to: its text is there in a frame or two.
+                    withTimeoutOrNull(FOCUS_WAIT_MS) {
+                        while (request.find.none(selection::find)) delay(FOCUS_RETRY_MS)
+                    }
+                    focus.value = null
+                }
+            onCleanup { job.cancel() }
+        }
+    }
     if (message.role == MessageRole.User) {
         val userStatus by {
             if (isSeen) AgentMessageStatus.Seen else AgentMessageStatus.Sent
@@ -101,15 +138,25 @@ internal fun MessageRow(
             status = userStatus,
             onCopy = onCopy,
             showUserActionsOnTap = true,
+            attachments =
+                if (message.photos.isNotEmpty()) {
+                    { SentPhotos(message.photos.mapNotNull(photoFile), onOpenPhoto) }
+                } else {
+                    null
+                },
+            showUserBubble = message.text.value.isNotEmpty(),
             statusSlot = { s -> MessageStatusIndicator(status = s) },
         ) {
-            Text(
-                text = message.text.value,
-                style = Lens.typography.body,
-                color = Lens.colors.foreground,
-            )
+            SelectionContainer(state = selection) {
+                Text(
+                    text = message.text.value,
+                    style = Lens.typography.body,
+                    color = Lens.colors.foreground,
+                )
+            }
         }
     } else {
+        val links = MarkdownCallbacks(onLinkClick = onOpenLink)
         // Not while a step runs (or waits on the person's approval, or resumes after a kill): its
         // row says what's happening.
         val thinkingLive by {
@@ -198,20 +245,24 @@ internal fun MessageRow(
             if (message.text.value.isNotEmpty()) {
                 // A reply learns it read outside content when its turn is logged: the Markdown is
                 // drawn again with tainted cards (their state is kept in ReplyCards).
-                if (message.tainted.value) {
-                    AgentMarkdown(
-                        text = message.text.value,
-                        isStreaming = message.status.value == MessageStatus.Streaming,
-                        components = RavenMarkdownComponents,
-                        genUi = cards?.invoke(true),
-                    )
-                } else {
-                    AgentMarkdown(
-                        text = message.text.value,
-                        isStreaming = message.status.value == MessageStatus.Streaming,
-                        components = RavenMarkdownComponents,
-                        genUi = cards?.invoke(false),
-                    )
+                SelectionContainer(state = selection) {
+                    if (message.tainted.value) {
+                        AgentMarkdown(
+                            text = message.text.value,
+                            isStreaming = message.status.value == MessageStatus.Streaming,
+                            components = RavenMarkdownComponents,
+                            callbacks = links,
+                            genUi = cards?.invoke(true),
+                        )
+                    } else {
+                        AgentMarkdown(
+                            text = message.text.value,
+                            isStreaming = message.status.value == MessageStatus.Streaming,
+                            components = RavenMarkdownComponents,
+                            callbacks = links,
+                            genUi = cards?.invoke(false),
+                        )
+                    }
                 }
             }
 
@@ -377,18 +428,18 @@ private fun ApprovalPrompt(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = message.approval.value?.reason.orEmpty(),
-                    style = Lens.typography.footnote,
+                    style = Lens.typography.subheadline,
                     color = Lens.colors.mutedForeground,
                 )
                 if (!message.approval.value?.feedback.isNullOrBlank()) {
                     Text(
                         text = message.approval.value?.feedback.orEmpty(),
-                        style = Lens.typography.caption1,
+                        style = Lens.typography.subheadline,
                         color = Lens.colors.orange,
                     )
                 }
                 if (message.approval.value?.canStartFresh == true) {
-                    Button(onClick = onStartFresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm) {
+                    Button(onClick = onStartFresh, variant = ButtonVariant.Link, size = ButtonSize.Sm) {
                         Text("Start fresh")
                     }
                 }
@@ -406,55 +457,56 @@ private fun InlineMessageNotice(
     @Once onRetry: () -> Unit,
     @Once onOpenSettings: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.md)
-    Column(
+    val tone by { if (isRefusal) Lens.colors.orange else Lens.colors.destructive }
+    val shape = RoundedCornerShape(LensRadius.lg)
+    Row(
         Modifier.fillMaxWidth()
-            .background(Lens.colors.secondaryBackground, shape)
-            .border(1.dp, if (isRefusal) Lens.colors.orange else Lens.colors.destructive, shape)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .background(tone.withAlpha(if (Lens.colors.dark) 0.14f else 0.07f), shape)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                symbol = Symbols.Rounded.Error,
-                size = 18.dp,
-                tint = if (isRefusal) Lens.colors.orange else Lens.colors.destructive,
-                contentDescription = null,
-            )
+        Icon(
+            symbol = Symbols.Rounded.Error,
+            size = 20.dp,
+            tint = tone,
+            style = SymbolStyle.Filled,
+            contentDescription = null,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = if (isRefusal) "Response declined" else "Could not complete reply",
+                text = if (isRefusal) "It declined to answer" else "That didn't go through",
                 style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
                 color = Lens.colors.foreground,
             )
-        }
-        Text(
-            text = message,
-            style = Lens.typography.footnote,
-            color = Lens.colors.mutedForeground,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (showRetry) {
-                Button(
-                    onClick = onRetry,
-                    variant = ButtonVariant.Secondary,
-                    size = ButtonSize.Sm,
+            Text(
+                text = message,
+                style = Lens.typography.subheadline,
+                color = Lens.colors.mutedForeground,
+            )
+            if (showRetry || showSettingsAction) {
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Symbols.Rounded.Refresh, size = 14.dp, contentDescription = null)
-                    Text("Retry")
-                }
-            }
-            if (showSettingsAction) {
-                Button(
-                    onClick = onOpenSettings,
-                    variant = ButtonVariant.Outline,
-                    size = ButtonSize.Sm,
-                ) {
-                    Text("Settings")
+                    if (showSettingsAction) {
+                        Button(onClick = onOpenSettings, size = ButtonSize.Sm) { Text("Connections") }
+                    }
+                    if (showRetry) {
+                        Button(
+                            onClick = onRetry,
+                            variant = ButtonVariant.Outline,
+                            size = ButtonSize.Sm,
+                        ) {
+                            Icon(Symbols.Rounded.Refresh, size = 16.dp, contentDescription = null)
+                            Text("Retry")
+                        }
+                    }
                 }
             }
         }
     }
 }
+
+/** How long a row waits for its text before it gives up on showing a search result's words. */
+private const val FOCUS_WAIT_MS = 1_000L
+private const val FOCUS_RETRY_MS = 16L

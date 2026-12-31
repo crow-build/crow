@@ -993,6 +993,8 @@ public class AgentHost(
                 phonePool = config.phonePool ?: phonePool,
                 approvalProofs = approvalProofs,
                 sensitiveFilterMode = sensitiveFilterMode,
+                timeZone = config.timeZone,
+                readImage = config.readImage,
             )
 
         val stoppedBeforeStart =

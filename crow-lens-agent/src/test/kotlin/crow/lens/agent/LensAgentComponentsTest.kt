@@ -49,6 +49,53 @@ import org.robolectric.shadows.ShadowLooper
 class LensAgentComponentsTest {
 
     @Test
+    fun aRepliesFirstActionIconLinesUpWithItsText() {
+        for (direction in LayoutDirection.entries) {
+            headless(widthDp = 300, heightDp = 300, density = 1f, layoutDirection = direction) {
+                    LensTheme {
+                        AgentMessage(role = MessageRole.Assistant, onCopy = {}) { Text("Reply") }
+                    }
+                }
+                .use { app ->
+                    app.settle()
+                    // A 32 dp button around an 18 dp icon: 7 dp of it hang outside the column.
+                    val copy = app.find("Copy")
+                    if (direction == LayoutDirection.Ltr) assertEquals(-7f, copy.left)
+                    else assertEquals(307f, copy.right)
+                }
+        }
+    }
+
+    /** Pictures sit above the words, and a message of only pictures has no empty bubble under them. */
+    @Test
+    fun aPersonsAttachmentsSitAboveTheirBubbleWhichCanBeLeftOut() {
+        val bubble = signal(true)
+        headless(widthDp = 300, heightDp = 400, density = 1f) {
+                LensTheme {
+                    AgentMessage(
+                        role = MessageRole.User,
+                        attachments = { Text("Picture") },
+                        showUserBubble = bubble.value,
+                    ) {
+                        Text("Words")
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val picture = app.find("Picture")
+                val words = app.find("Words")
+                assertTrue(picture.bottom <= words.top, "$picture above $words")
+                assertTrue(picture.right > 200f, "on the person's side: $picture")
+
+                bubble.value = false
+                app.settle()
+                assertNotNull(app.findOrNull("Picture"))
+                assertNull(app.findOrNull("Words"))
+            }
+    }
+
+    @Test
     fun agentMessageUserBubbleAndAssistantFooterCopyRetryBehavior() {
         var userCopied = 0
         var userEdited = 0
@@ -271,7 +318,7 @@ class LensAgentComponentsTest {
                 assertNotNull(app.findOrNull("Export CSV"))
 
                 // Untrusted badge and buttons visible on ApprovalCard.
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNotNull(app.findOrNull("Approve"))
                 assertNotNull(app.findOrNull("Deny"))
 
@@ -422,13 +469,13 @@ class LensAgentComponentsTest {
                 app.settle()
                 assertEquals(1, approves)
 
-                // Screen lock mode + tainted shows both category and Untrusted source badges.
+                // Screen lock mode + tainted shows both category and Outside content badges.
                 provenance.value = Provenance.Untrusted
                 category.value = AlwaysAskCategory.ActingAsPerson
                 confirmation.value = ApprovalConfirmation.ScreenLock
                 app.settle()
                 assertNotNull(app.findOrNull("Acts as you"))
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNotNull(app.findOrNull("Confirm with screen lock"))
                 app.tap("Confirm with screen lock")
                 app.settle()
@@ -459,7 +506,7 @@ class LensAgentComponentsTest {
                 app.settle()
                 assertNotNull(app.findOrNull("Denied"))
                 assertNotNull(app.findOrNull("Credentials"))
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNull(app.findOrNull("Set a screen lock"))
                 assertNull(
                     app.findOrNull("Set a screen lock in Android Settings to confirm this action.")
@@ -471,6 +518,37 @@ class LensAgentComponentsTest {
                 assertEquals(0, subscriberCount(category))
                 assertEquals(0, subscriberCount(provenance))
                 assertEquals(0, subscriberCount(decision))
+            }
+    }
+
+    @Test
+    fun approvalAnswersShareTheCardsWidthAndStackWhenTheLabelIsLong() {
+        val confirmation = signal(ApprovalConfirmation.Tap)
+        headless(widthDp = 360, heightDp = 600, density = 1f) {
+                LensTheme {
+                    ApprovalCard(
+                        title = "Send payment",
+                        actionSummary = "Pay $24.00 to Acme Coffee",
+                        onApprove = {},
+                        onDeny = {},
+                        provenance = Provenance.Untrusted,
+                        confirmation = confirmation.value,
+                        approveLabel = "Allow",
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val deny = app.find("Deny")
+                val allow = app.find("Allow")
+                assertEquals(deny.top, allow.top, "the two answers share a line")
+                assertTrue(deny.right < 180f && allow.left > 180f, "half the card each, yes last: $deny $allow")
+                assertTrue(app.find("Outside content").top >= app.find("Send payment").bottom)
+
+                confirmation.value = ApprovalConfirmation.Biometrics
+                app.settle()
+                val confirm = app.find("Confirm with biometrics")
+                assertTrue(app.find("Deny").top >= confirm.bottom, "a long label gets the whole width")
             }
     }
 

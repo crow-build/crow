@@ -218,7 +218,7 @@ private fun BasicCard(
         GenUiChildren(context, child)
         // A card built from content the person didn't write says where that content came from.
         if (isRoot && context.security.tainted) {
-            val sources = context.security.taintSources.joinToString(", ").ifEmpty { "outside content" }
+            val sources = context.security.sourceNames.joinToString(", ").ifEmpty { "outside content" }
             Text("Built from $sources", style = Caption, color = colors.now.muted)
         }
     }

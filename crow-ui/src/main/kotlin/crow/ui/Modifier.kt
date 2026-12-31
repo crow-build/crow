@@ -5,10 +5,12 @@ import crow.runtime.IntrinsicModifier
 import crow.runtime.Once
 import crow.runtime.Props
 import crow.runtime.liveIntProp
+import crow.signals.IntBindable
 import crow.signals.IntProp
 import crow.signals.bindInt
 import crow.signals.untrackOr
 import crow.ui.node.LNode
+import crow.ui.node.StackedPaint
 import crow.ui.node.addAspectRatio
 import crow.ui.node.addDefaultMinSize
 import crow.ui.node.addIntrinsicHeight
@@ -30,6 +32,8 @@ import crow.ui.node.setMinTouchTarget
 import crow.ui.node.setPlacedStage
 import crow.ui.node.setShadowStage
 import crow.ui.node.setSizeChangedStage
+import crow.ui.node.stackBackground
+import crow.ui.node.stackBorder
 import crow.ui.node.weightWraps
 import kotlin.jvm.JvmField
 import kotlin.jvm.JvmInline
@@ -52,12 +56,41 @@ public enum class IntrinsicSize {
 }
 
 /**
- * A length in density-independent pixels.
+ * A length in density-independent pixels. Lengths add, scale and compare like numbers, so a size
+ * can be written as what it's made of: `16.dp + 30.dp`, `gap * 2`, `if (width < 600.dp)`. Arithmetic
+ * with [Unspecified] stays [Unspecified].
  *
  * @param value Magnitude in dp (or [Float.NaN] for [Unspecified]).
  */
 @JvmInline
-public value class Dp(public val value: Float) {
+public value class Dp(public val value: Float) : Comparable<Dp> {
+    /** The two lengths end to end. */
+    public operator fun plus(other: Dp): Dp = Dp(value + other.value)
+
+    /** What's left of this length after [other]. */
+    public operator fun minus(other: Dp): Dp = Dp(value - other.value)
+
+    /** This length in the other direction, for offsets. */
+    public operator fun unaryMinus(): Dp = Dp(-value)
+
+    /** This length [factor] times over. */
+    public operator fun times(factor: Float): Dp = Dp(value * factor)
+
+    /** This length [factor] times over. */
+    public operator fun times(factor: Int): Dp = Dp(value * factor)
+
+    /** One of [parts] equal parts of this length. */
+    public operator fun div(parts: Float): Dp = Dp(value / parts)
+
+    /** One of [parts] equal parts of this length. */
+    public operator fun div(parts: Int): Dp = Dp(value / parts)
+
+    /** How many times [other] fits in this length. */
+    public operator fun div(other: Dp): Float = value / other.value
+
+    /** Orders lengths by size. */
+    override fun compareTo(other: Dp): Int = value.compareTo(other.value)
+
     /** Companion holding [Unspecified]. */
     public companion object {
         /** An unspecified [Dp] bound. */
@@ -250,6 +283,37 @@ internal fun applyShape(node: LNode, env: UiEnv, shape: Shape) {
     }
 }
 
+/** The node shape constant of [shape] (`LNode.SHAPE_*`). */
+private fun shapeKind(shape: Shape): Int =
+    when (shape) {
+        Shape.Rectangle -> LNode.SHAPE_RECT
+        Shape.Circle -> LNode.SHAPE_CIRCLE
+        is Shape.Rounded -> LNode.SHAPE_ROUNDED
+    }
+
+/** The corner radii of a rounded [shape] in px, two per corner; null for the other shapes. */
+private fun shapeRadii(env: UiEnv, shape: Shape): FloatArray? {
+    if (shape !is Shape.Rounded) return null
+    val topStart = env.px(shape.topStart).toFloat()
+    val topEnd = env.px(shape.topEnd).toFloat()
+    val bottomEnd = env.px(shape.bottomEnd).toFloat()
+    val bottomStart = env.px(shape.bottomStart).toFloat()
+    return floatArrayOf(
+        topStart,
+        topStart,
+        topEnd,
+        topEnd,
+        bottomEnd,
+        bottomEnd,
+        bottomStart,
+        bottomStart,
+    )
+}
+
+/** Adds a background over the one [node] already has (see [crow.ui.node.StackedPaint]). */
+internal fun stackBackground(node: LNode, env: UiEnv, stage: Int, shape: Shape): StackedPaint =
+    node.stackBackground(stage, shapeKind(shape), shapeRadii(env, shape))
+
 /**
  * An ordered chain of modifiers, Compose-style. Built-in modifiers are *intrinsic*: applying a
  * chain writes them into the node's packed fields (RFC §6.4) instead of keeping a chain of modifier
@@ -390,8 +454,9 @@ internal class BackgroundModifier(
     private val colorProp: IntProp?,
     private val shape: Shape,
 ) : Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) =
+    override fun applySelf(node: LNode, env: UiEnv) {
         applyBackground(node, env, color, colorProp, shape)
+    }
 }
 
 internal class ClickableModifier(
@@ -435,6 +500,10 @@ internal fun applySize(
     node.addSize(w, h)
 }
 
+/**
+ * Fills [node]'s box and returns what its color is bound to: the node, or for a second background
+ * the paint stacked over the first. The compiler binds a component's own state to that result.
+ */
 @PublishedApi
 internal fun applyBackground(
     node: LNode,
@@ -442,8 +511,14 @@ internal fun applyBackground(
     color: Int,
     colorProp: IntProp?,
     shape: Shape,
-) {
+): IntBindable {
     val stage = node.anchorSurface()
+    if (node.has(LNode.F_HAS_BG)) {
+        val paint = stackBackground(node, env, stage, shape)
+        paint.color = if (colorProp == null) color else untrackOr(0) { colorProp.get() }
+        if (colorProp != null) bindInt(colorProp, paint, LNode.SLOT_BACKGROUND)
+        return paint
+    }
     applyShape(node, env, shape)
     node.markBackground(stage)
     if (colorProp == null) {
@@ -454,6 +529,7 @@ internal fun applyBackground(
         node.background = untrackOr(0) { colorProp.get() }
         bindInt(colorProp, node, LNode.SLOT_BACKGROUND)
     }
+    return node
 }
 
 @PublishedApi
@@ -620,7 +696,7 @@ internal fun fuseBackground(
     @Once env: UiEnv,
     @BoundTo(LNode.SLOT_BACKGROUND) color: Int,
     shape: Shape = Shape.Rectangle,
-): Unit = applyBackground(node, env, color, liveIntProp(color), shape)
+): IntBindable = applyBackground(node, env, color, liveIntProp(color), shape)
 
 @PublishedApi
 internal fun fuseClickable(
@@ -662,6 +738,17 @@ internal fun applyGradient(
     shape: Shape,
 ) {
     val stage = node.anchorSurface()
+    if (node.has(LNode.F_HAS_BG)) {
+        val paint = stackBackground(node, env, stage, shape)
+        if (gradientProp == null) {
+            paint.setBrush(Brush.verticalGradient(listOf(gradient.top, gradient.bottom)))
+        } else {
+            crow.signals.renderEffect({ gradientProp.get() }) { g, _ ->
+                paint.setBrush(Brush.verticalGradient(listOf(g.top, g.bottom)))
+            }
+        }
+        return
+    }
     applyShape(node, env, shape)
     node.markBackground(stage)
     if (gradientProp == null) {
@@ -1514,8 +1601,9 @@ internal class BorderModifier(
     private val colorProp: IntProp?,
     private val shape: Shape,
 ) : Modifier(outer) {
-    override fun applySelf(node: LNode, env: UiEnv) =
+    override fun applySelf(node: LNode, env: UiEnv) {
         applyBorder(node, env, width, color, colorProp, shape)
+    }
 }
 
 internal class OnSizeChangedModifier(
@@ -1566,8 +1654,27 @@ internal fun applyClip(node: LNode, env: UiEnv, shape: Shape) {
     node.setClipStage(stage)
 }
 
-@PublishedApi
+/** Replaces the stroke of a border [applyBorder] made: `target` is what it returned. */
+internal fun writeBorder(
+    target: IntBindable,
+    node: LNode,
+    env: UiEnv,
+    width: Float,
+    color: Int,
+    shape: Shape,
+) {
+    if (target is StackedPaint)
+        target.setStroke(
+            env.px(width).toFloat(),
+            color,
+            shapeKind(shape),
+            shapeRadii(env, shape),
+        )
+    else writeBorder(node, env, width, color, shape)
+}
+
 /** Sets a node's border stroke: `width` dp of `color` following `shape`. */
+@PublishedApi
 internal fun writeBorder(node: LNode, env: UiEnv, width: Float, color: Int, shape: Shape) {
     val widthPx = env.px(width).toFloat()
     when (shape) {
@@ -1585,6 +1692,10 @@ internal fun writeBorder(node: LNode, env: UiEnv, width: Float, color: Int, shap
     }
 }
 
+/**
+ * Strokes a border and returns what its color is bound to: [node], or for a second border the paint
+ * stacked inside the first (see [applyBackground]).
+ */
 internal fun applyBorder(
     node: LNode,
     env: UiEnv,
@@ -1592,8 +1703,15 @@ internal fun applyBorder(
     color: Int,
     colorProp: IntProp?,
     shape: Shape,
-) {
+): IntBindable {
     val stage = node.anchorSurface()
+    if (node.borderWidth > 0f) {
+        val widthPx = env.px(width).toFloat()
+        val paint = node.stackBorder(stage, widthPx, shapeKind(shape), shapeRadii(env, shape))
+        paint.color = if (colorProp == null) color else untrackOr(0) { colorProp.get() }
+        if (colorProp != null) bindInt(colorProp, paint, LNode.SLOT_BORDER)
+        return paint
+    }
     // Set the initial color directly on the node before attaching the binding so the first run is a
     // no-op
     // and does not count toward adaptive layer promotion.
@@ -1603,6 +1721,7 @@ internal fun applyBorder(
     if (colorProp != null) {
         bindInt(colorProp, node, LNode.SLOT_BORDER)
     }
+    return node
 }
 
 @PublishedApi
@@ -1710,7 +1829,7 @@ internal fun fuseBorder(
     @Once width: Dp,
     @BoundTo(LNode.SLOT_BORDER) color: Int,
     @Once shape: Shape = RectangleShape,
-): Unit = applyBorder(node, env, width.value, color, liveIntProp(color), shape)
+): IntBindable = applyBorder(node, env, width.value, color, liveIntProp(color), shape)
 
 @PublishedApi
 internal fun fuseOnSizeChanged(

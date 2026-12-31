@@ -127,6 +127,7 @@ public fun headless(
     darkTheme: Boolean = false,
     content: @Ui () -> Unit,
 ): HeadlessApp {
+    FirstImageDecode.finish()
     val app =
         HeadlessApp(
             widthDp = widthDp,

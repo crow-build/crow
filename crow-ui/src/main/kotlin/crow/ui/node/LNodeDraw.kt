@@ -681,12 +681,15 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
     }
     drawBackgroundAndOverlay(canvas, ox, oy, e)
     if (e?.indication != null) drawIndication(canvas, ox, oy, e)
+    if (entries != null)
+        for (i in entries.indices) if (!entries[i].belowBackground && !entries[i].clipped)
+            drawEntry(canvas, ox, oy, e, entries[i])
     if (clipped && !clipSaved && e != null) {
         clipSaved = true
         saveAndClip(canvas, ox, oy, e)
     }
     if (entries != null)
-        for (i in entries.indices) if (!entries[i].belowBackground)
+        for (i in entries.indices) if (!entries[i].belowBackground && entries[i].clipped)
             drawEntry(canvas, ox, oy, e, entries[i])
     val withContent = e?.drawWithContent
     if (withContent != null) {
@@ -703,12 +706,44 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
         // draw-phase signal reads; children are untracked inside drawContentAndChildren.
         drawContentAndChildren(canvas, ox, oy)
     }
+    // Each border is over everything inside it, so the innermost (the last in the chain) is first.
+    val borders = e?.stackedBorders
+    if (borders != null)
+        for (i in borders.indices.reversed()) {
+            val border = borders[i]
+            if (clipSaved && !border.clipped) {
+                canvas.restore()
+                clipSaved = false
+            }
+            if (border.color != 0)
+                strokeShape(
+                    canvas,
+                    ox,
+                    oy,
+                    e,
+                    border.stage,
+                    border.strokeWidth,
+                    border.color,
+                    border.shape,
+                    border.radii,
+                )
+        }
     if (clipSaved && e != null && !e.clipBeforeBorder) {
         canvas.restore()
         clipSaved = false
     }
     if (e != null && e.borderWidth > 0f && e.borderColor != 0) {
-        drawBorder(canvas, ox, oy, e)
+        strokeShape(
+            canvas,
+            ox,
+            oy,
+            e,
+            e.borderStage,
+            e.borderWidth,
+            e.borderColor,
+            e.borderShape,
+            e.borderRadii,
+        )
     }
     if (clipSaved) {
         canvas.restore()
@@ -835,9 +870,12 @@ internal fun LNode.drawBeneathChild(
     if (has(LNode.F_CLIP) && e != null && e.clipBeforeBackground) saveAndClip(canvas, ox, oy, e)
     drawBackgroundAndOverlay(canvas, ox, oy, e)
     if (e?.indication != null) drawIndication(canvas, ox, oy, e)
+    if (entries != null)
+        for (i in entries.indices) if (!entries[i].belowBackground && !entries[i].clipped)
+            drawEntry(canvas, ox, oy, e, entries[i])
     if (has(LNode.F_CLIP) && e != null && !e.clipBeforeBackground) saveAndClip(canvas, ox, oy, e)
     if (entries != null)
-        for (i in entries.indices) if (!entries[i].belowBackground)
+        for (i in entries.indices) if (!entries[i].belowBackground && entries[i].clipped)
             drawEntry(canvas, ox, oy, e, entries[i])
     if (e?.drawWithContent == null) crow.signals.untrack { drawContent(canvas, ox, oy) }
     var sx = ox
@@ -926,7 +964,8 @@ private fun LNode.intersectsBackdrop(
                     e.hasGradient ||
                     e.brushBackground != null ||
                     e.overlayColor != 0 ||
-                    (e.borderWidth > 0f && e.borderColor != 0)))
+                    (e.borderWidth > 0f && e.borderColor != 0) ||
+                    e.stackedBorders != null))
     if (paintsSelf && overlapsSelf) return true
     if ((has(LNode.F_CLIP) || isScrollContainer) && !overlapsSelf) return false
     val list = children ?: return false
@@ -984,8 +1023,39 @@ private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
 }
 
 private fun LNode.drawEntry(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, entry: DrawEntry) {
-    val scope = e.drawScope ?: crow.ui.DrawScope().also { e.drawScope = it }
-    drawCustom(canvas, ox, oy, e, entry.stage, scope, entry.owner) { entry.block(it) }
+    when (entry) {
+        is DrawBlock -> {
+            val scope = e.drawScope ?: crow.ui.DrawScope().also { e.drawScope = it }
+            drawCustom(canvas, ox, oy, e, entry.stage, scope, entry.owner) { entry.block(it) }
+        }
+        is StackedPaint -> fillStacked(canvas, ox, oy, e, entry)
+    }
+}
+
+/** Draws a background after the node's first one (see [StackedPaint]). */
+private fun LNode.fillStacked(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, fill: StackedPaint) {
+    val brush = fill.brush
+    if (brush == null && fill.color == 0) return
+    val paint = backgroundPaint
+    val left = ox + stageLeft(e, fill.stage)
+    val top = oy + stageTop(e, fill.stage)
+    val w = ox + stageRight(e, fill.stage) - left
+    val h = oy + stageBottom(e, fill.stage) - top
+    if (brush != null) crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
+    else paint.color = fill.color
+    // Local coordinates, as for the first background: a brush starts at the box's corner.
+    val count = canvas.save()
+    canvas.translate(left, top)
+    try {
+        when (fill.shape) {
+            LNode.SHAPE_CIRCLE -> canvas.drawOval(0f, 0f, w, h, paint)
+            LNode.SHAPE_ROUNDED -> canvas.drawPath(roundedPath(0f, 0f, w, h, fill.radii), paint)
+            else -> canvas.drawRect(0f, 0f, w, h, paint)
+        }
+    } finally {
+        canvas.restoreToCount(count)
+        paint.shader = null
+    }
 }
 
 private fun LNode.drawIndication(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) {
@@ -1251,22 +1321,33 @@ private fun LNode.saveAndClip(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) 
     }
 }
 
-private fun LNode.drawBorder(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) {
-    val sw = e.borderWidth
+/**
+ * Strokes one border, [sw] px wide and inside the box at [stage]: the node's own or a stacked one.
+ */
+private fun LNode.strokeShape(
+    canvas: Canvas,
+    ox: Float,
+    oy: Float,
+    e: NodeExt,
+    stage: Int,
+    sw: Float,
+    color: Int,
+    shape: Int,
+    radii: FloatArray?,
+) {
     val half = sw * 0.5f
-    val stage = e.borderStage
     val l = ox + stageLeft(e, stage) + half
     val t = oy + stageTop(e, stage) + half
     val r = ox + stageRight(e, stage) - half
     val b = oy + stageBottom(e, stage) - half
     if (r <= l || b <= t) return
     val paint = borderPaint
-    paint.color = e.borderColor
+    paint.color = color
     paint.strokeWidth = sw
-    when (e.borderShape) {
+    when (shape) {
         LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
         LNode.SHAPE_ROUNDED -> {
-            val src = e.borderRadii
+            val src = radii
             val dst = scratchRadii
             if (src != null) {
                 if (effectiveRtl()) {

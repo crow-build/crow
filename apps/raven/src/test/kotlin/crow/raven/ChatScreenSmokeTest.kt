@@ -22,11 +22,16 @@ import crow.raven.data.ChatAccent
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
+import crow.raven.data.MessageRole
+import crow.raven.data.ConversationRepository
+import crow.raven.data.Conversation
+import crow.raven.data.ChatMessage
 import crow.raven.data.GlassLook
 import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
 import crow.raven.data.MediaRepository
 import crow.raven.data.ThemeMode
+import crow.raven.settings.SettingsPage
 import crow.raven.models.ModelCatalog
 import crow.raven.ravens.Ravens
 import crow.signals.subscriberCount
@@ -72,7 +77,7 @@ class ChatScreenSmokeTest {
                 )
             }
         headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                RavenRoot(graph, initialRoute = ChatRoute.Settings)
+                RavenRoot(graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Replies))
             }
             .use { app ->
                 app.settle()
@@ -104,7 +109,7 @@ class ChatScreenSmokeTest {
                 app.settle()
 
                 assertEquals("anthropic/claude-opus-5.5", graph.settings.modelId.peek())
-                assertNotNull(onScreen("OPENROUTER API KEY"), "picking goes back to Settings")
+                assertNotNull(onScreen("Thinking"), "picking goes back to Settings")
                 assertNotNull(onScreen("anthropic/claude-opus-5.5"), "which shows the new model")
             }
     }
@@ -143,6 +148,14 @@ class ChatScreenSmokeTest {
                     }
                     error("couldn't scroll \"$text\" into view")
                 }
+                fun awaitSaved(saved: () -> Boolean) {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (!saved()) {
+                        check(System.currentTimeMillis() < deadline) { "the edit wasn't saved" }
+                        app.settle()
+                        Thread.sleep(10)
+                    }
+                }
 
                 scrollTo("Same as Settings")
                 tapVisible("Same as Settings")
@@ -151,21 +164,150 @@ class ChatScreenSmokeTest {
                 tapVisible("Claude Opus 5.5")
                 app.settle()
                 assertNotNull(onScreen("anthropic/claude-opus-5.5"), "the editor shows the pick")
-                assertNull(ravens.byId("huginn")?.model, "nothing is saved before Save")
-                tapVisible("Save")
-                app.settle()
-                assertEquals("anthropic/claude-opus-5.5", ravens.byId("huginn")?.model)
+                awaitSaved { ravens.byId("huginn")?.model == "anthropic/claude-opus-5.5" }
 
                 scrollTo("anthropic/claude-opus-5.5")
                 tapVisible("anthropic/claude-opus-5.5")
                 app.settle()
                 tapVisible("Same as Settings")
                 app.settle()
-                tapVisible("Save")
+                awaitSaved { ravens.byId("huginn")?.model == null }
+
+                // Leaving at once keeps what was just written, without waiting for the next save.
+                assertNotNull(onScreen("Name"))
+                tap(app, checkNotNull(visibleBounds(app) { _, info -> info.isEditable }))
                 app.settle()
-                assertNull(ravens.byId("huginn")?.model, "following Settings stores no model")
+                app.type("!")
+                app.close()
+                assertEquals(true, ravens.byId("huginn")?.identity?.name?.contains("!"))
                 assertEquals(BackendMode.Fake, graph.settings.backend.peek())
             }
+    }
+
+    @Test
+    fun aSearchResultOpensTheChatOnItsWords() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val process = TestProcessHost()
+        val ravens = ravens()
+        val chat = Ravens.conversationId("huginn")
+        ConversationRepository(store).let { repository ->
+            fun save(id: String, at: Long, role: MessageRole, text: String) =
+                repository.saveMessage(
+                    ChatMessage(id, chat, role, text, createdAtMs = at),
+                    Conversation(chat, "Huginn", 1, at, text.take(40)),
+                )
+            val steps = (1..60).joinToString("\n\n") { if (it == 30) "Take the ferry to Naxos." else "Step $it." }
+            save("m1", 1, MessageRole.User, "Plan the islands")
+            save("m2", 2, MessageRole.Assistant, steps)
+            for (i in 3..60) save("m$i", i.toLong(), MessageRole.User, "And then? $i")
+        }
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(
+                    ImageStore(MediaRepository(store), Files.createTempDirectory("raven-search").toFile())
+                )
+                replace<Ravens>(ravens)
+            }
+        headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) { RavenRoot(graph) }
+            .use { app ->
+                app.settle()
+                fun onScreen(text: String): Rect? =
+                    visibleBounds(app) { label, _ -> label != null && text in label }
+                fun tapVisible(text: String) =
+                    tap(app, checkNotNull(onScreen(text)) { "\"$text\" isn't on the visible page" })
+                fun await(text: String): Rect {
+                    val deadline = System.currentTimeMillis() + 5_000
+                    while (onScreen(text) == null) {
+                        check(System.currentTimeMillis() < deadline) { "\"$text\" never came" }
+                        app.settle()
+                        Thread.sleep(10)
+                    }
+                    return checkNotNull(onScreen(text))
+                }
+                assertNotNull(onScreen("And then? 60"), "the chat opens at its end")
+                tapVisible("Ravens")
+                app.settle()
+                tapVisible("Search chats")
+                app.settle()
+                app.type("naxos ferry")
+                await("Take the ferry to Naxos")
+                assertNull(onScreen("About you"), "results take the list's place")
+
+                app.type("zzz")
+                await("No results")
+                assertTrue(app.back(), "back ends the search")
+                app.settle()
+                assertNotNull(onScreen("About you"))
+
+                tapVisible("Search chats")
+                app.settle()
+                app.type("ferry")
+                tap(app, await("Take the ferry to Naxos"))
+                val found = await("Take the ferry to Naxos")
+                repeat(30) { app.frame() }
+                app.settle()
+                assertNotNull(onScreen("Step 31."), "inside the long reply")
+                assertTrue(found.width() > 0)
+                val at = checkNotNull(onScreen("Take the ferry to Naxos"))
+                assertTrue(at.top in 64..760, "between the bars: $at")
+                assertNull(onScreen("And then? 60"), "and it stays there")
+            }
+    }
+
+    @Test
+    fun picturesMadeInTheChatOpenFullScreenAndClose() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-pictures").toFile()
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens())
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    // The whole label: a picture's is its prompt, which the message above it repeats.
+                    fun onScreen(text: String): Rect? = visibleBounds(app) { label, _ -> label == text }
+                    fun await(text: String, there: Boolean = true) {
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while ((onScreen(text) != null) != there) {
+                            check(System.currentTimeMillis() < deadline) { "\"$text\": $there" }
+                            app.settle()
+                            Thread.sleep(10)
+                        }
+                    }
+                    // Two, so two image workers decode at once.
+                    for (what in listOf("a red kite", "a blue heron")) {
+                        graph.conversation.send("trigger:image $what")
+                        await(what)
+                    }
+                    tap(app, checkNotNull(onScreen("a blue heron")))
+                    await("Close")
+                    assertTrue(app.back())
+                    await("Close", there = false)
+                    assertNotNull(onScreen("a blue heron"), "back in the chat")
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
     }
 
     @Test
@@ -282,18 +424,18 @@ class ChatScreenSmokeTest {
                     onScreen("Hello from Raven"),
                     "Streamed FakeBackend reply must appear",
                 )
-                assertNotNull(onScreen("Thought for"), "Collapsed reasoning trace row must appear")
+                assertNotNull(onScreen("Thought"), "Collapsed reasoning trace row must appear")
                 // Tapping the collapsed reasoning row expands it to show reasoning text.
                 val reasoningSnippet =
                     state.messages.peek().last().thinking.peek().lineSequence().first()
                 assertNull(onScreen(reasoningSnippet), "Completed reasoning starts auto-collapsed")
-                tapVisible("Thought for")
+                tapVisible("Thought")
                 app.settle()
                 assertNotNull(
                     onScreen(reasoningSnippet),
                     "Tapping reasoning row expands its reasoning text",
                 )
-                tapVisible("Thought for")
+                tapVisible("Thought")
                 app.settle()
                 assertNull(onScreen(reasoningSnippet), "Tapping reasoning row again collapses it")
                 assertNull(onScreen("New chat"), "a raven's conversation never starts over")
@@ -327,9 +469,10 @@ class ChatScreenSmokeTest {
                     onScreen("New raven"),
                     "the ravens page (with its button) is on screen",
                 )
-                assertNotNull(onScreen("Primary"))
+                assertNull(onScreen("Primary"), "with one raven there's nothing to tell apart")
+                assertNotNull(onScreen("Add one for a job"))
                 assertNotNull(onScreen("About you"))
-                assertNull(onScreen("Thought for"), "the chat page is off screen")
+                assertNull(onScreen("Thought"), "the chat page is off screen")
                 assertTrue(app.back(), "back from the ravens page is handled")
                 app.settle()
                 assertNotNull(onScreen("Hello from Raven"), "back returns to the chat page")
@@ -352,26 +495,17 @@ class ChatScreenSmokeTest {
                 // back.
                 tapVisible("Settings")
                 app.settle()
-                assertNotNull(onScreen("OPENROUTER API KEY"))
-                assertNotNull(onScreen("GPT-6 Luna"))
-                assertNotNull(onScreen("FAL API KEY"))
-                // The appearance controls are further down Settings: scroll until they're well
-                // inside the screen.
-                fun scrollTo(text: String, maxBottom: Float = 760f) {
-                    repeat(6) {
-                        val r = onScreen(text)
-                        if (
-                            r != null &&
-                                r.top / app.density > 140f &&
-                                r.bottom / app.density < maxBottom
-                        )
-                            return
-                        app.drag(200f, 700f, 200f, 300f)
-                        app.settle()
-                    }
-                    error("couldn't scroll \"$text\" into view")
-                }
-                scrollTo("Teal theme color")
+                assertNotNull(onScreen("Connect an account to start"), "each row says what it's set to")
+                assertNotNull(onScreen("GPT-6 Luna · High effort"))
+                tapVisible("Connections")
+                app.settle()
+                assertNotNull(onScreen("Connect with OpenRouter"))
+                assertNotNull(onScreen("Get a key"))
+                assertTrue(app.back())
+                app.settle()
+
+                tapVisible("Appearance")
+                app.settle()
                 tapVisible("Light")
                 app.settle()
                 assertEquals(ThemeMode.Light, settings.theme.peek())
@@ -381,24 +515,15 @@ class ChatScreenSmokeTest {
                 tapVisible("Frosted")
                 app.settle()
                 assertEquals(GlassLook.Frosted, settings.glass.peek())
+                assertTrue(app.back())
+                app.settle()
+                assertNotNull(onScreen("Light · Teal"), "a row follows its page")
+
                 // Drag it away from mid-screen, iOS-style (the edge belongs to the system on
                 // Android 13).
-                // Start on plain text: a segmented control under the finger keeps a horizontal
-                // drag.
-                // The last thing on the page: at the end of the scroll it sits low, above the nav
-                // bar.
-                scrollTo("FakeBackend streams canned replies", maxBottom = 870f)
-                val plain =
-                    checkNotNull(onScreen("FakeBackend streams canned replies")) {
-                        "Debug footer not on screen"
-                    }
-                val y = plain.exactCenterY() / app.density
-                app.fling(120f, y, 400f, y)
+                app.fling(120f, 780f, 400f, 780f)
                 app.settle()
-                assertNull(
-                    onScreen("OPENROUTER API KEY"),
-                    "a drag from mid-screen dismisses Settings",
-                )
+                assertNull(onScreen("About Raven"), "a drag from mid-screen dismisses Settings")
                 assertNotNull(onScreen("New raven"), "back from Settings shows the ravens again")
             }
 
@@ -455,12 +580,23 @@ class ChatScreenSmokeTest {
                     }
 
                     // First launch: onboarding, and nothing else.
-                    assertNotNull(onScreen("Meet your raven"))
+                    assertNotNull(onScreen("Meet Raven"))
                     assertNull(onScreen("Media"))
-                    scrollTo("Start")
+                    tapVisible("Get started")
+                    app.settle()
+                    assertNotNull(onScreen("Make it yours"))
+                    tapVisible("Owl")
+                    tapVisible("Continue")
+                    app.settle()
+                    assertNotNull(onScreen("What should it call you?"))
+                    assertTrue(app.back(), "back returns to the step before")
+                    app.settle()
+                    tapVisible("Continue")
+                    app.settle()
                     tapVisible("Start")
                     app.settle()
                     assertEquals("raven", ravens.primary()?.id)
+                    assertEquals("🦉", ravens.primary()?.identity?.avatar)
                     assertNotNull(onScreen("Hi, I'm Raven."), "onboarding opens the primary")
                     graph.conversation.send("Hello")
                     app.settle()

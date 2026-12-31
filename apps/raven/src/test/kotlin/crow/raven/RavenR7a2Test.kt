@@ -34,6 +34,7 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -54,6 +55,7 @@ import crow.raven.safety.ActivityLogScreen
 import crow.raven.safety.CapabilityMeta
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.ReactiveScopeStore
+import crow.raven.settings.SettingsPage
 import crow.runtime.TestProcessHost
 import crow.signals.effect
 import crow.signals.flush
@@ -78,6 +80,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,11 +91,11 @@ import org.robolectric.annotation.Config
  * Headless UI, integration, ordering, accessibility, and reactive-leak tests for Raven slice R7a2:
  * - Approval card grant durations (`Once` / `For this task` / `Always` only for clean `ScopeGrant`;
  *   tainted, `AlwaysAsk`, and `PhonePoolMissing` stay `Once`/Deny; notification stays Review/Deny).
- * - Simple vs Strict settings mode + one-tap "Reset all specialists to Ask" (primary kept).
+ * - Simple vs Strict settings mode + one-tap "Make my other ravens ask first" (primary kept).
  * - One-card scope confirmation on raven creation + write-before-publish ordering (never raced by
  *   `RavenReplies` Simple-default seeding).
- * - "Who can do what" matrix (6 active R7 capabilities only, By raven / By capability filters,
- *   `Always asks` badge on Shell, TalkBack labels, live mid-run revocation reaching `AgentRunner`).
+ * - "Who can do what" matrix (active permissions only, by raven or by permission, no "Allow"
+ *   for Shell, screen reader states, live mid-run revocation reaching `AgentRunner`).
  * - Activity log screen (one tap from matrix, `All`/`Actions`/`Approvals` pills only, human
  *   descriptions with zero raw JSON or secrets).
  * - Raven deletion revoking scopes via `AgentHost.forget` and zero subscriber leaks on unmount.
@@ -187,7 +190,7 @@ class RavenR7a2Test {
 
             try {
                 // 1a. Simple mode: summary shows Files · Timers · Images · Shell (always asks),
-                // Edit scopes lets the user toggle Timers OFF, and scopes are written before publish.
+                // Permissions lets the user toggle Timers OFF, and scopes are written before publish.
                 headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
                         RavenRoot(graph, initialRoute = ChatRoute.EditRaven(null))
                     }
@@ -205,24 +208,24 @@ class RavenR7a2Test {
                             onScreen(app, "Shopping will use: Files · Timers · Images · Shell (always asks)"),
                             "Simple creation card must summarize default capabilities",
                         )
-                        assertNotNull(onScreen(app, "Edit scopes"))
+                        assertNotNull(onScreen(app, "Permissions"))
                         assertNotNull(onScreen(app, "Create"))
 
                         // Expand inline toggles and revoke Timers before creating.
-                        tapVisible(app, "Edit scopes")
+                        tapVisible(app, "Permissions")
                         app.settle()
-                        assertNotNull(onScreen(app, "Always asks"), "Shell must show Always asks badge")
                         assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must stay hidden")
-
-                        val timersSwitch =
-                            checkNotNull(
-                                visibleBounds(app) { label, _ ->
-                                    label == "Allow Shopping to use Timers"
-                                }
-                            ) {
-                                "Timers switch with TalkBack label missing on creation card"
-                            }
-                        tap(app, timersSwitch)
+                        tapExactClickable(app, "Shell")
+                        app.settle()
+                        assertNull(
+                            visibleBounds(app) { label, info -> info.isClickable && label == "Allow" },
+                            "Shell always asks, so its menu must not offer to allow it",
+                        )
+                        tapExactClickable(app, "Ask first")
+                        app.settle()
+                        tapExactClickable(app, "Timers")
+                        app.settle()
+                        tapExactClickable(app, "Off")
                         app.settle()
                         assertNotNull(
                             onScreen(app, "Shopping will use: Files · Images · Shell (always asks)"),
@@ -298,7 +301,7 @@ class RavenR7a2Test {
         }
     }
 
-    // --- 2. Settings Simple/Strict + one-tap "Reset all specialists to Ask" ----------------------
+    // --- 2. Settings Simple/Strict + one-tap "Make my other ravens ask first" ----------------------
 
     @Test
     fun settingsSimpleStrictAndResetAllSpecialistsKeepPrimaryUntouched() {
@@ -318,12 +321,12 @@ class RavenR7a2Test {
             assertEquals(CapabilityGrantState.Allowed, graph.scopes.grantState(shopping.id, Capability.Timers))
 
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                    RavenRoot(graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Safety))
                 }
                 .use { app ->
                     app.settle()
-                    scrollTo(app, "Reset all specialists to Ask")
-                    assertNotNull(onScreen(app, "SAFETY & PERMISSIONS"))
+                    scrollTo(app, "Make my other ravens ask first")
+                    assertNotNull(onScreen(app, "Ravens"))
                     assertNotNull(onScreen(app, "Who can do what"))
 
                     // Switch to Strict -> persists in ChatSettings; existing ravens keep their scopes.
@@ -337,7 +340,7 @@ class RavenR7a2Test {
                     )
 
                     // Tap one-tap reset -> specialist becomes all Ask, primary keeps PRIMARY_SIMPLE.
-                    tapVisible(app, "Reset all specialists to Ask")
+                    tapVisible(app, "Make my other ravens ask first")
                     awaitUiCondition(app) {
                         graph.scopes.grantState(shopping.id, Capability.Timers) == CapabilityGrantState.Ask
                     }
@@ -348,7 +351,7 @@ class RavenR7a2Test {
                         "Reset all specialists must never reset the primary raven",
                     )
                     // The label follows the reset's write, which lands after the scopes do.
-                    awaitUiCondition(app) { onScreen(app, "Reset 1 specialist to Ask") != null }
+                    awaitUiCondition(app) { onScreen(app, "1 raven now asks first") != null }
                 }
         } finally {
             graph.close()
@@ -474,14 +477,13 @@ class RavenR7a2Test {
                 }
                 .use { app ->
                     awaitUiCondition(app) {
-                        onScreen(app, "Allow Shopping to use Timers") != null &&
-                            onScreen(app, "Allowed") != null
+                        stateOf(app, "Timers") == "Allow"
                     }
-                    // Verify 6 active R7 capabilities + Always asks badge on Shell + no R8/R9 or phone pool.
+                    // Every active permission, Shell without an "Allow" it couldn't keep, no R9.
                     assertNotNull(onScreen(app, "Read files"))
                     assertNotNull(onScreen(app, "Write files"))
                     assertNotNull(onScreen(app, "Shell"))
-                    assertNotNull(onScreen(app, "Always asks"))
+                    assertEquals("Ask first", stateOf(app, "Shell"))
                     assertNotNull(onScreen(app, "Timers"))
                     assertNotNull(onScreen(app, "Images"))
                     assertNotNull(onScreen(app, "Vault"))
@@ -489,25 +491,26 @@ class RavenR7a2Test {
                     assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must be hidden")
                     assertNull(onScreen(app, "Browser"), "Reserved R9 capabilities must be hidden")
 
-                    // Verify TalkBack label & toggle Timers OFF mid-run.
-                    val switchRect =
-                        checkNotNull(
-                            visibleBounds(app) { label, _ ->
-                                label == "Allow Shopping to use Timers"
-                            }
-                        )
-                    tap(app, switchRect)
+                    // Turn Timers off mid-run.
+                    tapExactClickable(app, "Timers")
+                    app.settle()
+                    tapExactClickable(app, "Off")
                     awaitUiCondition(app) {
                         baseScopes.grantState(shopping.id, Capability.Timers) == CapabilityGrantState.Denied
                     }
 
-                    // Also exercise "By capability" filter tab.
-                    tapVisible(app, "By capability")
+                    // Off isn't for good: "Ask first" is still there to go back to.
                     app.settle()
-                    tapVisible(app, "Shell")
+                    assertEquals("Off", stateOf(app, "Timers"))
+
+                    // The same permission from the other side: by permission, then by raven.
+                    tapVisible(app, "By permission")
                     app.settle()
-                    assertNotNull(onScreen(app, "Always asks"))
-                    assertNotNull(onScreen(app, "Allow Shopping to use Shell"))
+                    tapVisible(app, "Permission,")
+                    app.settle()
+                    tapExactClickable(app, "Timers")
+                    app.settle()
+                    assertEquals("Off", stateOf(app, "Shopping"))
                 }
 
             // Release the mid-run latch -> AgentRunner receives set_timer and MUST deny it immediately!
@@ -688,6 +691,7 @@ class RavenR7a2Test {
                             ravens = ravens,
                             settings = chat.settings,
                             keys = chat.keys,
+                            connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},
@@ -767,7 +771,7 @@ class RavenR7a2Test {
                     )
                     awaitUiCondition(app) { onScreen(app, "Save memory/tainted.md?") != null }
                     app.settle()
-                    assertNotNull(onScreen(app, "Untrusted source"))
+                    assertNotNull(onScreen(app, "Outside content"))
                     assertNotNull(onScreen(app, "Allow"))
                     assertNotNull(onScreen(app, "Deny"))
                     assertNull(onScreen(app, "For this task"), "Tainted card must hide For this task")
@@ -901,19 +905,20 @@ class RavenR7a2Test {
                 assertFalse("{" in row.description, "Activity description must never contain raw JSON: ${row.description}")
             }
 
-            // Navigate via RavenEditorScreen -> "Permissions & activity" -> matrix -> one-tap Activity log!
+            // Navigate via RavenEditorScreen -> "Permissions and activity" -> matrix -> one-tap Activity log!
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
                     RavenRoot(graph, initialRoute = ChatRoute.EditRaven(shopping.id))
                 }
                 .use { app ->
                     app.settle()
-                    scrollTo(app, "Permissions & activity")
-                    tapVisible(app, "Permissions & activity")
+                    scrollTo(app, "Permissions and activity")
+                    tapVisible(app, "Permissions and activity")
                     app.settle()
                     assertNotNull(onScreen(app, "Who can do what"))
                     assertNotNull(onScreen(app, "Shopping"))
 
-                    // One tap on Shopping's Activity button opens per-raven Activity log.
+                    // One tap on Shopping's activity row opens its own log.
+                    scrollTo(app, "Activity for Shopping")
                     val actBtn =
                         checkNotNull(
                             visibleBounds(app) { label, info ->
@@ -1120,6 +1125,17 @@ class RavenR7a2Test {
         tap(app, r)
     }
 
+    /** What a screen reader says the state of the row named [label] is. */
+    private fun stateOf(app: HeadlessApp, label: String): String? {
+        var state: String? = null
+        visibleBounds(app) { text, info ->
+            (info.isClickable && text == label).also {
+                if (it) state = info.stateDescription?.toString()
+            }
+        }
+        return state
+    }
+
     private fun tapExactClickable(app: HeadlessApp, exactLabel: String) {
         val r =
             checkNotNull(
@@ -1133,7 +1149,7 @@ class RavenR7a2Test {
     private fun scrollTo(app: HeadlessApp, text: String) {
         repeat(10) {
             val r = onScreen(app, text)
-            if (r != null && r.top / app.density > 100f && r.bottom / app.density < 820f) return
+            if (r != null && r.top / app.density > 100f && r.bottom / app.density < 870f) return
             app.drag(200f, 700f, 200f, 280f)
             app.settle()
         }

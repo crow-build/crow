@@ -1,5 +1,7 @@
 package crow.raven
 
+import android.net.Uri
+import crow.agent.AgentHome
 import crow.agent.AgentIdentity
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
@@ -12,12 +14,17 @@ import crow.raven.conversation.AttachedShareContext
 import crow.raven.conversation.AttachedSharedImage
 import crow.raven.conversation.ComposerFocusRequest
 import crow.raven.conversation.ConversationScreen
+import crow.raven.conversation.MessageFocusRequest
 import crow.raven.conversation.ShareAttachments
 import crow.raven.data.BackendMode
+import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
+import crow.raven.data.MessageRole
+import crow.raven.data.MessageStatus
 import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
 import crow.raven.media.MediaScreen
+import crow.raven.media.PhotoViewer
 import crow.raven.models.ModelPickerScreen
 import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.notify.RavenDeepLink
@@ -26,7 +33,9 @@ import crow.raven.notify.parseRavenDeepLink
 import crow.raven.notify.requestNotificationPermissionIfNeeded
 import crow.raven.ravens.AboutYouScreen
 import crow.raven.ravens.OnboardingScreen
+import crow.raven.ravens.RavenDraft
 import crow.raven.ravens.RavenEditorScreen
+import crow.raven.ravens.RavenStarter
 import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
 import crow.raven.safety.ActivityLogScreen
@@ -34,6 +43,8 @@ import crow.raven.safety.NotificationAccessScreen
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.VaultItemEditorScreen
 import crow.raven.safety.VaultScreen
+import crow.raven.settings.SettingsPage
+import crow.raven.settings.SettingsPageScreen
 import crow.raven.settings.SettingsScreen
 import crow.runtime.AppHost
 import crow.runtime.BackStack
@@ -45,10 +56,12 @@ import crow.runtime.Once
 import crow.runtime.ProcessHost
 import crow.runtime.ResultRoute
 import crow.runtime.Ui
+import crow.runtime.savedState
 import crow.runtime.currentEntry
 import crow.runtime.onBack
 import crow.signals.Read
 import crow.signals.currentCoroutineScope
+import crow.signals.derived
 import crow.signals.effect
 import crow.signals.onCleanup
 import crow.signals.renderEffect
@@ -56,6 +69,7 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.system.IncomingShare
 import crow.system.shares
+import crow.ui.ActivityContracts
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
 import crow.ui.GestureZone
@@ -67,11 +81,16 @@ import crow.ui.PagerState
 import crow.ui.SettlePolicy
 import crow.ui.SpatialNavTransition
 import crow.ui.SystemBars
+import crow.ui.activityResult
+import crow.ui.appContext
 import crow.ui.fillMaxSize
 import crow.ui.focusController
 import crow.ui.interactiveNavGesture
 import crow.ui.spatialTransition
+import crow.ui.systemDarkTheme
 import crow.ui.wallpaperColor
+import java.io.File
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -90,6 +109,9 @@ public sealed interface ChatRoute {
 
     public data object Settings : ChatRoute
 
+    /** One of Settings' pages. */
+    public data class SettingsSection(val page: SettingsPage) : ChatRoute
+
     /** Every OpenRouter model, to pick the one replies use. */
     public data object Models : ChatRoute
 
@@ -101,6 +123,9 @@ public sealed interface ChatRoute {
 
     /** A generated image full screen (from a chat or the Media page). */
     public data class Viewer(val mediaId: String) : ChatRoute
+
+    /** A photo the person sent, full screen: [path] is its file. */
+    public data class Photo(val path: String) : ChatRoute
 
     /** "Who can do what": per-raven capability switches, optionally focused on [ravenId]. */
     public data class Permissions(val ravenId: String? = null) : ChatRoute
@@ -117,6 +142,10 @@ public sealed interface ChatRoute {
     /** Settings → Safety → Notification access allow-list and retention controls (`RAVEN-R8.md` §3). */
     public data object NotificationAccess : ChatRoute
 }
+
+/** A picture full screen: it flies open from its thumbnail and back ([ViewerTransition]). */
+private val ChatRoute?.isPicture: Boolean
+    get() = this is ChatRoute.Viewer || this is ChatRoute.Photo
 
 /**
  * The image viewer's transition, Photos-style: the image flies between its thumbnail and the screen
@@ -183,11 +212,14 @@ public fun RavenRoot(
     var scopeGuardJob: Job? = null
     var shareSeq = 0L
     var shareStageJob: Job? = null
+    val context = appContext()
+    val preparingPhotos = signal(0)
 
     fun clearAndDeleteAttachedShare() {
         shareSeq++
         shareStageJob?.cancel()
         shareStageJob = null
+        preparingPhotos.value = 0
         val previous = attachedShare.peek()
         attachedShare.value = null
         if (previous != null) {
@@ -208,6 +240,50 @@ public fun RavenRoot(
         }
         attachedShare.value = current.withoutImage(workspaceRelativePath)
     }
+
+    // The raven whose composer asked for photos. Saved, so photos picked while Android closed the app
+    // behind the picker still reach it.
+    val photosFor = savedState("raven.photosFor", "")
+
+    /** Adds the pictures picked for [photosFor] to what's already waiting above its composer. */
+    fun addPickedPhotos(uris: List<Uri>) {
+        val ravenId = photosFor.peek()
+        if (uris.isEmpty() || ravens.list.peek().none { it.id == ravenId }) return
+        val conversationId = Ravens.conversationId(ravenId)
+        if (attachedShare.peek()?.conversationId != conversationId) clearAndDeleteAttachedShare()
+        val room = ShareAttachments.MAX_IMAGES - attachedShare.peek()?.images.orEmpty().size
+        val picked = uris.take(room)
+        if (picked.isEmpty()) return
+        // Whether the raven's model can see them is in this list.
+        graph.models.refreshIfStale()
+        val seq = shareSeq
+        preparingPhotos.value = picked.size
+        shareStageJob =
+            scope.launch {
+                val staged =
+                    ShareAttachments.stagePicked(context.contentResolver, picked, ravens.directory.home(ravenId))
+                if (seq != shareSeq || ravens.list.peek().none { it.id == ravenId }) {
+                    ShareAttachments.deleteStagedFiles(staged)
+                    return@launch
+                }
+                preparingPhotos.value = 0
+                if (staged.isEmpty()) return@launch
+                val waiting = attachedShare.peek()
+                attachedShare.value =
+                    waiting?.copy(images = waiting.images + staged)
+                        ?: AttachedShareContext(
+                            shareId = UUID.randomUUID().toString(),
+                            conversationId = conversationId,
+                            images = staged,
+                        )
+            }
+    }
+    val pickPhotos =
+        activityResult(
+            "raven.photos",
+            ActivityContracts.PickImages(ShareAttachments.MAX_IMAGES),
+            onResult = ::addPickedPhotos,
+        )
 
     fun handleIncomingShare(share: IncomingShare) {
         val targetRavenId =
@@ -459,11 +535,16 @@ public fun RavenRoot(
                 }
             }
     }
-    // Request POST_NOTIFICATIONS once on a raven's first foreground run so background replies
-    // and approval alerts can reach the shade later (`RAVEN-R6.md` §5).
-    renderEffect({ conversation.isStreaming.value }) { streaming, _ ->
-        val openConv = conversation.activeConversationId.peek()
-        if (streaming && openConv != null && Ravens.ravenIdOf(openConv) != null) {
+    // Ask for notifications once, after a raven's first new reply: the person has seen what it does,
+    // and the dialog doesn't cover the reply being written (`RAVEN-R6.md` §5).
+    val finishedReply = derived {
+        val last = conversation.messages.value.lastOrNull()
+        val done = last?.role == MessageRole.Assistant && last.status.value == MessageStatus.Complete
+        conversation.activeConversationId.value to last?.id?.takeIf { done }
+    }
+    renderEffect({ finishedReply.value }) { (openConv, reply), previous ->
+        val isNew = previous?.first == openConv && previous?.second != reply
+        if (isNew && reply != null && openConv != null && Ravens.ravenIdOf(openConv) != null) {
             requestNotificationPermissionIfNeeded(
                 appHost = appHost,
                 process = processHost,
@@ -482,13 +563,24 @@ public fun RavenRoot(
         _ ->
         if (id != null && none) conversation.open(Ravens.conversationId(id))
     }
-    SystemBars(darkIcons = settings.theme.value == ThemeMode.Light)
+    val newRaven = RavenDraft()
+    val firstColor = signal(AgentHome.DEFAULT_COLOR)
+    val systemDark = systemDarkTheme()
+    val dark = derived {
+        when (settings.theme.value) {
+            ThemeMode.System -> systemDark.value
+            ThemeMode.Light -> false
+            ThemeMode.Dark -> true
+        }
+    }
+    SystemBars(darkIcons = !dark.value)
 
     val wallpaper = wallpaperColor()
-    LensTheme(
-        dark = settings.theme.value == ThemeMode.Dark,
-        accent = resolveAccent(settings.accent.value, wallpaper.value),
-        glass = settings.glass.value.lens(),
+    RavenTheme(
+        settings,
+        dark = dark.value,
+        wallpaper = wallpaper.value,
+        color = ravens.selected()?.identity?.color ?: firstColor.value,
     ) {
         // Drag a pushed screen back from anywhere, iOS-style. An edge-only zone never fires on
         // Android 13 with gesture navigation: the system claims the edge for its own back. Only
@@ -504,14 +596,14 @@ public fun RavenRoot(
             )
         // Until onboarding has made the primary raven there's nothing else to show.
         if (ravens.primary() == null) {
-            OnboardingScreen(ravens)
+            OnboardingScreen(ravens, color = firstColor)
         } else
             Box(Modifier.fillMaxSize()) {
                 NavHost(
                     stack = stack,
                     transition = navTransition,
                     transitionFor = { from, to ->
-                        if (from is ChatRoute.Viewer || to is ChatRoute.Viewer) ViewerTransition
+                        if (from.isPicture || to.isPicture) ViewerTransition
                         else null
                     },
                 ) { route ->
@@ -528,9 +620,23 @@ public fun RavenRoot(
                                 onDismissShareText = ::dismissShareText,
                                 onDismissShareImage = ::dismissShareImage,
                                 onConsumeShareAttachment = { attachedShare.value = null },
+                                onAddPhotos = {
+                                    val open = conversation.activeConversationId.peek()?.let(Ravens::ravenIdOf)
+                                    if (open != null) {
+                                        photosFor.value = open
+                                        pickPhotos(Unit)
+                                    }
+                                },
+                                preparingPhotos = preparingPhotos,
+                                onOpenPhoto = { file -> stack.push(ChatRoute.Photo(file.path)) },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
+                                onOpenSettingsPage = { page -> stack.push(ChatRoute.SettingsSection(page)) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
+                                onNewRaven = { starter ->
+                                    if (starter != null) newRaven.fill(starter)
+                                    stack.push(ChatRoute.EditRaven(null))
+                                },
                                 onAboutYou = { stack.push(ChatRoute.AboutYou) },
                             )
                         is ChatRoute.EditRaven -> {
@@ -539,32 +645,45 @@ public fun RavenRoot(
                             // "" follows Settings' model; the editor saves it as no model at all.
                             val model = signal(existing?.model.orEmpty())
                             val pickModel = stack.resultLauncher<String> { id -> if (id != null) model.value = id }
-                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
-                                RavenEditorScreen(
-                                    ravens = ravens,
-                                    existing = existing,
-                                    models = graph.models,
-                                    settings = settings,
-                                    appModel = settings.modelId,
-                                    model = model,
-                                    timers = existing?.let { graph.timers.timers(it.id) },
-                                    onCancelTimer = { timerId ->
-                                        if (existing != null) graph.timers.cancel(existing.id, timerId)
-                                    },
-                                    reactiveScopes = graph.reactiveScopes,
-                                    onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
-                                    onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
-                                    onBack = { stack.pop() },
-                                    onCreated = { raven ->
-                                        stack.pop()
-                                        openRaven(graph, raven.id)
-                                        pager.scrollToPage(HomePage.CHAT)
-                                    },
-                                    onDelete = { raven ->
-                                        stack.pop()
-                                        deleteRaven(graph, raven.id)
-                                    },
-                                )
+                            val draft = if (existing == null) newRaven else RavenDraft(existing)
+                            // The raven being edited, in its own color as that's picked.
+                            RavenTheme(
+                                settings,
+                                dark = dark.value,
+                                wallpaper = wallpaper.value,
+                                color = draft.color.value,
+                            ) {
+                                Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                    RavenEditorScreen(
+                                        ravens = ravens,
+                                        existing = existing,
+                                        models = graph.models,
+                                        settings = settings,
+                                        appModel = settings.modelId,
+                                        model = model,
+                                        draft = draft,
+                                        timers = existing?.let { graph.timers.timers(it.id) },
+                                        onCancelTimer = { timerId ->
+                                            if (existing != null) graph.timers.cancel(existing.id, timerId)
+                                        },
+                                        onResumeTimer = { timerId ->
+                                            if (existing != null) graph.timers.resume(existing.id, timerId)
+                                        },
+                                        reactiveScopes = graph.reactiveScopes,
+                                        onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
+                                        onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
+                                        onBack = { stack.pop() },
+                                        onCreated = { raven ->
+                                            stack.pop()
+                                            openRaven(graph, raven.id)
+                                            pager.scrollToPage(HomePage.CHAT)
+                                        },
+                                        onDelete = { raven ->
+                                            stack.pop()
+                                            deleteRaven(graph, raven.id)
+                                        },
+                                    )
+                                }
                             }
                         }
                         ChatRoute.AboutYou ->
@@ -576,6 +695,18 @@ public fun RavenRoot(
                                 SettingsScreen(
                                     settings = settings,
                                     keys = graph.keys,
+                                    models = graph.models,
+                                    onOpen = { page -> stack.push(ChatRoute.SettingsSection(page)) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.SettingsSection ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                SettingsPageScreen(
+                                    page = route.page,
+                                    settings = settings,
+                                    keys = graph.keys,
+                                    connector = graph.connector,
                                     models = graph.models,
                                     ravens = ravens,
                                     reactiveScopes = graph.reactiveScopes,
@@ -659,28 +790,34 @@ public fun RavenRoot(
                                     appDefault = settings.modelId,
                                 )
                             }
+                        is ChatRoute.Photo ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
+                                // On black whatever the app's theme, so its buttons are dark glass.
+                                RavenTheme(settings, dark = true, wallpaper.value, firstColor.value) {
+                                    PhotoViewer(file = File(route.path), onClose = { stack.pop() })
+                                }
+                            }
                         is ChatRoute.Viewer ->
                             Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
-                                ImageViewer(
-                                    item =
-                                        graph.images.media.items.peek().firstOrNull {
-                                            it.id == route.mediaId
+                                RavenTheme(settings, dark = true, wallpaper.value, firstColor.value) {
+                                    ImageViewer(
+                                        item =
+                                            graph.images.media.items.peek().firstOrNull {
+                                                it.id == route.mediaId
+                                            },
+                                        onClose = { stack.pop() },
+                                        onOpenThread = { item ->
+                                            // Show the chat under the viewer first and close it once the
+                                            // chat has laid the image out: it flies into its bubble.
+                                            conversation.open(item.threadId)
+                                            pager.scrollToPage(HomePage.CHAT)
+                                            scope.launch {
+                                                delay(OPEN_THREAD_SETTLE_MS)
+                                                stack.pop()
+                                            }
                                         },
-                                    onClose = { stack.pop() },
-                                    onOpenThread = { item ->
-                                        // Show the thread under the viewer first, then close it
-                                        // once
-                                        // the
-                                        // chat has laid the image out, so the image flies into its
-                                        // bubble.
-                                        conversation.open(item.threadId)
-                                        pager.scrollToPage(HomePage.CHAT)
-                                        scope.launch {
-                                            delay(OPEN_THREAD_SETTLE_MS)
-                                            stack.pop()
-                                        }
-                                    },
-                                )
+                                    )
+                                }
                             }
                     }
                 }
@@ -732,13 +869,19 @@ internal fun HomePager(
     @Once onDismissShareText: () -> Unit = {},
     @Once onDismissShareImage: (String) -> Unit = {},
     @Once onConsumeShareAttachment: () -> Unit = {},
+    @Once onAddPhotos: (() -> Unit)? = null,
+    @Once preparingPhotos: Read<Int>? = null,
+    @Once onOpenPhoto: (File) -> Unit = {},
     @Once onOpenSettings: () -> Unit,
+    @Once onOpenSettingsPage: (SettingsPage) -> Unit = {},
     @Once onOpenImage: (MediaItem) -> Unit,
-    @Once onEditRaven: (String?) -> Unit,
+    @Once onEditRaven: (String) -> Unit,
+    @Once onNewRaven: (RavenStarter?) -> Unit = {},
     @Once onAboutYou: () -> Unit,
 ) {
     val focus = focusController()
     val state = graph.conversation
+    val messageFocus = signal<MessageFocusRequest?>(null)
 
     renderEffect({ pager.targetPage }) { page, _ ->
         if (page != HomePage.CHAT) focus.clearFocus()
@@ -760,13 +903,21 @@ internal fun HomePager(
                     pager.animateScrollToPage(HomePage.CHAT)
                 },
                 onEditRaven = onEditRaven,
-                onNewRaven = { onEditRaven(null) },
+                onNewRaven = onNewRaven,
+                replies = graph.ravenReplies,
                 onAboutYou = onAboutYou,
                 onOpenConversation = { id ->
                     state.open(id)
                     pager.animateScrollToPage(HomePage.CHAT)
                 },
                 onOpenSettings = onOpenSettings,
+                onOpenHit = { hit ->
+                    focus.clearFocus()
+                    val raven = Ravens.ravenIdOf(hit.conversationId)
+                    if (raven != null) openRaven(graph, raven) else state.open(hit.conversationId)
+                    messageFocus.value = MessageFocusRequest(hit.messageId, hit.find)
+                    pager.animateScrollToPage(HomePage.CHAT)
+                },
             )
         } else if (page == HomePage.CHAT) {
             ConversationScreen(
@@ -774,17 +925,23 @@ internal fun HomePager(
                 ravens = graph.ravens,
                 settings = graph.settings,
                 keys = graph.keys,
+                connector = graph.connector,
                 approvalFocus = approvalFocus,
                 composerFocus = composerFocus,
+                messageFocus = messageFocus,
                 screenAttachment = screenAttachment,
                 onClearScreenAttachment = onClearScreenAttachment,
                 shareAttachment = shareAttachment,
                 onDismissShareText = onDismissShareText,
                 onDismissShareImage = onDismissShareImage,
                 onConsumeShareAttachment = onConsumeShareAttachment,
+                onAddPhotos = onAddPhotos,
+                preparingPhotos = preparingPhotos,
+                models = graph.models,
+                onOpenPhoto = onOpenPhoto,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
-                onOpenSettings = onOpenSettings,
+                onOpenSettings = onOpenSettingsPage,
                 onOpenImage = onOpenImage,
             )
         } else {
@@ -838,4 +995,21 @@ private fun handleDebugDeepLink(uri: String, graph: RavenGraph) {
         graph.conversation.send(prompt)
         graph.store.flushDisk()
     }
+}
+
+/** Lens as Settings asks for it; [color] is the accent when each raven brings its own. */
+@Ui
+private fun RavenTheme(
+    @Once settings: ChatSettings,
+    dark: Boolean,
+    wallpaper: Int?,
+    color: Int,
+    @Once content: @Ui () -> Unit,
+) {
+    LensTheme(
+        dark = dark,
+        accent = resolveAccent(settings.accent.value, wallpaper, color),
+        glass = settings.glass.value.lens(),
+        content = content,
+    )
 }

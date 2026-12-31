@@ -27,6 +27,7 @@ import crow.agent.ScopeMode
 import crow.agent.android.AgentActivityEntry
 import crow.agent.android.AndroidPhonePool
 import crow.lens.LensTheme
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.RavenScopes
@@ -55,6 +56,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -368,6 +370,7 @@ class RavenR8e2DeviceDataTest {
                                 ravens = ravens,
                                 settings = chat.settings,
                                 keys = chat.keys,
+                                connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                                 onOpenRavens = {},
                                 onOpenMedia = {},
                                 onOpenSettings = {},
@@ -479,6 +482,7 @@ class RavenR8e2DeviceDataTest {
                             ravens = ravens,
                             settings = chat.settings,
                             keys = chat.keys,
+                            connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},
@@ -544,7 +548,7 @@ class RavenR8e2DeviceDataTest {
         val calSubsBefore = subscriberCount(fakePermissions.status(PhonePermissions.READ_CALENDAR))
 
         try {
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2000, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showMatrix.value) {
                             PermissionsMatrixScreen(
@@ -573,7 +577,7 @@ class RavenR8e2DeviceDataTest {
                         node.getBoundsInScreen(rect)
                         assertTrue(
                             rect.height() >= 48,
-                            "$label phone permission chip height must be >= 48dp (was ${rect.height()})",
+                            "$label phone permission row height must be >= 48dp (was ${rect.height()})",
                         )
                         assertEquals("Off, tap to grant", node.stateDescription?.toString())
                     }

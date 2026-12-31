@@ -19,6 +19,7 @@ import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.node.PlatformHost
 import crow.ui.node.anchorSurface
+import crow.ui.node.ensureDrawReaction
 import crow.ui.node.hostBeforeDraw
 import crow.ui.node.obtainShaderCache
 import crow.ui.node.setBrushBackground
@@ -92,9 +93,17 @@ internal class BrushBackgroundModifier(
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         val stage = node.anchorSurface()
+        val makeReaction = { reaction { node.invalidateDraw() } }
+        if (node.has(LNode.F_HAS_BG)) {
+            val paint = stackBackground(node, env, stage, shape)
+            // A shader's uniforms are read while drawing, so the draw must be tracked.
+            if (brushProp != null || brush is ShaderBrush) node.ensureDrawReaction(makeReaction)
+            if (brushProp == null) paint.setBrush(brush)
+            else renderEffect({ brushProp.get() }) { b, _ -> paint.setBrush(b) }
+            return
+        }
         applyShape(node, env, shape)
         node.markBackground(stage)
-        val makeReaction = { reaction { node.invalidateDraw() } }
         if (brushProp == null) {
             node.setBrushBackground(brush, makeReaction, alwaysTrack = false)
         } else {

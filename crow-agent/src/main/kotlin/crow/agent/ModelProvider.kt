@@ -56,6 +56,13 @@ public data class ModelMessage(
      * between tool calls (signed or encrypted thinking) continues from its own reasoning.
      */
     val reasoningDetailsJson: String? = null,
+    /**
+     * When a [ModelRole.User] message was sent, or `null` when unknown. Not on the wire by itself:
+     * [AgentRunner] writes it into [content] when it tells the model the time (its `timeZone`).
+     */
+    val sentAtMillis: Long? = null,
+    /** Pictures the model sees with [content], on a [ModelRole.User] message. */
+    val images: List<ModelImage> = emptyList(),
 )
 
 /** Complete outbound chat-completion request sent to a [ModelProvider]. */
@@ -142,8 +149,9 @@ public interface ModelProvider {
      *
      * [AgentRunner] records this exact string (and its UTF-8 byte count) in
      * [PrivacyReceipt.requestPayloadRedacted] so receipts match the transmitted body byte-for-byte
-     * (excluding only the HTTP `Authorization` header). Every provider implements its own wire
-     * format with no default implementation.
+     * (excluding only the HTTP `Authorization` header, and the bytes of pictures, which a receipt
+     * gives as a size). Every provider implements its own wire format with no default
+     * implementation; a picture goes in as its [ModelImage.base64], unchanged.
      */
     public fun formatWirePayload(request: ModelRequest): String
 

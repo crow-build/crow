@@ -2,6 +2,9 @@
 
 package crow.raven
 
+import crow.raven.safety.NotificationAppInfo
+import crow.raven.safety.InstalledApps
+import android.view.KeyEvent
 import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
@@ -122,6 +125,7 @@ class RavenR7eVaultUiTest {
 
         // Seed one biometric-locked card shared with Shopping.
         val secretNumber = "4111222233334242"
+        val shownNumber = "4111 2222 3333 4242"
         val secretCvv = "987"
         val enc = checkNotNull(vault.prepareEncryptCipher(SecretKeyTier.Biometric))
         vault.saveItem(
@@ -166,18 +170,22 @@ class RavenR7eVaultUiTest {
 
                     // 2. Masked hint only when locked — zero plaintext card number or CVV on screen!
                     assertNotNull(onScreen(app, "•••• 4242"))
+                    tapVisible(app, "Visa Main")
+                    app.settle()
                     assertNotNull(onScreen(app, "amazon.com"))
+                    assertNotNull(onScreen(app, "Shopping"))
+                    assertNull(onScreen(app, shownNumber), "Plaintext card number must not appear while locked")
                     assertNull(onScreen(app, secretNumber), "Plaintext card number must not appear while locked")
                     assertNull(onScreen(app, secretCvv), "Plaintext CVV must not appear while locked")
 
                     // 3. Tap Reveal -> FakeBiometrics authenticates -> plaintext becomes visible!
                     tapVisible(app, "Reveal")
-                    awaitUiCondition(app) { onScreen(app, secretNumber) != null }
+                    awaitUiCondition(app) { onScreen(app, shownNumber) != null }
                     assertNotNull(onScreen(app, secretCvv))
                     assertEquals(1, fakeBio.requests.size)
 
                     // 4. Tap Copy -> clipboard receives value with EXTRA_IS_SENSITIVE and auto-clears!
-                    tapVisible(app, "Copy")
+                    tapVisible(app, "Copy Card number")
                     app.frames(2)
                     val cm =
                         ApplicationProvider.getApplicationContext<Context>()
@@ -194,18 +202,20 @@ class RavenR7eVaultUiTest {
                     flush()
                     app.frames(2)
                     assertNull(
-                        onScreen(app, secretNumber),
+                        onScreen(app, shownNumber),
                         "Backgrounding app must immediately hide revealed vault fields",
                     )
                     assertNull(onScreen(app, secretCvv))
                     process.setForeground(true)
                     app.frames(2)
 
-                    // 6. Audit tab lists operations with ZERO secret plaintext!
-                    tapVisible(app, "Audit")
-                    awaitUiCondition(app) { onScreen(app, "Revealed Visa Main") != null }
+                    // 6. History lists operations with ZERO secret plaintext!
+                    app.back()
+                    app.settle()
+                    tapVisible(app, "History")
+                    awaitUiCondition(app) { onScreen(app, "Revealed Visa Main (CVV, Card number)") != null }
                     assertNotNull(onScreen(app, "Added Visa Main to vault"))
-                    assertNull(onScreen(app, secretNumber))
+                    assertNull(onScreen(app, shownNumber))
                     assertNull(onScreen(app, secretCvv))
 
                     // 7. Unmounting clears FLAG_SECURE and leaves zero signal leaks!
@@ -235,9 +245,23 @@ class RavenR7eVaultUiTest {
                     app.setReducedMotion(true)
                     awaitUiCondition(app) { onScreen(app, "Visa Main") != null }
                     fakeBio.nextResults(BiometricResult.Authenticated)
+                    tapVisible(app, "Visa Main")
+                    app.settle()
                     tapVisible(app, "Reveal")
-                    awaitUiCondition(app) { onScreen(app, secretNumber) != null }
-                    awaitUiCondition(app, timeoutMs = 2_000L) { onScreen(app, secretNumber) == null }
+                    awaitUiCondition(app) { onScreen(app, shownNumber) != null }
+                    awaitUiCondition(app, timeoutMs = 2_000L) { onScreen(app, shownNumber) == null }
+
+                    // 9. Deleting asks first, then the item is gone from the list and the vault.
+                    tapVisible(app, "Delete Visa Main")
+                    app.settle()
+                    tapVisible(app, "Cancel")
+                    app.settle()
+                    assertEquals(1, vault.listDescriptors().size)
+                    tapVisible(app, "Delete Visa Main")
+                    app.settle()
+                    app.tap("Delete")
+                    awaitUiCondition(app) { onScreen(app, "Nothing here yet") != null }
+                    assertTrue(vault.listDescriptors().isEmpty())
                 }
         } finally {
             clipboard.cancelPendingClear()
@@ -338,21 +362,21 @@ class RavenR7eVaultUiTest {
                     assertTrue(app.windowState.secure, "VaultItemEditorScreen must enable FLAG_SECURE")
 
                     // Type label + username into the Login form.
-                    tapVisible(app, "Item label")
+                    tapVisible(app, "Name")
                     app.type("Amazon Login")
-                    tapVisible(app, "Field Username")
+                    tapVisible(app, "Username")
                     app.type("ada@example.com")
                     app.settle()
 
-                    tapVisible(app, "Save to vault")
-                    awaitUiCondition(app) { onScreen(app, "Open Security Settings") != null }
+                    tapVisible(app, "Save")
+                    awaitUiCondition(app) { onScreen(app, "Set a screen lock first") != null }
                     assertEquals(0, savedCount)
                     assertTrue(vault.listDescriptors().isEmpty(), "NoDeviceLock must never save a Login in Standard tier")
 
                     // Once StrongBiometric is available, saving succeeds behind FakeBiometrics!
                     fakeBio.setAvailability(BiometricAvailability.StrongBiometric)
                     fakeBio.nextResults(BiometricResult.Authenticated)
-                    tapVisible(app, "Save to vault")
+                    tapVisible(app, "Save")
                     awaitUiCondition(app) { savedCount == 1 }
                     val stored = vault.listDescriptors().single()
                     assertEquals("Amazon Login", stored.label)
@@ -394,14 +418,100 @@ class RavenR7eVaultUiTest {
                 .use { app ->
                     app.setReducedMotion(true)
                     awaitUiCondition(app) { onScreen(app, "Recovery Codes") != null }
-                    tapVisible(app, "Require biometrics / screen lock")
+                    tapVisible(app, "Lock it")
                     app.settle()
-                    tapVisible(app, "Save access & bindings")
+                    tapVisible(app, "Save")
                     awaitUiCondition(app) {
-                        onScreen(app, "Unlock secret fields first to remove biometric protection") != null
+                        onScreen(app, "Unlock what's inside first to turn off its lock") != null
                     }
                     assertEquals(0, noteSaved)
                     assertTrue(checkNotNull(vault.descriptor("recovery-codes")).policy.requireBiometrics)
+                }
+        } finally {
+            reactiveVault.close()
+            process.close()
+        }
+    }
+
+    @Test
+    fun editorKeepsTheWebsitesTypedAndTheAppsPickedByName() {
+        val dir = tempDir("raven-r7e-places")
+        val process = TestProcessHost(initialForeground = true, dataDir = dir.absolutePath)
+        val fakeBio = process.biometrics as FakeBiometrics
+        fakeBio.setAvailability(BiometricAvailability.StrongBiometric)
+        fakeBio.nextResults(BiometricResult.Authenticated)
+        val ravens =
+            Ravens(AgentDirectory(File(dir, "ravens"))).apply {
+                createPrimary(AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()), "Ada")
+            }
+        val vault =
+            AndroidVaultStore(
+                File(dir, "crow-vault"),
+                InMemoryBiometricSecretStore(),
+                TestAgentClock(1_000L),
+                fsync = false,
+            )
+        val reactiveVault = ReactiveVaultStore(vault, process.owner.coroutineScope, io = Dispatchers.IO)
+        try {
+            var saved = 0
+            headless(widthDp = 411, heightDp = 1600, density = 1f, processHost = process) {
+                LensTheme(dark = false) {
+                    VaultItemEditorScreen(
+                        ravens = ravens,
+                        reactiveVault = reactiveVault,
+                        onSaved = { saved++ },
+                        onBack = {},
+                        apps =
+                            InstalledApps(
+                                load = {
+                                    listOf(
+                                        NotificationAppInfo("com.example.bank", "Bank"),
+                                        NotificationAppInfo("com.example.shop", "Shop"),
+                                    )
+                                },
+                                icon = { null },
+                            ),
+                    )
+                }
+            }
+                .use { app ->
+                    app.setReducedMotion(true)
+                    app.settle()
+                    tapVisible(app, "Name")
+                    app.type("Shop login")
+                    tapVisible(app, "Username")
+                    app.type("ada")
+
+                    // A website that isn't one is refused by name, and Done adds a real one.
+                    tapVisible(app, "Add website")
+                    app.type("not a site")
+                    app.imeAction()
+                    app.settle()
+                    assertNotNull(onScreen(app, "isn't a website"))
+                    repeat("not a site".length) { app.key(KeyEvent.KEYCODE_DEL) }
+                    app.type("Amazon.com")
+                    app.imeAction()
+                    app.settle()
+                    assertNull(onScreen(app, "isn't a website"))
+                    assertNotNull(onScreen(app, "Remove amazon.com"))
+                    // One still in the field when Save is tapped counts too.
+                    app.type("example.org")
+
+                    tapVisible(app, "Choose apps")
+                    app.settle()
+                    tapVisible(app, "Bank")
+                    tapVisible(app, "Shop")
+                    app.settle()
+                    tapVisible(app, "Close")
+                    app.settle()
+                    tapVisible(app, "Remove Bank")
+                    app.settle()
+
+                    tapVisible(app, "Save")
+                    awaitUiCondition(app) { saved == 1 }
+                    val bindings = vault.listDescriptors().single().bindings
+                    assertEquals(setOf("amazon.com", "example.org"), bindings.allowedDomains)
+                    assertEquals(setOf("com.example.shop"), bindings.allowedApps)
                 }
         } finally {
             reactiveVault.close()
@@ -470,11 +580,12 @@ class RavenR7eVaultUiTest {
             }
                 .use { app ->
                     app.setReducedMotion(true)
-                    awaitUiCondition(app) { onScreen(app, "Revoke Visa Main from Shopping") != null }
-                    assertNotNull(onScreen(app, "Revoke Visa Main from Huginn"))
+                    awaitUiCondition(app) { onScreen(app, "Revoke Visa Main from Huginn") != null }
                     assertNull(onScreen(app, "4111222233334242"))
 
                     tapVisible(app, "Revoke Visa Main from Huginn")
+                    tapVisible(app, "Shopping")
+                    app.settle()
                     tapVisible(app, "Revoke Visa Main from Shopping")
                     // Immediately unmount (simulating pressing Back right after revoking).
                     matrixMounted.value = false

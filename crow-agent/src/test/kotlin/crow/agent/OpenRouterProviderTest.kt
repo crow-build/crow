@@ -108,8 +108,11 @@ class OpenRouterProviderTest {
                         }
                     }
                 streaming.await()
-                job.cancel()
-                job.join()
+                // The server stays silent, as a model does while it thinks: Stop can't wait for it.
+                kotlinx.coroutines.withTimeout(3_000L) {
+                    job.cancel()
+                    job.join()
+                }
                 assertTrue(thrown is kotlinx.coroutines.CancellationException, thrown.toString())
             }
         } finally {

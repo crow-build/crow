@@ -30,6 +30,7 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -70,6 +71,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -455,6 +457,7 @@ class RavenR8fInterAgentTest {
                             ravens = graph.ravens,
                             settings = graph.settings,
                             keys = graph.keys,
+                            connector = OpenRouterConnector(graph.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},

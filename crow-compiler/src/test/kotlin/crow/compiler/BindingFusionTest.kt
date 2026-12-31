@@ -24,6 +24,7 @@ class Rec(val log: MutableList<String>) : UiScope {
 }
 class Env
 class Node(val log: MutableList<String>, val name: String) : Bindable<String>, IntBindable {
+    var edges = 0
     override fun apply(slot: Int, value: String) { log += name + "=" + value }
     override fun applyInt(slot: Int, value: Int) { log += name + "=#" + value }
 }
@@ -39,6 +40,18 @@ class TintMod(outer: Mod, val color: Int, val live: IntProp?) : Mod(outer) {
 @Props @IntrinsicModifier("fuseTint") fun Mod.tint(color: Int): Mod = TintMod(this, color, liveIntProp(color))
 @Props fun fuseTint(@Once n: Node, @Once env: Env, @BoundTo(1) color: Int) = tintWith(n, color, liveIntProp(color))
 fun tintWith(n: Node, color: Int, live: IntProp?) { if (live != null) bindInt(live, n, 1) else n.log += n.name + "=#" + color }
+
+/** An applier that names its binding's target: the first tint is the node's, a later one its own. */
+class EdgeMod(outer: Mod, val color: Int, val live: IntProp?) : Mod(outer) {
+    override fun applySelf(n: Node, env: Env) { edgeWith(n, color, live) }
+}
+@Props @IntrinsicModifier("fuseEdge") fun Mod.edge(color: Int): Mod = EdgeMod(this, color, liveIntProp(color))
+@Props fun fuseEdge(@Once n: Node, @Once env: Env, @BoundTo(2) color: Int): IntBindable = edgeWith(n, color, liveIntProp(color))
+fun edgeWith(n: Node, color: Int, live: IntProp?): IntBindable {
+    val target = if (n.edges++ == 0) n else Node(n.log, n.name + "/" + n.edges)
+    if (live != null) bindInt(live, target, 2) else n.log += target.name + "=#" + color
+    return target
+}
 
 @Ui @LeafVariant("LabelLeaf")
 fun Label(@Once name: String, @BoundTo(0) text: String, @Once mod: Mod = Mod) {
@@ -76,6 +89,43 @@ class BindingFusionTest {
                 .redirectErrorStream(true)
                 .start()
         return process.inputStream.bufferedReader().readText()
+    }
+
+    @Test
+    fun anApplierThatReturnsABindableIsBoundThroughWhatItReturns() {
+        val result =
+            compile(
+                "bind-returned-target",
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Row(mod: Mod) {
+                    var on by signal(false)
+                    Label("a", "on=${'$'}on", Mod.edge(if (on) 1 else 2).edge(if (on) 3 else 4))
+                    Label("b", "on=${'$'}on", mod.edge(if (on) 5 else 6))
+                    Button("on") { on = true }
+                }
+
+                fun run(): List<String> {
+                    val log = mutableListOf<String>()
+                    val rec = Rec(log)
+                    root { invokeUi({ Row(Mod.edge(9)) }, rec) }
+                    log += "--"
+                    rec.click("on")
+                    flush()
+                    return log
+                }
+                """,
+            )
+        @Suppress("UNCHECKED_CAST") // run() is declared above
+        val log = result.call("AppKt", "run") as List<String>
+        assertEquals(
+            listOf("a/2=#3", "a=#1", "a=on=true", "b/2=#5", "b=on=true"),
+            log.dropWhile { it != "--" }.drop(1).sorted(),
+        )
+        val graph = javap(result, "AppKt\$Row\$Local")
+        assertTrue("IntBindable.applyInt" in graph, "bound by the graph\n$graph")
     }
 
     @Test

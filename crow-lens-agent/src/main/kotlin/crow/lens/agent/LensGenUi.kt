@@ -316,7 +316,7 @@ private fun LensCard(
             GenUiChildren(context, child)
             // A card built from content the person didn't write says where that content came from.
             if (isRoot && context.security.tainted) {
-                val sources = context.security.taintSources.joinToString(", ").ifEmpty { "outside content" }
+                val sources = context.security.sourceNames.joinToString(", ").ifEmpty { "outside content" }
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Symbols.Rounded.Info, size = 14.dp, tint = Lens.colors.secondaryLabel)
                     Text("Built from $sources", style = Lens.typography.caption1, color = Lens.colors.secondaryLabel)

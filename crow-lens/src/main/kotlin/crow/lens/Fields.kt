@@ -72,6 +72,36 @@ private val OtpSlotHeight: Dp = 50.dp
 private val OtpTotalHeight: Dp = Dp(OtpSlotHeight.value + RingWidth.value * 2f)
 
 /**
+ * The 3 dp ring around a focused field, drawn just outside it like shadcn/ui's: it takes no room,
+ * so a field lines up with the buttons and rows around it.
+ */
+private fun Modifier.focusRing(@Once alpha: Read<Float>, @Once hasError: () -> Boolean): Modifier {
+    var strokeWidth = -1f
+    var stroke = Stroke(1f)
+    return drawBehind {
+        val visible = alpha.value
+        if (visible > 0.005f) {
+            val ringPx = RingWidth.toPx()
+            if (ringPx != strokeWidth) {
+                strokeWidth = ringPx
+                stroke = Stroke(ringPx)
+            }
+            val half = ringPx * 0.5f
+            val color = if (hasError()) Lens.colors.destructive.withAlpha(0.4f) else Lens.colors.ring
+            drawRoundRect(
+                color = scaleAlpha(color, visible),
+                cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
+                left = -half,
+                top = -half,
+                right = width + half,
+                bottom = height + half,
+                style = stroke,
+            )
+        }
+    }
+}
+
+/**
  * Lens's single-line form field (shadcn/ui's `Input`): a 1 dp [LensColors.border] around a rounded
  * surface, a 3 dp [LensColors.ring] that fades in on focus, [LensColors.destructive] border and an
  * error message when [error] is non-null, optional [leading] and [trailing] slots, and a muted
@@ -121,40 +151,8 @@ public fun Input(
         if (enabled) Lens.colors.tertiaryBackground else Lens.colors.tertiaryFill
     }
 
-    var cachedRingStrokeWidth = -1f
-    var cachedRingStroke = Stroke(1f)
-
     Column(modifier.fillMaxWidth()) {
-        // 3 dp outer padding holds the focus ring so it never clips against siblings or scroll
-        // viewports.
-        Box(
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    val alpha = ringAlpha.value
-                    if (alpha > 0.005f) {
-                        val ringPx = RingWidth.toPx()
-                        if (ringPx != cachedRingStrokeWidth) {
-                            cachedRingStrokeWidth = ringPx
-                            cachedRingStroke = Stroke(ringPx)
-                        }
-                        val half = ringPx * 0.5f
-                        val baseRing =
-                            if (error != null) Lens.colors.destructive.withAlpha(0.4f)
-                            else Lens.colors.ring
-                        val color = scaleAlpha(baseRing, alpha)
-                        drawRoundRect(
-                            color = color,
-                            cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
-                            left = half,
-                            top = half,
-                            right = width - half,
-                            bottom = height - half,
-                            style = cachedRingStroke,
-                        )
-                    }
-                }
-                .padding(RingWidth)
-        ) {
+        Box(Modifier.fillMaxWidth().focusRing(ringAlpha) { error != null }) {
             Row(
                 Modifier.fillMaxWidth()
                     .heightIn(min = 44.dp)
@@ -190,7 +188,7 @@ public fun Input(
                 }
             }
         }
-        ErrorMessage(error = error, startPadding = 7.dp)
+        ErrorMessage(error = error, startPadding = 4.dp)
     }
 }
 
@@ -248,17 +246,11 @@ public fun TextArea(
     @Once onImeAction: ((ImeAction) -> Boolean)? = null,
     @Once interaction: Interaction = Interaction(),
 ) {
-    require(minLines >= 1) { "minLines must be >= 1, got $minLines" }
-    require(maxLines >= minLines) { "maxLines ($maxLines) must be >= minLines ($minLines)" }
-
     syncErrorFlag(interaction, hasError = { error != null }, isLiveError = isLiveProp(error))
     val ringAlpha: Read<Float> =
         animateFloat(LensMotion.snappy) {
             if (enabled && interaction.has(Interaction.FOCUSED)) 1f else 0f
         }
-    val textColor: Read<Int> = derived {
-        if (enabled) Lens.colors.label else Lens.colors.tertiaryLabel
-    }
     val borderColor: Read<Int> = derived {
         when {
             !enabled -> Lens.colors.border
@@ -271,43 +263,8 @@ public fun TextArea(
         if (enabled) Lens.colors.tertiaryBackground else Lens.colors.tertiaryFill
     }
 
-    val bodyStyle = Lens.typography.body
-    val lineHeightDp = bodyStyle.fontSizeSp * LINE_HEIGHT_MULTIPLIER
-    val minHeight = (minLines * lineHeightDp).dp
-    val maxHeight = (maxLines * lineHeightDp).dp
-
-    var cachedRingStrokeWidth = -1f
-    var cachedRingStroke = Stroke(1f)
-
     Column(modifier.fillMaxWidth()) {
-        Box(
-            Modifier.fillMaxWidth()
-                .drawBehind {
-                    val alpha = ringAlpha.value
-                    if (alpha > 0.005f) {
-                        val ringPx = RingWidth.toPx()
-                        if (ringPx != cachedRingStrokeWidth) {
-                            cachedRingStrokeWidth = ringPx
-                            cachedRingStroke = Stroke(ringPx)
-                        }
-                        val half = ringPx * 0.5f
-                        val baseRing =
-                            if (error != null) Lens.colors.destructive.withAlpha(0.4f)
-                            else Lens.colors.ring
-                        val color = scaleAlpha(baseRing, alpha)
-                        drawRoundRect(
-                            color = color,
-                            cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
-                            left = half,
-                            top = half,
-                            right = width - half,
-                            bottom = height - half,
-                            style = cachedRingStroke,
-                        )
-                    }
-                }
-                .padding(RingWidth)
-        ) {
+        Box(Modifier.fillMaxWidth().focusRing(ringAlpha) { error != null }) {
             Box(
                 Modifier.fillMaxWidth()
                     .background(containerColor.value, InputShape)
@@ -315,24 +272,62 @@ public fun TextArea(
                     .clip(InputShape)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                VerticalScroll(Modifier.fillMaxWidth().heightIn(min = minHeight, max = maxHeight)) {
-                    LensFieldInput(
-                        state = state,
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().semantics { error { error } },
-                        textColor = textColor,
-                        textStyle = bodyStyle,
-                        placeholder = placeholder,
-                        keyboardOptions = keyboardOptions,
-                        singleLine = false,
-                        onImeAction = onImeAction,
-                        interaction = interaction,
-                        outputTransformation = null,
-                    )
-                }
+                GrowingInput(
+                    state = state,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { error { error } },
+                    placeholder = placeholder,
+                    minLines = minLines,
+                    maxLines = maxLines,
+                    keyboardOptions = keyboardOptions,
+                    onImeAction = onImeAction,
+                    interaction = interaction,
+                )
             }
         }
-        ErrorMessage(error = error, startPadding = 7.dp)
+        ErrorMessage(error = error, startPadding = 4.dp)
+    }
+}
+
+/** A multi-line input that grows with its text from [minLines] to [maxLines], then scrolls. */
+@Ui
+private fun GrowingInput(
+    @Once state: TextState,
+    enabled: Boolean,
+    @Once modifier: Modifier,
+    @Once placeholder: String?,
+    @Once minLines: Int,
+    @Once maxLines: Int,
+    @Once keyboardOptions: KeyboardOptions,
+    @Once onImeAction: ((ImeAction) -> Boolean)?,
+    @Once interaction: Interaction,
+) {
+    require(minLines >= 1) { "minLines must be >= 1, got $minLines" }
+    require(maxLines >= minLines) { "maxLines ($maxLines) must be >= minLines ($minLines)" }
+    val textColor: Read<Int> = derived {
+        if (enabled) Lens.colors.label else Lens.colors.tertiaryLabel
+    }
+    val bodyStyle = Lens.typography.body
+    // A typography of one's own may leave the line height to the font.
+    val lineHeightDp =
+        if (bodyStyle.lineHeightSp.isNaN()) bodyStyle.fontSizeSp * LINE_HEIGHT_MULTIPLIER
+        else bodyStyle.lineHeightSp
+    val minHeight = (minLines * lineHeightDp).dp
+    val maxHeight = (maxLines * lineHeightDp).dp
+    VerticalScroll(Modifier.fillMaxWidth().heightIn(min = minHeight, max = maxHeight)) {
+        LensFieldInput(
+            state = state,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().then(modifier),
+            textColor = textColor,
+            textStyle = bodyStyle,
+            placeholder = placeholder,
+            keyboardOptions = keyboardOptions,
+            singleLine = false,
+            onImeAction = onImeAction,
+            interaction = interaction,
+            outputTransformation = null,
+        )
     }
 }
 
@@ -425,6 +420,51 @@ public fun ListTextField(
                     LocalContentColor(derived { Lens.colors.secondaryLabel }) { trailing() }
                 }
             }
+        }
+        if (divider) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp)
+                    .height(0.5f.dp)
+                    .background(Lens.colors.separator)
+            )
+        }
+    }
+}
+
+/**
+ * Borderless multi-line text field that fills a [ListGroup] row, for a paragraph the group's header
+ * already names: the group is its frame, so it doesn't draw a box inside a box as a [TextArea]
+ * would. It grows from [minLines] to [maxLines], then scrolls. [label] is what a screen reader calls
+ * it.
+ */
+@Ui
+public fun ListTextArea(
+    @Once label: String,
+    @Once state: TextState,
+    @Once modifier: Modifier = Modifier,
+    @Once placeholder: String? = null,
+    @Once minLines: Int = 2,
+    @Once maxLines: Int = 10,
+    enabled: Boolean = true,
+    @Once divider: Boolean = false,
+    @Once keyboardOptions: KeyboardOptions = KeyboardOptions(),
+    @Once onImeAction: ((ImeAction) -> Boolean)? = null,
+    @Once interaction: Interaction = Interaction(),
+) {
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            GrowingInput(
+                state = state,
+                enabled = enabled,
+                modifier = Modifier.semantics { this.label = label },
+                placeholder = placeholder,
+                minLines = minLines,
+                maxLines = maxLines,
+                keyboardOptions = keyboardOptions,
+                onImeAction = onImeAction,
+                interaction = interaction,
+            )
         }
         if (divider) {
             Box(

@@ -1,6 +1,7 @@
 package crow.agent.android
 
 import crow.agent.AgentEvent
+import crow.agent.AgentImage
 import crow.agent.AgentRunResult
 import crow.agent.AgentRunStatus
 import crow.agent.AgentRunner
@@ -17,6 +18,7 @@ import crow.agent.SecretVault
 import crow.agent.TrustedText
 import crow.system.ForegroundType
 import crow.system.ThermalStatus
+import java.time.ZoneId
 
 /**
  * Configuration describing the single foreground-service notification maintained by [AgentHost]
@@ -75,6 +77,10 @@ public data class AgentForegroundConfig(
  *   this wake-up (`RAVEN-R7.md` §2).
  * @property phonePool Optional live [PhonePoolState] provider overriding [AgentHost]'s provider
  *   for this wake-up (`RAVEN-R7.md` §2).
+ * @property timeZone The person's time zone, usually `ZoneId::systemDefault`. When set, the model
+ *   is told when each message was sent, so it knows the date and time; `null` tells it nothing.
+ * @property readImage Reads a message's picture for the model, usually
+ *   [crow.agent.readImage]; `null` when [model] takes only text.
  */
 public data class AgentRuntimeConfig(
     public val model: String,
@@ -92,6 +98,8 @@ public data class AgentRuntimeConfig(
     public val maxResumes: Int = AgentRunner.DEFAULT_MAX_RESUMES,
     public val scopeStore: ScopeStore? = null,
     public val phonePool: (() -> PhonePoolState)? = null,
+    public val timeZone: (() -> ZoneId)? = null,
+    public val readImage: ((AgentImage) -> ByteArray?)? = null,
 )
 
 /**

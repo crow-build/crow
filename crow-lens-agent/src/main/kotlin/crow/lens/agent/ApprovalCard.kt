@@ -12,7 +12,6 @@ import crow.agent.ui.defaultLabel
 import crow.lens.Badge
 import crow.lens.BadgeVariant
 import crow.lens.Button
-import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
@@ -39,6 +38,7 @@ import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.Symbol
 import crow.ui.Text
 import crow.ui.background
 import crow.ui.border
@@ -56,7 +56,7 @@ private val UntrustedBadgeShape = RoundedCornerShape(LensRadius.xs)
  *
  * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted]
  * and [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
- * [Symbols.Rounded.GppMaybe] shield, and `"Untrusted source"` badge in warning orange. When
+ * [Symbols.Rounded.GppMaybe] shield, and `"Outside content"` badge in warning orange. When
  * [alwaysAskCategory] is set, displays its badge (`Money`, `Acts as you`, `Can't be undone`,
  * `Credentials`).
  *
@@ -124,7 +124,7 @@ public fun ApprovalCard(
                     },
                 shape = ApprovalCardShape,
             )
-            .padding(14.dp)
+            .padding(16.dp)
 
     ApprovalCardBase(
         title = title,
@@ -136,11 +136,11 @@ public fun ApprovalCard(
         provenance = provenance,
         enabled = enabled,
         onEdit = onEdit,
-        spacing = 10.dp,
+        spacing = 12.dp,
         headerSlot = { headline, prov, dec ->
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -159,7 +159,7 @@ public fun ApprovalCard(
                                     Symbols.Rounded.Lock
                                 else -> Symbols.Rounded.Shield
                             },
-                        size = 18.dp,
+                        size = 22.dp,
                         tint =
                             when {
                                 (prov == Provenance.Untrusted ||
@@ -173,30 +173,27 @@ public fun ApprovalCard(
                     )
                     Text(
                         text = headline,
-                        style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
+                        style = Lens.typography.headline,
                         color = Lens.colors.foreground,
                         modifier = Modifier.weight(1f),
                     )
-                    if (prov == Provenance.Untrusted && alwaysAskCategory == null) {
-                        UntrustedSourceBadge(pending = dec == ApprovalDecision.Pending)
-                    } else if (alwaysAskCategory != null && prov != Provenance.Untrusted) {
-                        CategoryBadge(
-                            label = alwaysAskCategory.defaultLabel(),
-                            pending = dec == ApprovalDecision.Pending,
-                        )
-                    }
                 }
-                if (prov == Provenance.Untrusted && alwaysAskCategory != null) {
+                // On a line of their own, so a long title keeps the whole width.
+                if (prov == Provenance.Untrusted || alwaysAskCategory != null) {
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        CategoryBadge(
-                            label = alwaysAskCategory.defaultLabel(),
-                            pending = dec == ApprovalDecision.Pending,
-                        )
-                        UntrustedSourceBadge(pending = dec == ApprovalDecision.Pending)
+                        if (alwaysAskCategory != null) {
+                            CategoryBadge(
+                                label = alwaysAskCategory.defaultLabel(),
+                                pending = dec == ApprovalDecision.Pending,
+                            )
+                        }
+                        if (prov == Provenance.Untrusted) {
+                            OutsideContentBadge(pending = dec == ApprovalDecision.Pending)
+                        }
                     }
                 }
             }
@@ -204,8 +201,8 @@ public fun ApprovalCard(
         summarySlot = { summary ->
             Text(
                 text = summary,
-                style = Lens.typography.footnote,
-                color = Lens.colors.mutedForeground,
+                style = Lens.typography.body,
+                color = Lens.colors.foreground,
             )
         },
         details = details,
@@ -218,119 +215,90 @@ public fun ApprovalCard(
                     if (!useOsGrant && confirmation == ApprovalConfirmation.NoScreenLock) {
                         Text(
                             text = "Set a screen lock in Android Settings to confirm this action.",
-                            style = Lens.typography.caption1,
+                            style = Lens.typography.footnote,
                             color = Lens.colors.orange,
                         )
                     }
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        val grantOsCb = actions.grantOsPermission
-                        if (useOsGrant && grantOsCb != null) {
-                            Button(
-                                onClick = grantOsCb,
-                                variant = ButtonVariant.Default,
-                                size = ButtonSize.Sm,
-                                enabled = actionsEnabled,
-                            ) {
-                                Text(grantOsPermissionLabel)
-                            }
-                        } else if (effectiveDurations.isNotEmpty()) {
+                    val grantOsCb = actions.grantOsPermission
+                    if (useOsGrant && grantOsCb != null) {
+                        AnswerButton(grantOsPermissionLabel, grantOsCb, actionsEnabled)
+                        DenyButton(denyLabel, actions.deny, actionsEnabled)
+                    } else if (effectiveDurations.isNotEmpty()) {
+                        FlowRow(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
                             For(effectiveDurations, key = { it }) { duration ->
                                 Button(
                                     onClick = { actions.approveWithDuration(duration) },
                                     variant =
-                                        when (duration) {
-                                            GrantDuration.Once -> ButtonVariant.Default
-                                            GrantDuration.ForThisTask -> ButtonVariant.Secondary
-                                            GrantDuration.Always -> ButtonVariant.Outline
-                                        },
-                                    size = ButtonSize.Sm,
+                                        if (duration == GrantDuration.Once) ButtonVariant.Default
+                                        else ButtonVariant.Secondary,
                                     enabled = actionsEnabled,
                                 ) {
                                     Text(duration.defaultLabel())
                                 }
                             }
-                        } else {
-                            when (confirmation) {
-                                ApprovalConfirmation.Tap ->
-                                    Button(
-                                        onClick = actions.approve,
-                                        variant = ButtonVariant.Default,
-                                        size = ButtonSize.Sm,
-                                        enabled = actionsEnabled,
-                                    ) {
-                                        Text(approveLabel)
-                                    }
-                                ApprovalConfirmation.Biometrics ->
-                                    Button(
-                                        onClick = actions.approve,
-                                        variant = ButtonVariant.Default,
-                                        size = ButtonSize.Sm,
-                                        enabled = actionsEnabled,
-                                    ) {
-                                        Icon(
-                                            Symbols.Rounded.Fingerprint,
-                                            size = 15.dp,
-                                            contentDescription = null,
-                                        )
-                                        Text(confirmation.defaultApproveLabel())
-                                    }
-                                ApprovalConfirmation.ScreenLock ->
-                                    Button(
-                                        onClick = actions.approve,
-                                        variant = ButtonVariant.Default,
-                                        size = ButtonSize.Sm,
-                                        enabled = actionsEnabled,
-                                    ) {
-                                        Icon(
-                                            Symbols.Rounded.Lock,
-                                            size = 14.dp,
-                                            contentDescription = null,
-                                        )
-                                        Text(confirmation.defaultApproveLabel())
-                                    }
-                                ApprovalConfirmation.NoScreenLock -> {
-                                    val setLockCb = actions.setScreenLock
-                                    if (setLockCb != null) {
-                                        Button(
-                                            onClick = setLockCb,
-                                            variant = ButtonVariant.Default,
-                                            size = ButtonSize.Sm,
-                                            enabled = actionsEnabled,
-                                        ) {
-                                            Icon(
-                                                Symbols.Rounded.Lock,
-                                                size = 14.dp,
-                                                contentDescription = null,
-                                            )
-                                            Text(confirmation.defaultApproveLabel())
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        Button(
-                            onClick = actions.deny,
-                            variant = ButtonVariant.Outline,
-                            size = ButtonSize.Sm,
-                            enabled = actionsEnabled,
-                        ) {
-                            Text(denyLabel)
-                        }
-                        val editCb = actions.edit
-                        if (editCb != null) {
                             Button(
-                                onClick = editCb,
-                                variant = ButtonVariant.Ghost,
-                                size = ButtonSize.Sm,
+                                onClick = actions.deny,
+                                variant = ButtonVariant.Outline,
                                 enabled = actionsEnabled,
                             ) {
-                                Icon(Symbols.Rounded.Edit, size = 14.dp, contentDescription = null)
-                                Text(editLabel)
+                                Text(denyLabel)
                             }
+                        }
+                    } else if (confirmation == ApprovalConfirmation.Tap) {
+                        // Side by side, the approving one last, as in a dialog.
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            DenyButton(denyLabel, actions.deny, actionsEnabled, Modifier.weight(1f))
+                            AnswerButton(
+                                approveLabel,
+                                actions.approve,
+                                actionsEnabled,
+                                Modifier.weight(1f),
+                            )
+                        }
+                    } else {
+                        // The label names the prompt that opens, too long to share a line.
+                        if (confirmation == ApprovalConfirmation.NoScreenLock) {
+                            val setLockCb = actions.setScreenLock
+                            if (setLockCb != null) {
+                                AnswerButton(
+                                    confirmation.defaultApproveLabel(),
+                                    setLockCb,
+                                    actionsEnabled,
+                                    symbol = Symbols.Rounded.Lock,
+                                )
+                            }
+                        } else {
+                            AnswerButton(
+                                confirmation.defaultApproveLabel(),
+                                actions.approve,
+                                actionsEnabled,
+                                symbol =
+                                    if (confirmation == ApprovalConfirmation.Biometrics) {
+                                        Symbols.Rounded.Fingerprint
+                                    } else {
+                                        Symbols.Rounded.Lock
+                                    },
+                            )
+                        }
+                        DenyButton(denyLabel, actions.deny, actionsEnabled)
+                    }
+                    val editCb = actions.edit
+                    if (editCb != null) {
+                        Button(
+                            onClick = editCb,
+                            variant = ButtonVariant.Ghost,
+                            enabled = actionsEnabled,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Icon(Symbols.Rounded.Edit, size = 18.dp, contentDescription = null)
+                            Text(editLabel)
                         }
                     }
                 }
@@ -343,7 +311,7 @@ public fun ApprovalCard(
                         symbol =
                             if (dec == ApprovalDecision.Approved) Symbols.Rounded.CheckCircle
                             else Symbols.Rounded.Cancel,
-                        size = 16.dp,
+                        size = 20.dp,
                         tint =
                             if (dec == ApprovalDecision.Approved) Lens.colors.green
                             else Lens.colors.mutedForeground,
@@ -351,7 +319,7 @@ public fun ApprovalCard(
                     )
                     Text(
                         text = if (dec == ApprovalDecision.Approved) "Approved" else "Denied",
-                        style = Lens.typography.caption1.copy(fontWeight = FontWeight.Medium),
+                        style = Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium),
                         color =
                             if (dec == ApprovalDecision.Approved) Lens.colors.green
                             else Lens.colors.mutedForeground,
@@ -370,8 +338,40 @@ public fun ApprovalCard(
     )
 }
 
+/** The button that says yes. */
 @Ui
-private fun UntrustedSourceBadge(pending: Boolean) {
+private fun AnswerButton(
+    label: String,
+    @Once onClick: () -> Unit,
+    enabled: Boolean,
+    @Once modifier: Modifier = Modifier.fillMaxWidth(),
+    symbol: Symbol? = null,
+) {
+    Button(onClick = onClick, enabled = enabled, modifier = modifier) {
+        if (symbol != null) Icon(symbol, size = 20.dp, contentDescription = null)
+        Text(label)
+    }
+}
+
+@Ui
+private fun DenyButton(
+    @Once label: String,
+    @Once onClick: () -> Unit,
+    enabled: Boolean,
+    @Once modifier: Modifier = Modifier.fillMaxWidth(),
+) {
+    Button(
+        onClick = onClick,
+        variant = ButtonVariant.Outline,
+        enabled = enabled,
+        modifier = modifier,
+    ) {
+        Text(label)
+    }
+}
+
+@Ui
+private fun OutsideContentBadge(pending: Boolean) {
     if (pending) {
         Box(
             modifier =
@@ -384,13 +384,13 @@ private fun UntrustedSourceBadge(pending: Boolean) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "Untrusted source",
+                text = "Outside content",
                 style = Lens.typography.caption1.copy(fontWeight = FontWeight.SemiBold),
                 color = Lens.colors.orange,
             )
         }
     } else {
-        Badge(text = "Untrusted source", variant = BadgeVariant.Outline)
+        Badge(text = "Outside content", variant = BadgeVariant.Outline)
     }
 }
 

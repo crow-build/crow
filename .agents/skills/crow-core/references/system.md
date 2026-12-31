@@ -95,6 +95,13 @@ Needs `android.system.assistant: true` (emits `CrowVoiceInteractionService`, `Cr
 - **Copy-before-finish & security:** `CrowShareActivity` accepts only external `content://` URIs (blocking non-`content://` schemes, own-app authorities, and own-UID descriptors via `Os.fstat`), copies up to 8 streams (25 MB cap each) on `Dispatchers.IO` into `cacheDir/crow-shares/<id>/` with header magic-byte MIME sniffing before finishing, and forwards only a single-use `EXTRA_SHARE_TOKEN` to `CrowActivity` (never replayed on Recents or saved-state restore).
 - **Push-only API (`process.shares`):** `shares.onShare { share -> ... }` delivers cold and warm `IncomingShare` payloads (text capped at 64 KiB, subject at 512 chars, single `http(s)` `url` extraction, app-owned `streams: List<SharedStream>`, `droppedStreamCount`, `truncated`, Direct Share `shortcutId` with automatic `reportShortcutUsed`). Holds at most one undelivered share until a handler attaches, then delivers once. Call `share.release()` when done to delete cached files immediately (unreleased files are swept after 24 h). Test with `FakeShares` (`send`, `deliveredShares`, `releasedIds`, `heldUndeliveredShare`).
 
+## 6e-2. Photos in, files out
+
+- **Photo picker:** `ActivityContracts.PickImages(max)` (in `crow-ui`) opens the system picker with no permission; the result is a `List<Uri>`, empty when nothing was picked. Copy the pictures soon: access ends with the process.
+- **Share a file:** `context.shareFile(file, mimeType, ...)` opens the share sheet for an app-private file (suspending; no `FileProvider` to declare).
+- **Save to the gallery:** `context.saveImageToGallery(file, ...)`; hide the button when `canSaveImageToGallery` is false.
+- **Open a link:** `context.openUrl(url)` returns false when no app can open it. Never call `startActivity(ACTION_VIEW)` yourself.
+
 ## 6f. Dictation & Voice Recording (`process.dictation`, `process.voiceRecorder`)
 
 - **Manifest:** declare `android.permission.RECORD_AUDIO` in `crow.jsonc` and ask for it (`appHost.requestPermission`) before the first `start`; without it the session fails at once with `DictationError.NoPermission`.
@@ -197,6 +204,8 @@ interface Permissions
     fun openAppSettings(): Boolean
 val ProcessHost.power: PowerState
 val ProcessHost.lastExit: ProcessExit?
+suspend fun Context.shareFile(file: File, mimeType: String, name: String = file.name, title: String? = null): Boolean
+suspend fun Context.saveImageToGallery(file: File, mimeType: String, name: String, album: String): Boolean
 val ProcessHost.shares: Shares
 fun AppShortcuts(process: ProcessHost? = untrack { LocalProcessHost.current }, build: ShortcutScope.() -> Unit)
 val ProcessHost.shortcuts: Shortcuts

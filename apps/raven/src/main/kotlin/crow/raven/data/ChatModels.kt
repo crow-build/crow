@@ -126,11 +126,13 @@ public enum class ChatEffort(
 }
 
 /**
- * Accent color picked in Settings, from Lens's accents; drives buttons, links and the send glass.
+ * Accent color picked in Settings; drives buttons, links and the send glass. [Raven] takes the open
+ * raven's own color, so each conversation looks like its raven. The others are Lens's accents, and
  * [Wallpaper] follows the wallpaper's hue through Lens (its [color] is the fallback when the device
  * reports no wallpaper colors).
  */
 public enum class ChatAccent(public val color: Int, public val label: String) {
+    Raven(0xFF4F46E5.toInt(), "Each raven's own"),
     Wallpaper(0xFF2563EB.toInt(), "Wallpaper"),
     Blue(0xFF2563EB.toInt(), "Blue"),
     Indigo(0xFF4F46E5.toInt(), "Indigo"),
@@ -143,6 +145,8 @@ public enum class ChatAccent(public val color: Int, public val label: String) {
 
 /** Theme appearance preference stored in Settings. */
 public enum class ThemeMode(public val label: String) {
+    /** Follows the phone. */
+    System("System"),
     Light("Light"),
     Dark("Dark"),
 }
@@ -225,6 +229,11 @@ public data class ChatMessage(
      * or `null` for normal replies. Shown as a `"From <senderLabel>"` tag above the reply text.
      */
     public val senderLabel: String? = null,
+    /**
+     * Pictures the person sent with this message, as paths in the raven's workspace
+     * (`"shared/photo.jpg"`), so they still resolve after a move to a new phone.
+     */
+    public val photos: List<String> = emptyList(),
     /**
      * The raven wrote this reply after reading outside content (`RAVEN-R7.md` §4), so a card in it
      * is marked with where it came from and confirms what it sends (`RAVEN-R10.md` §5).

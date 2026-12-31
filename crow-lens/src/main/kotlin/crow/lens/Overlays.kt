@@ -33,6 +33,7 @@ import crow.ui.PopupBase
 import crow.ui.PopupSide
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.ScrollState
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.Symbol
@@ -41,6 +42,7 @@ import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.balloonBackground
 import crow.ui.balloonGlass
+import crow.ui.clip
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.glass
@@ -50,6 +52,7 @@ import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.rovingFocus
 import crow.ui.rovingItem
+import crow.ui.verticalScroll
 import crow.ui.weight
 import crow.ui.width
 import crow.ui.widthIn
@@ -60,7 +63,8 @@ private val LocalLensMenuRoving: Context<RovingFocusState<Any>?> = contextOf(nul
 
 /**
  * Floating frosted Liquid Glass menu anchored to [anchor], sized to its items and dismissed by
- * outside taps, back, or Escape. Place [MenuItem]s and [MenuDivider]s inside [content].
+ * outside taps, back, or Escape. Place [MenuItem]s and [MenuDivider]s inside [content]; more than
+ * the screen has room for scroll.
  */
 @Ui
 public fun Menu(
@@ -105,7 +109,9 @@ public fun Menu(
                 Column(
                     Modifier.widthIn(min = 220.dp, max = 280.dp)
                         .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
+                        .clip(RoundedCornerShape(LensRadius.xxl))
                         .rovingFocus(roving)
+                        .verticalScroll(ScrollState())
                         .padding(horizontal = 6.dp, vertical = 6.dp)
                 ) {
                     content()

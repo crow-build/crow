@@ -24,6 +24,7 @@ import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.WindowInsetsType
+import crow.ui.align
 import crow.ui.background
 import crow.ui.clip
 import crow.ui.clipInsets
@@ -45,6 +46,7 @@ import crow.ui.semantics
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.weight
+import crow.ui.widthIn
 
 /**
  * A screen in Lens: [content] under a [topBar] (a [NavigationBar]) and over a [bottomBar] (a
@@ -149,21 +151,35 @@ public fun NavigationBar(
     }
 }
 
+private val SheetMaxWidth = 640.dp
+
 /**
  * Tactile Lens bottom sheet: a floating frosted Liquid Glass panel inset from the window's edges
  * with a centered grabber that transitions smoothly to a solid Zinc surface at full expansion.
  * Built strictly on core's headless [SheetBase] (drag physics, detents, nested scroll handoff,
  * predictive back, and scrim dismissal).
+ *
+ * [content] stops above the navigation bar. With [edgeToEdge] it reaches the panel's bottom edge
+ * instead, for a list that scrolls under the bar: give that list
+ * `windowInsets().asPaddingValues(WindowInsetsType.NavigationBars)` as its content padding, so its
+ * last row can still be scrolled clear of it.
+ *
+ * In a wide window the panel is centered, 640 dp at most.
  */
 @Ui
 public fun Sheet(
     @Once state: SheetState,
     @Once onDismissRequest: () -> Unit = { state.hide() },
     @Once showGrabber: Boolean = true,
+    @Once edgeToEdge: Boolean = false,
     @Once content: @Ui () -> Unit,
 ) {
     val shape = RoundedCornerShape(LensRadius.sheet)
-    SheetBase(state, onDismissRequest) {
+    SheetBase(
+        state,
+        onDismissRequest,
+        Modifier.align(Alignment.TopCenter).widthIn(max = SheetMaxWidth),
+    ) {
         Box(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
             // Liquid Glass at partial detents (sibling outside the content clip so its drop shadow
             // isn't clipped); fades to 0 alpha at full expansion so GlassSurface shuts off behind
@@ -201,7 +217,8 @@ public fun Sheet(
                     }
                     // The content gets the rest of the panel (bounded, so a list inside can
                     // scroll).
-                    Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()) {
+                    val body = Modifier.fillMaxWidth().weight(1f)
+                    Box(if (edgeToEdge) body else body.navigationBarsPadding()) {
                         LocalContentColor(derived { Lens.colors.label }) { content() }
                     }
                 }

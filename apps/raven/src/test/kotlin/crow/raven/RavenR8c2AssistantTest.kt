@@ -16,6 +16,7 @@ import crow.agent.FakeModelProvider
 import crow.agent.FileScopeStore
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.MessageTime
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
 import crow.agent.ModelRole
@@ -49,7 +50,8 @@ import crow.raven.safety.CapabilityMeta
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.PhonePermissions
 import crow.raven.safety.ReactiveScopeStore
-import crow.raven.settings.SettingsScreen
+import crow.raven.settings.SettingsPage
+import crow.raven.settings.SettingsPageScreen
 import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
@@ -597,7 +599,7 @@ class RavenR8c2AssistantTest {
                         assertTrue("URL: https://recipes.example/bread" in extBody, extBody)
                         assertTrue("[hidden:2fa-code]" in extBody, extBody)
                         assertFalse("849201" in extBody, "Raw OTP must never reach the model: $extBody")
-                        assertEquals("Summarize this page", userTurnMsgs[1].content)
+                        assertEquals("Summarize this page", MessageTime.unstamped(userTurnMsgs[1].content))
 
                         // Side-effect tool `write` paused tainted citing screen:com.android.chrome!
                         val replyMsg =
@@ -605,7 +607,7 @@ class RavenR8c2AssistantTest {
                         val approval = assertNotNull(replyMsg.approval.peek())
                         assertTrue(approval.untrusted, "Approval must be marked untrusted")
                         assertTrue(
-                            "screen text (com.android.chrome)" in approval.reason,
+                            "on screen in com.android.chrome" in approval.reason,
                             "Approval reason must cite screen source: ${approval.reason}",
                         )
                         assertFalse(
@@ -693,7 +695,7 @@ class RavenR8c2AssistantTest {
             val next = provider.recordedRequests[2].userTexts()
             val screenIdx = next.indexOfFirst { "Bread recipe" in it }
             assertTrue(screenIdx >= 0, "Screen event missing from the next run: $next")
-            assertEquals("Summarize this", next[screenIdx + 1])
+            assertEquals("Summarize this", MessageTime.unstamped(next[screenIdx + 1]))
         } finally {
             process.close()
         }
@@ -844,14 +846,14 @@ class RavenR8c2AssistantTest {
             headless(widthDp = 411, heightDp = 3600, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showSettings.value) {
-                            SettingsScreen(
+                            SettingsPageScreen(
+                                page = SettingsPage.Assistant,
                                 settings = graph.settings,
                                 keys = graph.keys,
+                                connector = graph.connector,
                                 models = graph.models,
                                 ravens = graph.ravens,
                                 reactiveScopes = graph.reactiveScopes,
-                                onOpenModels = {},
-                                onOpenPermissions = {},
                                 onBack = {},
                             )
                         }
@@ -882,9 +884,10 @@ class RavenR8c2AssistantTest {
                         findNodeByContentDescription(app, "Digital assistant")?.stateDescription?.toString(),
                     )
 
-                    // Switch "Include screen text when invoked" starts OFF, toggles ON and updates assistant.
+                    // The "Include screen text" row is one switch: it starts off, and a tap turns
+                    // it on for the assistant too.
                     val switchNode =
-                        assertNotNull(findNodeByContentDescription(app, "Include screen text when invoked"))
+                        assertNotNull(collectSemanticsNodes(app).singleOrNull { it.isCheckable })
                     val switchRect = Rect()
                     switchNode.getBoundsInScreen(switchRect)
                     assertTrue(
@@ -893,7 +896,7 @@ class RavenR8c2AssistantTest {
                     )
                     assertFalse(graph.settings.includeScreenText.peek())
                     assertFalse(fakeAssistant.screenTextEnabled)
-                    tapByContentDescription(app, "Include screen text when invoked")
+                    app.tap("Include screen text")
                     app.settle()
                     assertTrue(graph.settings.includeScreenText.peek())
                     assertTrue(fakeAssistant.screenTextEnabled)
@@ -920,7 +923,7 @@ class RavenR8c2AssistantTest {
             val roleSubsBeforeMatrix =
                 subscriberCount(fakePermissions.special(SpecialAccess.AssistantRole))
 
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2000, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showMatrix.value) {
                             PermissionsMatrixScreen(
@@ -940,7 +943,7 @@ class RavenR8c2AssistantTest {
                     chip.getBoundsInScreen(chipRect)
                     assertTrue(
                         chipRect.height() >= 48,
-                        "Assistant phone-permission chip height must be >= 48dp (was ${chipRect.height()})",
+                        "Assistant phone-permission row height must be >= 48dp (was ${chipRect.height()})",
                     )
                     assertEquals("Off, opens settings", chip.stateDescription?.toString())
 

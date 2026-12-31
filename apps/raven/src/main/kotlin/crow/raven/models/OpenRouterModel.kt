@@ -19,6 +19,8 @@ public data class OpenRouterModel(
     public val tools: Boolean,
     /** Takes `reasoning`: the effort setting applies. */
     public val reasoning: Boolean,
+    /** Takes pictures, or `null` in a list stored before Raven kept this (the next refresh says). */
+    public val images: Boolean? = null,
 ) {
     /**
      * The id's prefix, `anthropic` in `anthropic/claude-opus-5.5` (and in an alias's
@@ -44,6 +46,7 @@ internal object OpenRouterModels {
             val id = m.optString("id").takeIf { it.isNotBlank() } ?: continue
             val outputs = m.optJSONObject("architecture")?.optJSONArray("output_modalities")
             if (outputs != null && !outputs.contains("text")) continue
+            val inputs = m.optJSONObject("architecture")?.optJSONArray("input_modalities")
             val params = m.optJSONArray("supported_parameters")
             val pricing = m.optJSONObject("pricing")
             out +=
@@ -55,6 +58,7 @@ internal object OpenRouterModels {
                     completionPerMillion = pricing.perMillion("completion"),
                     tools = params?.contains("tools") == true,
                     reasoning = params?.contains("reasoning") == true,
+                    images = inputs?.contains("image"),
                 )
         }
         return out
@@ -73,6 +77,7 @@ internal object OpenRouterModels {
                     .putOpt("out", m.completionPerMillion)
                     .put("tools", m.tools)
                     .put("reasoning", m.reasoning)
+                    .putOpt("images", m.images)
             )
         }
         return array.toString()
@@ -95,6 +100,7 @@ internal object OpenRouterModels {
                     completionPerMillion = if (m.has("out")) m.getDouble("out") else null,
                     tools = m.optBoolean("tools"),
                     reasoning = m.optBoolean("reasoning"),
+                    images = if (m.has("images")) m.getBoolean("images") else null,
                 )
             }
         } catch (_: JSONException) {

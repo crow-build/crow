@@ -113,11 +113,15 @@ public class SheetState(
     public val openness: Float
         get() = progressTo(detents.minByOrNull { it.order() } ?: SheetDetent.Large)
 
-    /** From its lowest to its highest detent, 0 to 1 (a glass sheet turns solid toward the top). */
+    /**
+     * From its lowest to its highest detent, 0 to 1 (a glass sheet turns solid toward the top). A
+     * sheet with a single detent has no way between: 1 when that is [SheetDetent.Large], which
+     * covers the screen however it got there, and 0 for a lower one.
+     */
     public val expansion: Float
         get() {
             val sorted = detents.sortedBy { it.order() }
-            if (sorted.size < 2) return 0f
+            if (sorted.size < 2) return if (sorted.firstOrNull() == SheetDetent.Large) 1f else 0f
             val lo = drag.anchors.positionOf(sorted.first())
             val hi = drag.anchors.positionOf(sorted.last())
             val o = drag.offset

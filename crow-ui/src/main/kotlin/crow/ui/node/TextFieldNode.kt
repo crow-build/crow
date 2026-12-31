@@ -3,6 +3,7 @@ package crow.ui.node
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
+import android.text.TextDirectionHeuristics
 import android.text.InputType
 import crow.runtime.OffsetMapping
 import crow.runtime.OutputTransformation
@@ -99,6 +100,27 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
                 outputTransformation === PasswordTransformation ||
                 isPasswordInputType(inputType)
 
+    /**
+     * The [inputType] the keyboard is told. A field that is only masked on screen is a password to
+     * it too: a plain text field's words show in its suggestions.
+     */
+    internal val keyboardInputType: Int
+        get() {
+            if (!isPassword || isPasswordInputType(inputType)) return inputType
+            val plain =
+                inputType and
+                    (android.text.InputType.TYPE_MASK_VARIATION or
+                            android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+                        .inv()
+            return when (inputType and android.text.InputType.TYPE_MASK_CLASS) {
+                android.text.InputType.TYPE_CLASS_TEXT ->
+                    plain or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                android.text.InputType.TYPE_CLASS_NUMBER ->
+                    plain or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                else -> inputType // a phone pad has no password form, and no suggestions
+            }
+        }
+
     /** Called with the IME action (Done, Next, Search, …); returns whether it was handled. */
     public var onImeAction: ((action: Int) -> Boolean)? = null
         set(value) {
@@ -139,6 +161,10 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
             invalidateDraw()
         }
 
+    /**
+     * How far the line is moved left of the content's edge: positive once it's scrolled, negative
+     * when it fits and is centered or at the end.
+     */
     private var textScrollX = 0
     private var blinkStart = 0L
 
@@ -241,12 +267,11 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
     override fun placeCustomChildren(left: Int, top: Int) {
         val inner = measuredWidth - left - contentInsetRight
         if (singleLine) {
-            // Keep the caret inside the visible width.
-            val caret = textNode.caretX(toTransformed(state?.selection?.end ?: 0)).toInt()
-            if (caret - textScrollX > inner - CARET_WIDTH) textScrollX = caret - inner + CARET_WIDTH
-            if (caret < textScrollX) textScrollX = caret
-            textScrollX =
-                textScrollX.coerceIn(0, maxOf(0, textNode.measuredWidth - inner + CARET_WIDTH))
+            val room = inner - CARET_WIDTH - textNode.measuredWidth
+            if (room >= 0) {
+                // It all fits: place the line as Text would, by its alignment and direction.
+                textScrollX = -(room * alignedFraction()).toInt()
+            } else keepCaretVisible(inner)
         } else {
             textScrollX = 0
         }
@@ -255,6 +280,29 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         placeholderNode?.let { p ->
             p.moveTo(left, top)
             p.place()
+        }
+    }
+
+    /** Scrolls a line longer than the [inner] width so the caret is inside it. */
+    private fun keepCaretVisible(inner: Int) {
+        val caret = textNode.caretX(toTransformed(state?.selection?.end ?: 0)).toInt()
+        if (caret - textScrollX > inner - CARET_WIDTH) textScrollX = caret - inner + CARET_WIDTH
+        if (caret < textScrollX) textScrollX = caret
+        textScrollX = textScrollX.coerceIn(0, textNode.measuredWidth - inner + CARET_WIDTH)
+    }
+
+    /**
+     * How much of the free width goes left of a line that fits: none at the left edge, half when
+     * centered. Start is the right edge in an RTL layout and for a right-to-left text.
+     */
+    private fun alignedFraction(): Float {
+        val text = textNode.text
+        val startRight =
+            effectiveRtl() || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+        return when (textNode.style.align) {
+            TextNodeStyle.ALIGN_CENTER -> 0.5f
+            TextNodeStyle.ALIGN_END -> if (startRight) 0f else 1f
+            else -> if (startRight) 1f else 0f
         }
     }
 
@@ -295,8 +343,9 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         val offset = toTransformed(if (startHandle) sel.min else sel.max)
         val line = textNode.lineOf(offset)
         val density = hostOf(this)?.resources?.displayMetrics?.density ?: 1f
-        val radius = (HANDLE_RADIUS_DP * density).toInt().coerceAtLeast(6)
-        val cx = contentInsetLeft - textScrollX + textNode.caretX(offset).toInt()
+        val radius = SelectionHandles.radius(density).toInt()
+        val edge = contentInsetLeft - textScrollX + textNode.caretX(offset)
+        val cx = SelectionHandles.centerX(edge, radius.toFloat(), handleHangsLeft(startHandle)).toInt()
         val cy = contentInsetTop + textNode.lineBottom(line) + radius
         out[0] = cx
         out[1] = cy
@@ -311,14 +360,13 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
     public fun hitTestSelectionHandle(x: Int, y: Int): Int {
         val bounds = IntArray(3)
         val density = hostOf(this)?.resources?.displayMetrics?.density ?: 1f
-        val slop = (HANDLE_TOUCH_SLOP_DP * density).toInt().coerceAtLeast(14)
+        val reach = SelectionHandles.reach(density).toLong()
         var bestHandle = HANDLE_NONE
         var bestDistSq = Long.MAX_VALUE
         for (handle in intArrayOf(HANDLE_START, HANDLE_END)) {
             if (!selectionHandleBounds(startHandle = handle == HANDLE_START, bounds)) continue
             val dx = (x - bounds[0]).toLong()
             val dy = (y - bounds[1]).toLong()
-            val reach = (bounds[2] + slop).toLong()
             val distSq = dx * dx + dy * dy
             if (distSq <= reach * reach && distSq < bestDistSq) {
                 bestDistSq = distSq
@@ -342,8 +390,12 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         // Offset y upward by handle radius so the user's finger points cleanly at the text line
         // above the teardrop.
         val density = hostOf(this)?.resources?.displayMetrics?.density ?: 1f
-        val targetY = y - (HANDLE_RADIUS_DP * density).toInt()
-        val moved = offsetAt(x, targetY).coerceIn(0, s.text.length)
+        val radius = SelectionHandles.radius(density)
+        val targetY = y - radius.toInt()
+        // The finger is on the handle's middle, beside the edge it moves.
+        val hangsLeft = handleHangsLeft(startHandle = handle == HANDLE_START)
+        val targetX = if (hangsLeft) x + radius.toInt() else x - radius.toInt()
+        val moved = offsetAt(targetX, targetY).coerceIn(0, s.text.length)
         var activeHandle = handle
         val newStart: Int
         val newEnd: Int
@@ -504,31 +556,23 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
                 caretColor != TextNode.COLOR_UNSPECIFIED -> caretColor
                 else -> textNode.color
             }
-        paint.color = handleColor
         val b = IntArray(3)
-        if (selectionHandleBounds(startHandle = true, b)) {
-            drawTeardropHandle(canvas, ox + b[0], oy + b[1], b[2].toFloat(), isStart = true)
-        }
-        if (selectionHandleBounds(startHandle = false, b)) {
-            drawTeardropHandle(canvas, ox + b[0], oy + b[1], b[2].toFloat(), isStart = false)
+        for (startHandle in booleanArrayOf(true, false)) {
+            if (!selectionHandleBounds(startHandle, b)) continue
+            SelectionHandles.draw(
+                canvas,
+                ox + b[0],
+                oy + b[1],
+                b[2].toFloat(),
+                handleHangsLeft(startHandle),
+                handleColor,
+            )
         }
     }
 
-    private fun drawTeardropHandle(
-        canvas: Canvas,
-        cx: Float,
-        cy: Float,
-        r: Float,
-        isStart: Boolean,
-    ) {
-        // Circle bulb + pointed corner toward the selection edge (Material/Android teardrop).
-        canvas.drawCircle(cx, cy, r, paint)
-        if (isStart) {
-            canvas.drawRect(cx, cy - r, cx + r, cy, paint)
-        } else {
-            canvas.drawRect(cx - r, cy - r, cx, cy, paint)
-        }
-    }
+    /** The start handle hangs left of its edge and the end handle right, mirrored in RTL text. */
+    private fun handleHangsLeft(startHandle: Boolean): Boolean =
+        startHandle != textNode.isParagraphRtl
 
     public companion object {
         /** No selection handle hit. */
@@ -543,8 +587,6 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         private const val CARET_WIDTH = 4
         private const val UNDERLINE = 3f
         private const val BLINK_MILLIS = 500L
-        private const val HANDLE_RADIUS_DP = 9f
-        private const val HANDLE_TOUCH_SLOP_DP = 14f
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
         private fun isPasswordInputType(inputType: Int): Boolean {

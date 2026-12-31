@@ -19,6 +19,7 @@ import crow.raven.backend.ImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
 import crow.raven.backend.StreamHandle
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.conversation.ConversationState
 import crow.raven.data.ImageStore
@@ -42,6 +43,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.Test
@@ -137,7 +139,7 @@ class RavenR7fPrivacyReceiptTest {
 
         val sections = ReceiptFormatter.sections(receipts)
         assertEquals(2, sections.size)
-        assertEquals(listOf("System", "User"), sections[0].messages.map { it.roleLabel })
+        assertEquals(listOf("Instructions", "Message"), sections[0].messages.map { it.roleLabel })
         assertEquals(listOf("visa-main.number"), sections[0].messages[1].vaultPlaceholders)
         assertEquals(listOf("Image prompt"), sections[1].messages.map { it.roleLabel })
         assertEquals("A snowy owl at dusk", sections[1].messages.single().body)
@@ -410,6 +412,7 @@ class RavenR7fPrivacyReceiptTest {
                                 ravens = ravens,
                                 settings = chat.settings,
                                 keys = chat.keys,
+                                connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                                 onOpenRavens = {},
                                 onOpenMedia = {},
                                 onOpenSettings = {},
@@ -424,14 +427,14 @@ class RavenR7fPrivacyReceiptTest {
                     app.settle()
 
                     tapVisible(app, "Privacy receipt")
-                    awaitUiCondition(app) { onScreen(app, "API key header omitted") != null }
+                    awaitUiCondition(app) { onScreen(app, "except your API key") != null }
                     app.settle()
 
                     assertNotNull(onScreen(app, "2 turns · 1 image"))
-                    assertNotNull(onScreen(app, "Kept as placeholder — never sent"))
+                    assertNotNull(onScreen(app, "Vault details kept back"))
                     assertNotNull(onScreen(app, "Messages"))
                     assertNotNull(onScreen(app, "Raw JSON"))
-                    assertNotNull(onScreen(app, "Turn 1 · fake"))
+                    assertNotNull(onScreen(app, "Turn 1 · Offline demo"))
 
                     // Switch to Raw JSON and verify exact wire payload + Copy button.
                     tapVisible(app, "Raw JSON")
@@ -475,7 +478,7 @@ class RavenR7fPrivacyReceiptTest {
 
                     // Tapping the receipt row opens PrivacyReceiptSheet for that run!
                     tapVisible(app, "Sent image prompt to fal")
-                    awaitUiCondition(app) { onScreen(app, "API key header omitted") != null }
+                    awaitUiCondition(app) { onScreen(app, "except your API key") != null }
                     app.settle()
                     assertNotNull(onScreen(app, "2 turns · 1 image"))
                 }

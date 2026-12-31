@@ -100,6 +100,17 @@ class RavenR7bTaintAttributionTest {
         assertTrue(notif.canStartFresh)
         assertTrue("com.whatsapp" in notif.reason, notif.reason)
 
+        // By the app's own name when the phone knows it.
+        assertEquals(
+            "It read a notification from WhatsApp in this conversation; also: what was on screen in " +
+                "Bank. Start fresh to stop it asking.",
+            RavenReplies.approvalFor(
+                    pending(taintSources = listOf("notification:com.whatsapp", "screen:com.bank")),
+                    appName = { mapOf("com.whatsapp" to "WhatsApp", "com.bank" to "Bank")[it] },
+                )
+                .reason,
+        )
+
         val screen = RavenReplies.approvalFor(pending(taintSources = listOf("screen:com.example.bank")))
         assertTrue(screen.canStartFresh)
         assertTrue("com.example.bank" in screen.reason, screen.reason)
@@ -110,7 +121,9 @@ class RavenR7bTaintAttributionTest {
 
         val raven = RavenReplies.approvalFor(pending(taintSources = listOf("raven:shopping")))
         assertTrue(raven.canStartFresh)
-        assertTrue("shopping" in raven.reason, raven.reason)
+        // A raven that is gone has no name left, and its id says nothing to anyone.
+        assertTrue("another raven" in raven.reason, raven.reason)
+        assertFalse("shopping" in raven.reason, raven.reason)
 
         val shareHost = RavenReplies.approvalFor(pending(taintSources = listOf("share:example.com")))
         assertTrue(shareHost.canStartFresh)
@@ -129,7 +142,7 @@ class RavenR7bTaintAttributionTest {
         val shareImage = RavenReplies.approvalFor(pending(taintSources = listOf("share:image")))
         assertTrue(shareImage.canStartFresh)
         assertEquals(
-            "It received a shared image in this conversation. Start fresh to stop it asking.",
+            "It looked at a picture in this conversation. Start fresh to stop it asking.",
             shareImage.reason,
         )
 

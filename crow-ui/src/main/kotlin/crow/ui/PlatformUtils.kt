@@ -8,6 +8,7 @@ import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -111,6 +112,34 @@ public fun Context.shareText(text: String, title: String? = null): Boolean {
         }
         .getOrDefault(false)
 }
+
+/**
+ * Opens [url] in the app the person uses for it: a web page in their browser, `mailto:` in their
+ * mail app, `tel:` in the dialer.
+ *
+ * Only links another app offers to browsers are opened (Android's `CATEGORY_BROWSABLE`), so text
+ * from outside, such as a link in a chat message, can't reach an app's private screens. A URL
+ * without a scheme, and the `intent:`, `file:`, `content:` and `javascript:` schemes, are refused.
+ *
+ * Returns `true` if an app was started, or `false` if [url] was refused or nothing can open it.
+ */
+public fun Context.openUrl(url: String): Boolean {
+    val uri = Uri.parse(url.trim()).normalizeScheme()
+    val scheme = uri.scheme
+    if (scheme.isNullOrEmpty() || scheme in REFUSED_URL_SCHEMES) return false
+    val view =
+        Intent(Intent.ACTION_VIEW, uri).apply {
+            addCategory(Intent.CATEGORY_BROWSABLE)
+            if (this@openUrl !is Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+    return runCatching {
+            startActivity(view)
+            true
+        }
+        .getOrDefault(false)
+}
+
+private val REFUSED_URL_SCHEMES = setOf("intent", "android-app", "file", "content", "javascript", "data")
 
 /**
  * Process-scoped reactive connectivity monitor backed by Android's

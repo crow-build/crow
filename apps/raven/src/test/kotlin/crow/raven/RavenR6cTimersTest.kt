@@ -32,6 +32,7 @@ import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.settings.SettingsPage
 import crow.raven.timers.RavenTimers
 import crow.raven.timers.TimerFormatting
 import crow.runtime.TestProcessHost
@@ -293,7 +294,7 @@ class RavenR6cTimersTest {
                     fun scrollTo(text: String) {
                         repeat(8) {
                             val r = onScreen(text)
-                            if (r != null && r.bottom / app.density <= 780f) return
+                            if (r != null && r.bottom / app.density <= 870f) return
                             app.drag(200f, 700f, 200f, 300f)
                             app.settle()
                         }
@@ -310,16 +311,22 @@ class RavenR6cTimersTest {
                     app.settle()
 
                     assertNotNull(onScreen("Tea break"), "One-shot timer label must show")
-                    assertNotNull(onScreen("One-time · Exact"), "One-shot exact mode must show")
-                    assertNotNull(onScreen("Next:"), "Next firing time in local zone must show")
                     assertNotNull(onScreen("Inbox sweep"), "Recurring timer label must show")
-                    assertNotNull(onScreen("Every 2 hours · Flexible"), "Repeat interval and flexible mode must show")
+                    assertNotNull(onScreen("around "), "A timer that may run late says so")
+                    assertNotNull(onScreen("Every 2 hours"), "Repeat interval must show")
                     assertNotNull(onScreen("Broken sync"), "Paused timer must show")
-                    assertNotNull(onScreen("Paused"), "Paused badge must show")
                     assertNotNull(
-                        onScreen("Auto-paused after 3 consecutive failed runs"),
+                        onScreen("Paused: it failed 3 times in a row"),
                         "Paused-after-failures reason must show",
                     )
+
+                    // With the other two there's no room left in the day for it: it says so.
+                    tapRect(checkNotNull(onScreen("Start Broken sync again")))
+                    awaitCondition {
+                        app.settle()
+                        onScreen("Too many timers are running to start Broken sync again") != null
+                    }
+                    assertEquals(TimerStatus.Paused, h.timerStore.find(h.primaryId, paused.id)?.status)
 
                     // One-tap Cancel on Tea break removes it from store AND cancels OS alarm.
                     tapRect(checkNotNull(onScreen("Cancel Tea break")) { "No Cancel button for Tea break" })
@@ -330,6 +337,20 @@ class RavenR6cTimersTest {
                     }
                     app.settle()
                     assertNull(onScreen("Tea break"), "Cancelled timer must leave the sheet")
+
+                    // Starting it again clears the failures and schedules it with the OS.
+                    tapRect(checkNotNull(onScreen("Start Broken sync again")))
+                    awaitCondition {
+                        h.timerStore.find(h.primaryId, paused.id)?.status == TimerStatus.Active &&
+                            h.fakeWork.pendingWork.any {
+                                it.name == AndroidTimerScheduler.workName(h.primaryId, paused.id)
+                            }
+                    }
+                    awaitCondition {
+                        app.settle()
+                        onScreen("Paused") == null
+                    }
+                    assertNull(onScreen("Too many timers"), "Said once, not forever")
 
                     // Cancel the other two timers -> Work cancelled & empty state shown.
                     tapRect(checkNotNull(onScreen("Cancel Inbox sweep")))
@@ -536,7 +557,7 @@ class RavenR6cTimersTest {
 
         createHarness(provider, exactAllowed = true).use { h ->
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = h.process) {
-                    RavenRoot(h.graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(h.graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Notifications))
                 }
                 .use { app ->
                     app.settle()
@@ -659,9 +680,25 @@ class RavenR6cTimersTest {
                 consecutiveFailures = 3,
                 pauseReason = "Auto-paused after 3 consecutive failed runs",
             )
-        assertEquals("Every hour · Exact", TimerFormatting.formatDetailsLine(activeTimer))
+        assertEquals(
+            "Today, 14:30 · Every hour",
+            TimerFormatting.formatDetailsLine(activeTimer, now, zone, Locale.UK),
+        )
+        assertEquals(
+            "Today, around 14:30 · Every hour",
+            TimerFormatting.formatDetailsLine(activeTimer.copy(exact = false), now, zone, Locale.UK),
+        )
+        assertEquals(
+            "Today, 14:30",
+            TimerFormatting.formatDetailsLine(
+                activeTimer.copy(schedule = TimerSchedule.OneShot(sameDay)),
+                now,
+                zone,
+                Locale.UK,
+            ),
+        )
         assertNull(TimerFormatting.formatPauseNotice(activeTimer))
-        assertEquals("Auto-paused after 3 consecutive failed runs", TimerFormatting.formatPauseNotice(pausedTimer))
+        assertEquals("Paused: it failed 3 times in a row", TimerFormatting.formatPauseNotice(pausedTimer))
         assertEquals("None", TimerFormatting.countSummary(emptyList()))
         assertEquals("1 timer", TimerFormatting.countSummary(listOf(activeTimer)))
         assertEquals("2 timers · 1 paused", TimerFormatting.countSummary(listOf(activeTimer, pausedTimer)))

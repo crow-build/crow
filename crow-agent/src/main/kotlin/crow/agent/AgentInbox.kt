@@ -85,6 +85,12 @@ public sealed interface InboxEvent {
          * [InterAgentTools.MAX_HOPS].
          */
         val hopCount: Int = 0,
+        /**
+         * Pictures the model should see with [text], already in the agent's workspace. They come in
+         * only this way, as outside content: a picture can hold written instructions as easily as a
+         * web page can, whoever attached it.
+         */
+        val images: List<AgentImage> = emptyList(),
     ) : InboxEvent {
         init {
             require(hopCount >= 0) { "hopCount must be non-negative: $hopCount" }
@@ -376,6 +382,10 @@ public class FileAgentInbox(
                                 event.hopCount
                                     .takeIf { it > 0 }
                                     ?.let { "hopCount" to num(it.toLong()) },
+                                // Omitted when empty, like the two above.
+                                event.images
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.let { "images" to AgentJsonCodec.encodeImages(it) },
                             )
                             .toTypedArray()
                     )
@@ -435,6 +445,7 @@ public class FileAgentInbox(
                             o.optLong("hopCount")?.toInt()?.also {
                                 check(it >= 0) { "Negative hopCount: $it" }
                             } ?: 0,
+                        images = AgentJsonCodec.decodeImages(o),
                     )
                 "ui_tool_request" ->
                     InboxEvent.UiToolRequest(

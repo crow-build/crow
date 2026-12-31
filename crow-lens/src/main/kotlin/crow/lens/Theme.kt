@@ -219,20 +219,38 @@ internal fun luminance(color: Int): Float = ColorContrast.relativeLuminance(colo
 /**
  * Lens's type scale in scalable `sp` units so Android's system font scale applies automatically.
  * Text colors are inherited from [LocalContentColor], not baked into the style.
+ *
+ * Titles are tracked tighter as they grow, since a face spaced for reading looks loose when large.
+ * Reading sizes keep the font's own spacing, which also keeps their text on the fast measuring
+ * path. Every line height is a whole number of sp, about 1.5 times the size for reading and closer
+ * for titles, so text of different sizes keeps one rhythm.
  */
 public class LensTypography(
-    public val largeTitle: TextStyle = TextStyle(fontSizeSp = 32f, fontWeight = FontWeight.Bold),
-    public val title1: TextStyle = TextStyle(fontSizeSp = 26f, fontWeight = FontWeight.Bold),
-    public val title2: TextStyle = TextStyle(fontSizeSp = 22f, fontWeight = FontWeight.SemiBold),
-    public val title3: TextStyle = TextStyle(fontSizeSp = 19f, fontWeight = FontWeight.SemiBold),
-    public val headline: TextStyle = TextStyle(fontSizeSp = 16f, fontWeight = FontWeight.SemiBold),
-    public val body: TextStyle = TextStyle(fontSizeSp = 16f),
-    public val callout: TextStyle = TextStyle(fontSizeSp = 15f),
-    public val subheadline: TextStyle = TextStyle(fontSizeSp = 14f),
-    public val footnote: TextStyle = TextStyle(fontSizeSp = 13f),
-    public val caption1: TextStyle = TextStyle(fontSizeSp = 12f),
-    public val caption2: TextStyle = TextStyle(fontSizeSp = 11f),
+    public val largeTitle: TextStyle = type(32f, 38f, FontWeight.Bold, tracking = -0.7f),
+    public val title1: TextStyle = type(26f, 32f, FontWeight.Bold, tracking = -0.5f),
+    public val title2: TextStyle = type(22f, 28f, FontWeight.SemiBold, tracking = -0.35f),
+    public val title3: TextStyle = type(19f, 25f, FontWeight.SemiBold, tracking = -0.2f),
+    public val headline: TextStyle = type(16f, 22f, FontWeight.SemiBold),
+    public val body: TextStyle = type(16f, 24f),
+    public val callout: TextStyle = type(15f, 22f),
+    public val subheadline: TextStyle = type(14f, 20f),
+    public val footnote: TextStyle = type(13f, 18f),
+    public val caption1: TextStyle = type(12f, 16f),
+    public val caption2: TextStyle = type(11f, 14f),
 )
+
+private fun type(
+    size: Float,
+    lineHeight: Float,
+    weight: FontWeight = FontWeight.Normal,
+    tracking: Float = Float.NaN,
+): TextStyle =
+    TextStyle(
+        fontSizeSp = size,
+        fontWeight = weight,
+        lineHeightSp = lineHeight,
+        letterSpacingSp = tracking,
+    )
 
 /**
  * Lens's corner radii (dp), the only corners Lens components use. A text control's corner is about

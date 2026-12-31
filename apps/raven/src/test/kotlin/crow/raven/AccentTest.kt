@@ -22,4 +22,11 @@ class AccentTest {
             "a picked color ignores the wallpaper",
         )
     }
+
+    @Test
+    fun byDefaultEachRavenBringsItsColor() {
+        val emerald = 0xFF10B981.toInt()
+        assertEquals(emerald, resolveAccent(ChatAccent.Raven, wallpaper = null, raven = emerald))
+        assertEquals(ChatAccent.Blue.color, resolveAccent(ChatAccent.Blue, wallpaper = null, raven = emerald))
+    }
 }

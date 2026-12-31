@@ -514,15 +514,17 @@ internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Inte
     if (all.background != null) node.markBackground(stage)
     node.setShadowStage(stage)
     // Border width and shape are fixed at mount; its color may follow the states.
-    if (all.borderColor != null)
-        applyBorder(
-            node,
-            env,
-            (base.borderWidth ?: all.borderWidth ?: 1.dp).value,
-            0,
-            null,
-            base.shape ?: Shape.Rectangle,
-        )
+    val border =
+        if (all.borderColor != null)
+            applyBorder(
+                node,
+                env,
+                (base.borderWidth ?: all.borderWidth ?: 1.dp).value,
+                0,
+                null,
+                base.shape ?: Shape.Rectangle,
+            )
+        else null
 
     if (drawDynamic || layerDynamic) node.captureNodeOwner()
     if (drawDynamic) {
@@ -548,16 +550,16 @@ internal fun applyStyle(node: LNode, env: UiEnv, style: Style, interaction: Inte
                     (v.shape != prev.shape || v.borderWidth != prev.borderWidth)
             ) {
                 applyShape(node, env, v.shape)
-                if (all.borderColor != null)
-                    writeBorder(node, env, v.borderWidth.value, v.borderColor, v.shape)
-            } else if (all.borderColor != null) {
-                node.setBorderColor(v.borderColor)
+                if (border != null)
+                    writeBorder(border, node, env, v.borderWidth.value, v.borderColor, v.shape)
+            } else {
+                border?.applyInt(LNode.SLOT_BORDER, v.borderColor)
             }
         }
     } else {
         base.background?.let { node.setBackgroundColor(it()) }
         base.overlay?.let { node.animateOverlay(it(), null) }
-        base.borderColor?.let { node.setBorderColor(it()) }
+        base.borderColor?.let { border?.applyInt(LNode.SLOT_BORDER, it()) }
     }
 
     if (layerDynamic) {

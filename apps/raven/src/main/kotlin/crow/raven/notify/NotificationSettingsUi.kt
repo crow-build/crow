@@ -10,7 +10,7 @@ import crow.lens.ListGroup
 import crow.lens.RadioGroup
 import crow.lens.RadioItem
 import crow.lens.SegmentedControl
-import crow.lens.Switch
+import crow.lens.SwitchRow
 import crow.raven.data.ChatSettings
 import crow.raven.data.RavenNotificationOverride
 import crow.raven.data.formatMinuteOfDay
@@ -119,7 +119,7 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
         process?.permissions?.status(RavenNotifications.POST_NOTIFICATIONS_PERMISSION)
 
     ListGroup(
-        header = "NOTIFICATIONS",
+        header = "When ravens speak up",
         footer =
             "Direct replies alert right away. Proactive alerts respect each raven's daily limit, Do Not Disturb, and quiet hours.",
     ) {
@@ -179,28 +179,18 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
 
             SectionHairline()
 
-            Row(
-                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Quiet hours", style = Lens.typography.body)
-                    Text(
-                        if (settings.quietHoursEnabled.value) {
-                            "${formatMinuteOfDay(settings.quietHoursStartMinute.value)} – ${formatMinuteOfDay(settings.quietHoursEndMinute.value)}"
-                        } else {
-                            "Off · Android Do Not Disturb still applies"
-                        },
-                        style = Lens.typography.subheadline,
-                        color = Lens.colors.mutedForeground,
-                    )
-                }
-                Switch(
-                    modifier = Modifier.contentDescription("Quiet hours"),
-                    checked = settings.quietHoursEnabled.value,
-                    onCheckedChange = { enabled -> settings.quietHoursEnabled.value = enabled },
-                )
-            }
+            SwitchRow(
+                title = "Quiet hours",
+                subtitle =
+                    if (settings.quietHoursEnabled.value) {
+                        "${formatMinuteOfDay(settings.quietHoursStartMinute.value)} – ${formatMinuteOfDay(settings.quietHoursEndMinute.value)}"
+                    } else {
+                        "Off · Android Do Not Disturb still applies"
+                    },
+                checked = settings.quietHoursEnabled.value,
+                onCheckedChange = { enabled -> settings.quietHoursEnabled.value = enabled },
+                divider = false,
+            )
 
             if (settings.quietHoursEnabled.value) {
                 SectionHairline()
@@ -250,7 +240,7 @@ internal fun RavenNotificationRow(
     val process = LocalProcessHost.current
     val appHost = LocalAppHost.current
 
-    ListGroup(header = "NOTIFICATIONS", footer = "Overrides Settings for this raven.") {
+    ListGroup(header = "Notifications", footer = "Overrides Settings for this raven.") {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth()
@@ -273,8 +263,8 @@ internal fun RavenNotificationRow(
                     symbol =
                         if (expanded.value) Symbols.Rounded.KeyboardArrowDown
                         else Symbols.Rounded.ChevronRight,
-                    size = 20.dp,
-                    tint = Lens.colors.mutedForeground,
+                    size = 22.dp,
+                    tint = Lens.colors.tertiaryLabel,
                     contentDescription = null,
                 )
             }

@@ -63,6 +63,12 @@ public data class AttachedScreenContext(
 }
 
 /**
+ * One-shot request to show message [messageId] with the first of [find] that it reads selected: a
+ * search result being opened. Not a data class, so opening the same result again counts as new.
+ */
+internal class MessageFocusRequest(val messageId: String, val find: List<String>)
+
+/**
  * One-shot focus request telling `ConversationScreen` to focus the composer `TextField` when
  * opened via `raven://assistant[?token=<id>]` (`RAVEN-R8.md` §4.2).
  */

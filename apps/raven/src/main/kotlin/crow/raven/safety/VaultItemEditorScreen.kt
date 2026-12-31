@@ -6,23 +6,27 @@ import crow.agent.VaultItemDescriptor
 import crow.agent.VaultItemKind
 import crow.agent.VaultItemPolicy
 import crow.agent.android.VaultFieldReadResult
-import crow.lens.Badge
-import crow.lens.BadgeVariant
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
-import crow.lens.Input
 import crow.lens.Lens
-import crow.lens.LensRadius
-import crow.lens.Switch
-import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.StatusBarGlass
+import crow.lens.ListGroup
+import crow.lens.ListRow
+import crow.lens.ListTextArea
+import crow.lens.ListTextField
+import crow.lens.SelectRow
+import crow.lens.SwitchRow
+import crow.raven.chrome.GroupedPage
+import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
 import crow.runtime.For
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.PasswordTransformation
+import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.runtime.bindTo
+import crow.signals.Signal
 import crow.signals.currentCoroutineScope
 import crow.signals.effect
 import crow.signals.getValue
@@ -31,45 +35,39 @@ import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.store.SecretKeyTier
 import crow.symbols.Symbols
-import crow.symbols.rounded.ArrowBack
+import crow.symbols.rounded.Apps
+import crow.symbols.rounded.Close
+import crow.symbols.rounded.Edit
+import crow.symbols.rounded.Fingerprint
+import crow.symbols.rounded.Lock
+import crow.symbols.rounded.Public
+import crow.symbols.rounded.Raven
 import crow.system.BiometricAvailability
 import crow.system.BiometricRequest
 import crow.system.BiometricResult
 import crow.system.biometrics
-import crow.ui.Alignment
-import crow.ui.Arrangement
-import crow.ui.Box
-import crow.ui.Column
-import crow.ui.FlowRow
-import crow.ui.FontWeight
+import crow.ui.Capitalization
+import crow.ui.Icon
+import crow.ui.ImeAction
+import crow.ui.KeyboardOptions
+import crow.ui.KeyboardType
+import crow.ui.LiveRegion
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
-import crow.ui.Row
-import crow.ui.ScrollState
 import crow.ui.SecureWindow
+import crow.ui.SheetDetent
+import crow.ui.SheetState
+import crow.ui.Symbol
 import crow.ui.Text
-import crow.ui.align
+import crow.ui.appContext
 import crow.ui.background
-import crow.ui.border
-import crow.ui.clickable
 import crow.ui.contentDescription
 import crow.ui.dp
-import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.imePadding
-import crow.ui.minimumTouchTarget
-import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.semantics
-import crow.ui.statusBarsPadding
-import crow.ui.verticalScroll
-import crow.ui.weight
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-private val EditorCardShape = RoundedCornerShape(LensRadius.lg)
-private val KindChipShape = RoundedCornerShape(LensRadius.sm)
 
 /**
  * Create/edit screen for one encrypted vault item (`RAVEN-R7.md` §§6, 8):
@@ -81,7 +79,8 @@ private val KindChipShape = RoundedCornerShape(LensRadius.sm)
  *   in `meta.json` without prompting for biometrics, and gates secret-field re-entry behind
  *   biometric/screen-lock confirmation.
  * - Refuses saving locked items on lockless devices ([BiometricAvailability.NoDeviceLock]) with a
- *   direct link to Android Security Settings (Review Decision 6).
+ *   direct link to Android's security settings (Review Decision 6).
+ * - Tells the keyboard not to remember any of it.
  */
 @Ui
 internal fun VaultItemEditorScreen(
@@ -91,6 +90,7 @@ internal fun VaultItemEditorScreen(
     @Once onSaved: () -> Unit,
     @Once onBack: () -> Unit,
     @Once clock: () -> Long = System::currentTimeMillis,
+    @Once apps: InstalledApps? = null,
 ) {
     SecureWindow()
 
@@ -99,8 +99,14 @@ internal fun VaultItemEditorScreen(
 
     val selectedKind = signal(VaultItemKind.Login)
     val labelState = signal("")
-    val domainsState = signal("")
-    val appsState = signal("")
+    val domains = signal<List<String>>(emptyList())
+    // A website typed but not added yet; saving adds it too.
+    val newDomain = signal("")
+    val allowedApps = signal<Set<String>>(emptySet())
+    val installed = apps ?: InstalledApps.of(appContext())
+    val phoneApps = signal<List<NotificationAppInfo>>(emptyList())
+    val appPicker = SheetState(detents = listOf(SheetDetent.Large))
+    scope.launch { phoneApps.value = installed.load() }
     val allowUnbound = signal(false)
     val requireApproval = signal(true)
     val requireBiometrics = signal(true)
@@ -146,8 +152,8 @@ internal fun VaultItemEditorScreen(
                         existingTier.value = tier
                         selectedKind.value = desc.kind
                         labelState.value = desc.label
-                        domainsState.value = desc.bindings.allowedDomains.sorted().joinToString(", ")
-                        appsState.value = desc.bindings.allowedApps.sorted().joinToString(", ")
+                        domains.value = desc.bindings.allowedDomains.sorted()
+                        allowedApps.value = desc.bindings.allowedApps
                         allowUnbound.value = desc.bindings.allowUnbound
                         requireApproval.value = desc.policy.requireApproval
                         requireBiometrics.value = desc.policy.requireBiometrics
@@ -183,32 +189,31 @@ internal fun VaultItemEditorScreen(
         errorText.value = null
     }
 
-    fun parseBindings(kind: VaultItemKind): VaultBinding? {
-        val rawDomains = VaultMeta.splitEntries(domainsState.peek())
-        val normalizedDomains = LinkedHashSet<String>()
-        for (raw in rawDomains) {
-            val norm = VaultDomains.normalizeDomain(raw)
-            if (norm == null) {
-                errorText.value = "Invalid website domain: '$raw'. Enter bare hosts like amazon.com."
-                return null
+    /** Moves the websites typed into the field to the list, or says what is wrong with one. */
+    fun addTypedDomains(): Boolean {
+        val added = domains.peek().toMutableList()
+        for (raw in VaultMeta.splitEntries(newDomain.peek())) {
+            val domain = VaultDomains.normalizeDomain(raw)
+            if (domain == null) {
+                errorText.value = "“$raw” isn't a website. Write it like amazon.com."
+                return false
             }
-            normalizedDomains += norm
+            if (domain !in added) added += domain
         }
-        val rawApps = VaultMeta.splitEntries(appsState.peek())
-        val normalizedApps = LinkedHashSet<String>()
-        for (raw in rawApps) {
-            val norm = VaultDomains.normalizePackageName(raw)
-            if (norm == null) {
-                errorText.value = "Invalid Android package name: '$raw'."
-                return null
-            }
-            normalizedApps += norm
-        }
+        errorText.value = null
+        domains.value = added
+        newDomain.value = ""
+        return true
+    }
+
+    fun bindingsFor(kind: VaultItemKind): VaultBinding? {
+        if (!addTypedDomains()) return null
         return VaultBinding(
-            allowedDomains = normalizedDomains,
-            allowedApps = normalizedApps,
-            allowUnbound = if (kind.isHighValue) false else allowUnbound.peek(),
-        ).enforcedFor(kind)
+                allowedDomains = domains.peek().toSet(),
+                allowedApps = allowedApps.peek(),
+                allowUnbound = if (kind.isHighValue) false else allowUnbound.peek(),
+            )
+            .enforcedFor(kind)
     }
 
     fun unlockFieldsForEditing() {
@@ -284,7 +289,7 @@ internal fun VaultItemEditorScreen(
             errorText.value = "Give this item a name."
             return
         }
-        val bindings = parseBindings(kind) ?: return
+        val bindings = bindingsFor(kind) ?: return
         val policy =
             VaultItemPolicy(
                 allowedAgents = allowedAgents.peek(),
@@ -308,12 +313,12 @@ internal fun VaultItemEditorScreen(
                         val currentTier = existingTier.peek()
                         if (policy.requireBiometrics && currentTier == SecretKeyTier.Standard) {
                             errorText.value =
-                                "Unlock secret fields first to upgrade this item to biometric protection."
+                                "Unlock what's inside first, then lock it."
                             return@launch
                         }
                         if (!policy.requireBiometrics && currentTier != null && currentTier != SecretKeyTier.Standard) {
                             errorText.value =
-                                "Unlock secret fields first to remove biometric protection."
+                                "Unlock what's inside first to turn off its lock."
                             return@launch
                         }
                         reactiveVault.updatePolicyAsync(
@@ -328,7 +333,7 @@ internal fun VaultItemEditorScreen(
                     // Full save (create or re-encrypt fields)
                     if (existingId != null && !editingFieldsUnlocked.peek()) {
                         errorText.value =
-                            "Unlock secret fields first to rename or change encrypted values."
+                            "Unlock what's inside first to change it."
                         return@launch
                     }
 
@@ -338,7 +343,7 @@ internal fun VaultItemEditorScreen(
                         if (v.isNotEmpty()) collected[fieldName] = v
                     }
                     if (collected.isEmpty()) {
-                        errorText.value = "Enter at least one field value."
+                        errorText.value = "Fill in at least one field."
                         return@launch
                     }
 
@@ -484,339 +489,262 @@ internal fun VaultItemEditorScreen(
             }
     }
 
-    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
-        Column(
-            Modifier.fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .imePadding()
-                .verticalScroll(ScrollState())
-                .padding(top = 68.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // Kind selector (only editable when creating a new item)
+    GroupedPage(
+        title = if (existingId == null) "New item" else "Edit item",
+        onBack = onBack,
+    ) {
+        ListGroup {
             if (existingId == null) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Text(
-                        text = "TYPE",
-                        style = Lens.typography.caption1,
-                        color = Lens.colors.mutedForeground,
-                    )
-                    FlowRow(
-                        Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        for (kind in VaultItemKind.entries) {
-                            KindChip(
-                                label = VaultMeta.kindShortLabel(kind),
-                                selected = selectedKind.value == kind,
-                                onClick = { selectKind(kind) },
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Label & secret fields card
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .background(Lens.colors.card, EditorCardShape)
-                    .border(1.dp, Lens.colors.border, EditorCardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "Item details",
-                        style = Lens.typography.headline,
-                        color = Lens.colors.foreground,
-                    )
-                    Badge(
-                        text = VaultMeta.kindLabel(selectedKind.value),
-                        variant = BadgeVariant.Secondary,
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Label",
-                        style = Lens.typography.caption1,
-                        color = Lens.colors.mutedForeground,
-                    )
-                    Input(
-                        value = labelState,
-                        placeholder = "e.g. Visa main or Amazon login",
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Item label" },
-                    )
-                }
-
-                if (editingFieldsUnlocked.value) {
-                    val activeFields by { selectedKind.value.standardFieldNames }
-                    For(activeFields, key = { it }) { fieldName ->
-                        val state = fieldStates[fieldName] ?: signal("")
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(
-                                text = VaultMeta.fieldLabel(fieldName),
-                                style = Lens.typography.caption1,
-                                color = Lens.colors.mutedForeground,
-                            )
-                            if (VaultMeta.isSecretInputField(fieldName)) {
-                                Input(
-                                    value = state,
-                                    placeholder = VaultMeta.fieldLabel(fieldName),
-                                    outputTransformation = PasswordTransformation(),
-                                    modifier =
-                                        Modifier.fillMaxWidth().semantics {
-                                            contentDescription = "Field ${VaultMeta.fieldLabel(fieldName)}"
-                                        },
-                                )
-                            } else {
-                                Input(
-                                    value = state,
-                                    placeholder = VaultMeta.fieldLabel(fieldName),
-                                    modifier =
-                                        Modifier.fillMaxWidth().semantics {
-                                            contentDescription = "Field ${VaultMeta.fieldLabel(fieldName)}"
-                                        },
-                                )
-                            }
-                        }
-                    }
-                } else {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text(
-                            text = "Encrypted fields stay locked while you update ravens or website bindings.",
-                            style = Lens.typography.footnote,
-                            color = Lens.colors.mutedForeground,
-                        )
-                        Button(
-                            onClick = { unlockFieldsForEditing() },
-                            variant = ButtonVariant.Outline,
-                            size = ButtonSize.Sm,
-                        ) {
-                            Text("Unlock & edit secret fields")
-                        }
-                    }
-                }
-            }
-
-            // Website & app bindings card
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .background(Lens.colors.card, EditorCardShape)
-                    .border(1.dp, Lens.colors.border, EditorCardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Allowed websites & apps",
-                    style = Lens.typography.headline,
-                    color = Lens.colors.foreground,
+                SelectRow(
+                    title = "Type",
+                    items = VaultItemKind.entries.map(VaultMeta::kindLabel),
+                    selected = selectedKind.value.ordinal,
+                    onSelect = { selectKind(VaultItemKind.entries[it]) },
                 )
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Websites (comma-separated bare domains)",
-                        style = Lens.typography.caption1,
-                        color = Lens.colors.mutedForeground,
-                    )
-                    Input(
-                        value = domainsState,
-                        placeholder = "amazon.com, example.org",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    Text(
-                        text = "Android apps (comma-separated package names)",
-                        style = Lens.typography.caption1,
-                        color = Lens.colors.mutedForeground,
-                    )
-                    Input(
-                        value = appsState,
-                        placeholder = "com.amazon.mShop.android.shopping",
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (selectedKind.value.isHighValue) {
-                    Text(
-                        text =
-                            "${VaultMeta.kindLabel(selectedKind.value)}s always require approval, biometrics/screen lock, and explicit website or app bindings.",
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.mutedForeground,
-                    )
-                } else {
-                    PolicySwitchRow(
-                        label = "Require approval",
-                        checked = requireApproval.value,
-                        onCheckedChange = { requireApproval.value = it },
-                    )
-                    PolicySwitchRow(
-                        label = "Require biometrics / screen lock",
-                        checked = requireBiometrics.value,
-                        onCheckedChange = { requireBiometrics.value = it },
-                    )
-                    PolicySwitchRow(
-                        label = "Allow unbound targets",
-                        checked = allowUnbound.value,
-                        onCheckedChange = { allowUnbound.value = it },
-                    )
-                }
             }
+            ListTextField(
+                label = "Name",
+                value = labelState,
+                placeholder = "What you call it",
+                labelWidth = FIELD_LABEL,
+                // Its name is sealed with what's inside.
+                enabled = editingFieldsUnlocked.value,
+                keyboardOptions =
+                    KeyboardOptions(imeAction = ImeAction.Next, capitalization = Capitalization.Words),
+                divider = false,
+            )
+        }
 
-            // Per-item raven allow-list card (least privilege: default none)
-            Column(
-                Modifier.fillMaxWidth()
-                    .padding(horizontal = 16.dp)
-                    .background(Lens.colors.card, EditorCardShape)
-                    .border(1.dp, Lens.colors.border, EditorCardShape)
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "Ravens that can access this item",
-                    style = Lens.typography.headline,
-                    color = Lens.colors.foreground,
-                )
-                Text(
-                    text = "Off by default. A raven cannot even see this item exists unless turned on here.",
-                    style = Lens.typography.footnote,
-                    color = Lens.colors.mutedForeground,
-                )
-                For(ravens.list.value, key = { it.id }) { raven ->
-                    val isAllowed by { raven.id in allowedAgents.value }
-                    PolicySwitchRow(
-                        label = raven.identity.name,
-                        checked = isAllowed,
-                        onCheckedChange = { allow ->
-                            val cur = allowedAgents.peek()
-                            allowedAgents.value = if (allow) cur + raven.id else cur - raven.id
-                        },
-                    )
-                }
-            }
-
-            // Error + optional Security Settings CTA
-            if (errorText.value != null) {
-                Column(
-                    Modifier.fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .background(Lens.colors.card, EditorCardShape)
-                        .border(1.dp, Lens.colors.destructive, EditorCardShape)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+        if (editingFieldsUnlocked.value) {
+            For(listOf(selectedKind.value), key = { it }) { kind ->
+                ListGroup(
+                    header = VaultMeta.kindLabel(kind),
+                    footer = "Encrypted on this phone. Your keyboard is asked not to remember it.",
                 ) {
-                    Text(
-                        text = errorText.value.orEmpty(),
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.destructive,
-                    )
-                    if (needsScreenLock.value) {
-                        Button(
-                            onClick = { process?.biometrics?.openSecuritySettings() },
-                            variant = ButtonVariant.Outline,
-                            size = ButtonSize.Sm,
-                        ) {
-                            Text("Open Security Settings")
-                        }
+                    val names = kind.standardFieldNames
+                    for ((index, name) in names.withIndex()) {
+                        VaultField(name, fieldStates[name] ?: signal(""), last = index == names.lastIndex)
                     }
                 }
             }
-
-            // Save button
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
-                Button(
-                    onClick = { save() },
-                    variant = ButtonVariant.Default,
-                    size = ButtonSize.Lg,
-                    enabled = !saving.value,
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text(
-                        text =
-                            when {
-                                saving.value -> "Saving…"
-                                existingId != null && !editingFieldsUnlocked.value ->
-                                    "Save access & bindings"
-                                else -> "Save to vault"
-                            }
-                    )
-                }
+        } else {
+            ListGroup(footer = "The name and what's inside stay locked while you change the rest.") {
+                ListRow(
+                    title = "Unlock to edit what's inside",
+                    onClick = { unlockFieldsForEditing() },
+                    leading = { EditorIcon(Symbols.Rounded.Lock) },
+                    divider = false,
+                )
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        ListGroup(
+            header = "Where it works",
+            footer = "Ravens can fill it in on these websites and in these apps only.",
+        ) {
+            For(domains.value, key = { it }) { domain ->
+                PlaceRow(
+                    title = domain,
+                    onRemove = { domains.value = domains.peek() - domain },
+                    leading = { EditorIcon(Symbols.Rounded.Public) },
+                )
+            }
+            ListTextField(
+                label = "Add website",
+                value = newDomain,
+                placeholder = "amazon.com",
+                labelWidth = FIELD_LABEL,
+                keyboardOptions =
+                    KeyboardOptions(
+                        type = KeyboardType.Uri,
+                        imeAction = ImeAction.Done,
+                        autoCorrect = false,
+                    ),
+                // Stays in the field for the next one.
+                onImeAction = {
+                    val more = newDomain.peek().isNotBlank()
+                    if (more) addTypedDomains()
+                    more
+                },
+            )
+            For(allowedApps.value.sorted(), key = { it }) { app ->
+                PlaceRow(
+                    title = phoneApps.value.find { it.packageName == app }?.label ?: app,
+                    onRemove = { allowedApps.value = allowedApps.peek() - app },
+                    leading = { AppIcon(app, installed.icon) },
+                )
+            }
+            ListRow(
+                title = "Choose apps",
+                onClick = { appPicker.show() },
+                leading = { EditorIcon(Symbols.Rounded.Apps) },
+                divider = false,
+            )
+        }
 
-        GlassActionPill(
-            symbol = Symbols.Rounded.ArrowBack,
-            contentDescription = "Back",
-            title = if (existingId == null) "New vault item" else "Edit vault item",
-            onClick = onBack,
-            modifier =
-                Modifier.align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+        ListGroup(header = "Protection") {
+            if (selectedKind.value.isHighValue) {
+                ListRow(
+                    title = "Asks you every time",
+                    subtitle = "Logins and cards always need your fingerprint, face or screen lock",
+                    leading = { EditorIcon(Symbols.Rounded.Fingerprint) },
+                    divider = false,
+                )
+            } else {
+                SwitchRow(
+                    title = "Ask me before each use",
+                    checked = requireApproval.value,
+                    onCheckedChange = { requireApproval.value = it },
+                )
+                SwitchRow(
+                    title = "Lock it",
+                    subtitle = "Opens with your fingerprint, face or screen lock",
+                    checked = requireBiometrics.value,
+                    onCheckedChange = { requireBiometrics.value = it },
+                )
+                SwitchRow(
+                    title = "Works anywhere",
+                    subtitle = "Not only on the websites and apps above",
+                    checked = allowUnbound.value,
+                    onCheckedChange = { allowUnbound.value = it },
+                    divider = false,
+                )
+            }
+        }
+
+        ListGroup(
+            header = "Ravens that can use it",
+            footer = "The others don't even know it exists.",
+        ) {
+            For(ravens.list.value, key = { it.id }) { raven ->
+                val ravenId = raven.id
+                SwitchRow(
+                    title = raven.identity.name,
+                    checked = ravenId in allowedAgents.value,
+                    onCheckedChange = { allow ->
+                        val now = allowedAgents.peek()
+                        allowedAgents.value = if (allow) now + ravenId else now - ravenId
+                    },
+                    leading = { RavenAvatar(identity = raven.identity, sizeDp = 30f) },
+                )
+            }
+        }
+
+        if (needsScreenLock.value) {
+            ScreenLockNeeded { process?.biometrics?.openSecuritySettings() }
+        } else if (errorText.value != null) {
+            Text(
+                errorText.value.orEmpty(),
+                style = Lens.typography.subheadline,
+                color = Lens.colors.destructive,
+                modifier =
+                    Modifier.padding(horizontal = 32.dp, vertical = 4.dp).semantics {
+                        liveRegion = LiveRegion.Polite
+                    },
+            )
+        }
+        Button(
+            onClick = { save() },
+            size = ButtonSize.Lg,
+            enabled = !saving.value,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        ) {
+            Text(if (saving.value) "Saving…" else "Save")
+        }
+    }
+    AppPickerSheet(
+        state = appPicker,
+        apps = phoneApps.value,
+        selected = allowedApps.value,
+        loadIcon = installed.icon,
+        onChange = { app, on ->
+            allowedApps.value = if (on) allowedApps.peek() + app else allowedApps.peek() - app
+        },
+    )
+}
+
+/** A website or app an item works in, with a button that takes it off. */
+@Ui
+private fun PlaceRow(title: String, @Once onRemove: () -> Unit, @Once leading: @Ui () -> Unit) {
+    ListRow(
+        title = title,
+        leading = leading,
+        trailing = {
+            Button(
+                onClick = onRemove,
+                variant = ButtonVariant.Ghost,
+                size = ButtonSize.Icon,
+                modifier = Modifier.contentDescription("Remove $title"),
+            ) {
+                Icon(
+                    Symbols.Rounded.Close,
+                    size = 20.dp,
+                    tint = Lens.colors.mutedForeground,
+                    contentDescription = null,
+                )
+            }
+        },
+    )
+}
+
+/** One part of an item: masked when it is a secret, with the keyboard that suits it. */
+@Ui
+private fun VaultField(@Once name: String, @Once value: Signal<String>, @Once last: Boolean) {
+    val label = VaultMeta.fieldLabel(name)
+    if (name == "body") {
+        val text = TextState(value.peek())
+        text.bindTo(value)
+        ListTextArea(
+            label = label,
+            state = text,
+            placeholder = "Anything you want to keep safe",
+            divider = !last,
+            keyboardOptions = keyboardFor(name),
+        )
+    } else {
+        ListTextField(
+            label = label,
+            value = value,
+            labelWidth = FIELD_LABEL,
+            divider = !last,
+            keyboardOptions = keyboardFor(name),
+            outputTransformation =
+                if (VaultMeta.isSecretInputField(name)) PasswordTransformation() else null,
         )
     }
+}
+
+private fun keyboardFor(field: String): KeyboardOptions {
+    val type =
+        when (field) {
+            "number",
+            "exp_month",
+            "exp_year",
+            "cvv" -> KeyboardType.Number
+            "password" -> KeyboardType.Password
+            "phone" -> KeyboardType.Phone
+            "email" -> KeyboardType.Email
+            else -> KeyboardType.Text
+        }
+    val names = setOf("holder_name", "full_name", "recipient", "line1", "line2", "city", "region", "country")
+    return KeyboardOptions(
+        type = type,
+        imeAction = if (field == "body" || field == "notes") ImeAction.Default else ImeAction.Next,
+        capitalization =
+            when (field) {
+                in names -> Capitalization.Words
+                "body", "notes" -> Capitalization.Sentences
+                else -> Capitalization.None
+            },
+        autoCorrect = false,
+        learning = false,
+    )
 }
 
 @Ui
-private fun KindChip(
-    label: String,
-    selected: Boolean,
-    @Once onClick: () -> Unit,
-) {
-    val bg by { if (selected) Lens.colors.accent else Lens.colors.card }
-    val borderColor by { if (selected) Lens.colors.accent else Lens.colors.border }
-    val textColor by { if (selected) Lens.colors.onAccent else Lens.colors.foreground }
-    Box(
-        Modifier.minimumTouchTarget()
-            .background(bg, KindChipShape)
-            .border(1.dp, borderColor, KindChipShape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(
-            text = label,
-            style =
-                if (selected) Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold)
-                else Lens.typography.subheadline,
-            color = textColor,
-        )
-    }
+private fun EditorIcon(@Once symbol: Symbol) {
+    Icon(symbol, size = 22.dp, tint = Lens.colors.mutedForeground, contentDescription = null)
 }
 
-@Ui
-private fun PolicySwitchRow(
-    label: String,
-    checked: Boolean,
-    @Once onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        Modifier.fillMaxWidth().minimumTouchTarget(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = label,
-            style = Lens.typography.body,
-            color = Lens.colors.foreground,
-            modifier = Modifier.weight(1f).padding(end = 12.dp),
-        )
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-            modifier = Modifier.semantics { contentDescription = label },
-        )
-    }
-}
+/** Room for the longest label, "Cardholder name". */
+private val FIELD_LABEL = 136.dp

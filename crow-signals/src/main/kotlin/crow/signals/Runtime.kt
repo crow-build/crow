@@ -62,6 +62,9 @@ internal object Runtime {
     @JvmField var nextId: Long = 0
     @JvmField var flushing: Boolean = false
 
+    /** Render effects making their first run right now (nested): what mounts UI. */
+    @JvmField var mounting: Int = 0
+
     /** The value whose read threw the last NotReady (see takeNotReadySource). */
     @JvmField var notReadySource: Read<*>? = null
     @JvmField var flushRequested: Boolean = false
@@ -135,10 +138,16 @@ internal class SettledEntry(val owner: Owner?, val block: () -> Unit)
  * callbacks.
  *
  * Calling [flush] while a flush is running is a no-op: the running flush picks up the new work.
+ * While a [renderEffect] makes its first run, which is how UI is mounted, a flush is requested
+ * instead of run: other effects would see, and change, what is still half built.
  * Errors from reactions that no [catchErrors] boundary handles are rethrown when the flush ends.
  */
 public fun flush() {
     if (Runtime.flushing) return
+    if (Runtime.mounting > 0) {
+        Runtime.requestFlush()
+        return
+    }
     Runtime.flushing = true
     Runtime.flushRequested = false
     val flushMark = inspectFlushStart()

@@ -25,6 +25,7 @@ import crow.agent.android.AgentHostEvent
 import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeImageBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.conversation.ConversationState
 import crow.raven.notify.RavenNotifications
@@ -53,6 +54,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -246,6 +248,7 @@ class RavenR7cBiometricApprovalTest {
                                 ravens = ravens,
                                 settings = chat.settings,
                                 keys = chat.keys,
+                                connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                                 onOpenRavens = {},
                                 onOpenMedia = {},
                                 onOpenSettings = {},

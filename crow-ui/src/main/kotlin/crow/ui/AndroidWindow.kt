@@ -6,7 +6,9 @@ package crow.ui
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Context
@@ -48,6 +50,44 @@ public object ActivityContracts {
 
         override fun parseResult(resultCode: Int, intent: Intent?): Uri? =
             if (resultCode == Activity.RESULT_OK) intent?.data else null
+    }
+
+    /**
+     * Opens the system photo picker for up to [max] pictures (at least 1). The person sees their
+     * whole gallery and the app gets only what they pick, so it needs no permission. The result is
+     * empty when they pick nothing.
+     *
+     * Android 13 and later have the photo picker built in; before that the document picker opens,
+     * showing pictures. It can't cap the choice, so the result is cut to [max]. Read the pictures
+     * soon: access to them ends with the app's process.
+     */
+    public class PickImages(private val max: Int) : ActivityContract<Unit, List<Uri>> {
+        init {
+            require(max > 0) { "Pick at least one picture" }
+        }
+
+        override fun createIntent(input: Unit): Intent =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                Intent(MediaStore.ACTION_PICK_IMAGES).apply {
+                    type = "image/*"
+                    // The picker refuses a limit of 1 (that's its default) or one above its own.
+                    val most = minOf(max, MediaStore.getPickImagesMaxLimit())
+                    if (most > 1) putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, most)
+                }
+            } else {
+                Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = "image/*"
+                    putExtra(Intent.EXTRA_ALLOW_MULTIPLE, max > 1)
+                }
+            }
+
+        override fun parseResult(resultCode: Int, intent: Intent?): List<Uri> {
+            if (resultCode != Activity.RESULT_OK || intent == null) return emptyList()
+            val clip = intent.clipData
+            val several = clip?.let { c -> List(c.itemCount) { c.getItemAt(it).uri } }.orEmpty().filterNotNull()
+            return several.ifEmpty { listOfNotNull(intent.data) }.distinct().take(max)
+        }
     }
 
     /**

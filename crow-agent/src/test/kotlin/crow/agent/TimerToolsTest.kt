@@ -985,6 +985,67 @@ class TimerToolsTest {
     }
 
     @Test
+    fun aPausedTimerStartsAgainInItsOwnRhythm() {
+        val (_, store, ids) = setupStore(TestAgentClock(BASE_TIME))
+        val agentId = ids.single()
+        val due = BASE_TIME + 60 * MINUTE_MS
+        val timer =
+            store
+                .create(
+                    agentId = agentId,
+                    label = "Hourly",
+                    prompt = "Check",
+                    schedule = TimerSchedule.Recurring(everyMinutes = 60, nextAtMillis = due),
+                    nowMillis = BASE_TIME,
+                )
+                .timer
+        repeat(3) { store.recordRunOutcome(agentId, timer.id, succeeded = false) }
+
+        // A day later: no failures held against it, and its next time is the first one after now, not
+        // everything it missed.
+        val later = due + 24 * 60 * MINUTE_MS + 5 * MINUTE_MS
+        val changes = ArrayList<TimerStoreChange>()
+        store.addListener { changes += it }
+        val resumed = assertNotNull(store.resume(agentId, timer.id, later))
+        assertEquals(TimerStatus.Active, resumed.status)
+        assertEquals(0, resumed.consecutiveFailures)
+        assertNull(resumed.pauseReason)
+        assertEquals(due + 25 * 60 * MINUTE_MS, resumed.schedule.nextAtMillis)
+        assertEquals(resumed, store.find(agentId, timer.id))
+        assertEquals(listOf<TimerStoreChange>(TimerStoreChange.Upserted(agentId, resumed)), changes)
+
+        // Again is harmless, and tells nobody.
+        assertEquals(resumed, store.resume(agentId, timer.id, later + 1L))
+        assertEquals(1, changes.size)
+        assertNull(store.resume(agentId, "tmr_gone", later))
+    }
+
+    @Test
+    fun resumingATimerNeedsRoomLikeANewOne() {
+        val (_, store, ids) = setupStore(TestAgentClock(BASE_TIME))
+        val agentId = ids.single()
+        fun every(minutes: Int, label: String) =
+            store
+                .create(
+                    agentId = agentId,
+                    label = label,
+                    prompt = "P",
+                    schedule = TimerSchedule.Recurring(minutes, BASE_TIME + 60 * MINUTE_MS),
+                    nowMillis = BASE_TIME,
+                )
+                .timer
+        val paused = every(1440, "Paused")
+        repeat(3) { store.recordRunOutcome(agentId, paused.id, succeeded = false) }
+        val others = List(TimerLimits.MAX_TIMERS_PER_AGENT) { every(1440, "Daily $it") }
+
+        assertFailsWith<ToolArgumentException> { store.resume(agentId, paused.id, BASE_TIME) }
+        assertEquals(TimerStatus.Paused, store.find(agentId, paused.id)?.status)
+
+        store.cancel(agentId, others.first().id)
+        assertEquals(TimerStatus.Active, store.resume(agentId, paused.id, BASE_TIME)?.status)
+    }
+
+    @Test
     fun dedupKeyRoundTripsTimerIds() {
         val key = TimerBudget.dedupKey("tmr_42", 1_767_225_600_000L)
         assertEquals("timer:tmr_42:1767225600000", key)

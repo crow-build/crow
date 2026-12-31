@@ -241,6 +241,14 @@ public final class crow/ui/ActivityContracts$PickFile : crow/ui/ActivityContract
 	public synthetic fun parseResult (ILandroid/content/Intent;)Ljava/lang/Object;
 }
 
+public final class crow/ui/ActivityContracts$PickImages : crow/ui/ActivityContract {
+	public fun <init> (I)V
+	public synthetic fun createIntent (Ljava/lang/Object;)Landroid/content/Intent;
+	public fun createIntent (Lkotlin/Unit;)Landroid/content/Intent;
+	public synthetic fun parseResult (ILandroid/content/Intent;)Ljava/lang/Object;
+	public fun parseResult (ILandroid/content/Intent;)Ljava/util/List;
+}
+
 public final class crow/ui/ActivityContracts$StartIntent : crow/ui/ActivityContract {
 	public static final field INSTANCE Lcrow/ui/ActivityContracts$StartIntent;
 	public fun createIntent (Landroid/content/Intent;)Landroid/content/Intent;
@@ -785,18 +793,29 @@ public final class crow/ui/DisclosureState {
 	public final fun toggle ()V
 }
 
-public final class crow/ui/Dp {
+public final class crow/ui/Dp : java/lang/Comparable {
 	public static final field Companion Lcrow/ui/Dp$Companion;
 	public static final synthetic fun box-impl (F)Lcrow/ui/Dp;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-nihZgGQ (F)I
+	public static fun compareTo-nihZgGQ (FF)I
 	public static fun constructor-impl (F)F
+	public static final fun div-HcPzOgQ (FF)F
+	public static final fun div-HcPzOgQ (FI)F
+	public static final fun div-nihZgGQ (FF)F
 	public fun equals (Ljava/lang/Object;)Z
 	public static fun equals-impl (FLjava/lang/Object;)Z
 	public static final fun equals-impl0 (FF)Z
 	public final fun getValue ()F
 	public fun hashCode ()I
 	public static fun hashCode-impl (F)I
+	public static final fun minus-Nq0MABs (FF)F
+	public static final fun plus-Nq0MABs (FF)F
+	public static final fun times-HcPzOgQ (FF)F
+	public static final fun times-HcPzOgQ (FI)F
 	public fun toString ()Ljava/lang/String;
 	public static fun toString-impl (F)Ljava/lang/String;
+	public static final fun unaryMinus-r2nrmko (F)F
 	public final synthetic fun unbox-impl ()F
 }
 
@@ -1436,18 +1455,20 @@ public final class crow/ui/KeyCodes {
 
 public final class crow/ui/KeyboardOptions {
 	public fun <init> ()V
-	public fun <init> (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;Z)V
-	public synthetic fun <init> (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZZ)V
+	public synthetic fun <init> (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()Lcrow/ui/KeyboardType;
 	public final fun component2 ()Lcrow/ui/ImeAction;
 	public final fun component3 ()Lcrow/ui/Capitalization;
 	public final fun component4 ()Z
-	public final fun copy (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;Z)Lcrow/ui/KeyboardOptions;
-	public static synthetic fun copy$default (Lcrow/ui/KeyboardOptions;Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZILjava/lang/Object;)Lcrow/ui/KeyboardOptions;
+	public final fun component5 ()Z
+	public final fun copy (Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZZ)Lcrow/ui/KeyboardOptions;
+	public static synthetic fun copy$default (Lcrow/ui/KeyboardOptions;Lcrow/ui/KeyboardType;Lcrow/ui/ImeAction;Lcrow/ui/Capitalization;ZZILjava/lang/Object;)Lcrow/ui/KeyboardOptions;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getAutoCorrect ()Z
 	public final fun getCapitalization ()Lcrow/ui/Capitalization;
 	public final fun getImeAction ()Lcrow/ui/ImeAction;
+	public final fun getLearning ()Z
 	public final fun getType ()Lcrow/ui/KeyboardType;
 	public fun hashCode ()I
 	public fun toString ()Ljava/lang/String;
@@ -1722,7 +1743,7 @@ public final class crow/ui/ModifierKt {
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment$Horizontal;)Lcrow/ui/Modifier;
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment$Vertical;)Lcrow/ui/Modifier;
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment;)Lcrow/ui/Modifier;
-	public static final fun applyBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/signals/IntProp;Lcrow/ui/Shape;)V
+	public static final fun applyBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/signals/IntProp;Lcrow/ui/Shape;)Lcrow/signals/IntBindable;
 	public static final fun applyClickable (Lcrow/ui/node/LNode;Lkotlin/jvm/functions/Function0;)V
 	public static final fun applyClip (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Shape;)V
 	public static final fun applyDefaultMinSize (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FF)V
@@ -1758,10 +1779,10 @@ public final class crow/ui/ModifierKt {
 	public static final fun fuseAlignVertical (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Alignment$Vertical;)V
 	public static final fun fuseAspectRatio (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FZ)V
 	public static synthetic fun fuseAspectRatio$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FZILjava/lang/Object;)V
-	public static final fun fuseBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;)V
-	public static synthetic fun fuseBackground$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;ILjava/lang/Object;)V
-	public static final fun fuseBorder-ywrLGhM (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;)V
-	public static synthetic fun fuseBorder-ywrLGhM$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;ILjava/lang/Object;)V
+	public static final fun fuseBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;)Lcrow/signals/IntBindable;
+	public static synthetic fun fuseBackground$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;ILjava/lang/Object;)Lcrow/signals/IntBindable;
+	public static final fun fuseBorder-ywrLGhM (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;)Lcrow/signals/IntBindable;
+	public static synthetic fun fuseBorder-ywrLGhM$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;ILjava/lang/Object;)Lcrow/signals/IntBindable;
 	public static final fun fuseClickable (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lkotlin/jvm/functions/Function0;)V
 	public static final fun fuseClip (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Shape;)V
 	public static final fun fuseDefaultMinSize-jAMAOOA (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FF)V
@@ -2084,6 +2105,7 @@ public final class crow/ui/PaddingValuesKt {
 	public static synthetic fun PaddingValues-nihZgGQ$default (FILjava/lang/Object;)Lcrow/ui/PaddingValues;
 	public static final fun PaddingValues-v9I5y4E (FF)Lcrow/ui/PaddingValues;
 	public static synthetic fun PaddingValues-v9I5y4E$default (FFILjava/lang/Object;)Lcrow/ui/PaddingValues;
+	public static final fun centeredPadding-0itaOwA (Lcrow/ui/WindowSize;F)Lcrow/ui/PaddingValues;
 	public static final fun padding (Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;)Lcrow/ui/Modifier;
 	public static final fun plus (Lcrow/ui/PaddingValues;Lcrow/ui/PaddingValues;)Lcrow/ui/PaddingValues;
 }
@@ -2201,6 +2223,7 @@ public final class crow/ui/PlatformUtilsKt {
 	public static final fun getNetworkMonitorProcessKey ()Lcrow/runtime/ProcessKey;
 	public static final fun hapticFeedback (Lcrow/runtime/UiScope;)Lcrow/ui/HapticFeedback;
 	public static final fun isNetworkConnected (Lcrow/runtime/UiScope;)Lcrow/signals/Read;
+	public static final fun openUrl (Landroid/content/Context;Ljava/lang/String;)Z
 	public static final fun performHaptic (Landroid/view/View;Lcrow/ui/HapticType;)Z
 	public static final fun readClipboard (Landroid/content/Context;)Ljava/lang/String;
 	public static final fun shareText (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z
@@ -2477,6 +2500,21 @@ public final class crow/ui/ScrollStateKt {
 public final class crow/ui/SecretStoreKt {
 	public static final fun getSecretStoreProcessKey ()Lcrow/runtime/ProcessKey;
 	public static final fun getSecrets (Lcrow/runtime/ProcessHost;)Lcrow/store/SecretStore;
+}
+
+public final class crow/ui/SelectionContainerKt {
+	public static final fun SelectionContainer (Lcrow/ui/Modifier;Lcrow/ui/SelectionContainerState;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SelectionContainer$default (Lcrow/ui/Modifier;Lcrow/ui/SelectionContainerState;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun disableSelection (Lcrow/ui/Modifier;)Lcrow/ui/Modifier;
+}
+
+public final class crow/ui/SelectionContainerState {
+	public fun <init> ()V
+	public final fun clear ()V
+	public final fun find (Ljava/lang/String;)Z
+	public final fun getHasSelection ()Z
+	public final fun getSelectedText ()Lcrow/signals/Read;
+	public final fun selectAll ()V
 }
 
 public final class crow/ui/SelectionGroupState {

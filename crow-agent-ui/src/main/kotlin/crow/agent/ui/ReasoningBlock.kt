@@ -18,8 +18,8 @@ import crow.ui.dp
 /**
  * Formats the reasoning trace row title (`CHAT-V1.md` §3):
  * - While [isStreaming] is `true`: returns [runningTitle] (`"Thinking"`).
- * - Once finished with a non-negative [durationSeconds]: returns `"Thought for ${durationSeconds}s"`.
- * - Once finished without a measured duration: returns [completedTitle] (`"Thought"`).
+ * - Once finished after a second or more: returns `"Thought for 12s"`, or `"Thought for 2m 5s"`.
+ * - Once finished sooner, or without a measured duration: returns [completedTitle] (`"Thought"`).
  */
 public fun formatReasoningTitle(
     isStreaming: Boolean,
@@ -29,8 +29,10 @@ public fun formatReasoningTitle(
 ): String =
     when {
         isStreaming -> runningTitle
-        durationSeconds != null && durationSeconds >= 0 -> "Thought for ${durationSeconds}s"
-        else -> completedTitle
+        durationSeconds == null || durationSeconds < 1 -> completedTitle
+        durationSeconds < 60 -> "Thought for ${durationSeconds}s"
+        durationSeconds % 60 == 0 -> "Thought for ${durationSeconds / 60}m"
+        else -> "Thought for ${durationSeconds / 60}m ${durationSeconds % 60}s"
     }
 
 /**

@@ -14,6 +14,7 @@ import crow.agent.FakeModelProvider
 import crow.agent.FileScopeStore
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.MessageTime
 import crow.agent.ModelResponse
 import crow.agent.ModelRole
 import crow.agent.ModelToolCall
@@ -30,6 +31,7 @@ import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
 import crow.raven.conversation.ShareAttachments
+import crow.raven.data.MessageRole
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
@@ -414,7 +416,7 @@ class RavenShareTest {
                         extText.length <= 16_032,
                         "ExternalEvent must be capped to Raven's 16K budget (was ${extText.length})",
                     )
-                    assertEquals("Summarize this", userMsgs[1].content)
+                    assertEquals("Summarize this", MessageTime.unstamped(userMsgs[1].content))
 
                     val approval =
                         assertNotNull(
@@ -449,7 +451,7 @@ class RavenShareTest {
                 }
                 .use { app ->
                     app.settle()
-                    assertNotNull(app.findOrNull("Theme color"), "Expected Settings initial route")
+                    assertNotNull(app.findOrNull("About Raven"), "Expected Settings initial route")
 
                     // 1. Direct Share to Muninn pops Settings, opens Muninn's chat, focuses composer.
                     fakeShares.send(
@@ -468,7 +470,7 @@ class RavenShareTest {
                                 null
                     }
                     app.settle()
-                    assertNull(app.findOrNull("Theme color"), "Direct Share must pop back stack to Home")
+                    assertNull(app.findOrNull("About Raven"), "Direct Share must pop back stack to Home")
                     assertTrue(
                         "raven:$specialistId" in fakeShortcuts.usedIds,
                         "Direct Share must report shortcut usage",
@@ -637,7 +639,6 @@ class RavenShareTest {
                                 "Staged image name ${file.name} must be UNTRUSTED in FileTrust",
                             )
                         }
-                        val stagedPngFile = stagedFiles.single { it.extension == "png" }
                         awaitUiCondition(app, "Expected thumbnail loader to load staged image files") {
                             stagedFiles.all { f -> loadedThumbnails.any { it.contains(f.name) } }
                         }
@@ -647,11 +648,8 @@ class RavenShareTest {
                         awaitUiCondition(app, "Expected one.png chip removed") {
                             findNodeByContentDescription(app, "Attached shared image: one.png") == null
                         }
-                        assertFalse(
-                            stagedPngFile.exists(),
-                            "Dismissing an image chip must delete its staged workspace file",
-                        )
-                        assertEquals(3, sharedDir.listFiles().orEmpty().size)
+                        val kept = sharedDir.listFiles().orEmpty().map { it.name }.toSet()
+                        assertEquals(3, kept.size, "Dismissing an image chip must delete its staged file")
 
                         // 4. Sending with empty composer keeps the 3 remaining staged files and enqueues
                         //    an Untrusted ExternalEvent referencing them with share:image taint.
@@ -664,14 +662,15 @@ class RavenShareTest {
                             sharedDir.listFiles().orEmpty().size,
                             "Sent staged image files must remain in workspace",
                         )
-                        val body =
-                            provider.recordedRequests
-                                .single()
-                                .messages
-                                .single { it.role == ModelRole.User }
-                                .content
+                        val sent =
+                            provider.recordedRequests.single().messages.single { it.role == ModelRole.User }
+                        val body = sent.content
                         assertTrue("[share:image]" in body, body)
-                        assertTrue("shared/share-" in body, "Event must list workspace paths: $body")
+                        assertTrue(kept.all { "shared/$it" in body }, "Event must list workspace paths: $body")
+                        assertEquals(3, sent.images.size, "The model must see the pictures themselves")
+                        val message = graph.conversation.messages.peek().first { it.role == MessageRole.User }
+                        assertEquals(kept, message.photos.map { it.removePrefix("shared/") }.toSet())
+                        assertEquals("", message.text.peek(), "Pictures need no words standing in for them")
                         assertTrue("two.jpg" in body && "three.webp" in body && "four.gif" in body, body)
                         assertFalse("one.png" in body, "Dismissed image must not appear in sent event")
 
@@ -680,7 +679,7 @@ class RavenShareTest {
                                 graph.conversation.messages.peek().last { it.approval.peek() != null }.approval.peek()
                             )
                         assertTrue(approval.untrusted)
-                        assertTrue("shared image" in approval.reason, approval.reason)
+                        assertTrue("a picture" in approval.reason, approval.reason)
                     }
             } finally {
                 process.close()

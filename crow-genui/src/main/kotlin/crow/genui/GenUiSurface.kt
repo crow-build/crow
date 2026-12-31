@@ -25,11 +25,16 @@ public enum class GenUiRemoteMediaPolicy {
  * Where a card came from, which decides how its actions run. A card from a run that read outside
  * text (a notification, a web page, a share) is [tainted]: the app confirms what each action
  * does before it happens and names [taintSources] while it asks.
+ *
+ * @property sourceNames What the card calls [taintSources] to the person reading it. Sources are
+ *   often ids an app keeps for its own checks (`notification:com.whatsapp`): give their names here
+ *   ("a WhatsApp notification"). The sources themselves when left out.
  */
 public data class GenUiSecurityPolicy(
     public val tainted: Boolean = false,
     public val taintSources: List<String> = emptyList(),
     public val remoteMedia: GenUiRemoteMediaPolicy = GenUiRemoteMediaPolicy.OnTap,
+    public val sourceNames: List<String> = taintSources,
 )
 
 /**

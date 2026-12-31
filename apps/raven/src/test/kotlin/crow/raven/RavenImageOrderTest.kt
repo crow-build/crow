@@ -10,6 +10,7 @@ import crow.agent.AgentIdentity
 import crow.agent.AgentRunStatus
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
+import crow.agent.MessageTime
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
 import crow.agent.ModelStreamEvent
@@ -22,6 +23,7 @@ import crow.raven.backend.ImageBackend
 import crow.raven.backend.ImageEvent
 import crow.raven.backend.ImageRequest
 import crow.raven.backend.StreamHandle
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatMessage
@@ -62,6 +64,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
@@ -447,7 +450,7 @@ class RavenImageOrderTest {
                             ModelResponse(text = "")
                         }
                         else -> {
-                            val sawSteer = req.messages.any { it.content == "Add a short caption" }
+                            val sawSteer = req.messages.any { MessageTime.unstamped(it.content) == "Add a short caption" }
                             ModelResponse(if (sawSteer) "Cedar crow at dawn." else "Missed steer.")
                         }
                     }
@@ -1593,6 +1596,7 @@ class RavenImageOrderTest {
                                 ravens = ravens,
                                 settings = chat.settings,
                                 keys = chat.keys,
+                                connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                                 onOpenRavens = {},
                                 onOpenMedia = {},
                                 onOpenSettings = {},

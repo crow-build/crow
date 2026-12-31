@@ -16,6 +16,8 @@ import crow.ui.node.OverlayEntryNode
 import crow.ui.node.SemanticsTree
 import crow.ui.node.TextFieldNode
 import crow.ui.node.TextNode
+import crow.ui.node.isClickAction
+import crow.ui.node.isClickAction
 import crow.ui.node.clampAndSnapRangeValue
 import crow.ui.node.clearSemantics
 import crow.ui.node.expanded
@@ -916,7 +918,7 @@ public class SemanticWindow internal constructor(internal val host: CrowView) {
             isEnabled = node.isEnabled,
             isFocusable = node.focusable,
             isFocused = host.focus.focused === node,
-            isClickable = node.onClick != null || node is TextFieldNode,
+            isClickable = node.isClickAction || node is TextFieldNode,
             isLongClickable = node.onLongClick != null || node is TextFieldNode,
             isDoubleClickable = node.onDoubleClick != null,
             isPassword = (node as? TextFieldNode)?.isPassword == true,

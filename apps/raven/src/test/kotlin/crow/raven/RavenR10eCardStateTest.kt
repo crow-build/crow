@@ -159,6 +159,24 @@ class RavenR10eCardStateTest {
     }
 
     @Test
+    fun aLinkInTheTextOpensAndOneFromOutsideContentShowsItsAddressFirst() {
+        val repo = ConversationRepository(ReactiveStore(InMemoryStoreBackend()))
+        fun live(tainted: Boolean) =
+            LiveMessage("m1", "c1", MessageRole.Assistant, 1L, initialStatus = MessageStatus.Complete, initialTainted = tainted)
+
+        val clean = RecordingActions()
+        ReplyCards(repo, clean, scope = null).openLink(live(tainted = false), "https://a.b/x")
+        assertEquals(listOf("open:https://a.b/x"), clean.done)
+
+        val outside = RecordingActions()
+        ReplyCards(repo, outside, scope = null).openLink(live(tainted = true), "https://a.b/x?secret=1")
+        assertEquals(emptyList(), outside.done)
+        assertEquals("https://a.b/x?secret=1", outside.asked?.body)
+        outside.asked?.run?.invoke()
+        assertEquals(listOf("open:https://a.b/x?secret=1"), outside.done)
+    }
+
+    @Test
     fun aButtonSavesTheAnswersItActsOnBeforeActing() {
         val repo = ConversationRepository(ReactiveStore(InMemoryStoreBackend()))
         repo.saveMessage(reply(), Conversation("c1", "Chat", 1L, 1L))

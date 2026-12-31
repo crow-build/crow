@@ -219,15 +219,56 @@ Follow three rules so Lens chrome stays consistent:
 2. **Never chain `.clip(...)` on a `.glass(...)` node:** The glass shader masks its own continuous corners and draws its shadow and press swell outside layout bounds. Chaining `.clip(...)` crops corners, shadow, and swell.
 3. **Match shape to role:** Icon-only buttons (`ButtonSize.IconSm`, `Icon`, `IconLg`) are circles (`CircleShape`). Text buttons (`Sm` 32 dp → `LensRadius.sm` 11 dp, `Md` 44 dp → `LensRadius.md` 16 dp, `Lg` 52 dp → `LensRadius.lg` 22 dp) and multi-element glass containers use rounded corners, never pill ends. Bars, fields, tracks, switches, and grabbers use `LensShape.Capsule`. Nested surfaces stay concentric via `LensRadius.concentric(outer, inset)`. Never hardcode a literal radius or `999.dp` inside Lens components (tests in `crow-lens` and `crow-lens-agent` enforce this).
 
+## Build a settings screen
+
+Group settings rows inside `ListGroup` to render a card with consistent spacing and dividers.
+
+```kotlin title="NotificationSettings.kt"
+import crow.lens.* // hide
+import crow.runtime.Ui // hide
+import crow.signals.Signal // hide
+
+@Ui
+fun NotificationSettings(sounds: Signal<Boolean>, preview: Signal<Int>) {
+    ListGroup {
+        SwitchRow(
+            title = "Sounds",
+            checked = sounds.value,
+            onCheckedChange = { sounds.value = it },
+        )
+        SelectRow(
+            title = "Previews",
+            items = listOf("Always", "When unlocked", "Never"),
+            selected = preview.value,
+            onSelect = { preview.value = it },
+        )
+    }
+}
+```
+
+These rows go inside `ListGroup(header, footer)`:
+
+| Component | Usage |
+| --- | --- |
+| `ListRow` | Action or info row with `title`, `subtitle`, `onClick`, `leading`, and `trailing`. |
+| `SwitchRow` | Toggle row (`title`, `checked`, `onCheckedChange`, `subtitle`). The whole row acts as one switch and screen readers announce it with its text. |
+| `SelectRow` | Fixed-choice row (`title`, `items`, `selected`, `onSelect`, `subtitle`). Displays the current value, opens a menu of all choices, and passes the chosen index to `onSelect`. Use it where a `SegmentedControl` has no room. |
+| `ListTextField` | Text field row. |
+| `ListTextArea` | Text area row (`label`, `state`). |
+
+For long lists, call `listGroup(items, key, header, footer) { item -> ListRow(...) }` inside a `LazyColumn`. It renders the same card while building only the rows on screen.
+
+In a wide window, `Sheet` renders as a centered panel at most 640 dp wide. Pass `Sheet(edgeToEdge = true)` to let a list inside the sheet scroll under the navigation bar, and give that list `windowInsets().asPaddingValues(WindowInsetsType.NavigationBars)` as its `contentPadding`.
+
 ## Component catalog
 
 | Category | Components (`crow.lens`) |
 |---|---|
 | **Buttons** | `Button` (`Default`, `Secondary`, `Destructive`, `Outline`, `Ghost`, `Link`, `Glass`, `GlassProminent`; sizes `Sm`, `Md`, `Lg`, `IconSm`, `Icon`, `IconLg`) |
 | **Chrome and nav** | `LensScaffold`, `NavigationBar`, `TabBar`, `Tabs` / `TabList` / `TabTrigger` / `TabContent`, `Toolbar`, `ToolbarButton`, `ToolbarTitle`, `Sheet`, `LensSheetPresenter` |
-| **Content** | `Accordion` / `AccordionItem`, `Badge`, `Card` / `CardTitle` / `CardDescription`, `IconTile`, `ListGroup`, `ListRow`, `Skeleton`, `Empty` |
+| **Content** | `Accordion` / `AccordionItem`, `Badge`, `Card` / `CardTitle` / `CardDescription`, `IconTile`, `ListGroup`, `ListRow`, `SwitchRow`, `SelectRow`, `listGroup`, `Skeleton`, `Empty` |
 | **Controls and gestures** | `Switch`, `SegmentedControl`, `Checkbox`, `RadioGroup` / `RadioItem`, `Slider`, `RangeSlider`, `Stepper`, `ProgressBar`, `ActivityIndicator`, `PullToRefreshBox`, `SwipeToDismissRow` |
-| **Fields** | `Input`, `TextArea`, `SearchField`, `ListTextField`, `OtpInput` (`TextState` and `Signal<String>` overloads) |
+| **Fields** | `Input`, `TextArea`, `SearchField`, `ListTextField`, `ListTextArea`, `OtpInput` (`TextState` and `Signal<String>` overloads) |
 | **Overlays and toasts** | `AlertDialog`, `Menu` / `MenuItem` / `MenuDivider`, `Popover`, `Balloon`, `Toaster` / `ToasterState` |
 
 ### Signatures
@@ -245,6 +286,8 @@ fun ToolbarButton(onClick: () -> Unit, modifier: Modifier = Modifier, enabled: B
 fun ToolbarTitle(text: String, modifier: Modifier = Modifier)
 fun ListGroup(modifier: Modifier = Modifier, header: String? = null, footer: String? = null, content: @Ui () -> Unit)
 fun ListRow(title: String, modifier: Modifier = Modifier, subtitle: String? = null, onClick: (() -> Unit)? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true)
+fun SwitchRow(title: String, checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, enabled: Boolean = true, leading: (@Ui () -> Unit)? = null, divider: Boolean = true, interaction: Interaction = Interaction())
+fun SelectRow(title: String, items: List<String>, selected: Int, onSelect: (Int) -> Unit, modifier: Modifier = Modifier, subtitle: String? = null, enabled: Boolean = true, leading: (@Ui () -> Unit)? = null, divider: Boolean = true, interaction: Interaction = Interaction())
 fun IconTile(icon: Symbol, color: Int)
 fun Card(modifier: Modifier = Modifier, content: @Ui () -> Unit)
 fun CardTitle(text: String)
@@ -260,13 +303,14 @@ fun ProgressBar(modifier: Modifier = Modifier, color: Int = Unspecified, trackCo
 fun ActivityIndicator(modifier: Modifier = Modifier, size: Dp = 20.dp, color: Int = Unspecified)
 fun Checkbox(checked: Boolean, onCheckedChange: (Boolean) -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true, label: String? = null, interaction: Interaction = Interaction())
 fun RadioGroup(modifier: Modifier = Modifier, content: @Ui () -> Unit)
-fun RadioItem(selected: Boolean, onClick: () -> Unit, label: String? = null, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())
+fun RadioItem(selected: Boolean, onClick: () -> Unit, label: String? = null, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction(), description: String? = null)
 fun Empty(icon: Symbol, title: String, description: String, modifier: Modifier = Modifier, actions: @Ui () -> Unit = {})
 fun Input(state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, enabled: Boolean = true, error: String? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
 fun Input(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, enabled: Boolean = true, error: String? = null, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
 fun TextArea(state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, minLines: Int = 3, maxLines: Int = 6, enabled: Boolean = true, error: String? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
 fun TextArea(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, minLines: Int = 3, maxLines: Int = 6, enabled: Boolean = true, error: String? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
 fun ListTextField(label: String, state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, labelWidth: Dp = 96.dp, enabled: Boolean = true, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
+fun ListTextArea(label: String, state: TextState, modifier: Modifier = Modifier, placeholder: String? = null, minLines: Int = 2, maxLines: Int = 10, enabled: Boolean = true, divider: Boolean = false, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
 fun ListTextField(label: String, value: Signal<String>, modifier: Modifier = Modifier, placeholder: String? = null, labelWidth: Dp = 96.dp, enabled: Boolean = true, trailing: (@Ui () -> Unit)? = null, divider: Boolean = true, keyboardOptions: KeyboardOptions = KeyboardOptions(), onImeAction: ((ImeAction) -> Boolean)? = null, outputTransformation: OutputTransformation? = null, interaction: Interaction = Interaction())
 fun SearchField(state: TextState, modifier: Modifier = Modifier, placeholder: String = "Search", enabled: Boolean = true, expandFrom: Any? = null, expanded: Signal<Boolean>? = null, cancelLabel: String = "Cancel", onCancel: (() -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
 fun SearchField(value: Signal<String>, modifier: Modifier = Modifier, placeholder: String = "Search", enabled: Boolean = true, expandFrom: Any? = null, expanded: Signal<Boolean>? = null, cancelLabel: String = "Cancel", onCancel: (() -> Unit)? = null, keyboardOptions: KeyboardOptions = KeyboardOptions(imeAction = ImeAction.Search), onImeAction: ((ImeAction) -> Boolean)? = null, interaction: Interaction = Interaction())
@@ -276,7 +320,7 @@ fun SwipeToDismissRow(state: SwipeToDismissState = SwipeToDismissState(), modifi
 fun PullToRefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, state: PullToRefreshState = PullToRefreshState(), threshold: Dp = 80.dp, content: @Ui () -> Unit)
 fun LensScaffold(modifier: Modifier = Modifier, topBar: @Ui () -> Unit = {}, bottomBar: @Ui () -> Unit = {}, content: @Ui (padding: PaddingValues) -> Unit)
 fun NavigationBar(title: String, modifier: Modifier = Modifier, largeTitle: Boolean = true, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, scrollBehavior: ScrollBehavior = Collapsible())
-fun Sheet(state: SheetState, onDismissRequest: () -> Unit = { state.hide() }, showGrabber: Boolean = true, content: @Ui () -> Unit)
+fun Sheet(state: SheetState, onDismissRequest: () -> Unit = { state.hide() }, showGrabber: Boolean = true, edgeToEdge: Boolean = false, content: @Ui () -> Unit)
 fun LensSheetPresenter(detents: List<SheetDetent> = listOf(SheetDetent.Medium, SheetDetent.Large), dismissible: Boolean = true, showGrabber: Boolean = true, content: @Ui () -> Unit)
 fun Menu(open: Boolean, anchor: AnchorRef, onDismissRequest: () -> Unit, alignment: PopupAlignment = PopupAlignment.End, content: @Ui () -> Unit)
 fun MenuItem(label: String, onClick: () -> Unit, icon: Symbol? = null, destructive: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())

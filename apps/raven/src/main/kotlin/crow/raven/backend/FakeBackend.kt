@@ -1,5 +1,6 @@
 package crow.raven.backend
 
+import crow.agent.MessageTime
 import crow.raven.data.ChatErrorKind
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
@@ -86,7 +87,7 @@ public class FakeBackend(
     }
 
     private fun buildCannedEvents(request: ChatRequest): List<ChatStreamEvent> {
-        val lastPrompt = request.messages.lastOrNull()?.text.orEmpty()
+        val lastPrompt = MessageTime.unstamped(request.messages.lastOrNull()?.text.orEmpty())
         val cueLine = lastPrompt.lines().lastOrNull { it.isNotBlank() }.orEmpty()
         val lower = cueLine.lowercase()
 

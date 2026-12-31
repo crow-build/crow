@@ -11,6 +11,7 @@ import org.jetbrains.kotlin.diagnostics.KtDiagnosticFactoryToRendererMap
 import org.jetbrains.kotlin.diagnostics.KtDiagnosticsContainer
 import org.jetbrains.kotlin.diagnostics.error1
 import org.jetbrains.kotlin.diagnostics.error2
+import org.jetbrains.kotlin.diagnostics.error3
 import org.jetbrains.kotlin.diagnostics.warning1
 import org.jetbrains.kotlin.diagnostics.warning2
 import org.jetbrains.kotlin.diagnostics.rendering.BaseDiagnosticRendererFactory
@@ -114,10 +115,11 @@ object CrowErrors : KtDiagnosticsContainer() {
     val CR1004_RETURN_IN_REACTIVE_BRANCH by error1<PsiElement, String>()
 
     /**
-     * A bare reactive read passed directly to an `@Once` parameter (or `@Props`-carrier parameter
-     * such as `Modifier`) of a `@Ui` or `@Props` call: evaluated once at mount, so it would freeze.
+     * A bare reactive read passed directly to a parameter that is read once: `@Once`, a
+     * `@Props` carrier such as `Modifier`, or a function (`onClick = if (ready) save else null`), of
+     * a `@Ui` or `@Props` call. It is evaluated at mount, so it would freeze.
      */
-    val CR1005_REACTIVE_READ_IN_ONCE_ARG by error2<PsiElement, String, String>()
+    val CR1005_REACTIVE_READ_IN_ONCE_ARG by error3<PsiElement, String, String, String>()
 
     /**
      * A reactive read inside a Kotlin `for` loop or `.forEach` inside `@Ui`: runs once at mount
@@ -205,10 +207,12 @@ object CrowErrorMessages : BaseDiagnosticRendererFactory() {
             )
             map.put(
                 CrowErrors.CR1005_REACTIVE_READ_IN_ONCE_ARG,
-                "[CR1005] ''{0}'' is reactive, but parameter ''{1}'' is @Once (read once at mount), so it would never update. " +
+                "[CR1005] ''{0}'' is reactive, but parameter ''{1}'' is {2} (read once at mount), so it would never update. " +
                     "Put the dynamic value inside a live block (e.g. style '{' background '{' ... '}' '}' or Modifier.background(...)), " +
                     "branch outside the component (if (...) A() else B()), or wrap in ''untrack '{' ... '}''' to read it once on purpose. " +
-                    "If ''{0}'' is a parameter of this function that never changes (a state or scope object), mark that parameter @Once.",
+                    "If ''{0}'' is a parameter of this function that never changes (a state or scope object), mark that parameter @Once. " +
+                    "For a function parameter, read ''{0}'' inside the lambda, and pass whether it applies as its own Boolean.",
+                CommonRenderers.STRING,
                 CommonRenderers.STRING,
                 CommonRenderers.STRING,
             )
@@ -434,10 +438,20 @@ internal object CrowIds {
 /** Where an expression sits relative to the enclosing UI function. */
 private sealed interface Position {
     /** Runs once at mount, directly in a `@Ui` body (possibly through inline lambdas). */
-    data class UiBody(val inValInitializer: Boolean, val onceParam: String? = null) : Position
+    data class UiBody(
+        val inValInitializer: Boolean,
+        val onceParam: String? = null,
+        /** What makes [onceParam] read once, as CR1005 says it: "@Once" or "a function". */
+        val onceKind: String = ONCE,
+    ) : Position
 
     /** Inside a non-inline lambda, a delegate, or not in UI code at all. */
     data object Elsewhere : Position
+
+    companion object {
+        const val ONCE = "@Once"
+        const val FUNCTION = "a function"
+    }
 }
 
 private fun CheckerContext.hasUiTypeAnnotation(type: ConeKotlinType): Boolean {
@@ -530,16 +544,29 @@ private fun CheckerContext.isLivePropParam(
     return true
 }
 
+/**
+ * Whether [param] takes a function: never a prop (`isLivePropParam`), so the lambda given at mount
+ * stays, whatever a reactive read chose it by. An inline or `@Inject` callee has its own rules.
+ */
+private fun CheckerContext.isOnceFunctionParam(
+    callee: FirCallableSymbol<*>,
+    param: FirValueParameter,
+): Boolean =
+    isFunctionType(param.returnTypeRef.coneType) &&
+        !(callee is FirFunctionSymbol<*> && callee.isInline) &&
+        !callee.hasAnnotation(CrowIds.Inject, session)
+
 private fun CheckerContext.position(leaf: FirExpression?, forRead: Boolean): Position {
     var inVal = false
     var onceParam: String? = null
+    var onceKind = Position.ONCE
     var argNode: FirExpression? = leaf
     for (i in containingElements.indices.reversed()) {
         val element = containingElements[i]
         if (leaf != null && element === leaf) continue
         when (element) {
             is FirAnonymousFunction -> {
-                if (isUiLambda(element, i)) return Position.UiBody(inVal, onceParam)
+                if (isUiLambda(element, i)) return Position.UiBody(inVal, onceParam, onceKind)
                 if (element.inlineStatus != InlineStatus.Inline) return Position.Elsewhere
             }
             is FirProperty -> {
@@ -595,6 +622,9 @@ private fun CheckerContext.position(leaf: FirExpression?, forRead: Boolean): Pos
                             if (forRead || callee.hasAnnotation(CrowIds.Props, session)) {
                                 return Position.Elsewhere
                             }
+                        } else if (isOnceFunctionParam(callee, param) && onceParam == null) {
+                            onceParam = param.name.asString()
+                            onceKind = Position.FUNCTION
                         }
                     } else if (!forRead && callee.hasAnnotation(CrowIds.Props, session)) {
                         return Position.Elsewhere
@@ -604,7 +634,7 @@ private fun CheckerContext.position(leaf: FirExpression?, forRead: Boolean): Pos
             }
             is FirFunction -> {
                 return if (element.hasAnnotation(CrowIds.Ui, session))
-                    Position.UiBody(inVal, onceParam)
+                    Position.UiBody(inVal, onceParam, onceKind)
                 else Position.Elsewhere
             }
             is FirExpression -> argNode = element
@@ -737,6 +767,7 @@ object ReactiveReadInValChecker : FirPropertyAccessExpressionChecker(MppCheckerK
                 CrowErrors.CR1005_REACTIVE_READ_IN_ONCE_ARG,
                 source,
                 position.onceParam,
+                position.onceKind,
             )
         }
     }

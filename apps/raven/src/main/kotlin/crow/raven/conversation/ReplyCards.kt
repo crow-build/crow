@@ -7,6 +7,7 @@ import crow.genui.GenUiStateRegistry
 import crow.lens.agent.LensGenUiCards
 import crow.raven.data.ConversationRepository
 import crow.raven.data.MessageStatus
+import crow.raven.ravens.RavenReplies
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -31,7 +32,7 @@ internal interface CardActions {
     /** Runs the raven's tool [toolName] through its approvals. */
     fun callToolFromCard(toolName: String, argumentsJson: String, tainted: Boolean, taintSources: List<String>)
 
-    /** Opens [url] (always `https://`) outside the app. */
+    /** Opens [url] outside the app: `https://` from a card, any link a browser may follow from text. */
     fun openUrlFromCard(url: String)
 
     /** Asks the person first. */
@@ -48,6 +49,8 @@ internal class ReplyCards(
     private val repository: ConversationRepository,
     private val actions: CardActions,
     private val scope: CoroutineScope?,
+    /** What the person calls a source an answer was built from. */
+    private val sourceName: (source: String) -> String = { RavenReplies.shortTaintLabel(it) },
 ) {
     private class Reply(val conversationId: String, val registry: GenUiStateRegistry)
 
@@ -72,12 +75,22 @@ internal class ReplyCards(
                     ) { blockId -> repository.cardEdits(message.id, blockId) },
                 )
             }
+        val sources = if (tainted) message.taintSources.peek() else emptyList()
         val security =
             GenUiSecurityPolicy(
                 tainted = tainted,
-                taintSources = if (tainted) message.taintSources.peek() else emptyList(),
+                taintSources = sources,
+                sourceNames = sources.map(sourceName),
             )
         return LensGenUiCards(reply.registry, Handler(message), security)
+    }
+
+    /**
+     * Opens a link the person tapped in [message]'s text, on the same terms as a card's: a reply
+     * that read outside content shows the real address first, since a link's words can say anything.
+     */
+    fun openLink(message: LiveMessage, url: String) {
+        Handler(message).onOpenUrl(url, GenUiSecurityPolicy())
     }
 
     /** Saves every card waiting for its delay now. */

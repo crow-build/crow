@@ -36,6 +36,8 @@ public class LiveMessage(
     initialSenderLabel: String? = null,
     initialTainted: Boolean = false,
     initialTaintSources: List<String> = emptyList(),
+    /** Pictures the person sent with this message ([ChatMessage.photos]). */
+    public val photos: List<String> = emptyList(),
 ) {
     public val text: Signal<String> = signal(initialText)
     public val thinking: Signal<String> = signal(initialThinking)
@@ -118,6 +120,7 @@ public class LiveMessage(
             senderLabel = senderLabel.peek(),
             tainted = tainted.peek(),
             taintSources = taintSources.peek(),
+            photos = photos,
         )
 
     public companion object {
@@ -140,6 +143,7 @@ public class LiveMessage(
                 initialSenderLabel = msg.senderLabel,
                 initialTainted = msg.tainted,
                 initialTaintSources = msg.taintSources,
+                photos = msg.photos,
             )
     }
 }

@@ -44,6 +44,8 @@ public sealed interface AgentEvent {
          * (`RAVEN-R8.md` §7). `0` for direct user messages and non-raven external events.
          */
         val hopCount: Int = 0,
+        /** Pictures that came with the message, copied from an [InboxEvent.ExternalEvent]. */
+        val images: List<AgentImage> = emptyList(),
     ) : AgentEvent {
         init {
             require(hopCount >= 0) { "hopCount must be non-negative: $hopCount" }
@@ -522,6 +524,18 @@ internal object AgentJsonCodec {
                 if (count > 0) HiddenItem(kind, count) else null
             }
 
+    fun encodeImages(images: List<AgentImage>): JsonValue.Arr =
+        arr(images.map { obj("path" to str(it.path), "type" to str(it.mimeType)) })
+
+    /** The pictures in [o]; an entry this version can't read is skipped, not the whole message. */
+    fun decodeImages(o: JsonValue.Obj): List<AgentImage> =
+        o.optArray("images").orEmpty().mapNotNull { elem ->
+            val image = elem as? JsonValue.Obj ?: return@mapNotNull null
+            val path = image.optString("path")?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val type = image.optString("type")?.takeIf { it.startsWith("image/") } ?: return@mapNotNull null
+            AgentImage(path, type)
+        }
+
     fun encodeReceipt(r: PrivacyReceipt): JsonValue.Obj =
         obj(
             "runId" to str(r.runId),
@@ -572,6 +586,9 @@ internal object AgentJsonCodec {
                                 event.hopCount
                                     .takeIf { it > 0 }
                                     ?.let { "hopCount" to num(it.toLong()) },
+                                event.images
+                                    .takeIf { it.isNotEmpty() }
+                                    ?.let { "images" to encodeImages(it) },
                                 "ts" to num(event.timestampMillis),
                             )
                             .toTypedArray()
@@ -750,6 +767,7 @@ internal object AgentJsonCodec {
                         o.optLong("hopCount")?.toInt()?.also {
                             check(it >= 0) { "Negative hopCount: $it" }
                         } ?: 0,
+                    images = decodeImages(o),
                 )
             "assistant_message" ->
                 AgentEvent.AssistantMessage(

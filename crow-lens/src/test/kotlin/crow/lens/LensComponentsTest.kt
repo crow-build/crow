@@ -296,4 +296,19 @@ class LensComponentsTest {
                 app.settle()
             }
     }
+
+    @Test
+    fun everyTextStyleLeavesItsLinesRoomAndOnlyLargeTypeIsTightened() {
+        val type = LensTypography()
+        val styles =
+            listOf(
+                type.largeTitle, type.title1, type.title2, type.title3, type.headline, type.body,
+                type.callout, type.subheadline, type.footnote, type.caption1, type.caption2,
+            )
+        for (style in styles) {
+            val ratio = style.lineHeightSp / style.fontSizeSp
+            assertTrue(ratio in 1.15f..1.55f, "${style.fontSizeSp} sp in ${style.lineHeightSp} sp")
+        }
+        assertEquals(styles.map { it.fontSizeSp }.sortedDescending(), styles.map { it.fontSizeSp })
+    }
 }

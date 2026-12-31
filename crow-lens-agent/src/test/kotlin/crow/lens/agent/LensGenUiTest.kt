@@ -267,14 +267,20 @@ class LensGenUiTest {
 
     @Test
     fun aTaintedCardSaysWhereItCameFrom() {
-        val policy = GenUiSecurityPolicy(tainted = true, taintSources = listOf("notification"))
+        assertEquals(listOf("web:example.com"), GenUiSecurityPolicy(true, listOf("web:example.com")).sourceNames)
+        val policy =
+            GenUiSecurityPolicy(
+                tainted = true,
+                taintSources = listOf("notification:com.whatsapp"),
+                sourceNames = listOf("a WhatsApp notification"),
+            )
         headless {
             LensTheme(dark = false) {
                 AgentMarkdown(fence(rsvp), false, Modifier.fillMaxWidth(), genUi = cards(RecordingHandler(), policy))
             }
         }.use { app ->
             app.settle()
-            assertNotNull(app.findOrNull("Built from notification"))
+            assertNotNull(app.findOrNull("Built from a WhatsApp notification"))
         }
     }
 

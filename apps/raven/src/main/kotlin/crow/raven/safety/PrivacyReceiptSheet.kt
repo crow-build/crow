@@ -12,8 +12,12 @@ import crow.lens.ButtonVariant
 import crow.lens.Empty
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.lens.ListRow
 import crow.lens.SegmentedControl
 import crow.lens.Sheet
+import crow.lens.listGroup
+import crow.raven.chrome.SheetHeader
+import crow.raven.chrome.sheetListPadding
 import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.Ui
@@ -22,13 +26,16 @@ import crow.schema.JsonValue
 import crow.schema.ParseResult
 import crow.signals.Read
 import crow.signals.derived
+import crow.signals.getValue
 import crow.signals.onCleanup
+import crow.signals.setValue
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Check
-import crow.symbols.rounded.Close
 import crow.symbols.rounded.ContentCopy
+import crow.symbols.rounded.Lock
 import crow.symbols.rounded.ReceiptLong
+import crow.symbols.rounded.VisibilityOff
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
@@ -38,11 +45,12 @@ import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
-import crow.ui.PaddingValues
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SheetState
+import crow.ui.Symbol
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.UiThread
 import crow.ui.appContext
 import crow.ui.background
@@ -52,7 +60,6 @@ import crow.ui.copyToClipboard
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.height
 import crow.ui.padding
 import crow.ui.weight
 import java.net.URI
@@ -60,7 +67,6 @@ import java.util.Locale
 
 private val ReceiptCardShape = RoundedCornerShape(LensRadius.lg)
 private val RawCodeShape = RoundedCornerShape(LensRadius.md)
-private val VaultChipShape = RoundedCornerShape(LensRadius.xs)
 private const val RECEIPT_COPY_FEEDBACK_MS = 2_000L
 
 /** Display mode inside [PrivacyReceiptSheet] (`RAVEN-R7.md` §7). */
@@ -97,6 +103,10 @@ internal data class ReceiptSummary(
     }
 }
 
+/** A longer message shows its first [COLLAPSED_LINES] lines until it's opened. */
+private const val COLLAPSED_LINES = 6
+private const val COLLAPSED_CHARS = 360
+
 /** One readable message or image-prompt card parsed from a [PrivacyReceipt] wire body. */
 internal data class ReceiptMessageItem(
     val key: String,
@@ -105,6 +115,9 @@ internal data class ReceiptMessageItem(
     val hasRedacted: Boolean,
     val vaultPlaceholders: List<String>,
 )
+
+/** One thing the requests of a reply went without. */
+internal data class ReceiptKeptBack(val title: String, val subtitle: String?, val symbol: Symbol)
 
 /** One receipt section shown in [PrivacyReceiptSheet] (`Messages` and `Raw JSON` views). */
 internal data class ReceiptSection(
@@ -116,7 +129,7 @@ internal data class ReceiptSection(
 )
 
 /**
- * Pure-JVM parser and formatter turning durable [PrivacyReceipt] lists into readable summaries,
+ * Parser and formatter turning durable [PrivacyReceipt] lists into readable summaries,
  * message cards, and byte-accurate metadata (`RAVEN-R7.md` §7).
  */
 internal object ReceiptFormatter {
@@ -177,6 +190,22 @@ internal object ReceiptFormatter {
         return "${item.count} ${if (item.count == 1) one else many} hidden"
     }
 
+    /** What the requests went without: what Raven hid, and vault details that went as a name only. */
+    fun keptBack(summary: ReceiptSummary): List<ReceiptKeptBack> = buildList {
+        for (item in summary.hidden) {
+            add(ReceiptKeptBack(hiddenLabel(item), null, Symbols.Rounded.VisibilityOff))
+        }
+        if (summary.vaultPlaceholders.isNotEmpty()) {
+            add(
+                ReceiptKeptBack(
+                    "Vault details kept back",
+                    "Only their names were sent, never what's in them",
+                    Symbols.Rounded.Lock,
+                )
+            )
+        }
+    }
+
     fun sections(receipts: List<PrivacyReceipt>): List<ReceiptSection> =
         receipts
             .filterNot { it.provider == "tool" }
@@ -184,8 +213,8 @@ internal object ReceiptFormatter {
             val heading =
                 when {
                     r.provider == "fal" -> "Image request · fal"
-                    r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${r.provider}"
-                    else -> "Request ${idx + 1} · ${r.provider}"
+                    r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${providerName(r.provider)}"
+                    else -> "Request ${idx + 1} · ${providerName(r.provider)}"
                 }
             val host = extractHost(r.destination)
             val sub =
@@ -203,6 +232,37 @@ internal object ReceiptFormatter {
                 messages = parseMessages(r, sectionIndex = idx),
             )
         }
+
+    /** What people call [provider]. */
+    private fun providerName(provider: String): String =
+        when (provider) {
+            "openrouter" -> "OpenRouter"
+            "fake" -> "Offline demo"
+            else -> provider
+        }
+
+    /** A message's `content`: text, or text and pictures as parts. */
+    private fun contentOf(value: JsonValue?): String =
+        when (value) {
+            is JsonValue.Str -> value.value
+            is JsonValue.Arr ->
+                value.elements.filterIsInstance<JsonValue.Obj>().joinToString("\n\n") { part ->
+                    when ((part["type"] as? JsonValue.Str)?.value) {
+                        "image_url" -> pictureOf(part)
+                        else -> (part["text"] as? JsonValue.Str)?.value.orEmpty()
+                    }
+                }
+            else -> ""
+        }
+
+    /** `Photo · 480.0 KB`, from the size a receipt keeps in place of a picture's bytes. */
+    private fun pictureOf(part: JsonValue.Obj): String {
+        val url = ((part["image_url"] as? JsonValue.Obj)?.get("url") as? JsonValue.Str)?.value.orEmpty()
+        val bytes = PICTURE_BYTES.find(url)?.groupValues?.get(1)?.toIntOrNull()
+        return if (bytes == null) "Photo" else "Photo · ${formatBytes(bytes)}"
+    }
+
+    private val PICTURE_BYTES = Regex("""\[(\d+) bytes, not repeated here]""")
 
     fun parseMessages(receipt: PrivacyReceipt, sectionIndex: Int = 0): List<ReceiptMessageItem> {
         val parsed =
@@ -226,13 +286,13 @@ internal object ReceiptFormatter {
                 val rawRole = (obj["role"] as? JsonValue.Str)?.value.orEmpty()
                 val roleLabel =
                     when (rawRole.lowercase(Locale.ROOT)) {
-                        "system" -> "System"
-                        "user" -> "User"
-                        "assistant" -> "Assistant"
-                        "tool" -> "Tool"
+                        "system" -> "Instructions"
+                        "user" -> "Message"
+                        "assistant" -> "Reply"
+                        "tool" -> "Tool result"
                         else -> rawRole.ifBlank { "Message" }
                     }
-                val content = (obj["content"] as? JsonValue.Str)?.value.orEmpty()
+                val content = contentOf(obj["content"])
                 val toolCalls = (obj["tool_calls"] as? JsonValue.Arr)?.elements.orEmpty()
                 val body =
                     buildString {
@@ -333,9 +393,8 @@ internal object ReceiptFormatter {
 
 /**
  * Bottom sheet showing word-for-word what left the phone during one raven run (`RAVEN-R7.md` §7):
- * provider, model, destination host, turn/image count, exact byte size, `"API key header omitted"`,
- * any opaque `{{vault:...}}` placeholders (`"Kept as placeholder — never sent"`), and a
- * **`Messages`** vs **`Raw JSON`** segmented toggle with Copy.
+ * how many requests and how big, what was hidden or kept back from them, and each request with its
+ * provider, model and host, as readable messages or as the raw JSON with a copy button.
  */
 @Ui
 internal fun PrivacyReceiptSheet(
@@ -348,133 +407,53 @@ internal fun PrivacyReceiptSheet(
     val summary = derived { ReceiptFormatter.summarize(receipts.value) }
     val sections = derived { ReceiptFormatter.sections(receipts.value) }
 
-    Sheet(state = state, onDismissRequest = onDismiss) {
+    Sheet(state = state, onDismissRequest = onDismiss, edgeToEdge = true) {
         Column(Modifier.fillMaxSize()) {
-            // Sheet header.
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            SheetHeader(
+                title = "Privacy receipt",
+                subtitle = if (receipts.value.isEmpty()) null else summary.value.countLine(),
+                onClose = onDismiss,
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = sheetListPadding(),
             ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Privacy receipt",
-                        style = Lens.typography.title3,
-                        color = Lens.colors.foreground,
-                    )
-                    if (receipts.value.isNotEmpty()) {
+                if (receipts.value.isEmpty()) {
+                    if (!loading.value) item(key = "empty") { ReceiptEmpty() }
+                } else {
+                    item(key = "intro") {
                         Text(
-                            text = summary.value.countLine(),
-                            style = Lens.typography.footnote,
+                            "Everything this reply sent off your phone, word for word, except your API key.",
+                            style = Lens.typography.subheadline,
                             color = Lens.colors.mutedForeground,
+                            modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
                         )
                     }
-                }
-                Button(
-                    onClick = onDismiss,
-                    variant = ButtonVariant.Ghost,
-                    size = ButtonSize.IconSm,
-                    modifier = Modifier.contentDescription("Close"),
-                ) {
-                    Icon(symbol = Symbols.Rounded.Close, size = 18.dp, contentDescription = null)
-                }
-            }
-
-            Box(Modifier.fillMaxWidth().height(0.5f.dp).background(Lens.colors.separator))
-
-            if (!loading.value && receipts.value.isEmpty()) {
-                Box(
-                    Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Empty(
-                        icon = Symbols.Rounded.ReceiptLong,
-                        title = "No privacy receipt recorded",
-                        description =
-                            "Outbound model and image requests from this run will appear here.",
-                    )
-                }
-            } else {
-                Column(
-                    Modifier.fillMaxSize().padding(top = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    // Metadata summary & badges.
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (summary.value.providers.isNotEmpty()) {
-                            Text(
-                                text =
-                                    buildString {
-                                        append(summary.value.providers.joinToString(", "))
-                                        if (summary.value.models.isNotEmpty()) {
-                                            append(" · ")
-                                            append(summary.value.models.joinToString(", "))
-                                        }
-                                        if (summary.value.hosts.isNotEmpty()) {
-                                            append(" · ")
-                                            append(summary.value.hosts.joinToString(", "))
-                                        }
-                                    },
-                                style = Lens.typography.footnote,
-                                color = Lens.colors.mutedForeground,
+                    val kept = ReceiptFormatter.keptBack(summary.value)
+                    if (kept.isNotEmpty()) {
+                        listGroup(kept, key = { it.title }) { row ->
+                            ListRow(
+                                title = row.title,
+                                subtitle = row.subtitle,
+                                leading = { ReceiptIcon(row.symbol) },
                             )
                         }
-                        FlowRow(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                        ) {
-                            Badge(text = "API key header omitted", variant = BadgeVariant.Secondary)
-                            For(summary.value.hidden, key = { it.kind }) { item ->
-                                Badge(text = ReceiptFormatter.hiddenLabel(item), variant = BadgeVariant.Outline)
-                            }
-                            if (summary.value.vaultPlaceholders.isNotEmpty()) {
-                                Box(
-                                    modifier =
-                                        Modifier.background(
-                                                (Lens.colors.accent and 0x00FFFFFF) or 0x1F000000,
-                                                VaultChipShape,
-                                            )
-                                            .border(1.dp, Lens.colors.accent, VaultChipShape)
-                                            .padding(horizontal = 8.dp, vertical = 3.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "Kept as placeholder — never sent",
-                                        style =
-                                            Lens.typography.caption1.copy(
-                                                fontWeight = FontWeight.SemiBold
-                                            ),
-                                        color = Lens.colors.accent,
-                                    )
-                                }
-                            }
-                        }
+                    }
+                    item(key = "view") {
                         SegmentedControl(
                             items = ReceiptViewMode.entries.map { it.label },
-                            selected =
-                                ReceiptViewMode.entries.indexOf(viewMode.value).coerceAtLeast(0),
-                            onSelect = { idx ->
-                                ReceiptViewMode.entries.getOrNull(idx)?.let { viewMode.value = it }
-                            },
-                            modifier = Modifier.fillMaxWidth(),
+                            selected = viewMode.value.ordinal,
+                            onSelect = { viewMode.value = ReceiptViewMode.entries[it] },
+                            modifier =
+                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
-
-                    Box(Modifier.fillMaxWidth().weight(1f)) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(start = 16.dp, top = 2.dp, end = 16.dp, bottom = 24.dp),
-                        ) {
-                            items(sections.value, key = { it.key }) { section ->
-                                if (viewMode.value == ReceiptViewMode.Messages) {
-                                    ReceiptMessagesSection(section)
-                                } else {
-                                    ReceiptRawJsonSection(section)
-                                }
+                    items(sections.value, key = { it.key }) { section ->
+                        Box(Modifier.padding(horizontal = 16.dp)) {
+                            if (viewMode.value == ReceiptViewMode.Messages) {
+                                ReceiptMessagesSection(section)
+                            } else {
+                                ReceiptRawJsonSection(section)
                             }
                         }
                     }
@@ -482,6 +461,25 @@ internal fun PrivacyReceiptSheet(
             }
         }
     }
+}
+
+@Ui
+private fun ReceiptEmpty() {
+    Box(
+        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Empty(
+            icon = Symbols.Rounded.ReceiptLong,
+            title = "Nothing left your phone",
+            description = "No request was recorded for this reply.",
+        )
+    }
+}
+
+@Ui
+private fun ReceiptIcon(@Once symbol: Symbol) {
+    Icon(symbol, size = 22.dp, tint = Lens.colors.mutedForeground, contentDescription = null)
 }
 
 @Ui
@@ -516,6 +514,10 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
             }
         }
         For(section.messages, key = { it.key }) { msg ->
+            // Long ones (the instructions every request starts with) open on a tap, so the
+            // conversation isn't pages down.
+            val long = msg.body.length > COLLAPSED_CHARS || msg.body.count { it == '\n' } >= COLLAPSED_LINES
+            var open by signal(!long)
             Column(
                 Modifier.fillMaxWidth()
                     .background(Lens.colors.card, ReceiptCardShape)
@@ -538,14 +540,25 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
                         Badge(text = "Redacted", variant = BadgeVariant.Outline)
                     }
                     if (msg.vaultPlaceholders.isNotEmpty()) {
-                        Badge(text = "Vault handle", variant = BadgeVariant.Secondary)
+                        Badge(text = "Vault name only", variant = BadgeVariant.Secondary)
                     }
                 }
                 Text(
                     text = msg.body,
                     style = Lens.typography.footnote,
                     color = Lens.colors.foreground,
+                    maxLines = if (open) Int.MAX_VALUE else COLLAPSED_LINES,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (long) {
+                    Button(
+                        onClick = { open = !open },
+                        variant = ButtonVariant.Outline,
+                        size = ButtonSize.Sm,
+                    ) {
+                        Text(if (open) "Show less" else "Show all")
+                    }
+                }
             }
         }
     }

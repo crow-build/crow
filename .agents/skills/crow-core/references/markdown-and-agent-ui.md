@@ -30,7 +30,7 @@ Packages: `crow.markdown` (`:crow-markdown`), `crow.agent.ui` (`:crow-agent-ui`,
 - `MarkdownStyle` (text styles, colors, spacing, radii, Mermaid/pie colors, `maxTableBodyHeight`) and `MarkdownComponents` (labels, `showLineNumbers`, `showTableExpandButton`, `defaultWrapCode`) are plain data classes; pass them or provide `LocalMarkdownStyle` / `LocalMarkdownComponents`. Lens: `LensAgentMarkdownDefaults`.
 - `MarkdownCallbacks(onLinkClick, onCitationClick, onCodeCopy, onImageClick, onTableExpand)`; Copy writes the clipboard even without `onCodeCopy`.
 - Custom rendering: `imageContent = { image -> … }`, `codeBlockContent = { block -> … }`.
-- Cross-block selection: share one `MarkdownSelectionScope` across messages.
+- Selection: a document is selectable across its blocks as is. For an own "Copy" or "Select all", pass a `MarkdownSelectionScope`. To select across several documents, or Markdown and other text, wrap them in one `SelectionContainer`.
 
 ## 4. Agent chat components
 

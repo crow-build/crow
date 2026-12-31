@@ -199,6 +199,20 @@ internal class NodeExt {
             inputExtra().touchLongClick = value
         }
 
+    var textSelection: TextSelectionController?
+        get() = input?.extra?.textSelection
+        set(value) {
+            if (value == null && input?.extra == null) return
+            inputExtra().textSelection = value
+        }
+
+    var selectionDisabled: Boolean
+        get() = input?.extra?.selectionDisabled ?: false
+        set(value) {
+            if (!value && input?.extra == null) return
+            inputExtra().selectionDisabled = value
+        }
+
     var hapticOnLongClick: Boolean
         get() = input?.extra?.hapticOnLongClick ?: true
         set(value) {
@@ -1338,6 +1352,14 @@ internal class NodeExt {
             visualExtra().drawEntries = value
         }
 
+    /** The borders after the first one, in chain order (see [StackedPaint]). */
+    var stackedBorders: ArrayList<StackedPaint>?
+        get() = visual?.extra?.stackedBorders
+        set(value) {
+            if (value == null && visual?.extra == null) return
+            visualExtra().stackedBorders = value
+        }
+
     var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)?
         get() = visual?.extra?.drawWithContent
         set(value) {
@@ -1635,6 +1657,7 @@ internal class NodeVisualExtra {
     var borderStage: Int = -1
     var animator: NodeAnimator? = null
     var drawEntries: ArrayList<DrawEntry>? = null
+    var stackedBorders: ArrayList<StackedPaint>? = null
     var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)? = null
     var drawWithContentOwner: crow.signals.Owner? = null
     var contentStage: Int = -1
@@ -1717,6 +1740,8 @@ internal class NodeInputExtra {
     var onDoubleClick: (() -> Unit)? = null
     var doubleClickLabel: String? = null
     var touchLongClick: Boolean = false
+    var textSelection: TextSelectionController? = null
+    var selectionDisabled: Boolean = false
     var hapticOnLongClick: Boolean = true
     var horizontalDrag: DragHandler? = null
     var verticalDrag: DragHandler? = null

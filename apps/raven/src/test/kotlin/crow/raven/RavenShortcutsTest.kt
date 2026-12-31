@@ -385,13 +385,13 @@ class RavenShortcutsTest {
                 }
                 .use { app ->
                     app.settle()
-                    assertNotNull(onScreen(app, "OPENROUTER API KEY"), "Starts on Settings")
+                    assertNotNull(onScreen(app, "About Raven"), "Starts on Settings")
 
                     // Tapping the "Ravens" static shortcut pops Settings and opens the Ravens page.
                     val ravensUri = assertNotNull(fakeShortcuts.tap("ravens"))
                     app.openDeepLink(ravensUri)
                     app.settle()
-                    assertNull(onScreen(app, "OPENROUTER API KEY"))
+                    assertNull(onScreen(app, "About Raven"))
                     assertNotNull(onScreen(app, "About you"), "Ravens page must be visible")
 
                     // Tapping Muninn's dynamic conversation shortcut opens Muninn's conversation.

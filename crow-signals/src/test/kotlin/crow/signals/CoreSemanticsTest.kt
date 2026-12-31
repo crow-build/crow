@@ -24,6 +24,33 @@ class CoreSemanticsTest {
     }
 
     @Test
+    fun aFlushInsideARenderEffectsFirstRunWaitsUntilItIsDone() = reactiveTest {
+        val a = signal(1)
+        val log = mutableListOf<String>()
+        renderEffect({ a.value }) { v, _ -> log += "other $v" }
+        renderEffect({ Unit }) { _, _ ->
+            log += "start"
+            a.value = 2
+            flush()
+            log += "end"
+        }
+        assertEquals(listOf("other 1", "start", "end"), log)
+
+        // Outside a mount, and inside a handler of what was mounted, a flush runs as always.
+        flush()
+        assertEquals("other 2", log.last())
+
+        // A first run that throws doesn't leave flushes waiting for good.
+        assertFailsWith<IllegalStateException> {
+            renderEffect({ Unit }) { _, _ -> error("mount") }
+            flush()
+        }
+        a.value = 3
+        flush()
+        assertEquals("other 3", log.last())
+    }
+
+    @Test
     fun diamondRecomputesEachNodeOnce() = reactiveTest {
         val a = signal(1)
         var leftRuns = 0

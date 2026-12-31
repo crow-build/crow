@@ -39,6 +39,17 @@ import org.robolectric.RobolectricTestRunner
 class AgentUiPrimitivesTest {
 
     @Test
+    fun theReasoningTitleReadsLikeAPersonWouldSayIt() {
+        val titles =
+            listOf(null, 0, 1, 59, 60, 125).map { formatReasoningTitle(false, durationSeconds = it) }
+        assertEquals(
+            listOf("Thought", "Thought", "Thought for 1s", "Thought for 59s", "Thought for 1m", "Thought for 2m 5s"),
+            titles,
+        )
+        assertEquals("Thinking", formatReasoningTitle(true, durationSeconds = 3))
+    }
+
+    @Test
     fun traceStateUserOverrideWinsOverAutoExpandAndAutoCollapse() {
         val state = TraceState()
         assertFalse(state.isExpanded)

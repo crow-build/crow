@@ -1,12 +1,16 @@
 package crow.raven.conversation
 
+import android.content.ContentResolver
+import android.net.Uri
 import crow.agent.AgentHome
+import crow.agent.AgentImage
 import crow.agent.HiddenItem
 import crow.agent.InboxEvent
 import crow.agent.Provenance
 import crow.agent.SensitiveContentFilter
 import crow.agent.SensitiveFilterMode
 import crow.agent.TaintSources
+import crow.agent.android.AgentPhotos
 import crow.system.IncomingShare
 import crow.system.SharedStream
 import java.io.File
@@ -40,6 +44,11 @@ public data class AttachedSharedImage(
     public val displayName: String? = null,
     /** Exact number of bytes copied into [file]. */
     public val sizeBytes: Long = 0L,
+    /**
+     * `true` when Android could decode it, so a model can be shown it. Otherwise it's only a file in
+     * the workspace.
+     */
+    public val viewable: Boolean = true,
 )
 
 /**
@@ -107,14 +116,14 @@ public data class AttachedShareContext(
         val imagePart =
             when (images.size) {
                 0 -> null
-                1 -> "1 image"
-                else -> "${images.size} images"
+                1 -> "1 photo"
+                else -> "${images.size} photos"
             }
         return when {
             textPart != null && imagePart != null -> "$textPart · $imagePart"
             textPart != null -> textPart
-            images.size == 1 -> "Shared image"
-            images.size > 1 -> "Shared ${images.size} images"
+            images.size == 1 -> "Photo"
+            images.size > 1 -> "${images.size} photos"
             else -> "Shared content"
         }
     }
@@ -150,6 +159,8 @@ public data class AttachedShareContext(
             provenance = Provenance.Untrusted,
             createdAtMillis = createdAtMillis,
             hiddenItems = hiddenItems,
+            images =
+                images.filter { it.viewable }.map { AgentImage(it.workspaceRelativePath, it.sniffedMimeType) },
         )
 }
 
@@ -322,15 +333,6 @@ public object ShareAttachments {
                     val ext = extensionForAcceptedImage(mime) ?: continue
                     val src = stream.file
                     if (!src.isFile) continue
-                    val fileName = "share-${UUID.randomUUID()}.$ext"
-                    val dest = File(sharedDir, fileName)
-                    val copied = copyBounded(src, dest, MAX_IMAGE_BYTES)
-                    if (copied <= 0L) {
-                        deleteQuietly(dest)
-                        continue
-                    }
-                    // Explicitly mark untrusted in FileTrust (never trust shared external files).
-                    home.trust.distrust(dest)
                     val safeName =
                         stream.displayName
                             ?.trim()
@@ -342,6 +344,20 @@ public object ShareAttachments {
                                     mode = filterMode,
                                 ).text
                             }
+                    val photo = AgentPhotos.add(home) { FileInputStream(src) }
+                    if (photo != null) {
+                        staged += attached(home, photo, safeName)
+                        continue
+                    }
+                    val fileName = "share-${UUID.randomUUID()}.$ext"
+                    val dest = File(sharedDir, fileName)
+                    val copied = copyBounded(src, dest, MAX_IMAGE_BYTES)
+                    if (copied <= 0L) {
+                        deleteQuietly(dest)
+                        continue
+                    }
+                    // Explicitly mark untrusted in FileTrust (never trust shared external files).
+                    home.trust.distrust(dest)
                     staged +=
                         AttachedSharedImage(
                             file = dest,
@@ -349,6 +365,7 @@ public object ShareAttachments {
                             sniffedMimeType = mime,
                             displayName = safeName,
                             sizeBytes = copied,
+                            viewable = false,
                         )
                 }
                 staged
@@ -358,6 +375,61 @@ public object ShareAttachments {
             }
         }
     }
+
+    /**
+     * Prepares the [uris] the person picked from their gallery for [home]'s raven, in order
+     * ([AgentPhotos]); one that can't be read is left out. Cancelling deletes what was prepared.
+     */
+    public suspend fun stagePicked(
+        resolver: ContentResolver,
+        uris: List<Uri>,
+        home: AgentHome,
+    ): List<AttachedSharedImage> {
+        val staged = ArrayList<AttachedSharedImage>(uris.size)
+        try {
+            for (uri in uris) {
+                val photo = AgentPhotos.add(home) { resolver.openInputStream(uri) } ?: continue
+                staged += attached(home, photo, name = null)
+            }
+        } catch (ce: CancellationException) {
+            deleteStagedFiles(staged)
+            throw ce
+        }
+        return staged
+    }
+
+    private fun attached(home: AgentHome, photo: AgentImage, name: String?): AttachedSharedImage {
+        val file = File(home.workspace, photo.path)
+        return AttachedSharedImage(
+            file = file,
+            workspaceRelativePath = photo.path,
+            sniffedMimeType = photo.mimeType,
+            displayName = name,
+            sizeBytes = file.length(),
+        )
+    }
+
+    /**
+     * The event for [photos] that were sent with a message but never reached the raven (there was no
+     * key yet, say), rebuilt from the message so sending it again brings them along.
+     */
+    internal fun photoEvent(messageId: String, photos: List<String>, createdAtMillis: Long): InboxEvent.ExternalEvent =
+        InboxEvent.ExternalEvent(
+            id = "photos:$messageId",
+            source = TaintSources.share(null, kind = "image"),
+            text = photos.joinToString("\n", prefix = "Shared images (untrusted workspace files):\n") { "- $it" },
+            createdAtMillis = createdAtMillis,
+            images = photos.mapNotNull { path -> mimeTypeOf(path)?.let { AgentImage(path, it) } },
+        )
+
+    private fun mimeTypeOf(path: String): String? =
+        when (path.substringAfterLast('.')) {
+            "jpg" -> "image/jpeg"
+            "png" -> "image/png"
+            "webp" -> "image/webp"
+            "gif" -> "image/gif"
+            else -> null
+        }
 
     /** Deletes a single staged workspace image file; returns `true` if deleted. */
     public fun deleteStagedFile(image: AttachedSharedImage): Boolean =
