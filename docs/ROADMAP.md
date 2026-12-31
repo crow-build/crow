@@ -24,7 +24,8 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - Opening a closed menu with the arrow keys on its trigger needs a core seam (ignored repro tests in `LensRovingFocusTest` and `Material3RovingFocusTest`).
 - `TextField`: check the input-method matrix on devices.
 - Splash: deep-link launches and API 26–30 recordings ([SPLASH.md](benchmarks/SPLASH.md)).
-- Headless: `delay()` on the virtual clock, and `File` images, which abort Robolectric's native runtime in the chat UI (`java/nio/IntBuffer`).
+- Headless: `delay()` on the virtual clock.
+- Compiler: the item given to a `For` or lazy-list row is live, but passing it to a `@Once` parameter isn't reported (CR1005). A row whose item is replaced under the same key then keeps the old one; Raven's chat had this bug.
 - App functions: let assistants such as Gemini call a Crow app's functions, from one annotation. Proposed ([APP-FUNCTIONS.md](proposal/APP-FUNCTIONS.md)). Checked on Android 16 and 17; next is slice AF1.
 - Agent bridge: a recording of a real model driving the mixer demo on a phone; app work that runs during an act still lands in that act's `changes` ([AGENT-BRIDGE.md](proposal/AGENT-BRIDGE.md)).
 - `crow-lens`: refocus and rename, waiting for the founder's direction.
@@ -41,5 +42,5 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Apps
 
-- **Raven** ([RAVEN.md](proposal/RAVEN.md)): R9 browser, R11 export and import, a per-raven switch for generative UI.
+- **Raven** ([RAVEN.md](proposal/RAVEN.md)): R9 browser, R11 export and import, a per-raven switch for generative UI. Still to do by hand: one real OpenRouter sign-in. Waiting for the founder: web search through OpenRouter (it costs money per search, and what it finds must count as outside content).
 - **A native social client** (120 Hz mixed-media feed, inline video, shared-element photo viewer) comes after Raven is in daily use.
