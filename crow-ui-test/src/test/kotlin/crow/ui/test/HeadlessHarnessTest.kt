@@ -44,8 +44,10 @@ import crow.ui.VerticalScroll
 import crow.ui.VisibilityTransition
 import crow.ui.background
 import crow.ui.border
+import crow.ui.centeredPadding
 import crow.ui.clickable
 import crow.ui.clip
+import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
@@ -1029,6 +1031,31 @@ class HeadlessHarnessTest {
                 val backDump = app.dump()
                 assertTrue("\"Pokedex\"" in backDump, backDump)
                 assertFalse("National Dex #$targetId" in backDump, backDump)
+            }
+    }
+
+    @Test
+    fun centeredPaddingKeepsAColumnInAWideWindowAndFollowsItsWidth() {
+        headless(widthDp = 1000, heightDp = 400, density = 2f) {
+                val window = crow.ui.windowSize()
+                Column(Modifier.fillMaxWidth().padding(window.centeredPadding(600.dp))) {
+                    Box(Modifier.fillMaxWidth().height(20.dp).contentDescription("row"))
+                }
+            }
+            .use { app ->
+                app.settle()
+                var row = app.find("row")
+                assertEquals(200f to 800f, row.left to row.right)
+
+                app.resize(widthDp = 600, heightDp = 800)
+                app.settle()
+                row = app.find("row")
+                assertEquals(0f to 600f, row.left to row.right)
+
+                app.resize(widthDp = 400, heightDp = 800)
+                app.settle()
+                row = app.find("row")
+                assertEquals(0f to 400f, row.left to row.right, "no negative padding")
             }
     }
 

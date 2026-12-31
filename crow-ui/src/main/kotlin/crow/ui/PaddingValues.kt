@@ -72,6 +72,38 @@ public operator fun PaddingValues.plus(other: PaddingValues): PaddingValues {
     }
 }
 
+/**
+ * Side padding that leaves a centered column of at most [maxWidth] in the window; none while the
+ * window is narrower than that. It follows the window live (rotation, folding, split screen).
+ *
+ * On a tablet, lines and rows as wide as the screen are hard to read. Give this to a list as its
+ * `contentPadding` instead of narrowing the list, so it still scrolls from anywhere on the screen:
+ * ```kotlin
+ * val window = windowSize()
+ * LazyColumn(contentPadding = window.centeredPadding(720.dp) + PaddingValues(vertical = 24.dp)) { … }
+ * ```
+ * It measures the window, so use it for content that spans it, not inside a pane or a sheet.
+ */
+public fun WindowSize.centeredPadding(maxWidth: Dp): PaddingValues {
+    val window = this
+    return object : PaddingValues {
+        private val side: Dp
+            get() = Dp(((window.width.value - maxWidth.value) / 2f).coerceAtLeast(0f))
+
+        override val start: Dp
+            get() = side
+
+        override val top: Dp
+            get() = 0.dp
+
+        override val end: Dp
+            get() = side
+
+        override val bottom: Dp
+            get() = 0.dp
+    }
+}
+
 internal class PaddingValuesModifier(outer: Modifier, private val values: PaddingValues) :
     Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
