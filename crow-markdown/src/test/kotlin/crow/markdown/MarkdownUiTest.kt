@@ -16,11 +16,9 @@ import crow.ui.HorizontalPager
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PagerState
-import crow.ui.SelectableText
 import crow.ui.SemanticNode
 import crow.ui.SemanticWindow
 import crow.ui.Text
-import crow.ui.TextSelectionState
 import crow.ui.TextStyle
 import crow.ui.dp
 import crow.ui.fillMaxSize
@@ -990,65 +988,68 @@ class MarkdownUiTest {
     }
 
     @Test
-    fun markdownSelectionScopeCoordinatesMultiAndSingleBlockSelectionAndCopy() {
+    fun aSelectionScopeSelectsAndCopiesAcrossBlocks() {
         val md = "First block text.\n\nSecond block text."
-        val multiScope = MarkdownSelectionScope(multiBlock = true)
+        val scope = MarkdownSelectionScope()
 
         headless(widthDp = 411, heightDp = 640) {
             Markdown(
                 content = md,
                 modifier = Modifier.fillMaxWidth().padding(12.dp),
-                selectionScope = multiScope,
+                selectionScope = scope,
             )
         }.use { app ->
             app.settle()
-            assertFalse(multiScope.hasSelection.peek())
+            assertFalse(scope.hasSelection.peek())
 
-            multiScope.selectAll()
+            scope.selectAll()
             app.settle()
-            assertTrue(multiScope.hasSelection.peek())
-            assertEquals("First block text.\n\nSecond block text.", multiScope.selectedText.peek())
+            assertTrue(scope.hasSelection.peek())
+            assertEquals("First block text.\n\nSecond block text.", scope.selectedText.peek())
 
-            assertTrue(multiScope.copySelection(app.host.context))
+            assertTrue(scope.copySelection(app.host.context))
             assertEquals("First block text.\n\nSecond block text.", app.host.context.readClipboard())
 
             val parsed = MarkdownParser.parse(md)
-            multiScope.copyDocumentAsMarkdown(app.host.context, parsed)
+            scope.copyDocumentAsMarkdown(app.host.context, parsed)
             assertEquals(md, app.host.context.readClipboard())
 
-            multiScope.copyDocumentAsPlainText(app.host.context, parsed)
+            scope.copyDocumentAsPlainText(app.host.context, parsed)
             assertEquals("First block text.\n\nSecond block text.", app.host.context.readClipboard())
 
-            multiScope.clearAll()
+            scope.clear()
             app.settle()
-            assertFalse(multiScope.hasSelection.peek())
-            assertEquals("", multiScope.selectedText.peek())
+            assertFalse(scope.hasSelection.peek())
+            assertEquals("", scope.selectedText.peek())
         }
+    }
 
-        // Single-block mode clears sibling selections when another block gains selection
-        val singleScope = MarkdownSelectionScope(multiBlock = false)
-        val s1 = TextSelectionState()
-        val s2 = TextSelectionState()
-        headless(widthDp = 411, heightDp = 300) {
-            Column {
-                SelectableText("Block One", state = s1)
-                SelectableText("Block Two", state = s2)
+    @Test
+    fun copiedMarkdownKeepsItsListsAndLeavesOutTheCodeHeader() {
+        val scope = MarkdownSelectionScope()
+        val md = "Steps:\n\n1. One\n2. Two\n\nAlso:\n\n- Dot\n\n```kotlin\nval a = 1\n```\n\nDone."
+        headless(widthDp = 411, heightDp = 900) { Markdown(content = md, selectionScope = scope) }
+            .use { app ->
+                app.settle()
+                scope.selectAll()
+                assertEquals(
+                    "Steps:\n\n1. One\n2. Two\n\nAlso:\n\n• Dot\n\nval a = 1\n\nDone.",
+                    scope.selectedText.peek(),
+                )
             }
-        }.use { app ->
-            app.settle()
-            val u1 = singleScope.register("b1", s1)
-            val u2 = singleScope.register("b2", s2)
-            s1.select(0, 5)
-            singleScope.notifySelectionChanged("b1")
-            assertEquals("Block", singleScope.selectedText.peek())
+    }
 
-            s2.select(0, 9)
-            singleScope.notifySelectionChanged("b2")
-            assertFalse(s1.hasSelection, "Single-block mode must clear sibling selection")
-            assertEquals("Block Two", singleScope.selectedText.peek())
-            u1()
-            u2()
-        }
+    @Test
+    fun textThatIsntSelectableStaysPlain() {
+        val scope = MarkdownSelectionScope()
+        headless(widthDp = 411, heightDp = 300) {
+                Markdown(content = "Plain.", selectable = false, selectionScope = scope)
+            }
+            .use { app ->
+                app.settle()
+                scope.selectAll()
+                assertFalse(scope.hasSelection.peek())
+            }
     }
 
     @Test

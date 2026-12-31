@@ -636,9 +636,7 @@ public final class crow/markdown/MarkdownRendererKt {
 
 public final class crow/markdown/MarkdownSelectionScope {
 	public fun <init> ()V
-	public fun <init> (Z)V
-	public synthetic fun <init> (ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public final fun clearAll ()V
+	public final fun clear ()V
 	public final fun copyDocumentAsMarkdown (Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;)V
 	public static synthetic fun copyDocumentAsMarkdown$default (Lcrow/markdown/MarkdownSelectionScope;Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;ILjava/lang/Object;)V
 	public final fun copyDocumentAsPlainText (Landroid/content/Context;Lcrow/markdown/MarkdownDocument;Ljava/lang/String;)V
@@ -646,16 +644,9 @@ public final class crow/markdown/MarkdownSelectionScope {
 	public final fun copySelection (Landroid/content/Context;Ljava/lang/String;)Z
 	public static synthetic fun copySelection$default (Lcrow/markdown/MarkdownSelectionScope;Landroid/content/Context;Ljava/lang/String;ILjava/lang/Object;)Z
 	public final fun getHasSelection ()Lcrow/signals/Read;
-	public final fun getMultiBlock ()Z
 	public final fun getSelectedText ()Lcrow/signals/Read;
-	public final fun notifySelectionChanged (Ljava/lang/Object;)V
-	public final fun register (Ljava/lang/Object;Lcrow/ui/TextSelectionState;J)Lkotlin/jvm/functions/Function0;
-	public static synthetic fun register$default (Lcrow/markdown/MarkdownSelectionScope;Ljava/lang/Object;Lcrow/ui/TextSelectionState;JILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
+	public final fun getSelection ()Lcrow/ui/SelectionContainerState;
 	public final fun selectAll ()V
-}
-
-public final class crow/markdown/MarkdownSelectionScopeKt {
-	public static final fun getLocalMarkdownSelectionScope ()Lcrow/signals/Context;
 }
 
 public final class crow/markdown/MarkdownStyle {
