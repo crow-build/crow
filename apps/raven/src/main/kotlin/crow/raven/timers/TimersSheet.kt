@@ -1,58 +1,58 @@
 package crow.raven.timers
 
 import crow.agent.AgentTimer
+import crow.agent.TimerSchedule
 import crow.agent.TimerStatus
-import crow.lens.Badge
-import crow.lens.BadgeVariant
+import crow.agent.ToolArgumentException
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Empty
 import crow.lens.Lens
-import crow.lens.LensRadius
 import crow.lens.ListGroup
 import crow.lens.ListRow
 import crow.lens.Sheet
+import crow.lens.listGroup
+import crow.raven.chrome.SheetHeader
+import crow.raven.chrome.sheetListPadding
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.currentCoroutineScope
 import crow.signals.getValue
 import crow.signals.provideDelegate
-import crow.signals.untrack
+import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Close
+import crow.symbols.rounded.PauseCircle
+import crow.symbols.rounded.Repeat
 import crow.symbols.rounded.Schedule
 import crow.system.SpecialAccess
 import crow.system.alarms
 import crow.system.permissions
 import crow.ui.Alignment
-import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
-import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SheetState
 import crow.ui.Text
-import crow.ui.background
-import crow.ui.border
 import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.height
 import crow.ui.padding
 import crow.ui.weight
 import java.time.ZoneId
+import kotlinx.coroutines.launch
 
 /**
- * Bottom sheet listing a raven's upcoming and paused timers (`RAVEN-R6.md` §4): label, next time
- * in the person's local time zone, repeat interval, exact vs. flexible mode, auto-paused failure
- * state, and a one-tap Cancel action per timer, plus an empty state when none are scheduled.
+ * Bottom sheet listing a raven's upcoming and paused timers (`RAVEN-R6.md` §4): each one's name and
+ * when it runs, with a button that cancels it. One that paused itself after failing says so, and
+ * starts again on a tap.
  */
 @Ui
 internal fun TimersSheet(
@@ -60,70 +60,73 @@ internal fun TimersSheet(
     @Once timers: Read<List<AgentTimer>>,
     @Once state: SheetState,
     @Once onCancel: (timerId: String) -> Unit,
+    @Once onResume: suspend (timerId: String) -> Unit,
     @Once onDismiss: () -> Unit,
     @Once zone: () -> ZoneId = { ZoneId.systemDefault() },
     @Once clock: () -> Long = System::currentTimeMillis,
 ) {
-    Sheet(state = state, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxSize()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(
-                        text = "Timers",
-                        style = Lens.typography.title3,
-                        color = Lens.colors.foreground,
-                    )
-                    Text(
-                        text =
-                            if (timers.value.isEmpty()) ravenName
-                            else "$ravenName · ${TimerFormatting.countSummary(timers.value)}",
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.mutedForeground,
-                    )
-                }
-                // Icon-only button: circle (shape rule).
-                Button(
-                    onClick = onDismiss,
-                    variant = ButtonVariant.Ghost,
-                    size = ButtonSize.IconSm,
-                    modifier = Modifier.contentDescription("Close"),
-                ) {
-                    Icon(symbol = Symbols.Rounded.Close, size = 18.dp, contentDescription = null)
-                }
+    val scope = currentCoroutineScope()
+    val problem = signal<String?>(null)
+
+    fun resume(timer: AgentTimer) {
+        problem.value = null
+        scope.launch {
+            try {
+                onResume(timer.id)
+            } catch (_: ToolArgumentException) {
+                problem.value =
+                    "Too many timers are running to start ${timer.label} again. Cancel one first."
             }
+        }
+    }
 
-            Box(Modifier.fillMaxWidth().height(0.5f.dp).background(Lens.colors.separator))
-
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (timers.value.isEmpty()) {
-                    Box(
-                        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 28.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        Empty(
-                            icon = Symbols.Rounded.Schedule,
-                            title = "No upcoming timers",
-                            description =
-                                "Ask $ravenName to remind you or check in on a schedule, and timers will show up here.",
+    Sheet(state = state, onDismissRequest = onDismiss, edgeToEdge = true) {
+        Column(Modifier.fillMaxSize()) {
+            SheetHeader(
+                title = "Timers",
+                subtitle =
+                    if (timers.value.isEmpty()) ravenName
+                    else "$ravenName · ${TimerFormatting.countSummary(timers.value)}",
+                onClose = onDismiss,
+            )
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = sheetListPadding(),
+            ) {
+                val failure = problem.value
+                if (failure != null) {
+                    item(key = "problem") {
+                        Text(
+                            failure,
+                            style = Lens.typography.subheadline,
+                            color = Lens.colors.destructive,
+                            modifier = Modifier.padding(horizontal = 32.dp, vertical = 8.dp),
                         )
                     }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
-                    ) {
-                        items(timers.value, key = { it.id }) { timer ->
-                            TimerRowCard(
-                                timer = timer,
-                                nowMillis = clock(),
-                                zone = zone(),
-                                onCancel = { onCancel(timer.id) },
+                }
+                if (timers.value.isEmpty()) {
+                    item(key = "empty") {
+                        Box(
+                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 40.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Empty(
+                                icon = Symbols.Rounded.Schedule,
+                                title = "No upcoming timers",
+                                description =
+                                    "Ask $ravenName to remind you of something, or to do it every day.",
                             )
                         }
+                    }
+                } else {
+                    listGroup(timers.value, key = { it.id }) { timer ->
+                        TimerRow(
+                            timer = timer,
+                            nowMillis = clock(),
+                            zone = zone(),
+                            onCancel = { onCancel(timer.id) },
+                            onResume = { resume(timer) },
+                        )
                     }
                 }
             }
@@ -132,68 +135,59 @@ internal fun TimersSheet(
 }
 
 @Ui
-private fun TimerRowCard(
+private fun TimerRow(
     timer: AgentTimer,
     nowMillis: Long,
     @Once zone: ZoneId,
     @Once onCancel: () -> Unit,
+    @Once onResume: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.lg)
-    Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .background(Lens.colors.card, shape)
-                .border(1.dp, Lens.colors.border, shape)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = timer.label,
-                        style = Lens.typography.headline,
-                        color = Lens.colors.foreground,
-                    )
-                    if (timer.status == TimerStatus.Paused) {
-                        Badge(text = "Paused", variant = BadgeVariant.Destructive)
+    val paused by { timer.status == TimerStatus.Paused }
+    ListRow(
+        title = timer.label,
+        subtitle =
+            TimerFormatting.formatPauseNotice(timer)
+                ?: TimerFormatting.formatDetailsLine(timer, nowMillis, zone),
+        leading = {
+            Icon(
+                when {
+                    paused -> Symbols.Rounded.PauseCircle
+                    timer.schedule is TimerSchedule.Recurring -> Symbols.Rounded.Repeat
+                    else -> Symbols.Rounded.Schedule
+                },
+                size = 22.dp,
+                tint = if (paused) Lens.colors.orange else Lens.colors.mutedForeground,
+                contentDescription = null,
+            )
+        },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (paused) {
+                    Button(
+                        onClick = onResume,
+                        variant = ButtonVariant.Ghost,
+                        size = ButtonSize.Sm,
+                        modifier = Modifier.contentDescription("Start ${timer.label} again"),
+                    ) {
+                        Text("Start again")
                     }
                 }
-                if (timer.status == TimerStatus.Active) {
-                    Text(
-                        text = "Next: ${TimerFormatting.formatNextTime(timer.schedule.nextAtMillis, nowMillis, zone)}",
-                        style = Lens.typography.subheadline,
-                        color = Lens.colors.foreground,
-                    )
-                }
-                Text(
-                    text = TimerFormatting.formatDetailsLine(timer),
-                    style = Lens.typography.footnote,
-                    color = Lens.colors.mutedForeground,
-                )
-                val pauseNotice by { TimerFormatting.formatPauseNotice(timer) }
-                if (pauseNotice != null) {
-                    Text(
-                        text = pauseNotice.orEmpty(),
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.destructive,
+                Button(
+                    onClick = onCancel,
+                    variant = ButtonVariant.Ghost,
+                    size = ButtonSize.IconSm,
+                    modifier = Modifier.contentDescription("Cancel ${timer.label}"),
+                ) {
+                    Icon(
+                        Symbols.Rounded.Close,
+                        size = 20.dp,
+                        tint = Lens.colors.mutedForeground,
+                        contentDescription = null,
                     )
                 }
             }
-            // Text button: rounded corners via ButtonSize.Sm, never pill/semicircle ends.
-            Button(
-                onClick = onCancel,
-                variant = ButtonVariant.Outline,
-                size = ButtonSize.Sm,
-                modifier = Modifier.contentDescription("Cancel ${untrack { timer.label }}"),
-            ) {
-                Text("Cancel")
-            }
-        }
-    }
+        },
+    )
 }
 
 /**

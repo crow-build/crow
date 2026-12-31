@@ -170,7 +170,6 @@ class RavenR7eVaultUiTest {
 
                     // 2. Masked hint only when locked — zero plaintext card number or CVV on screen!
                     assertNotNull(onScreen(app, "•••• 4242"))
-                    //SHOT list
                     tapVisible(app, "Visa Main")
                     app.settle()
                     assertNotNull(onScreen(app, "amazon.com"))
@@ -184,7 +183,6 @@ class RavenR7eVaultUiTest {
                     awaitUiCondition(app) { onScreen(app, shownNumber) != null }
                     assertNotNull(onScreen(app, secretCvv))
                     assertEquals(1, fakeBio.requests.size)
-                    //SHOT sheet
 
                     // 4. Tap Copy -> clipboard receives value with EXTRA_IS_SENSITIVE and auto-clears!
                     tapVisible(app, "Copy Card number")
@@ -216,7 +214,6 @@ class RavenR7eVaultUiTest {
                     app.settle()
                     tapVisible(app, "History")
                     awaitUiCondition(app) { onScreen(app, "Revealed Visa Main (CVV, Card number)") != null }
-                    //SHOT history
                     assertNotNull(onScreen(app, "Added Visa Main to vault"))
                     assertNull(onScreen(app, shownNumber))
                     assertNull(onScreen(app, secretCvv))
@@ -257,7 +254,6 @@ class RavenR7eVaultUiTest {
                     // 9. Deleting asks first, then the item is gone from the list and the vault.
                     tapVisible(app, "Delete Visa Main")
                     app.settle()
-                    //SHOT delete
                     tapVisible(app, "Cancel")
                     app.settle()
                     assertEquals(1, vault.listDescriptors().size)
@@ -266,7 +262,6 @@ class RavenR7eVaultUiTest {
                     app.tap("Delete")
                     awaitUiCondition(app) { onScreen(app, "Nothing here yet") != null }
                     assertTrue(vault.listDescriptors().isEmpty())
-                    //SHOT empty
                 }
         } finally {
             clipboard.cancelPendingClear()
@@ -375,7 +370,6 @@ class RavenR7eVaultUiTest {
 
                     tapVisible(app, "Save")
                     awaitUiCondition(app) { onScreen(app, "Set a screen lock first") != null }
-                    //SHOT editor
                     assertEquals(0, savedCount)
                     assertTrue(vault.listDescriptors().isEmpty(), "NoDeviceLock must never save a Login in Standard tier")
 
@@ -424,7 +418,6 @@ class RavenR7eVaultUiTest {
                 .use { app ->
                     app.setReducedMotion(true)
                     awaitUiCondition(app) { onScreen(app, "Recovery Codes") != null }
-                    //SHOT edit2
                     tapVisible(app, "Lock it")
                     app.settle()
                     tapVisible(app, "Save")
@@ -506,15 +499,13 @@ class RavenR7eVaultUiTest {
 
                     tapVisible(app, "Choose apps")
                     app.settle()
-                    //SHOT picker
                     tapVisible(app, "Bank")
                     tapVisible(app, "Shop")
                     app.settle()
-                    tapVisible(app, "Done")
+                    tapVisible(app, "Close")
                     app.settle()
                     tapVisible(app, "Remove Bank")
                     app.settle()
-                    //SHOT places
 
                     tapVisible(app, "Save")
                     awaitUiCondition(app) { saved == 1 }

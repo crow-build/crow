@@ -10,6 +10,8 @@ import crow.lens.Lens
 import crow.lens.ListGroup
 import crow.lens.ListRow
 import crow.lens.Sheet
+import crow.raven.chrome.SheetHeader
+import crow.raven.chrome.sheetListPadding
 import crow.raven.ravens.Ravens
 import crow.runtime.For
 import crow.runtime.Once
@@ -26,7 +28,6 @@ import crow.symbols.rounded.Public
 import crow.symbols.rounded.Raven
 import crow.symbols.rounded.Visibility
 import crow.symbols.rounded.VisibilityOff
-import crow.ui.Arrangement
 import crow.ui.Column
 import crow.ui.Icon
 import crow.ui.Modifier
@@ -40,6 +41,7 @@ import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.verticalScroll
+import crow.ui.weight
 
 /**
  * One vault item: what's in it once it is unlocked, where it may be used and by whom, and the ways
@@ -62,22 +64,20 @@ internal fun VaultItemSheet(
     @Once onDelete: () -> Unit,
 ) {
     val confirmingDelete = signal(false)
-    Sheet(state = state, onDismissRequest = onDismiss) {
-        Column(Modifier.fillMaxSize().verticalScroll(ScrollState()).padding(bottom = 24.dp)) {
+    Sheet(state = state, onDismissRequest = onDismiss, edgeToEdge = true) {
+        Column(Modifier.fillMaxSize()) {
             For(listOfNotNull(item), key = { it }) { shown ->
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(shown.label, style = Lens.typography.title2, color = Lens.colors.foreground)
-                    Text(
+                SheetHeader(
+                    title = shown.label,
+                    subtitle =
                         listOf(VaultMeta.kindLabel(shown.kind), shown.maskedHint)
                             .filter { it.isNotBlank() }
                             .joinToString(" · "),
-                        style = Lens.typography.subheadline,
-                        color = Lens.colors.mutedForeground,
-                    )
-                }
+                    onClose = onDismiss,
+                )
+                Column(
+                    Modifier.fillMaxWidth().weight(1f).verticalScroll(ScrollState()).padding(sheetListPadding())
+                ) {
                 if (shown.keyInvalidated) {
                     VaultNotice(
                         "Your fingerprints or screen lock changed, so Android threw away the key to this item. Edit it to enter it again."
@@ -125,6 +125,7 @@ internal fun VaultItemSheet(
                         trailing = {},
                         divider = false,
                     )
+                }
                 }
             }
         }

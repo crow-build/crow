@@ -666,6 +666,9 @@ public fun RavenRoot(
                                         onCancelTimer = { timerId ->
                                             if (existing != null) graph.timers.cancel(existing.id, timerId)
                                         },
+                                        onResumeTimer = { timerId ->
+                                            if (existing != null) graph.timers.resume(existing.id, timerId)
+                                        },
                                         reactiveScopes = graph.reactiveScopes,
                                         onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
                                         onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },

@@ -53,6 +53,14 @@ public class RavenTimers(
         scheduler.cancel(ravenId, timerId)
     }
 
+    /**
+     * Starts a paused timer again, from its next time on. Throws
+     * [crow.agent.ToolArgumentException] when too many others are running.
+     */
+    public suspend fun resume(ravenId: String, timerId: String) {
+        scheduler.resume(ravenId, timerId)
+    }
+
     /** Cancels every timer for [ravenId] off the caller thread. */
     public fun cancelAll(ravenId: String) {
         scheduler.cancelAll(ravenId)

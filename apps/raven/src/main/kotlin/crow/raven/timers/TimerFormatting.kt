@@ -28,11 +28,13 @@ internal object TimerFormatting {
         nowMillis: Long,
         zone: ZoneId,
         locale: Locale = Locale.getDefault(),
+        around: Boolean = false,
     ): String {
         val next = Instant.ofEpochMilli(nextAtMillis).atZone(zone)
         val now = Instant.ofEpochMilli(nowMillis).atZone(zone)
         // The locale's own clock (12- or 24-hour), as the rest of the phone shows it.
-        val time = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(next)
+        val clock = DateTimeFormatter.ofLocalizedTime(FormatStyle.SHORT).withLocale(locale).format(next)
+        val time = if (around) "around $clock" else clock
         val nextDate = next.toLocalDate()
         val today = now.toLocalDate()
         return when {
@@ -56,18 +58,38 @@ internal object TimerFormatting {
             is TimerSchedule.Recurring -> formatIntervalMinutes(schedule.everyMinutes)
         }
 
-    /** Human-readable exactness label (`"Exact"` vs `"Flexible"`). */
-    fun formatPrecision(exact: Boolean): String = if (exact) "Exact" else "Flexible"
-
-    /** Combined schedule + precision metadata line for a timer row. */
-    fun formatDetailsLine(timer: AgentTimer): String =
-        "${formatSchedule(timer.schedule)} · ${formatPrecision(timer.exact)}"
+    /**
+     * When [timer] runs, in one line: `Tomorrow, 9:05 AM · Every day`. A timer that Android may run a
+     * little late says "around". A paused one has no next time, so only how often it ran is left.
+     */
+    fun formatDetailsLine(
+        timer: AgentTimer,
+        nowMillis: Long,
+        zone: ZoneId,
+        locale: Locale = Locale.getDefault(),
+    ): String {
+        val repeats = timer.schedule.takeIf { it is TimerSchedule.Recurring }?.let(::formatSchedule)
+        val next =
+            if (timer.status == TimerStatus.Active) {
+                formatNextTime(
+                    timer.schedule.nextAtMillis,
+                    nowMillis,
+                    zone,
+                    locale,
+                    around = !timer.exact,
+                )
+            } else {
+                null
+            }
+        return listOfNotNull(next, repeats).joinToString(" · ")
+    }
 
     /** Explanation shown when [timer] was auto-paused after consecutive failures, or `null`. */
     fun formatPauseNotice(timer: AgentTimer): String? {
         if (timer.status != TimerStatus.Paused) return null
-        return timer.pauseReason?.takeIf { it.isNotBlank() }
-            ?: "Paused after ${timer.consecutiveFailures} failed runs"
+        val failed = timer.consecutiveFailures
+        return if (failed > 0) "Paused: it failed $failed times in a row"
+        else timer.pauseReason?.takeIf { it.isNotBlank() } ?: "Paused"
     }
 
     private fun formatIntervalMinutes(minutes: Int): String =

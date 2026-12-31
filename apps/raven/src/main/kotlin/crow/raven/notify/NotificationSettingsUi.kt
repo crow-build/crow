@@ -263,8 +263,8 @@ internal fun RavenNotificationRow(
                     symbol =
                         if (expanded.value) Symbols.Rounded.KeyboardArrowDown
                         else Symbols.Rounded.ChevronRight,
-                    size = 20.dp,
-                    tint = Lens.colors.mutedForeground,
+                    size = 22.dp,
+                    tint = Lens.colors.tertiaryLabel,
                     contentDescription = null,
                 )
             }

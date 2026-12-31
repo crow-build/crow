@@ -96,6 +96,7 @@ internal fun RavenEditorScreen(
     @Once draft: RavenDraft = RavenDraft(existing),
     @Once timers: Read<List<AgentTimer>>? = null,
     @Once onCancelTimer: (timerId: String) -> Unit = {},
+    @Once onResumeTimer: suspend (timerId: String) -> Unit = {},
     @Once reactiveScopes: ReactiveScopeStore? = null,
     @Once onOpenPermissions: (ravenId: String) -> Unit = {},
     @Once onPickModel: () -> Unit,
@@ -346,6 +347,7 @@ internal fun RavenEditorScreen(
                 timers = timers,
                 state = timersSheet,
                 onCancel = onCancelTimer,
+                onResume = onResumeTimer,
                 onDismiss = { timersSheet.hide() },
             )
         }

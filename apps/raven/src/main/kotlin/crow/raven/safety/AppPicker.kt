@@ -2,14 +2,14 @@ package crow.raven.safety
 
 import android.content.Context
 import android.graphics.drawable.Drawable
-import crow.lens.Button
-import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.lens.ListRow
 import crow.lens.SearchField
 import crow.lens.Sheet
 import crow.lens.listGroup
+import crow.raven.chrome.SheetHeader
+import crow.raven.chrome.sheetListPadding
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -20,19 +20,15 @@ import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Check
-import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.LazyColumn
 import crow.ui.Modifier
-import crow.ui.PaddingValues
 import crow.ui.Role
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.SheetState
-import crow.ui.Text
 import crow.ui.background
 import crow.ui.contentDescription
 import crow.ui.dp
@@ -73,24 +69,13 @@ internal fun AppPickerSheet(
     @Once onChange: (packageName: String, selected: Boolean) -> Unit,
 ) {
     val query = TextState("")
-    Sheet(state = state, onDismissRequest = { state.hide() }) {
+    Sheet(state = state, onDismissRequest = { state.hide() }, edgeToEdge = true) {
         val found = derived {
             val words = query.text.toString().trim()
             apps.filter { it.label.contains(words, ignoreCase = true) }
         }
         Column(Modifier.fillMaxSize().imePadding()) {
-            Row(
-                Modifier.fillMaxWidth().padding(start = 24.dp, top = 8.dp, end = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    "Choose apps",
-                    style = Lens.typography.title2,
-                    color = Lens.colors.foreground,
-                    modifier = Modifier.weight(1f),
-                )
-                Button(onClick = { state.hide() }, variant = ButtonVariant.Ghost) { Text("Done") }
-            }
+            SheetHeader(title = "Choose apps", onClose = { state.hide() })
             SearchField(
                 state = query,
                 placeholder = "Search apps",
@@ -98,7 +83,7 @@ internal fun AppPickerSheet(
             )
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
+                contentPadding = sheetListPadding(),
             ) {
                 if (found.value.isEmpty()) {
                     item(key = "none") { VaultNotice("No apps found.") }
