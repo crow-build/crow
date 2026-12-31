@@ -75,8 +75,12 @@ public final class crow/lens/ContentKt {
 	public static synthetic fun ListGroup$default (Lcrow/ui/Modifier;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun ListRow (Ljava/lang/String;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
 	public static synthetic fun ListRow$default (Ljava/lang/String;Lcrow/ui/Modifier;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;ZLcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SelectRow (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SelectRow$default (Ljava/lang/String;Ljava/util/List;ILkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/IntProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun SwitchRow (Ljava/lang/String;ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun SwitchRow$default (Ljava/lang/String;ZLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;Ljava/lang/String;ZLkotlin/jvm/functions/Function1;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun listGroup (Lcrow/ui/LazyListScope;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;)V
+	public static synthetic fun listGroup$default (Lcrow/ui/LazyListScope;Ljava/util/List;Lkotlin/jvm/functions/Function1;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;ILjava/lang/Object;)V
 }
 
 public final class crow/lens/Controls2Kt {

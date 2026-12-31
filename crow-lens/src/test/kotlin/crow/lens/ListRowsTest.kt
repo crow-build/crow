@@ -3,11 +3,14 @@ package crow.lens
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import crow.ui.node.LNode
 import crow.ui.Box
+import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.dp
 import crow.ui.size
+import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
@@ -26,6 +29,16 @@ class ListRowsTest {
             for (i in 0 until n.childCount) walk(n.child(i))
         }
         walk(root)
+    }
+
+    /** What a screen reader says the state of the row named [label] is. */
+    private fun state(app: HeadlessApp, label: String): String? {
+        val nodes = app.host.accessibilityNodeProvider
+        return (0..60)
+            .mapNotNull { nodes.createAccessibilityNodeInfo(it) }
+            .single { it.isClickable && label in "${it.contentDescription ?: it.text}" }
+            .stateDescription
+            ?.toString()
     }
 
     @Test
@@ -83,6 +96,84 @@ class ListRowsTest {
                 app.tap("Locked")
                 app.settle()
                 assertEquals(false, on)
+            }
+    }
+
+    @Test
+    fun aSelectRowShowsItsChoiceAndPicksAnotherFromItsMenu() {
+        var picked by signal(1)
+        headless(widthDp = 320, heightDp = 400, density = 1f) {
+                LensTheme {
+                    ListGroup {
+                        SelectRow("Location", listOf("Allow", "Ask first", "Off"), picked, { picked = it })
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("Ask first"))
+                assertNull(app.findOrNull("Off"))
+                assertEquals("Ask first", state(app, "Location"))
+                app.tap("Location") // anywhere on the row
+                app.settle()
+                app.tap("Off")
+                app.settle()
+                assertEquals(2, picked)
+                assertNull(app.findOrNull("Allow"), "the menu closed")
+                assertEquals("Off", state(app, "Location"))
+                app.tap("Location")
+                app.settle()
+                app.tap("Ask first") // and back to the middle one, which a switch can't do
+                app.settle()
+                assertEquals(1, picked)
+            }
+    }
+
+    @Test
+    fun aMenuTallerThanTheScreenScrolls() {
+        var picked by signal(0)
+        val items = List(12) { "Choice $it" }
+        headless(widthDp = 320, heightDp = 300, density = 1f) {
+                LensTheme { SelectRow("Which", items, picked, { picked = it }) }
+            }
+            .use { app ->
+                app.settle()
+                app.tap("Which")
+                app.settle()
+                app.drag(200f, 220f, 200f, 20f)
+                app.settle()
+                app.drag(200f, 220f, 200f, 20f)
+                app.settle()
+                app.tap("Choice 11")
+                app.settle()
+                assertEquals(11, picked)
+            }
+    }
+
+    @Test
+    fun aLongGroupBuildsOnlyTheRowsOnScreenAndKeepsThem() {
+        var items by signal(List(200) { "Row $it" })
+        val built = mutableListOf<String>()
+        headless(widthDp = 320, heightDp = 400, density = 1f) {
+                LensTheme {
+                    LazyColumn(Modifier.size(320.dp, 400.dp)) {
+                        listGroup(items, key = { it }, header = "All", footer = "The end") { name ->
+                            built += untrack { name }
+                            ListRow(name)
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("All"))
+                assertTrue(built.size in 5..30, "built ${built.size}")
+                val before = built.size
+                items = listOf("Row 1", "Row 2") // Row 1 is now first, Row 2 last
+                app.settle()
+                assertEquals(before, built.size, "kept rows aren't built again")
+                assertNotNull(app.findOrNull("The end"))
+                assertTrue(app.find("The end").top > app.find("Row 2").top)
             }
     }
 
