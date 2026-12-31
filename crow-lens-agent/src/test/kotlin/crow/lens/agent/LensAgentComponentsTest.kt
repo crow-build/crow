@@ -66,6 +66,35 @@ class LensAgentComponentsTest {
         }
     }
 
+    /** Pictures sit above the words, and a message of only pictures has no empty bubble under them. */
+    @Test
+    fun aPersonsAttachmentsSitAboveTheirBubbleWhichCanBeLeftOut() {
+        val bubble = signal(true)
+        headless(widthDp = 300, heightDp = 400, density = 1f) {
+                LensTheme {
+                    AgentMessage(
+                        role = MessageRole.User,
+                        attachments = { Text("Picture") },
+                        showUserBubble = bubble.value,
+                    ) {
+                        Text("Words")
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val picture = app.find("Picture")
+                val words = app.find("Words")
+                assertTrue(picture.bottom <= words.top, "$picture above $words")
+                assertTrue(picture.right > 200f, "on the person's side: $picture")
+
+                bubble.value = false
+                app.settle()
+                assertNotNull(app.findOrNull("Picture"))
+                assertNull(app.findOrNull("Words"))
+            }
+    }
+
     @Test
     fun agentMessageUserBubbleAndAssistantFooterCopyRetryBehavior() {
         var userCopied = 0

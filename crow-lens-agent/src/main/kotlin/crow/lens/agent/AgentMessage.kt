@@ -86,6 +86,10 @@ private val GhostActionButtonStyle: Style = style {
  * @param onEdit Optional edit handler for user turns; renders [EditActionButton] when provided (`@Once`).
  * @param traces Optional slot rendered above assistant [content] for [ReasoningBlock], [ToolCallRow],
  *   [TraceRow], or [TaskCard] items (`@Once`).
+ * @param attachments Optional slot rendered above a user turn's bubble, outside it, for the pictures
+ *   or files sent with the message (`@Once`).
+ * @param showUserBubble Live flag for a user turn's bubble: `false` leaves only [attachments], for a
+ *   picture sent without a word.
  * @param statusSlot Optional status/timestamp slot rendered below [content] (`@Once`).
  * @param actions Optional additional actions placed in the message footer (`@Once`).
  * @param content Main message body (plain [crow.ui.Text], media, or R4 streaming markdown).
@@ -106,6 +110,8 @@ public fun AgentMessage(
     @Once traces: (@Ui () -> Unit)? = null,
     @Once statusSlot: (@Ui (status: MessageStatus) -> Unit)? = null,
     @Once actions: (@Ui () -> Unit)? = null,
+    @Once attachments: (@Ui () -> Unit)? = null,
+    showUserBubble: Boolean = true,
     content: @Ui () -> Unit,
 ) {
     when (role) {
@@ -120,6 +126,19 @@ public fun AgentMessage(
                 status = status,
                 modifier = modifier.padding(bottom = 12.dp),
                 spacing = 4.dp,
+                header =
+                    if (attachments != null) {
+                        {
+                            Box(
+                                modifier = Modifier.fillMaxWidth(USER_BUBBLE_MAX_WIDTH_FRACTION),
+                                contentAlignment = Alignment.CenterEnd,
+                            ) {
+                                attachments()
+                            }
+                        }
+                    } else {
+                        null
+                    },
                 statusSlot = statusSlot,
                 actions =
                     if (hasUserActions) {
@@ -145,43 +164,45 @@ public fun AgentMessage(
                         null
                     },
             ) {
-                Box(
-                    modifier = Modifier.fillMaxWidth(USER_BUBBLE_MAX_WIDTH_FRACTION),
-                    contentAlignment = Alignment.CenterEnd,
-                ) {
-                    if (showUserActionsOnTap && hasVisibleUserActions) {
-                        Box(
-                            modifier =
-                                Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
-                                    .clickable { actionsVisible.value = !actionsVisible.peek() }
-                                    .semantics {
-                                        expanded { actionsVisible.value }
-                                        expand(
-                                            label = "Show message actions",
-                                            available = { !actionsVisible.value },
-                                        ) {
-                                            actionsVisible.value = true
-                                            true
+                if (showUserBubble) {
+                    Box(
+                        modifier = Modifier.fillMaxWidth(USER_BUBBLE_MAX_WIDTH_FRACTION),
+                        contentAlignment = Alignment.CenterEnd,
+                    ) {
+                        if (showUserActionsOnTap && hasVisibleUserActions) {
+                            Box(
+                                modifier =
+                                    Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                        .clickable { actionsVisible.value = !actionsVisible.peek() }
+                                        .semantics {
+                                            expanded { actionsVisible.value }
+                                            expand(
+                                                label = "Show message actions",
+                                                available = { !actionsVisible.value },
+                                            ) {
+                                                actionsVisible.value = true
+                                                true
+                                            }
+                                            collapse(
+                                                label = "Hide message actions",
+                                                available = { actionsVisible.value },
+                                            ) {
+                                                actionsVisible.value = false
+                                                true
+                                            }
                                         }
-                                        collapse(
-                                            label = "Hide message actions",
-                                            available = { actionsVisible.value },
-                                        ) {
-                                            actionsVisible.value = false
-                                            true
-                                        }
-                                    }
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            content()
-                        }
-                    } else {
-                        Box(
-                            modifier =
-                                Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
-                                    .padding(horizontal = 14.dp, vertical = 10.dp)
-                        ) {
-                            content()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                content()
+                            }
+                        } else {
+                            Box(
+                                modifier =
+                                    Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                        .padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                content()
+                            }
                         }
                     }
                 }
