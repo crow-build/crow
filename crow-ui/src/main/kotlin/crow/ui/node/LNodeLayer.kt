@@ -152,7 +152,7 @@ internal fun LNode.setDraw(
         val belowBackground =
             !has(F_HAS_BG) && background == 0 && !e.hasGradient && e.brushBackground == null
         (e.drawEntries ?: ArrayList<DrawEntry>(1).also { e.drawEntries = it }).add(
-            DrawEntry(behind, stage, belowBackground, drawOwner)
+            DrawBlock(behind, stage, belowBackground, has(LNode.F_CLIP), drawOwner)
         )
     }
     if (withContent != null) {
@@ -352,10 +352,88 @@ internal fun LNode.layerDrawTransform(out: FloatArray): Boolean {
     return e.layerRotationX != 0f || e.layerRotationY != 0f
 }
 
-/** One `drawBehind` block, at its stage of the modifier chain (see [LNode.setDraw]). */
-internal class DrawEntry(
-    val block: crow.ui.DrawScope.() -> Unit,
-    var stage: Int,
-    val belowBackground: Boolean,
-    val owner: crow.signals.Owner? = null,
+/** Something drawn at its stage of the modifier chain, over the node's own background or under it. */
+internal sealed class DrawEntry(
+    @JvmField var stage: Int,
+    @JvmField val belowBackground: Boolean,
+    /** Whether a `clip` came before it in the chain, so it is clipped (one after it isn't). */
+    @JvmField val clipped: Boolean,
 )
+
+/** One `drawBehind` block (see [LNode.setDraw]). */
+internal class DrawBlock(
+    val block: crow.ui.DrawScope.() -> Unit,
+    stage: Int,
+    belowBackground: Boolean,
+    clipped: Boolean,
+    val owner: crow.signals.Owner? = null,
+) : DrawEntry(stage, belowBackground, clipped)
+
+/**
+ * A background or border after a node's first one. The first is stored in the node's own fields,
+ * which is all most nodes need; each later one is an object like this with its own shape and place
+ * in the chain, so `border(2.dp, ring).padding(4.dp).border(1.dp, edge)` draws both, as in Compose.
+ * Its color binds to it as the first one's binds to the node ([applyInt]).
+ */
+internal class StackedPaint(
+    private val node: LNode,
+    stage: Int,
+    clipped: Boolean,
+    @JvmField var shape: Int,
+    /** Logical corner radii (start/end), for [LNode.SHAPE_ROUNDED]. */
+    @JvmField var radii: FloatArray?,
+    /** The stroke's width in px, or 0 for a fill. */
+    @JvmField var strokeWidth: Float,
+) : DrawEntry(stage, belowBackground = false, clipped), crow.signals.IntBindable {
+    @JvmField var color: Int = 0
+    @JvmField var brush: crow.ui.Brush? = null
+
+    override fun applyInt(slot: Int, value: Int) {
+        if (color == value) return
+        color = value
+        node.invalidateDraw()
+    }
+
+    /** Replaces a border's stroke (a style whose states change its width or shape). */
+    fun setStroke(widthPx: Float, color: Int, shape: Int, radii: FloatArray?) {
+        strokeWidth = widthPx
+        this.color = color
+        this.shape = shape
+        this.radii = radii
+        node.invalidateDraw()
+    }
+
+    fun setBrush(value: crow.ui.Brush) {
+        if (brush === value) return
+        brush = value
+        node.invalidateDraw()
+    }
+}
+
+/** Adds a background over the node's first one, at [stage] of the chain (see [StackedPaint]). */
+internal fun LNode.stackBackground(stage: Int, shape: Int, radii: FloatArray?): StackedPaint {
+    val paint = StackedPaint(this, stage, has(LNode.F_CLIP), shape, radii, strokeWidth = 0f)
+    val e = ext()
+    (e.drawEntries ?: ArrayList<DrawEntry>(1).also { e.drawEntries = it }).add(paint)
+    return paint
+}
+
+/** Adds a border inside the node's first one, at [stage] of the chain (see [StackedPaint]). */
+internal fun LNode.stackBorder(
+    stage: Int,
+    widthPx: Float,
+    shape: Int,
+    radii: FloatArray?,
+): StackedPaint {
+    val paint = StackedPaint(this, stage, has(LNode.F_CLIP), shape, radii, widthPx)
+    val e = ext()
+    (e.stackedBorders ?: ArrayList<StackedPaint>(1).also { e.stackedBorders = it }).add(paint)
+    return paint
+}
+
+/** Makes sure what this node's drawing reads is tracked by one reaction, made by [makeReaction]. */
+internal fun LNode.ensureDrawReaction(makeReaction: () -> crow.signals.Reaction) {
+    val e = ext()
+    if (e.nodeOwner == null) e.nodeOwner = crow.signals.currentOwner()
+    if (e.drawReaction == null) e.drawReaction = makeReaction()
+}

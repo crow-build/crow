@@ -1338,6 +1338,14 @@ internal class NodeExt {
             visualExtra().drawEntries = value
         }
 
+    /** The borders after the first one, in chain order (see [StackedPaint]). */
+    var stackedBorders: ArrayList<StackedPaint>?
+        get() = visual?.extra?.stackedBorders
+        set(value) {
+            if (value == null && visual?.extra == null) return
+            visualExtra().stackedBorders = value
+        }
+
     var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)?
         get() = visual?.extra?.drawWithContent
         set(value) {
@@ -1635,6 +1643,7 @@ internal class NodeVisualExtra {
     var borderStage: Int = -1
     var animator: NodeAnimator? = null
     var drawEntries: ArrayList<DrawEntry>? = null
+    var stackedBorders: ArrayList<StackedPaint>? = null
     var drawWithContent: (crow.ui.ContentDrawScope.() -> Unit)? = null
     var drawWithContentOwner: crow.signals.Owner? = null
     var contentStage: Int = -1

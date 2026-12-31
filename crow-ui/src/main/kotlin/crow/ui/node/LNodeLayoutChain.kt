@@ -342,6 +342,11 @@ internal fun LNode.promoteToLayoutChain(): ArrayList<LayoutOp> {
             if (entries[i].stage < 0) entries[i].stage = boxStage
         }
     }
+    e.stackedBorders?.let { borders ->
+        for (i in 0 until borders.size) {
+            if (borders[i].stage < 0) borders[i].stage = boxStage
+        }
+    }
     if (width != WRAP || height != WRAP) {
         chain.add(LayoutOp.Size(width, height, e.widthFraction))
         width = WRAP

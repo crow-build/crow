@@ -2636,7 +2636,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                 return it.transform(this, null)
             }
             markOnceContent(expression)
-            val directStores = directApplier(expression)
+            val directBindings = directApplier(expression)
 
             val target =
                 when {
@@ -2791,7 +2791,7 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                         )
             }
             if (target.isUi()) call.arguments[target.parameters.size - 1] = getScope(expression)
-            if (directStores.isEmpty()) return call
+            if (directBindings.isEmpty()) return call
             return DeclarationIrBuilder(
                     context,
                     parents.last().symbol,
@@ -2799,8 +2799,16 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
                     call.endOffset,
                 )
                 .irBlock(resultType = call.type) {
-                    +call
-                    for (store in directStores) +store
+                    if (directBindings.any { it.target == null }) {
+                        val applied = irTemporary(call, "applied")
+                        for (b in directBindings) {
+                            +storeTarget(b.plan, b.slot, b.target ?: irGet(applied))
+                        }
+                        +irGet(applied)
+                    } else {
+                        +call
+                        for (b in directBindings) +storeTarget(b.plan, b.slot, b.target!!)
+                    }
                 }
         }
 
@@ -2813,38 +2821,49 @@ class UiScopeLowering(private val context: IrPluginContext, scopeClass: IrClassS
         // graph and its generated `update(mask)` writes the value. No getter, no slot object, no
         // binding entry. (Reviewed with Gemini: docs/proposal/reviews/binding-fusion-gemini.md.)
 
+        /** What [plan] writes to through [slot]: [target], or what the applier returns when null. */
+        private inner class DirectBinding(
+            val plan: LocalPlan,
+            val slot: DirectSlot,
+            val target: IrExpression?,
+        )
+
         /**
-         * For an applier call with a directly bindable `@BoundTo` argument: the stores to emit
-         * after it.
+         * For an applier call with directly bindable `@BoundTo` arguments: the bindings to store
+         * after it. An applier that returns a bindable names the target itself (a node's second
+         * border isn't the node's own slot, and only the applier knows it is the second); any other
+         * applier's target is its first argument, the node.
          */
-        private fun directApplier(call: IrCall): List<IrExpression> {
+        private fun directApplier(call: IrCall): List<DirectBinding> {
             val callee = call.symbol.owner
-            val stores = ArrayList<IrExpression>()
+            val bindings = ArrayList<DirectBinding>()
             for ((i, p) in callee.parameters.withIndex()) {
                 val slot = boundSlot(p) ?: continue
                 val arg = call.arguments.getOrNull(i) ?: continue
                 val fused = fusedDecisions[arg] ?: continue
+                if (!runsOncePerInstance(fused.plan)) continue
+                val returnsTarget = canTarget(callee.returnType, fused.kind)
                 val targetParam =
                     callee.parameters.firstOrNull { it.kind == IrParameterKind.Regular } ?: continue
-                val target =
-                    call.arguments.getOrNull(targetParam.indexInParameters) as? IrGetValue
-                        ?: continue
-                if (!canTarget(targetParam.type, fused.kind) || !runsOncePerInstance(fused.plan))
+                val node = call.arguments.getOrNull(targetParam.indexInParameters) as? IrGetValue
+                if (!returnsTarget && (node == null || !canTarget(targetParam.type, fused.kind)))
                     continue
                 fusedDecisions.remove(arg)
                 directArgs += arg
-                val field = addDirect(fused, targetParam.type, slot)
-                val value =
-                    IrGetValueImpl(
-                        target.startOffset,
-                        target.endOffset,
-                        target.type,
-                        target.symbol,
-                        null,
-                    )
-                stores += storeTarget(fused.plan, field, value)
+                val type = if (returnsTarget) callee.returnType else targetParam.type
+                val target =
+                    if (returnsTarget || node == null) null
+                    else
+                        IrGetValueImpl(
+                            node.startOffset,
+                            node.endOffset,
+                            node.type,
+                            node.symbol,
+                            null,
+                        )
+                bindings += DirectBinding(fused.plan, addDirect(fused, type, slot), target)
             }
-            return stores
+            return bindings
         }
 
         /**
