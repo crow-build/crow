@@ -11,8 +11,9 @@
   "android": {
     "applicationId": "build.crow.raven",
     "label": "RavenAI",
-    // Splash and window color before the first frame: Lens's dark background, not wallpaper colors.
-    "background": "#09090B",
+    // Splash and window color before the first frame: Lens's backgrounds, not wallpaper colors.
+    "background": "#FFFFFF",
+    "backgroundDark": "#09090B",
     "minSdk": 26,
     "targetSdk": 36,
     "compileSdk": "37.2",
