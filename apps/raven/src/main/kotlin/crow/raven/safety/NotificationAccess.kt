@@ -101,11 +101,13 @@ public class RavenNotificationAccess(
 
 /**
  * Filters out blank and hard-excluded packages, deduplicates by [NotificationAppInfo.packageName],
- * and sorts alphabetically by display label (case-insensitive, tie-breaking on package name).
+ * and sorts alphabetically by display label (case-insensitive, tie-breaking on package name), with
+ * the apps in [first] ahead of the rest.
  */
 internal fun filterAndSortNotificationApps(
     rawApps: List<NotificationAppInfo>,
     isHardExcluded: (String) -> Boolean,
+    first: Set<String> = emptySet(),
 ): List<NotificationAppInfo> =
     rawApps
         .asSequence()
@@ -117,7 +119,8 @@ internal fun filterAndSortNotificationApps(
         .filter { app -> app.packageName.isNotEmpty() && !isHardExcluded(app.packageName) }
         .distinctBy { it.packageName }
         .sortedWith(
-            compareBy<NotificationAppInfo, String>(String.CASE_INSENSITIVE_ORDER) { it.label }
+            compareByDescending<NotificationAppInfo> { it.packageName in first }
+                .thenBy(String.CASE_INSENSITIVE_ORDER) { it.label }
                 .thenBy { it.packageName }
         )
         .toList()

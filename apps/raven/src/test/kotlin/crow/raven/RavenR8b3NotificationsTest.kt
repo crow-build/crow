@@ -889,6 +889,13 @@ class RavenR8b3NotificationsTest {
             listOf("Gmail", "Messages", "WhatsApp"),
             filtered.map { it.label },
         )
+        val whatsApp = filtered.first { it.label == "WhatsApp" }.packageName
+        assertEquals(
+            listOf("WhatsApp", "Gmail", "Messages"),
+            filterAndSortNotificationApps(fakeInstalled, access::isHardExcluded, setOf(whatsApp))
+                .map { it.label },
+            "apps that are already on come first",
+        )
 
         val showScreen = signal(true)
         val allowedSubsBefore = subscriberCount(store.allowedPackages)

@@ -77,9 +77,7 @@ internal fun NotificationAccessScreen(
                 // Those already on come first. Only when the page opens: a row mustn't jump away from
                 // the finger that just switched it.
                 val on = access.allowedPackages.peek()
-                apps.value =
-                    filterAndSortNotificationApps(raw, access::isHardExcluded)
-                        .sortedByDescending { it.packageName in on }
+                apps.value = filterAndSortNotificationApps(raw, access::isHardExcluded, first = on)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {

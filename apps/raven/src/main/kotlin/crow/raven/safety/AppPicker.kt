@@ -50,9 +50,10 @@ internal class InstalledApps(
         fun of(context: Context): InstalledApps =
             InstalledApps(
                 load = {
-                    filterAndSortNotificationApps(queryLauncherApps(context)) {
-                        it == context.packageName
-                    }
+                    filterAndSortNotificationApps(
+                        queryLauncherApps(context),
+                        isHardExcluded = { it == context.packageName },
+                    )
                 },
                 icon = { loadAppIcon(context, it) },
             )
