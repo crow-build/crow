@@ -204,6 +204,8 @@ interface Permissions
     fun openAppSettings(): Boolean
 val ProcessHost.power: PowerState
 val ProcessHost.lastExit: ProcessExit?
+suspend fun Context.shareFile(file: File, mimeType: String, name: String = file.name, title: String? = null): Boolean
+suspend fun Context.saveImageToGallery(file: File, mimeType: String, name: String, album: String): Boolean
 val ProcessHost.shares: Shares
 fun AppShortcuts(process: ProcessHost? = untrack { LocalProcessHost.current }, build: ShortcutScope.() -> Unit)
 val ProcessHost.shortcuts: Shortcuts
