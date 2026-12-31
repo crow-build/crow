@@ -391,6 +391,19 @@ public interface TimerStore {
     ): AgentTimer?
 
     /**
+     * Starts [timerId] of [agentId] again after it paused itself, with a clean failure count: once
+     * what made it fail is fixed, nobody has to set it up a second time. A repeating timer keeps its
+     * place in the day and goes on from its next time after [nowMillis]; a one-shot whose time has
+     * passed runs [TimerLimits.MIN_ONE_SHOT_DELAY_MINUTES] minute from then.
+     *
+     * Returns the timer, unchanged when it wasn't paused, or `null` when there is no such timer.
+     *
+     * @throws ToolArgumentException when there's no room for another active timer: the same limits
+     *   and daily budget as [create].
+     */
+    public fun resume(agentId: String, timerId: String, nowMillis: Long): AgentTimer?
+
+    /**
      * Subscribes [listener] to durable [TimerStoreChange] mutations (invoked outside store locks).
      * Returns an idempotent unsubscribe handle.
      */
@@ -500,28 +513,11 @@ public class FileTimerStore(
                 }
             }
 
-            // 3. Enforce per-agent (16) and app-wide (64) active timer limits.
-            val agentActive = state.timers.count { it.status == TimerStatus.Active }
-            requireArgument(agentActive < TimerLimits.MAX_TIMERS_PER_AGENT) {
-                "This agent already has $agentActive active timers " +
-                    "(maximum ${TimerLimits.MAX_TIMERS_PER_AGENT} per agent). Cancel an existing timer first."
-            }
-            val appActive = totalActiveCountLocked()
-            requireArgument(appActive < TimerLimits.MAX_TIMERS_APP_WIDE) {
-                "App-wide limit of ${TimerLimits.MAX_TIMERS_APP_WIDE} active timers reached. " +
-                    "Cancel an existing timer first."
-            }
-
-            // 4. Upfront rolling 24-hour wake budget check (RAVEN-R6.md §4).
+            // 3. Enforce the active timer limits and the rolling 24-hour wake budget.
             val prunedWakes = pruneWakes(state.wakeTimestamps, nowMillis)
-            validateUpfrontBudget(
-                existingTimers = state.timers,
-                recentWakeTimestamps = prunedWakes,
-                candidate = schedule,
-                nowMillis = nowMillis,
-            )
+            requireRoomLocked(state, prunedWakes, schedule, nowMillis)
 
-            // 5. Allocate ID and persist atomically.
+            // 4. Allocate ID and persist atomically.
             val id = "tmr_${state.nextId}"
             val timer =
                 AgentTimer(
@@ -558,6 +554,83 @@ public class FileTimerStore(
         }
         changeToEmit?.let(::notifyListeners)
         return created
+    }
+
+    /**
+     * Refuses one more active timer on [schedule] past the per-agent (16) and app-wide (64) limits,
+     * or past what is left of the rolling 24-hour wake budget (`RAVEN-R6.md` §4).
+     */
+    private fun requireRoomLocked(
+        state: PersistedTimerState,
+        recentWakes: List<Long>,
+        schedule: TimerSchedule,
+        nowMillis: Long,
+    ) {
+        val agentActive = state.timers.count { it.status == TimerStatus.Active }
+        requireArgument(agentActive < TimerLimits.MAX_TIMERS_PER_AGENT) {
+            "This agent already has $agentActive active timers " +
+                "(maximum ${TimerLimits.MAX_TIMERS_PER_AGENT} per agent). Cancel an existing timer first."
+        }
+        val appActive = totalActiveCountLocked()
+        requireArgument(appActive < TimerLimits.MAX_TIMERS_APP_WIDE) {
+            "App-wide limit of ${TimerLimits.MAX_TIMERS_APP_WIDE} active timers reached. " +
+                "Cancel an existing timer first."
+        }
+        validateUpfrontBudget(
+            existingTimers = state.timers,
+            recentWakeTimestamps = recentWakes,
+            candidate = schedule,
+            nowMillis = nowMillis,
+        )
+    }
+
+    override fun resume(agentId: String, timerId: String, nowMillis: Long): AgentTimer? {
+        val resumed: AgentTimer
+        synchronized(lock) {
+            val state = readStateLocked(agentId)
+            val index = state.timers.indexOfFirst { it.id == timerId }
+            if (index < 0) return null
+            val current = state.timers[index]
+            if (current.status == TimerStatus.Active) return current
+            val schedule =
+                when (val paused = current.schedule) {
+                    is TimerSchedule.OneShot ->
+                        TimerSchedule.OneShot(
+                            maxOf(paused.atMillis, nowMillis + TimerLimits.MIN_ONE_SHOT_DELAY_MILLIS)
+                        )
+                    is TimerSchedule.Recurring ->
+                        if (paused.nextAtMillis > nowMillis) {
+                            paused
+                        } else {
+                            paused.copy(
+                                nextAtMillis =
+                                    TimerBudget.advanceNextAtPast(
+                                        paused.nextAtMillis,
+                                        paused.everyMinutes * 60_000L,
+                                        nowMillis,
+                                    )
+                            )
+                        }
+                }
+            val wakes = pruneWakes(state.wakeTimestamps, nowMillis)
+            requireRoomLocked(state, wakes, schedule, nowMillis)
+            resumed =
+                current.copy(
+                    schedule = schedule,
+                    status = TimerStatus.Active,
+                    consecutiveFailures = 0,
+                    pauseReason = null,
+                )
+            writeStateLocked(
+                agentId,
+                state.copy(
+                    timers = state.timers.toMutableList().also { it[index] = resumed },
+                    wakeTimestamps = wakes,
+                ),
+            )
+        }
+        notifyListeners(TimerStoreChange.Upserted(agentId, resumed))
+        return resumed
     }
 
     override fun cancel(agentId: String, timerId: String): Boolean {

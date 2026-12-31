@@ -54,6 +54,7 @@ import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -898,6 +899,12 @@ class AndroidTimerSchedulerTest {
             h.fakeAlarms.advanceBy(3.hours)
             drainBriefly()
             assertEquals(6, attempt.get())
+
+            // Started again, it is back with the OS and runs at its next time.
+            runBlocking { h.scheduler.resume(id, timer.id) }
+            awaitCondition { h.fakeAlarms.pending.any { it.alarm.name == alarmName } }
+            h.fakeAlarms.advanceBy(60.minutes)
+            awaitCondition { attempt.get() == 7 }
         }
     }
 

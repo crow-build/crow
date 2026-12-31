@@ -242,6 +242,18 @@ public class AndroidTimerScheduler(
     }
 
     /**
+     * Starts a timer that paused itself again ([TimerStore.resume]) off the caller thread ([io]) and
+     * schedules it with the OS. Returns it, or `null` when there is no such timer.
+     *
+     * @throws crow.agent.ToolArgumentException when there's no room for another active timer.
+     */
+    public suspend fun resume(agentId: String, timerId: String): AgentTimer? {
+        if (closed) return null
+        // The store tells this scheduler, which arms it.
+        return withContext(io) { store.resume(agentId, timerId, clock.nowMillis()) }
+    }
+
+    /**
      * Cancels every timer for [agentId] off the caller thread ([io]) and removes all of its OS
      * alarms and work jobs. Call when deleting an agent (`RAVEN-R6.md` §1).
      */

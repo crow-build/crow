@@ -1114,6 +1114,7 @@ public final class crow/agent/FileTimerStore : crow/agent/TimerStore {
 	public fun recentWakeCount (Ljava/lang/String;J)I
 	public fun recordFire (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;J)Lcrow/agent/FireTimerOutcome;
 	public fun recordRunOutcome (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/AgentTimer;
+	public fun resume (Ljava/lang/String;Ljava/lang/String;J)Lcrow/agent/AgentTimer;
 	public fun totalActiveCount ()I
 }
 
@@ -2579,6 +2580,7 @@ public abstract interface class crow/agent/TimerStore {
 	public abstract fun recentWakeCount (Ljava/lang/String;J)I
 	public abstract fun recordFire (Ljava/lang/String;Ljava/lang/String;Ljava/lang/Long;J)Lcrow/agent/FireTimerOutcome;
 	public abstract fun recordRunOutcome (Ljava/lang/String;Ljava/lang/String;Z)Lcrow/agent/AgentTimer;
+	public abstract fun resume (Ljava/lang/String;Ljava/lang/String;J)Lcrow/agent/AgentTimer;
 	public abstract fun totalActiveCount ()I
 }
 

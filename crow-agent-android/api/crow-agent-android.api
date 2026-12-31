@@ -420,6 +420,7 @@ public final class crow/agent/android/AndroidTimerScheduler : java/lang/AutoClos
 	public final fun observeAllTimers ()Lcrow/signals/Read;
 	public final fun observeTimers (Ljava/lang/String;)Lcrow/signals/Read;
 	public final fun rearmAll ()V
+	public final fun resume (Ljava/lang/String;Ljava/lang/String;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
 }
 
 public final class crow/agent/android/AndroidTimerScheduler$Companion {
