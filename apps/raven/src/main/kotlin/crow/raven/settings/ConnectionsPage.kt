@@ -178,7 +178,9 @@ private fun KeyField(
             outputTransformation = PasswordTransformation(),
         )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = ::save, size = ButtonSize.Sm) { Text("Save key") }
+            Button(onClick = ::save, size = ButtonSize.Sm, enabled = input.text.isNotBlank()) {
+                Text("Save key")
+            }
             if (getKeyUrl != null) {
                 Button(
                     onClick = { context.openUrl(getKeyUrl) },

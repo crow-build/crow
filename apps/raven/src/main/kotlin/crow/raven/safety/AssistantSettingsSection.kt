@@ -85,9 +85,9 @@ internal fun AssistantSettingsSection(
                 Text(
                     text =
                         if (isDefaultAssistant) {
-                            "On · Tap to manage in Android Settings"
+                            "Your phone's assistant gesture opens Raven"
                         } else {
-                            "Off · Tap to choose Raven in Android Settings"
+                            "Choose Raven in Android's settings to open it with your assistant gesture"
                         },
                     style = Lens.typography.subheadline,
                     color = Lens.colors.mutedForeground,

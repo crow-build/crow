@@ -1,6 +1,10 @@
 package crow.raven.models
 
 import crow.lens.ActivityIndicator
+import crow.lens.Button
+import crow.lens.ButtonSize
+import crow.lens.ButtonVariant
+import crow.lens.Empty
 import crow.lens.Lens
 import crow.lens.ListRow
 import crow.lens.SearchField
@@ -17,12 +21,14 @@ import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.ArrowBack
 import crow.symbols.rounded.Check
+import crow.symbols.rounded.CloudOff
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PaddingValues
+import crow.ui.Text
 import crow.ui.WindowInsetsType
 import crow.ui.align
 import crow.ui.background
@@ -116,7 +122,7 @@ private fun SelectedMark(selected: Boolean) {
     }
 }
 
-/** Loading, a failure with a retry, or nothing. */
+/** Loading, a failure with a way to try again, or nothing. */
 @Ui
 private fun CatalogStatusLine(@Once catalog: ModelCatalog) {
     val firstLoad by {
@@ -128,12 +134,25 @@ private fun CatalogStatusLine(@Once catalog: ModelCatalog) {
             ActivityIndicator()
         }
     } else if (failure != null) {
-        ListRow(
-            title = failure.orEmpty(),
-            subtitle = "Tap to try again",
-            onClick = catalog::refresh,
-            divider = false,
-        )
+        Box(
+            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 48.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Empty(
+                icon = Symbols.Rounded.CloudOff,
+                title = "Models didn't load",
+                description = failure.orEmpty(),
+                actions = {
+                    Button(
+                        onClick = catalog::refresh,
+                        variant = ButtonVariant.Outline,
+                        size = ButtonSize.Sm,
+                    ) {
+                        Text("Try again")
+                    }
+                },
+            )
+        }
     }
 }
 

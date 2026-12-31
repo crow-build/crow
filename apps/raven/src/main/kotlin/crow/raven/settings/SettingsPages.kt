@@ -1,5 +1,6 @@
 package crow.raven.settings
 
+import crow.color.ColorContrast
 import crow.lens.Lens
 import crow.lens.ListGroup
 import crow.lens.ListRow
@@ -214,9 +215,11 @@ private fun AccentSwatch(
             .minimumTouchTarget()
             .border(2.dp, if (selected) Lens.colors.foreground else 0x00000000, CircleShape)
             .padding(4.dp)
-            .background(color, CircleShape)
-            // A hairline keeps a dark accent (Zinc) visible on the dark card.
-            .border(1.dp, Lens.colors.border, CircleShape)
+            // As it will look: the theme lightens a dark accent (Zinc) for the dark theme.
+            .background(
+                ColorContrast.ensureContrast(color, Lens.colors.card, ColorContrast.WCAG_AA),
+                CircleShape,
+            )
             .clickable(onClick = onSelect)
             .semantics { this.selected = selected }
             .contentDescription("${accent.label} theme color"),
