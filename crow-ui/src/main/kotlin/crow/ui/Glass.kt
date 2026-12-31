@@ -107,6 +107,12 @@ public data class GlassStyle(
     val diffusion: Float = 0f,
     /** How far [diffusion] scatters the light. */
     val diffusionRadius: Dp = 20.dp,
+    /**
+     * The shade the glass's own top edge casts into it, or `null` for none: it makes a clear lens
+     * look as thick as it bends. [GlassShadow.elevation] is how far in it reaches.
+     * [GlassRefraction.Outward] glass only, Android 13+.
+     */
+    val innerShadow: GlassShadow? = null,
 ) {
     /** Built-in [GlassStyle] presets. */
     public companion object {

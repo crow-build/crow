@@ -8,6 +8,7 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
+import crow.motion.Spring
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -31,6 +32,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -57,6 +59,91 @@ class SliderBaseTest {
 
         assertEquals(5f, sliderStepIncrement(0f..100f, steps = 0), 1e-5f)
         assertEquals(25f, sliderStepIncrement(0f..100f, steps = 3), 1e-5f)
+    }
+
+    @Test
+    fun aGlidingThumbIsShownOnItsWayButTheValueIsNeverLate() {
+        var value by signal(0f)
+        var shown: () -> Float = { 0f }
+        headless(widthDp = 300, heightDp = 200, density = 1f) {
+                SliderBase(
+                    value = value,
+                    onValueChange = { value = it },
+                    modifier = Modifier.width(228.dp).height(40.dp),
+                    glide = Spring(300.milliseconds),
+                    track = { fraction -> shown = fraction },
+                    thumb = { Box(Modifier.size(28.dp)) },
+                )
+            }
+            .use { app ->
+                app.settle()
+                value = 1f // from the app
+                app.frame()
+                app.frame()
+                assertTrue(shown() in 0.001f..0.9f, "on its way: ${shown()}")
+                app.settle()
+                assertEquals(1f, shown(), 1e-3f)
+
+                // A touch on the track: the value is there at once, the thumb glides.
+                val t = SystemClock.uptimeMillis()
+                fun touch(action: Int, x: Float, at: Long) {
+                    val e = MotionEvent.obtain(t, t + at, action, x, 20f, 0)
+                    app.host.onTouchEvent(e)
+                    e.recycle()
+                }
+                touch(MotionEvent.ACTION_DOWN, 114f, 0)
+                app.frame()
+                assertEquals(0.5f, value, 0.01f)
+                assertTrue(shown() > 0.6f, "still coming: ${shown()}")
+                app.settle()
+                // From there a finger is followed exactly.
+                for (i in 1..5) {
+                    touch(MotionEvent.ACTION_MOVE, 114f + i * 12f, 100L + i * 16)
+                    app.frame()
+                    assertEquals(value, shown(), 1e-3f)
+                }
+                // Held still before it's let go, so nothing carries on.
+                repeat(4) { touch(MotionEvent.ACTION_MOVE, 174f, 400L + it * 50) }
+                touch(MotionEvent.ACTION_UP, 174f, 600)
+                app.settle()
+                assertEquals(0.8f, value, 0.01f)
+            }
+    }
+
+    @Test
+    fun aFlickCarriesAGlidingSliderOnAndFinishesOnce() {
+        for (glide in listOf(null, Spring(300.milliseconds))) {
+            var value by signal(0f)
+            var finished = 0
+            headless(widthDp = 400, heightDp = 200, density = 1f) {
+                    SliderBase(
+                        value = value,
+                        onValueChange = { value = it },
+                        modifier = Modifier.width(328.dp).height(40.dp),
+                        glide = glide,
+                        onValueChangeFinished = { finished++ },
+                        track = {},
+                        thumb = { Box(Modifier.size(28.dp)) },
+                    )
+                }
+                .use { app ->
+                    app.settle()
+                    val t = SystemClock.uptimeMillis()
+                    fun touch(action: Int, x: Float, at: Long) {
+                        val e = MotionEvent.obtain(t, t + at, action, x, 20f, 0)
+                        app.host.onTouchEvent(e)
+                        e.recycle()
+                    }
+                    touch(MotionEvent.ACTION_DOWN, 14f, 0)
+                    for (i in 1..6) touch(MotionEvent.ACTION_MOVE, 14f + i * 15f, i * 10L)
+                    touch(MotionEvent.ACTION_UP, 104f, 61)
+                    assertEquals(0.3f, value, 0.01f)
+                    app.settle()
+                    if (glide == null) assertEquals(0.3f, value, 0.01f)
+                    else assertTrue(value > 0.4f, "carried on: $value")
+                    assertEquals(1, finished)
+                }
+        }
     }
 
     @Test

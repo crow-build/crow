@@ -178,7 +178,11 @@ class GlassLensTest {
     }
 
     /** Runs the lip over [content] with a 60 x 40 pill at (20, 20) in a 100 x 80 picture. */
-    private fun lip(dispersion: Float, content: (Int, Int) -> Int): Bitmap {
+    private fun lip(
+        dispersion: Float,
+        innerShade: Float = 0f,
+        content: (Int, Int) -> Int,
+    ): Bitmap {
         val source = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
         for (y in 0 until 80) for (x in 0 until 100) source.setPixel(x, y, content(x, y))
         // Robolectric's older Skia: no color qualifier (plain vectors do), sample() for eval().
@@ -196,6 +200,8 @@ class GlassLensTest {
         shader.setFloatUniform("saturation", 1f)
         for (color in listOf("tint", "rimColor", "outline"))
             shader.setFloatUniform(color, 0f, 0f, 0f, 0f)
+        shader.setFloatUniform("innerShade", 0f, 0f, 0f, innerShade)
+        shader.setFloatUniform("innerReach", 8f)
         shader.setFloatUniform("rimWidth", 1f)
         shader.setFloatUniform("light", 0f, 1f)
         val out = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
@@ -228,10 +234,21 @@ class GlassLensTest {
                 val c = bitmap.getPixel(x, y)
                 Color.red(c) != Color.blue(c)
             }
-        assertEquals(0, colored(lip(0f, stripes), 25))
-        val split = lip(0.18f, stripes)
+        assertEquals(0, colored(lip(0f, content = stripes), 25))
+        val split = lip(0.18f, content = stripes)
         assertTrue(colored(split, 25) > 15, "a spectrum along the edge: ${colored(split, 25)}")
         assertEquals(0, colored(split, 40))
+    }
+
+    @Test
+    fun anInnerShadowFallsFromTheTopEdgeOnly() {
+        val out = lip(dispersion = 0f, innerShade = 0.5f) { _, _ -> Color.WHITE }
+        val top = Color.red(out.getPixel(50, 22))
+        assertTrue(top in 130..200, "shaded under the top edge: $top")
+        assertTrue(Color.red(out.getPixel(50, 28)) > top, "softer further in")
+        assertEquals(Color.WHITE, out.getPixel(50, 45))
+        assertTrue(Color.red(out.getPixel(50, 57)) > 240, "the bottom edge is lit")
+        assertEquals(Color.WHITE, lip(0f) { _, _ -> Color.WHITE }.getPixel(50, 22))
     }
 
     @Test

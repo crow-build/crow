@@ -228,15 +228,14 @@ class LensAuditFixesTest {
     }
 
     @Test
-    fun b04_stepperAndPopover_doNotClipGlassNode() {
-        var count by signal(2)
+    fun b04_glassButtonAndPopover_doNotClipGlassNode() {
         val anchorRef = AnchorRef()
         var open by signal(true)
         headless(widthDp = 360, heightDp = 480, density = 1f) {
                 LensTheme {
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.padding(16.dp)) {
-                            Stepper(value = count, onValueChange = { count = it }, range = 0..5)
+                            Button(onClick = {}, variant = ButtonVariant.Glass) { Text("Glass") }
                             Box(Modifier.size(40.dp).anchor(anchorRef))
                         }
                         Popover(
@@ -255,7 +254,7 @@ class LensAuditFixesTest {
                 val glassNodes = collectNodes(app) { glassStyleOf(it) != null }
                 assertTrue(
                     glassNodes.size >= 2,
-                    "Expected glass nodes for Stepper and Popover, found ${glassNodes.size}",
+                    "Expected glass nodes for the button and the popover, found ${glassNodes.size}",
                 )
                 for (node in glassNodes) {
                     assertFalse(
@@ -276,7 +275,6 @@ class LensAuditFixesTest {
                         Button(onClick = {}, variant = ButtonVariant.Glass, enabled = false) {
                             Text("Disabled Glass")
                         }
-                        Stepper(value = 2, onValueChange = {}, range = 0..5, enabled = false)
                         SearchField(
                             state = search,
                             enabled = false,
@@ -289,7 +287,7 @@ class LensAuditFixesTest {
             .use { app ->
                 app.settle()
                 val glassNodes = collectNodes(app) { glassStyleOf(it) != null }
-                assertEquals(3, glassNodes.size, "Expected 3 disabled glass controls")
+                assertEquals(2, glassNodes.size, "Expected 2 disabled glass controls")
                 for (node in glassNodes) {
                     val style = glassStyleOf(node)!!
                     assertFalse(

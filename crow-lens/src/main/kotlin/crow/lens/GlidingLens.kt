@@ -16,20 +16,62 @@ import crow.ui.GlassShadow
 import crow.ui.GlassStyle
 import crow.ui.dp
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.tanh
 import kotlin.time.Duration.Companion.milliseconds
 
+/** The measures of a control with a [GlidingLens], in dp. */
+internal class LensMetrics(
+    /** The resting pill's height, and the lens's at rest in the air. */
+    val pillHeight: Float,
+    val lensHeight: Float,
+    /** The control's own edge around the pill. */
+    val inset: Float,
+    /** How far the pill reaches over its item's edges, both sides together. */
+    val overlap: Float,
+    /** How much wider the lens is than the pill. */
+    val lensExtraWidth: Float,
+    /** How much larger the control gets while held. */
+    val swell: Float,
+    /** The lens's lip and its colors (see [clearLens]). */
+    val lip: Float,
+    val dispersion: Float,
+)
+
+internal val TabBarLens =
+    LensMetrics(
+        pillHeight = 54f,
+        lensHeight = 73f,
+        inset = 4f,
+        overlap = 7.33f,
+        lensExtraWidth = 21f,
+        swell = 0.049f,
+        lip = 11f,
+        dispersion = 0.18f,
+    )
+
+internal val SegmentedLens =
+    LensMetrics(
+        pillHeight = 32f,
+        lensHeight = 44.5f,
+        inset = 2f,
+        overlap = 0f,
+        lensExtraWidth = 24f,
+        swell = 0f,
+        lip = 8f,
+        dispersion = 0.06f,
+    )
+
 /**
- * The selection of a glass control ([TabBar]): a flat pill at rest that lifts into a clear lens
+ * The selection of a glass control ([TabBar], [SegmentedControl]): a flat pill at rest that lifts into a clear lens
  * while the control is held, follows the finger, and settles into the pill of the item it stops on.
  *
  * Every value is in px and in reading order: x grows from the first item to the last, whichever way
- * the layout runs. The sizes and springs are those of iOS 26's tab bar, measured.
+ * the layout runs. The sizes and springs are those of iOS 27's controls, measured.
  */
 internal class GlidingLens(
     private val count: Int,
     private val density: Float,
+    private val metrics: LensMetrics,
     private val selected: () -> Int,
 ) {
     /** The control's width, once it's laid out. */
@@ -50,11 +92,11 @@ internal class GlidingLens(
 
     /** From one item's center to the next. */
     val step: Float
-        get() = (width - 2f * (Inset + Overlap / 2f) * density) / count
+        get() = (width - 2f * (metrics.inset + metrics.overlap / 2f) * density) / count
 
     /** The resting pill's width: a little wider than an item, over the edges of its neighbours. */
     val pillWidth: Float
-        get() = (step + Overlap * density).coerceAtLeast(0f)
+        get() = (step + metrics.overlap * density).coerceAtLeast(0f)
 
     /** Where the lens is. */
     val center: Float
@@ -75,7 +117,7 @@ internal class GlidingLens(
     val isUp: Boolean by derived { SeesThrough && lift > 0.004f }
 
     /** How much larger the whole control is while held. */
-    val swell by animateFloat(SwellSpring, threshold = 0.0001f) { if (held) 1f + Swell else 1f }
+    val swell by animateFloat(SwellSpring, threshold = 0.0001f) { if (held) 1f + metrics.swell else 1f }
 
     init {
         renderEffect({
@@ -98,11 +140,14 @@ internal class GlidingLens(
 
     private data class Aim(val x: Float, val width: Int, val dragging: Boolean)
 
-    fun centerOf(index: Int): Float = (Inset + Overlap / 2f) * density + step * (index + 0.5f)
+    fun centerOf(index: Int): Float = (metrics.inset + metrics.overlap / 2f) * density + step * (index + 0.5f)
 
     /** The item nearest [at]. */
     private fun itemAt(at: Float): Int =
-        ((at - (Inset + Overlap / 2f) * density) / step.coerceAtLeast(1f)).toInt().coerceIn(0, count - 1)
+        ((at - (metrics.inset + metrics.overlap / 2f) * density) / step.coerceAtLeast(1f)).toInt().coerceIn(0, count - 1)
+
+    /** The item the lens is over. */
+    val nearest: Int by derived { itemAt(center) }
 
     private var raw = 0f
 
@@ -136,18 +181,23 @@ internal class GlidingLens(
         }
     }
 
-    /** 0 at rest to 1 at a fast flick: moving glass is longer and thinner. */
-    private val rush: Float
-        get() = min(1f, abs(x.velocity) / (1500f * density))
+    private val stretch =
+        Stretch(density) {
+            x.value // each frame it moves
+            x.velocity
+        }
 
     val lensWidth: Float
-        get() = pillWidth + LensExtraWidth * density
+        get() = pillWidth + metrics.lensExtraWidth * density
 
     val shownWidth: Float
-        get() = (pillWidth + LensExtraWidth * density * lift) * (1f + 0.05f * rush)
+        get() = (pillWidth + metrics.lensExtraWidth * density * lift) * stretch.x
 
     val shownHeight: Float
-        get() = (PillHeight + (LensHeight - PillHeight) * lift) * density * (1f - 0.12f * rush)
+        get() =
+            (metrics.pillHeight + (metrics.lensHeight - metrics.pillHeight) * lift) *
+                density *
+                stretch.y
 
     /** The lens's center on screen: it moves with the swelling control. */
     val shownCenter: Float
@@ -166,21 +216,14 @@ internal class GlidingLens(
     }
 
     /** The lens's glass. */
-    fun style(): GlassStyle = clearLens(lift)
+    fun style(): GlassStyle = clearLens(lift, metrics.lip, metrics.dispersion)
 
     companion object {
         /** Below Android 12 glass can't show what's beneath it: the pill does all the moving. */
         val SeesThrough: Boolean = Build.VERSION.SDK_INT >= 31
 
-        const val PillHeight = 54f
-        const val LensHeight = 73f
-        const val Inset = 4f
-
         /** How much larger an item's symbol and label look through the lens. */
         const val Zoom = 0.17f
-        private const val Overlap = 7.33f
-        private const val LensExtraWidth = 21f
-        private const val Swell = 0.049f
         private const val Give = 4f
         private const val FlickSeconds = 0.08f
 
@@ -196,9 +239,10 @@ internal class GlidingLens(
 
 /**
  * Clear glass that grows in as a selection lifts off its control: at a [lift] of 0 it changes
- * nothing beneath it, at 1 it's the full lens, with a lip [lip] dp wide.
+ * nothing beneath it, at 1 it's the full lens, with a lip [lip] dp wide. The smaller the lens, the
+ * less [dispersion] it takes: the colors spread by the size of what they're on.
  */
-internal fun clearLens(lift: Float, lip: Float = 11f): GlassStyle {
+internal fun clearLens(lift: Float, lip: Float, dispersion: Float = 0.18f): GlassStyle {
     val up = lift.coerceIn(0f, 1f)
     return Clear.copy(
         refractionHeight = lip.dp,
@@ -206,6 +250,8 @@ internal fun clearLens(lift: Float, lip: Float = 11f): GlassStyle {
         tint = GlidingLens.fade(Clear.tint, up),
         rim = GlidingLens.fade(Clear.rim, up),
         outline = GlidingLens.fade(Clear.outline, up),
+        dispersion = dispersion,
+        innerShadow = GlassShadow(elevation = lip.dp, color = GlidingLens.fade(0x24000000, up)),
         shadow = GlassShadow(elevation = 12.dp, color = GlidingLens.fade(0x38000000, up)),
     )
 }
@@ -214,7 +260,6 @@ private val Clear =
     GlassStyle(
         blur = 0.dp,
         refraction = GlassRefraction.Outward,
-        dispersion = 0.18f,
         saturation = 1f,
         tint = 0x14FFFFFF,
         rim = 0x40FFFFFF,

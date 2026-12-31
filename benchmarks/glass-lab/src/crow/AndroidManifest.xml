@@ -8,5 +8,11 @@
             android:name=".TabsActivity"
             android:exported="true"
             android:label="GlassLab Tabs" />
+        <!-- Lens's components on the pages of the iOS app they're compared with (LENS.md §17):
+             am start -n crow.bench.glasslab.crow/crow.bench.glasslab.ComponentsActivity -e page tabs|controls|glass|buttons|list|sheet|fields [-ez dark true] -->
+        <activity
+            android:name=".ComponentsActivity"
+            android:exported="true"
+            android:label="GlassLab Components" />
     </application>
 </manifest>

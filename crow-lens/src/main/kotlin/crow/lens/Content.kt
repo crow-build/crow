@@ -236,7 +236,7 @@ public fun SwitchRow(
             interaction = interaction,
         ) {
             RowContent(title, subtitle, leading) {
-                Box(Modifier.padding(start = 12.dp)) { SwitchLook(checked, interaction) }
+                Box(Modifier.padding(start = 12.dp)) { SwitchLook(checked, onCheckedChange, interaction) }
             }
         }
         if (divider) RowDivider(inset = leading != null)

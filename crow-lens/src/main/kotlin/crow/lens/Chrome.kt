@@ -83,7 +83,7 @@ public fun TabBar(
     val density = displayDensity()
     val dir = layoutDirection()
     val n = items.size.coerceAtLeast(1)
-    val lens = GlidingLens(n, density) { selected.coerceIn(0, n - 1) }
+    val lens = GlidingLens(n, density, TabBarLens) { selected.coerceIn(0, n - 1) }
     val rtl = { dir.value == LayoutDirection.Rtl }
     val dragState = DraggableState { delta -> lens.drag(if (rtl()) -delta else delta) }
     val tone = chromeTone()
@@ -188,7 +188,7 @@ public fun TabBar(
                                     onCheckedChange = { onSelect(i) },
                                     modifier =
                                         Modifier.weight(1f)
-                                            .height(GlidingLens.PillHeight.dp)
+                                            .height(TabBarLens.pillHeight.dp)
                                             .rovingItem(
                                                 state = roving,
                                                 key = i,
@@ -226,7 +226,7 @@ public fun TabBar(
                                 for (item in items) {
                                     Box(
                                         Modifier.weight(1f)
-                                            .height(GlidingLens.PillHeight.dp)
+                                            .height(TabBarLens.pillHeight.dp)
                                             .graphicsLayer {
                                                 scaleX = 1f + GlidingLens.Zoom * lens.lift
                                                 scaleY = 1f + GlidingLens.Zoom * lens.lift
@@ -279,7 +279,7 @@ private const val TabRowInset = 7.67f
 
 @Ui
 private fun TabFace(@Once item: TabItem) {
-    Column(Modifier.fillMaxWidth().height(GlidingLens.PillHeight.dp)) {
+    Column(Modifier.fillMaxWidth().height(TabBarLens.pillHeight.dp)) {
         Box(Modifier.fillMaxWidth().padding(top = 3.dp), contentAlignment = Alignment.Center) {
             Icon(item.icon, size = 32.dp, style = SelectedTab)
         }

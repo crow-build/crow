@@ -1,6 +1,9 @@
 package crow.ui
 
 import android.view.KeyEvent
+import crow.motion.Animatable
+import crow.motion.Spring
+import crow.motion.bindToOwner
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.isLiveProp
@@ -74,6 +77,37 @@ internal fun sliderSemanticStep(
 }
 
 /**
+ * What a slider shows on the way to its value: a jump (a touch on the track, the next stop, a change
+ * from the app) glides there on [spring], while a finger or a flick is followed exactly. The value
+ * itself is never late, only the picture of it.
+ */
+private class SliderGlide(private val spring: Spring, private val fraction: () -> Float) {
+    /** How far the picture still is from the value. */
+    private val behind = Animatable(0f, threshold = 0.0004f).bindToOwner()
+
+    /** Set while the value moves in steps too small to see, so nothing has to be smoothed. */
+    var follows = false
+
+    init {
+        renderEffect(fraction) { next, last ->
+            if (last != null && !follows && next != last) {
+                behind.snapTo(behind.peek() + last - next, behind.velocity)
+                behind.animateTo(0f, spring)
+            }
+        }
+    }
+
+    val shown: Float
+        get() = (fraction() + behind.value).coerceIn(0f, 1f)
+}
+
+/** How long a flick carries a slider's value on, in seconds of its speed at release. */
+private const val FlickSeconds = 0.11f
+
+/** Slower than this (dp/s) at release, the value stays where the finger left it. */
+private const val FlickSpeed = 250f
+
+/**
  * Headless horizontal slider (RFC §13.1): maps pointer drags across its width to [valueRange]
  * (snapping to [steps] intermediate stops when `steps > 0`), positions [thumb] in the layer phase
  * via [Modifier.offset] so dragging causes zero re-measures, and exposes [value] as an adjustable
@@ -107,7 +141,12 @@ internal fun sliderSemanticStep(
  *   cancelled, or a discrete keyboard/accessibility step occurs.
  * @param interaction Shared interaction state updated with press, hover, focus, drag, and disabled
  *   flags (`@Once`).
- * @param track Visual track slot; receives a tracked `() -> Float` fraction in `0f..1f`.
+ * @param glide Gives the thumb weight (`@Once`). A jump of the value (a touch on the track, the next
+ *   of the [steps], a change from the app) glides on this spring instead of being shown at once, and
+ *   letting go in a flick carries a continuous value on a little. A finger is followed exactly either
+ *   way. `null` (the default) shows every value at once.
+ * @param track Visual track slot; receives a tracked `() -> Float` fraction in `0f..1f`: where the
+ *   thumb is, also while it glides.
  * @param thumb Visual thumb slot; positioned horizontally in the layer phase over `[0, width -
  *   thumbWidth]`.
  */
@@ -121,6 +160,7 @@ public fun SliderBase(
     @Once steps: Int = 0,
     @Once onValueChangeFinished: (() -> Unit)? = null,
     @Once interaction: Interaction = Interaction(),
+    @Once glide: Spring? = null,
     track: @Ui (fraction: () -> Float) -> Unit,
     thumb: @Ui () -> Unit,
 ) {
@@ -137,9 +177,20 @@ public fun SliderBase(
     var lastReported = rawDragValue
     var activeDrag = false
 
+    // A flick, after the finger has left: a fraction of the range.
+    val coast = Animatable(0f, threshold = 0.0004f).bindToOwner()
+    var coasting = false
+
+    fun stopCoasting() {
+        if (!coasting) return
+        coasting = false
+        coast.snapTo(coast.peek())
+    }
+
     fun setEnabled(on: Boolean) {
         interaction.set(Interaction.DISABLED, !on)
         if (!on) {
+            stopCoasting()
             interaction.set(Interaction.DRAGGED, false)
             activeDrag = false
         }
@@ -153,7 +204,24 @@ public fun SliderBase(
 
     fun currentRtl(): Boolean = layoutScope?.isRtl ?: untrack { isRtl }
 
-    val fraction: () -> Float = { sliderFraction(value, valueRange) }
+    val valueFraction: () -> Float = { sliderFraction(value, valueRange) }
+    val gliding = glide?.let { SliderGlide(it, valueFraction) }
+    val fraction: () -> Float = if (gliding != null) ({ gliding.shown }) else valueFraction
+
+    fun report(raw: Float) {
+        rawDragValue = raw.coerceIn(valueRange.start, valueRange.endInclusive)
+        val next = snapSliderValue(rawDragValue, valueRange, steps)
+        if (next != lastReported) {
+            lastReported = next
+            onValueChange(next)
+        }
+    }
+    if (glide != null) {
+        renderEffect({ coast.value }) { at, _ ->
+            if (coasting)
+                report(valueRange.start + at * (valueRange.endInclusive - valueRange.start))
+        }
+    }
 
     val dragState = DraggableState { deltaPx ->
         if (interaction.has(Interaction.DISABLED)) return@DraggableState
@@ -166,21 +234,15 @@ public fun SliderBase(
             activeDrag = true
         }
         val signedDelta = if (currentRtl()) -deltaPx else deltaPx
-        rawDragValue =
-            (rawDragValue + (signedDelta / travel) * span).coerceIn(
-                valueRange.start,
-                valueRange.endInclusive,
-            )
-        val next = snapSliderValue(rawDragValue, valueRange, steps)
-        if (next != lastReported) {
-            lastReported = next
-            onValueChange(next)
-        }
+        gliding?.follows = steps == 0
+        report(rawDragValue + (signedDelta / travel) * span)
     }
 
     // Keys, TalkBack and Switch Access move it in steps, each one a finished change.
     fun setFromOutside(target: Float) {
         if (interaction.has(Interaction.DISABLED)) return
+        stopCoasting()
+        gliding?.follows = false
         val next = snapSliderValue(target, valueRange, steps)
         if (next != untrack { value }) {
             onValueChange(next)
@@ -210,6 +272,8 @@ public fun SliderBase(
                 startDragImmediately = true,
                 onDragStarted = { at ->
                     if (!interaction.has(Interaction.DISABLED)) {
+                        stopCoasting()
+                        gliding?.follows = false
                         val travel = trackWidthPx - thumbWidthPx
                         val span = valueRange.endInclusive - valueRange.start
                         rawDragValue =
@@ -230,10 +294,33 @@ public fun SliderBase(
                         }
                     }
                 },
-                onDragStopped = {
+                onDragStopped = { velocity ->
                     if (activeDrag) {
                         activeDrag = false
-                        onValueChangeFinished?.invoke()
+                        val travel = trackWidthPx - thumbWidthPx
+                        val density = layoutScope?.density ?: 1f
+                        val flicked = abs(velocity) > FlickSpeed * density && travel > 0f
+                        val at = sliderFraction(rawDragValue, valueRange)
+                        val speed = (if (currentRtl()) -velocity else velocity) / travel
+                        val to = (at + speed * FlickSeconds).coerceIn(0f, 1f)
+                        if (glide != null && steps == 0 && flicked && to != at) {
+                            coast.snapTo(at, speed)
+                            coasting = true
+                            gliding?.follows = true
+                            coast.animateTo(to, glide) { landed ->
+                                if (landed) {
+                                    // The last frame, which the effect above hasn't seen yet.
+                                    val span = valueRange.endInclusive - valueRange.start
+                                    if (coasting) report(valueRange.start + to * span)
+                                    onValueChangeFinished?.invoke()
+                                }
+                                coasting = false
+                                gliding?.follows = false
+                            }
+                        } else {
+                            gliding?.follows = false
+                            onValueChangeFinished?.invoke()
+                        }
                     }
                 },
             )
@@ -323,6 +410,7 @@ internal fun snapRangeSliderValue(
  * @param startContentDescription Accessibility label for the start thumb, or `null` to omit
  *   (`@Once`).
  * @param endContentDescription Accessibility label for the end thumb, or `null` to omit (`@Once`).
+ * @param glide Lets a jump of either value glide on this spring, as in [SliderBase] (`@Once`).
  * @param track Visual track slot receiving tracked `startFraction` and `endFraction` readers in
  *   `0f..1f`.
  * @param startThumb Visual start thumb slot.
@@ -341,6 +429,7 @@ public fun RangeSliderBase(
     @Once endInteraction: Interaction = Interaction(),
     @Once startContentDescription: String? = "Range start",
     @Once endContentDescription: String? = "Range end",
+    @Once glide: Spring? = null,
     track: @Ui (startFraction: () -> Float, endFraction: () -> Float) -> Unit,
     startThumb: @Ui () -> Unit,
     endThumb: @Ui () -> Unit,
@@ -384,8 +473,17 @@ public fun RangeSliderBase(
 
     fun currentRtl(): Boolean = layoutScope?.isRtl ?: untrack { isRtl }
 
-    val startFraction: () -> Float = { sliderFraction(value.start, valueRange) }
-    val endFraction: () -> Float = { sliderFraction(value.endInclusive, valueRange) }
+    val startValue: () -> Float = { sliderFraction(value.start, valueRange) }
+    val endValue: () -> Float = { sliderFraction(value.endInclusive, valueRange) }
+    val startGlide = glide?.let { SliderGlide(it, startValue) }
+    val endGlide = glide?.let { SliderGlide(it, endValue) }
+    val startFraction: () -> Float = if (startGlide != null) ({ startGlide.shown }) else startValue
+    val endFraction: () -> Float = if (endGlide != null) ({ endGlide.shown }) else endValue
+
+    fun follow(finger: Boolean) {
+        startGlide?.follows = finger
+        endGlide?.follows = finger
+    }
     val increment = sliderStepIncrement(valueRange, steps)
     val semanticStep = sliderSemanticStep(valueRange, steps)
 
@@ -464,6 +562,7 @@ public fun RangeSliderBase(
                 valueRange.start,
                 valueRange.endInclusive,
             )
+        follow(steps == 0)
         val snapped = snapSliderValue(rawDragValue, valueRange, steps)
         if (activeThumb == 0) {
             val nextStart = snapped.coerceAtMost(curEnd)
@@ -500,6 +599,7 @@ public fun RangeSliderBase(
                 startDragImmediately = true,
                 onDragStarted = { at ->
                     if (!startInteraction.has(Interaction.DISABLED)) {
+                        follow(false)
                         val (curStart, curEnd) = currentClamped()
                         val span = valueRange.endInclusive - valueRange.start
                         val avgThumb =
@@ -591,6 +691,7 @@ public fun RangeSliderBase(
                 },
                 onDragStopped = {
                     val wasActive = activeThumb >= 0
+                    follow(false)
                     activeThumb = -1
                     pendingDrag = false
                     startInteraction.set(Interaction.DRAGGED, false)

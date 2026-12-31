@@ -118,7 +118,7 @@ class LensRtlTest {
             .use { app ->
                 app.settle()
                 val switchNode = collectNodes(app.root) { it.role == LNode.ROLE_SWITCH }.single()
-                val thumb = switchNode.child(0)
+                val thumb = switchNode.child(0).child(0) // in the track
                 val trackCenter = absCenterX(switchNode)
                 val offCenter = absCenterX(thumb)
                 assertTrue(

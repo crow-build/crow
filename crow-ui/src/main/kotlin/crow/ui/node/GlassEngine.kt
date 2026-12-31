@@ -1675,6 +1675,11 @@ internal object GlassEffects {
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform("rimColor", style.rim)
         rs.setColorUniform("outline", style.outline)
+        rs.setColorUniform("innerShade", style.innerShadow?.color ?: 0)
+        rs.setFloatUniform(
+            "innerReach",
+            max(1f, (style.innerShadow?.elevation?.value ?: 0f) * density),
+        )
         rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
         val a = Math.toRadians(lightAngle.toDouble())
         rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
@@ -2187,6 +2192,8 @@ uniform float saturation;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 rimColor;
 layout(color) uniform half4 outline;
+layout(color) uniform half4 innerShade;
+uniform float innerReach;
 uniform float rimWidth;
 uniform float2 light;
 
@@ -2224,6 +2231,11 @@ half4 main(float2 coord) {
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
     c = mix(half3(lum), c, half(saturation));
     c = mix(c, tint.rgb, tint.a);
+    if (innerShade.a > 0.0) {
+        // The light comes from above: the glass's own edge shades it from the top, softly.
+        float below = sdgShape(coord - float2(0.0, innerReach * 0.6), rect, radii, corner).z;
+        c = mix(c, innerShade.rgb, innerShade.a * half(smoothstep(-innerReach, innerReach, below)));
+    }
     float rim = clamp(1.0 - depth / rimWidth, 0.0, 1.0);
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(f.xy, light, backdrop);
     c = mix(c, outline.rgb, outline.a * half(rim));

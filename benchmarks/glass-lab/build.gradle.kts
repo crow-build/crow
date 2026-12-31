@@ -3,6 +3,9 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+// The symbols of ComponentsActivity and TabsActivity as fonts, filled and weighted like an app's.
+apply(from = rootProject.file("gradle/symbol-fonts.gradle.kts"))
+
 // Glass Lab benchmark app (docs/benchmarks/GLASS.md):
 // Compares Crow's Liquid Glass against HooshOne, Kyant's Backdrop, Haze, and Cloudy on the
 // same 400-row scrolling scene under six glass surfaces.
