@@ -24,3 +24,7 @@ docs/agents/handoffs/
 
 # Local Wrangler / Cloudflare Workers cache
 .cloudflare/
+
+# JVM crash logs: they hold paths and environment details of the machine.
+hs_err_pid*.log
+replay_pid*.log
