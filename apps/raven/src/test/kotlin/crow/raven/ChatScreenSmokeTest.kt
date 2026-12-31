@@ -23,6 +23,7 @@ import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.MessageRole
+import crow.raven.data.MessageStatus
 import crow.raven.data.ConversationRepository
 import crow.raven.data.Conversation
 import crow.raven.data.ChatMessage
@@ -336,8 +337,16 @@ class ChatScreenSmokeTest {
                         visibleBounds(app) { label, _ -> label != null && text in label }
                     assertNull(onScreen("Start fresh"), "an empty conversation has nothing to clear")
                     graph.conversation.send("Hello")
-                    repeat(50) {
-                        if (!graph.conversation.isStreaming.peek()) return@repeat
+                    // The reply starts on another thread, so wait for it, not for "nothing streams".
+                    val deadline = System.currentTimeMillis() + 10_000
+                    fun replied() =
+                        !graph.conversation.isStreaming.peek() &&
+                            graph.conversation.messages.peek().lastOrNull()?.let {
+                                it.role == MessageRole.Assistant &&
+                                    it.status.peek() == MessageStatus.Complete
+                            } == true
+                    while (!replied()) {
+                        check(System.currentTimeMillis() < deadline) { "no reply came" }
                         app.settle()
                         Thread.sleep(10)
                     }
@@ -793,9 +802,19 @@ class ChatScreenSmokeTest {
                         val r = checkNotNull(onScreen(text)) { "\"$text\" isn't on screen" }
                         tap(app, r)
                     }
+                    // A reply is written on another thread, which settle() doesn't wait for.
+                    fun await(text: String) {
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while (onScreen(text) == null) {
+                            check(System.currentTimeMillis() < deadline) { "\"$text\" never came" }
+                            app.settle()
+                            Thread.sleep(5)
+                        }
+                        app.settle()
+                    }
 
                     graph.conversation.send("Draw a raven")
-                    app.settle()
+                    await("Generated image")
                     assertNotNull(onScreen("Generated image"), "ImageReply must render TraceRow")
                     fun promptTextOnScreen(): Rect? =
                         visibleBounds(app) { _, info ->
@@ -821,8 +840,10 @@ class ChatScreenSmokeTest {
                         )
                     )
                     graph.conversation.send("Are you online?")
-                    app.settle()
-                    val failedUserMsg = graph.conversation.messages.peek().dropLast(1).last()
+                    await("No internet connection")
+                    val failedUserMsg =
+                        graph.conversation.messages.peek().last { it.role == MessageRole.User }
+                    assertEquals("Are you online?", failedUserMsg.text.peek())
                     assertEquals(
                         false,
                         graph.conversation.isUserMessageSeen(failedUserMsg.id),

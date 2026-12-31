@@ -68,6 +68,8 @@ public object CounterIrParser {
     private val GET_FIELD_RE = Regex("""GET_FIELD 'FIELD name:([^\s]+)\s+type:([^\s]+)""")
     private val APPLY_CALL_RE = Regex("""CALL 'public abstract fun (apply|applyInt) \(""")
     private val GET_LOCAL_RE = Regex("""CALL 'public final fun get\$([^\s(]+) \(""")
+    private val APPLIED_VAR_RE = Regex("""value: GET_VAR 'val ([^\s:]+):""")
+    private val APPLIER_CALL_RE = Regex("""CALL '[^']*\bfun (\w+) \(""")
     private val CONST_VAL_GETTER_RE = Regex("""GET_FIELD 'FIELD name:([^\s]+)\s+type:([^\s]+)""")
 
     /** Parses [irDumpText] produced by K2JVMCompiler and returns structured `LocalGraph` metadata. */
@@ -120,7 +122,11 @@ public object CounterIrParser {
             if (indentOf(line) == whenIndent && line.trimStart().startsWith("WHEN ")) {
                 val block = extractBlock(updateLines, i, whenIndent)
                 val endIdx = i + block.size - 1
-                branches.add(parseUpdateBranch(block, rawIrStartLine = i, rawIrEndLine = endIdx))
+                branches.add(
+                    parseUpdateBranch(block, rawIrStartLine = i, rawIrEndLine = endIdx) { field ->
+                        applierOf(allLines, field)
+                    }
+                )
                 i = endIdx + 1
             } else {
                 i++
@@ -145,6 +151,7 @@ public object CounterIrParser {
         block: List<String>,
         rawIrStartLine: Int,
         rawIrEndLine: Int,
+        applierOf: (field: String) -> String?,
     ): CounterUpdateBranch {
         val text = block.joinToString("\n")
         val mask =
@@ -184,7 +191,12 @@ public object CounterIrParser {
                 ?: throw GradleException("Could not extract local signal name from IR value:\n${valueBlock.joinToString("\n")}")
 
         val (nodePropertySet, renderPhase, phaseNote) =
-            resolveNodeTargetPhase(targetTypeFq.removeSuffix("?"), applyMethod, slot)
+            resolveNodeTargetPhase(
+                targetTypeFq.removeSuffix("?"),
+                applyMethod,
+                slot,
+                applierOf(targetField),
+            )
 
         return CounterUpdateBranch(
             signalName = signalName,
@@ -201,6 +213,22 @@ public object CounterIrParser {
             rawIrStartLine = rawIrStartLine,
             rawIrEndLine = rawIrEndLine,
         )
+    }
+
+    /**
+     * The modifier applier whose result is stored in the `Local` field [field], or null when the
+     * field holds a node. A background and a border hand back the same type (`IntBindable`), so
+     * only the applier says which property the field updates.
+     */
+    private fun applierOf(lines: List<String>, field: String): String? {
+        val store = lines.indexOfFirst { it.trimStart().startsWith("SET_FIELD 'FIELD name:$field ") }
+        if (store < 0) return null
+        val stored = extractBlock(lines, store, indentOf(lines[store])).joinToString("\n")
+        val variable = APPLIED_VAR_RE.find(stored)?.groupValues?.get(1) ?: return null
+        // Temporaries in different lambdas can share a name: the nearest one above is in scope.
+        val declared = (store downTo 0).firstOrNull { "VAR " in lines[it] && " name:$variable " in lines[it] }
+        val call = declared?.let { lines.getOrNull(it + 1) } ?: return null
+        return APPLIER_CALL_RE.find(call)?.groupValues?.get(1)
     }
 
     private fun renderIrValue(lines: List<String>): String {
@@ -296,6 +324,7 @@ public object CounterIrParser {
         targetFq: String,
         applyMethod: String,
         slot: Int,
+        applier: String?,
     ): Triple<String, String, String> =
         when {
             targetFq == "crow.ui.node.TextNode" && applyMethod == "apply" && slot == 0 ->
@@ -304,21 +333,16 @@ public object CounterIrParser {
                     "Layout",
                     "Only this TextNode reshapes and draws; Counter() never re-runs.",
                 )
-            targetFq == "crow.ui.node.LNode" && applyMethod == "applyInt" && slot == 0 ->
+            // The first background in a chain returns the node itself as its handle.
+            targetFq == "crow.signals.IntBindable" && applier == "fuseBackground" && slot == 0 ->
                 Triple(
                     "LNode.setBackgroundColor(value) -> invalidateDraw()",
                     "Draw only",
                     "Skips measure and layout completely; only the draw pass runs.",
                 )
-            targetFq == "crow.ui.node.LNode" && applyMethod == "applyInt" && slot == 1 ->
-                Triple(
-                    "LNode.setBorderColor(value) -> invalidateDraw()",
-                    "Draw only",
-                    "Skips measure and layout completely; only the draw pass runs.",
-                )
             else ->
                 throw GradleException(
-                    "Unmapped target ($targetFq.$applyMethod(slot=$slot)) in Counter IR."
+                    "Unmapped target ($targetFq.$applyMethod(slot=$slot), set by $applier) in Counter IR."
                 )
         }
 

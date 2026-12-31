@@ -58,9 +58,10 @@ cd ../Crow-<task>
      :benchmarks:e1:testGapDebugUnitTest \
      checkCorePurity checkCoreIndependence checkDesignSystemHygiene checkApi
    gradle :benchmarks:e1:assembleGapRelease :benchmarks:pokedex-crow:assembleRelease :checkSiteSnippets :dokkaGenerate
+   gradle :generateSiteCounterArtifact && node site/scripts/extract-benchmarks.mjs && git diff --exit-code -- site/src/components/home
    python3 .agents/scripts/validate_skills.py
    ```
-   `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve. `check-public-tree.sh` (emails, PNGs, large files) and `:checkSiteSnippets` (every Kotlin block on the site compiles under crow-compiler) are CI's first checks in their jobs: when one fails, CI skips every step after it.
+   `:dokkaGenerate` is there because CI and the preview deploy fail on any KDoc link Dokka can't resolve. `check-public-tree.sh` (emails, PNGs, large files) and `:checkSiteSnippets` (every Kotlin block on the site compiles under crow-compiler) are CI's first checks in their jobs: when one fails, CI skips every step after it. `:generateSiteCounterArtifact` shows the compiler's real output on the landing page, so a `crow-compiler` or modifier change can alter or break it: commit what it regenerates.
    If your change intentionally adds or updates public library API, run `gradle updateApi` and commit the updated `<module>/api/*.api` dump.
    If it touches `crow-build`, `build-logic`, `crow-codegen` or a `crow.jsonc`, also run `scripts/check-build-parity.sh` (`gradle checkBuildParity` plus the release App Bundle comparison, signed with a throwaway key; `docs/proposal/BUILD-PATHS.md` §4: `crow-build` must build `apps/showcase` the same as Gradle; needs the Android SDK, and the network the first time).
 2. After modifying `crow-compiler`, rebuild dependent modules and APKs with `--rerun-tasks`.
