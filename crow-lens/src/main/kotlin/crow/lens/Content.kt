@@ -189,7 +189,8 @@ public fun ListRow(
 ) {
     val tappable = if (onClick != null) modifier.clickable { onClick() } else modifier
     Column(tappable.fillMaxWidth()) {
-        RowContent(title, subtitle, leading) {
+        // A button there has its own room around its icon or label: it mustn't stretch the row.
+        RowContent(title, subtitle, leading, trailingInset = 4.dp) {
             LocalContentColor(derived { Lens.colors.secondaryLabel }) {
                 if (trailing != null) trailing()
                 else if (onClick != null)
@@ -320,36 +321,40 @@ public fun SelectRow(
 /** How wide a row's leading slot is at least: an [IconTile]. */
 private val LeadingWidth = 30.dp
 
-/** What [ListRow], [SwitchRow] and [SelectRow] share: the text beside its slots, tighter with two lines. */
+/**
+ * What [ListRow], [SwitchRow] and [SelectRow] share: the text beside its slots, tighter with two
+ * lines. [trailing] is centered in the row and needs only [trailingInset] above and below it.
+ */
 @Ui
 private fun RowContent(
     title: String,
     subtitle: String?,
     @Once leading: (@Ui () -> Unit)?,
+    @Once trailingInset: Dp = 12.dp,
     @Once trailing: @Ui () -> Unit,
 ) {
     val padding =
         object : PaddingValues {
-            override val start = 16.dp
-            override val end = 16.dp
+            override val start = 0.dp
+            override val end = 0.dp
             override val top: Dp
                 get() = if (subtitle == null) 12.dp else 9.dp
 
             override val bottom: Dp
                 get() = top
         }
-    Row(Modifier.fillMaxWidth().padding(padding), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
         if (leading != null) {
             // At least an IconTile wide, so the text of a row with a small icon lines up with its
             // neighbours' and with the divider.
             Box(
-                Modifier.padding(end = 12.dp).widthIn(min = LeadingWidth),
+                Modifier.padding(padding).padding(end = 12.dp).widthIn(min = LeadingWidth),
                 contentAlignment = Alignment.Center,
             ) {
                 leading()
             }
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(padding)) {
             Text(title, style = Lens.typography.body)
             if (subtitle != null) {
                 LocalContentColor(derived { Lens.colors.secondaryLabel }) {
@@ -357,7 +362,7 @@ private fun RowContent(
                 }
             }
         }
-        trailing()
+        Box(Modifier.padding(vertical = trailingInset)) { trailing() }
     }
 }
 

@@ -8,6 +8,7 @@ import crow.ui.node.LNode
 import crow.ui.Box
 import crow.ui.LazyColumn
 import crow.ui.Modifier
+import crow.ui.Text
 import crow.ui.dp
 import crow.ui.size
 import crow.ui.test.HeadlessApp
@@ -39,6 +40,33 @@ class ListRowsTest {
             .single { it.isClickable && label in "${it.contentDescription ?: it.text}" }
             .stateDescription
             ?.toString()
+    }
+
+    @Test
+    fun aButtonAtTheEndOfARowDoesNotStretchIt() {
+        val removed = mutableListOf<String>()
+        headless(widthDp = 320, heightDp = 300, density = 1f) {
+                LensTheme {
+                    ListGroup {
+                        ListRow(
+                            "amazon.com",
+                            trailing = {
+                                Button({ removed += "amazon.com" }, size = ButtonSize.Icon) {
+                                    Text("x")
+                                }
+                            },
+                        )
+                        ListRow("below", divider = false)
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val apart = app.find("below").top - app.find("amazon.com").top
+                assertTrue(apart <= 54, "one-line rows stay about 48 dp apart, were $apart")
+                app.tap("x")
+                assertEquals(listOf("amazon.com"), removed)
+            }
     }
 
     @Test
