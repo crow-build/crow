@@ -100,6 +100,27 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
                 outputTransformation === PasswordTransformation ||
                 isPasswordInputType(inputType)
 
+    /**
+     * The [inputType] the keyboard is told. A field that is only masked on screen is a password to
+     * it too: a plain text field's words show in its suggestions.
+     */
+    internal val keyboardInputType: Int
+        get() {
+            if (!isPassword || isPasswordInputType(inputType)) return inputType
+            val plain =
+                inputType and
+                    (android.text.InputType.TYPE_MASK_VARIATION or
+                            android.text.InputType.TYPE_TEXT_FLAG_AUTO_CORRECT)
+                        .inv()
+            return when (inputType and android.text.InputType.TYPE_MASK_CLASS) {
+                android.text.InputType.TYPE_CLASS_TEXT ->
+                    plain or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+                android.text.InputType.TYPE_CLASS_NUMBER ->
+                    plain or android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD
+                else -> inputType // a phone pad has no password form, and no suggestions
+            }
+        }
+
     /** Called with the IME action (Done, Next, Search, …); returns whether it was handled. */
     public var onImeAction: ((action: Int) -> Boolean)? = null
         set(value) {

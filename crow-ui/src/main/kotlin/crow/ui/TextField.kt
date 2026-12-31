@@ -96,12 +96,16 @@ public enum class Capitalization {
  * @param imeAction Action key shown on the keyboard.
  * @param capitalization Auto-capitalization mode (applied to text-class keyboards).
  * @param autoCorrect Whether auto-correction is enabled (applied when `type == KeyboardType.Text`).
+ * @param learning Whether the keyboard may remember what is typed for its suggestions. Turn it off
+ *   for what shouldn't come up in another app: a card number, a private note. Password fields never
+ *   allow it.
  */
 public data class KeyboardOptions(
     val type: KeyboardType = KeyboardType.Text,
     val imeAction: ImeAction = ImeAction.Default,
     val capitalization: Capitalization = Capitalization.None,
     val autoCorrect: Boolean = true,
+    val learning: Boolean = true,
 )
 
 /**
@@ -153,7 +157,9 @@ public fun TextField(
     node.width = LNode.FILL
     node.singleLine = singleLine
     node.inputType = inputTypeOf(keyboardOptions, singleLine)
-    node.imeOptions = imeOptionsOf(keyboardOptions.imeAction, singleLine)
+    node.imeOptions =
+        imeOptionsOf(keyboardOptions.imeAction, singleLine) or
+            if (keyboardOptions.learning) 0 else IME_FLAG_NO_PERSONALIZED_LEARNING
     node.outputTransformation = outputTransformation
     node.state = state
     if (onImeAction != null) node.onImeAction = { action -> onImeAction(imeActionOf(action)) }
@@ -382,3 +388,4 @@ private const val IME_ACTION_SEND = 0x00000004
 private const val IME_ACTION_NEXT = 0x00000005
 private const val IME_ACTION_DONE = 0x00000006
 private const val IME_ACTION_PREVIOUS = 0x00000007
+private const val IME_FLAG_NO_PERSONALIZED_LEARNING = 0x01000000

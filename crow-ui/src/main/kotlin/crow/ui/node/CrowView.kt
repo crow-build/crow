@@ -2938,12 +2938,18 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     ): android.view.inputmethod.InputConnection? {
         val field = focus.focused as? TextFieldNode ?: return null
         val state = field.state ?: return null
-        outAttrs.inputType = field.inputType
+        val secret = field.isPassword
+        outAttrs.inputType = field.keyboardInputType
         // No fullscreen extract mode: the field stays visible above the keyboard.
         outAttrs.imeOptions =
             field.imeOptions or
                 android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI or
-                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN
+                android.view.inputmethod.EditorInfo.IME_FLAG_NO_FULLSCREEN or
+                if (secret) {
+                    android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+                } else {
+                    0
+                }
         outAttrs.initialSelStart = state.selection.start
         outAttrs.initialSelEnd = state.selection.end
         if (android.os.Build.VERSION.SDK_INT >= 30) outAttrs.setInitialSurroundingText(state.text)

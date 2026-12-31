@@ -190,7 +190,7 @@ For styled inputs, use `crow.material3.TextField` or `OutlinedTextField` ([Mater
 
 ## Control focus, IME actions, and the keyboard
 
-- **`KeyboardOptions`** sets `type` (`Text`, `Number`, `Decimal`, `Phone`, `Email`, `Password`, `Uri`), `imeAction` (`Default`, `Done`, `Next`, `Previous`, `Search`, `Send`, `Go`, `None`), `capitalization` (`None`, `Characters`, `Words`, `Sentences`), and `autoCorrect` (`true` by default).
+- **`KeyboardOptions`** sets `type` (`Text`, `Number`, `Decimal`, `Phone`, `Email`, `Password`, `Uri`), `imeAction` (`Default`, `Done`, `Next`, `Previous`, `Search`, `Send`, `Go`, `None`), `capitalization` (`None`, `Characters`, `Words`, `Sentences`), `autoCorrect` (`true` by default), and `learning` (`true` by default; `false` asks the keyboard not to remember what is typed, which password fields always do).
 - **`onImeAction`** receives the [`ImeAction`](/api/crow-ui/crow.ui/-ime-action/index.html) first; return `true` to consume it. Unhandled `ImeAction.Next` advances focus; other actions clear focus.
 - **[`FocusRequester`](/api/crow-ui/crow.ui/-focus-requester/index.html)** attached via [`Modifier.focusRequester`](/api/crow-ui/crow.ui/focus-requester.html) moves focus with `requestFocus()` (which opens the soft keyboard on a `TextField`) and releases it with `freeFocus()`.
 - **[`focusController()`](/api/crow-ui/crow.ui/focus-controller.html)** captured at mount returns a [`FocusController`](/api/crow-ui/crow.ui/-focus-controller/index.html) whose `clearFocus()` clears focus and hides the soft keyboard.

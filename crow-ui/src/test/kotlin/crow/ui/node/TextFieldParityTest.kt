@@ -3,6 +3,7 @@ package crow.ui.node
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.text.InputType
 import android.view.KeyEvent
 import android.view.inputmethod.EditorInfo
 import android.widget.PopupMenu
@@ -77,6 +78,51 @@ class TextFieldParityTest {
             return null
         }
         return checkNotNull(walk(node)) { "No TextNode found under $node" }
+    }
+
+    /** What the keyboard is told about a field: its input type and options. */
+    private fun keyboardFor(
+        options: KeyboardOptions,
+        masked: Boolean = false,
+    ): EditorInfo {
+        val info = EditorInfo()
+        headless(widthDp = 200, heightDp = 100, density = 1f) {
+                TextField(
+                    TextState("4111"),
+                    keyboardOptions = options,
+                    outputTransformation = if (masked) PasswordTransformation else null,
+                )
+            }
+            .use { app ->
+                app.settle()
+                app.tap(20f, 10f)
+                app.settle()
+                checkNotNull(app.host.onCreateInputConnection(info)).closeConnection()
+            }
+        return info
+    }
+
+    @Test
+    fun theKeyboardMayNotLearnWhatAFieldKeepsToItself() {
+        val flag = EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
+        assertEquals(0, keyboardFor(KeyboardOptions()).imeOptions and flag)
+        assertEquals(flag, keyboardFor(KeyboardOptions(learning = false)).imeOptions and flag)
+        assertEquals(
+            flag,
+            keyboardFor(KeyboardOptions(type = KeyboardType.Password)).imeOptions and flag,
+        )
+        assertEquals(flag, keyboardFor(KeyboardOptions(), masked = true).imeOptions and flag)
+    }
+
+    @Test
+    fun aMaskedFieldIsAPasswordToTheKeyboard() {
+        val text = keyboardFor(KeyboardOptions(), masked = true).inputType
+        assertEquals(InputType.TYPE_TEXT_VARIATION_PASSWORD, text and InputType.TYPE_MASK_VARIATION)
+        assertEquals(0, text and InputType.TYPE_TEXT_FLAG_AUTO_CORRECT, "no suggestions")
+        assertEquals(
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD,
+            keyboardFor(KeyboardOptions(type = KeyboardType.Number), masked = true).inputType,
+        )
     }
 
     @Test
