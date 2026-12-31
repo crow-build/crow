@@ -138,6 +138,82 @@ class ChunkedLayerInvalidationTest {
             }
     }
 
+    /**
+     * The chunked column isn't always the layer: a settings card with more than
+     * [LNode.CHUNK_SIZE] rows sits inside a pushed screen's layer. The layer replays its recording,
+     * and the chunk in it, until it is marked dirty too: Raven's permission switches kept a grey
+     * track after they turned on.
+     */
+    @Test
+    fun aChildRedrawnInAChunkedColumnInsideALayerIsRecordedAgain() {
+        var color by signal(0xFF000000.toInt())
+        var drawnColor = 0
+        headless(widthDp = 200, heightDp = 400, density = 1f) {
+                Box(Modifier.fillMaxSize().graphicsLayer { alpha = 0.99f }) {
+                    Column(Modifier.fillMaxWidth()) {
+                        repeat(40) { i ->
+                            if (i == 35) {
+                                Box(Modifier.size(4.dp).drawBehind { if (canvas.isHardwareAccelerated) drawnColor = color })
+                            } else {
+                                Box(Modifier.size(4.dp))
+                            }
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                app.drawHardware()
+                val screen = app.root.child(0)
+                val column = screen.child(0)
+                assertTrue(screen.extOrNull?.layer != null, "the screen draws through a layer")
+                assertEquals(null, column.extOrNull?.layer, "the column has no layer of its own")
+                assertTrue(column.extOrNull?.chunkDirty != null, "the column draws its children in chunks")
+
+                color = 0xFFFF0000.toInt()
+                app.settle()
+                app.drawHardware()
+
+                assertEquals(0xFFFF0000.toInt(), drawnColor, "the layer must replay the re-recorded chunk")
+            }
+    }
+
+    /** A chunk replays the chunks nested in it, so all of them are dirty when one is. */
+    @Test
+    fun aChildRedrawnInAChunkNestedInAChunkIsRecordedAgain() {
+        var color by signal(0xFF000000.toInt())
+        var drawnColor = 0
+        headless(widthDp = 200, heightDp = 800, density = 1f) {
+                Column(Modifier.fillMaxWidth()) {
+                    Column(Modifier.fillMaxWidth()) {
+                        repeat(40) { i ->
+                            if (i == 35) {
+                                Box(Modifier.size(4.dp).drawBehind { if (canvas.isHardwareAccelerated) drawnColor = color })
+                            } else {
+                                Box(Modifier.size(4.dp))
+                            }
+                        }
+                    }
+                    repeat(40) { Box(Modifier.size(4.dp)) }
+                }
+            }
+            .use { app ->
+                app.settle()
+                app.drawHardware()
+                app.drawHardware()
+                val outer = app.root.child(0)
+                assertTrue(outer.extOrNull?.chunkDirty != null, "the outer column draws in chunks")
+                assertTrue(outer.child(0).extOrNull?.chunkDirty != null, "the inner column draws in chunks")
+
+                color = 0xFFFF0000.toInt()
+                app.settle()
+                app.drawHardware()
+
+                assertEquals(0xFFFF0000.toInt(), drawnColor, "the outer chunk must replay the re-recorded inner one")
+            }
+    }
+
     @Test
     fun verticalScrollDefersOffscreenChunksUntilScrolledIntoView() {
         var row0HwDraws = 0

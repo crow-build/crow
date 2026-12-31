@@ -1398,7 +1398,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         invalidateEnclosing(this)
     }
 
-    /** Re-records the smallest recording that contains [from]'s drawing and requests a frame. */
+    /**
+     * Re-records what contains [from]'s drawing and requests a frame: the chunks on the way up, to
+     * the nearest layer or the root (see [markEnclosingDirty] for why a chunk alone isn't enough).
+     */
     internal fun invalidateEnclosing(from: LNode) {
         var node = from
         while (true) {
@@ -1408,15 +1411,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
                         ?: Unit
             val pe = p.ext
             if (pe != null) {
-                val chunked = markChunkDirty(pe, node)
+                markChunkDirty(pe, node)
                 if (pe.layer != null) {
                     markLayerDirty(p)?.let { it.hostInvalidateLayers(from.isInOverlayLayer(it)) }
-                    return
-                }
-                if (chunked) {
-                    hostOf(p)?.let {
-                        it.hostInvalidateOnce(from.isInOverlayLayer(it))
-                    } // chunks are recorded while the host records
                     return
                 }
             }
@@ -1820,7 +1817,10 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     }
 
     /**
-     * Marks the nearest recording that contains [from]'s drawing dirty: an ancestor layer or chunk.
+     * Marks every recording that would replay [from]'s old drawing dirty: the chunks on the way up,
+     * to the nearest ancestor layer (or the root, which always draws). A chunk alone isn't enough:
+     * it is only re-recorded when its parent draws, and a clean layer or outer chunk around that
+     * parent replays its last recording instead.
      */
     internal fun markEnclosingDirty(from: LNode): PlatformHost? {
         var node = from
@@ -1828,9 +1828,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             val p = node.parent ?: return node.host
             val pe = p.ext
             if (pe != null) {
-                val chunked = markChunkDirty(pe, node)
+                markChunkDirty(pe, node)
                 if (pe.layer != null) return markLayerDirty(p)
-                if (chunked) return hostOf(p)
             }
             node = p
         }
@@ -1838,15 +1837,14 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /**
      * Marks the chunk holding [child] dirty when its parent (whose ext is [pe]) draws its children
-     * in chunks; false when it doesn't. A parent can be both a layer and chunked: re-recording the
+     * in chunks. A parent can be both a layer and chunked: re-recording the
      * layer replays every clean chunk as it was, so the child's own chunk must be marked too, or a
      * child that moved or redrew stays where and as it was first recorded.
      */
-    private fun markChunkDirty(pe: NodeExt, child: LNode): Boolean {
-        val dirty = pe.chunkDirty ?: return false
+    private fun markChunkDirty(pe: NodeExt, child: LNode) {
+        val dirty = pe.chunkDirty ?: return
         val k = child.indexInParent / CHUNK_SIZE
         if (k < dirty.size) dirty[k] = true
-        return true
     }
 
     internal fun markLayerDirty(node: LNode): PlatformHost? {
