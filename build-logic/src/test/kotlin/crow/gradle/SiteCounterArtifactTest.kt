@@ -56,6 +56,49 @@ class SiteCounterArtifactTest {
     }
 
     @Test
+    fun aSurfaceHandleIsNamedByTheApplierThatReturnedIt() {
+        val branch = CounterIrParser.parse(surfaceIr("fuseBackground")).branches.single()
+        assertEquals("accent", branch.signalName)
+        assertEquals("applyInt", branch.applyMethod)
+        assertEquals("LNode.setBackgroundColor(value) -> invalidateDraw()", branch.nodePropertySet)
+        assertEquals("Draw only", branch.renderPhase)
+    }
+
+    @Test
+    fun aHandleFromAnotherApplierIsNotCalledABackground() {
+        val e = assertFailsWith<GradleException> { CounterIrParser.parse(surfaceIr("fuseBorder")) }
+        assertTrue("fuseBorder" in e.message.orEmpty(), e.message)
+    }
+
+    /** A graph whose one binding goes through the handle [applier] returned. */
+    private fun surfaceIr(applier: String): String =
+        """
+        FILE fqName:crow.site.counter fileName:/tmp/Counter.kt
+          FUN name:Counter visibility:public modality:FINAL returnType:kotlin.Unit
+            BLOCK_BODY
+              CLASS CLASS name:Local modality:FINAL visibility:local superTypes:[crow.signals.LocalGraph]
+                FIELD name:t1 type:crow.signals.IntBindable? visibility:public
+                FUN name:update visibility:public modality:FINAL returnType:kotlin.Unit
+                  BLOCK_BODY
+                    WHEN type=kotlin.Unit origin=null
+                      BRANCH
+                        if: CONST Long type=kotlin.Long value=2
+                        then: BLOCK type=kotlin.Unit origin=null
+                          VAR IR_TEMPORARY_VARIABLE name:tmp1 type:crow.signals.IntBindable? [val]
+                            GET_FIELD 'FIELD name:t1 type:crow.signals.IntBindable? visibility:public' type=crow.signals.IntBindable? origin=null
+                          CALL 'public abstract fun applyInt (slot: kotlin.Int, value: kotlin.Int): kotlin.Unit declared in crow.signals.IntBindable' type=kotlin.Unit origin=null
+                            ARG slot: CONST Int type=kotlin.Int value=0
+                            ARG value: CALL 'public final fun get${'$'}accent (): kotlin.Int declared in crow.site.counter.Counter.Local' type=kotlin.Int origin=null
+              VAR IR_TEMPORARY_VARIABLE name:tmp0_applied type:crow.signals.IntBindable [val]
+                CALL 'internal final fun fuseOther (node: crow.ui.node.LNode): crow.signals.IntBindable declared in crow.ui' type=crow.signals.IntBindable origin=null
+              VAR IR_TEMPORARY_VARIABLE name:tmp0_applied type:crow.signals.IntBindable [val]
+                CALL 'internal final fun $applier (node: crow.ui.node.LNode): crow.signals.IntBindable declared in crow.ui' type=crow.signals.IntBindable origin=null
+              SET_FIELD 'FIELD name:t1 type:crow.signals.IntBindable? visibility:public' type=kotlin.Unit origin=null
+                value: GET_VAR 'val tmp0_applied: crow.signals.IntBindable [val]' type=crow.signals.IntBindable origin=null
+        """
+            .trimIndent()
+
+    @Test
     fun rejectsIrWithoutLocalGraph() {
         assertFailsWith<GradleException> { CounterIrParser.parse("FILE fqName:empty") }
     }
