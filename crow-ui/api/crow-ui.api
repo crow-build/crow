@@ -2105,6 +2105,7 @@ public final class crow/ui/PaddingValuesKt {
 	public static synthetic fun PaddingValues-nihZgGQ$default (FILjava/lang/Object;)Lcrow/ui/PaddingValues;
 	public static final fun PaddingValues-v9I5y4E (FF)Lcrow/ui/PaddingValues;
 	public static synthetic fun PaddingValues-v9I5y4E$default (FFILjava/lang/Object;)Lcrow/ui/PaddingValues;
+	public static final fun centeredPadding-0itaOwA (Lcrow/ui/WindowSize;F)Lcrow/ui/PaddingValues;
 	public static final fun padding (Lcrow/ui/Modifier;Lcrow/ui/PaddingValues;)Lcrow/ui/Modifier;
 	public static final fun plus (Lcrow/ui/PaddingValues;Lcrow/ui/PaddingValues;)Lcrow/ui/PaddingValues;
 }
