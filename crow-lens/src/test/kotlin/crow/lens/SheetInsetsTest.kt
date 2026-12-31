@@ -40,4 +40,21 @@ class SheetInsetsTest {
         assertEquals(792f, full, 1f, "the panel floats 8 dp above the bottom")
         assertEquals(48f, full - inset, 1f)
     }
+
+    @Test
+    fun aSheetIsACenteredPanelInAWideWindow() {
+        val state = SheetState(detents = listOf(SheetDetent.Large))
+        headless(widthDp = 1200, heightDp = 800, density = 1f) {
+                LensTheme {
+                    Sheet(state) { Box(Modifier.fillMaxSize().contentDescription("Content")) }
+                }
+            }
+            .use { app ->
+                state.show()
+                app.settle()
+                val content = app.find("Content")
+                assertEquals(624f, content.right - content.left, 1f, "640 dp less its 8 dp margins")
+                assertEquals(600f, (content.left + content.right) / 2, 1f)
+            }
+    }
 }
