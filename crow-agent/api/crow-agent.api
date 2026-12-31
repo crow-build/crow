@@ -2029,6 +2029,12 @@ public final class crow/agent/OpenRouterProvider : crow/agent/ModelProvider {
 	public fun getProviderId ()Ljava/lang/String;
 }
 
+public final class crow/agent/OpenRouterSignIn {
+	public fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;J)V
+	public synthetic fun <init> (Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;JILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public final fun connect (Lkotlin/jvm/functions/Function1;Lkotlin/coroutines/Continuation;)Ljava/lang/Object;
+}
+
 public final class crow/agent/OutboxConditions {
 	public fun <init> (JILjava/lang/String;Z)V
 	public synthetic fun <init> (JILjava/lang/String;ZILkotlin/jvm/internal/DefaultConstructorMarker;)V
