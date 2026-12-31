@@ -115,6 +115,7 @@ internal fun LNode.setClickable(
     val e = ext()
     e.onClick = onClick
     e.clickOwner = owner ?: crow.signals.currentOwner()
+    if (this is TextNode && tapsText) return
     if (e.role == ROLE_NONE) e.role = role
     set(F_FOCUSABLE, true)
 }
@@ -184,6 +185,39 @@ internal inline fun <R> LNode.invokeHandler(crossinline block: () -> R): R {
 }
 
 /** X coordinate of the most recent tap or long-press in this node's box coordinates. */
+/** The selection of the text in this node, when it can be selected ([crow.ui.SelectionContainer]). */
+internal var LNode.textSelection: TextSelectionController?
+    get() = extOrNull?.textSelection
+    set(value) {
+        ext().textSelection = value
+    }
+
+/** Whether the text in this node stays out of a selection around it. */
+internal var LNode.selectionDisabled: Boolean
+    get() = extOrNull?.selectionDisabled == true
+    set(value) {
+        ext().selectionDisabled = value
+    }
+
+/** The selection that covers this text, or null when it can't be selected. */
+internal fun TextNode.enclosingSelection(): TextSelectionController? {
+    var node: LNode = this
+    while (true) {
+        node.textSelection?.let {
+            return it
+        }
+        if (node.selectionDisabled || (node !== this && node.onClick != null)) return null
+        node = node.parent ?: return null
+    }
+}
+
+/**
+ * Whether a click does something wherever it lands: false for a text that only looks for a link
+ * under the finger, which isn't a button to TalkBack or a stop for the keyboard.
+ */
+internal val LNode.isClickAction: Boolean
+    get() = onClick != null && (this !is TextNode || !tapsText || tapOpensLink)
+
 internal val LNode.lastPointerLocalX: Float
     get() = extOrNull?.lastPointerLocalX ?: Float.NaN
 

@@ -266,11 +266,30 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         var colorRunsLayout: Layout? = null
         var colorRuns: ColorRuns? = null
         var dynamic: DynamicState? = null
+        var selection: TextSelectionController? = null
+        var selectionStart: Int = 0
+        var selectionEnd: Int = 0
+        var lineLayout: Layout? = null
+        var lineLayoutText: CharSequence? = null
+        var lineLayoutStyle: TextNodeStyle? = null
         var cachedMaxWidthPx: Float = -1f
         var cachedMinWidthPx: Int = -1
     }
 
     private var textExt: TextExt? = null
+
+    /**
+     * Set before a click handler that only looks for the link under the finger: the text stays a
+     * text to accessibility services, not a button (see [isClickAction]).
+     */
+    internal var tapsText: Boolean
+        get() = (textFlags and TF_TAPS_TEXT) != 0
+        set(value) = setTextFlag(TF_TAPS_TEXT, value)
+
+    /** Whether a click without a position opens a link: the text has exactly one. */
+    internal var tapOpensLink: Boolean
+        get() = (textFlags and TF_TAP_OPENS_LINK) != 0
+        set(value) = setTextFlag(TF_TAP_OPENS_LINK, value)
 
     private fun textExt(): TextExt = textExt ?: TextExt().also { textExt = it }
 
@@ -1114,7 +1133,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         end: Int,
         onRect: (left: Float, top: Float, right: Float, bottom: Float) -> Unit,
     ) {
-        val l = editableLayout() ?: return
+        val l = selectionLayout() ?: return
         val len = text.length
         val selStart = start.coerceIn(0, len)
         val selEnd = end.coerceIn(selStart, len)
@@ -1161,6 +1180,98 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun offsetAt(x: Float, y: Float): Int {
         val l = editableLayout() ?: return text.length
         return l.getOffsetForHorizontal(l.getLineForVertical(y.toInt()), x)
+    }
+
+    /** Highlights `[start, end)` as part of [selection]; null for no selection here. */
+    internal fun setSelection(selection: TextSelectionController?, start: Int, end: Int) {
+        val e = if (selection == null) textExt ?: return else textExt()
+        if (e.selection === selection && e.selectionStart == start && e.selectionEnd == end) return
+        e.selection = selection
+        e.selectionStart = start
+        e.selectionEnd = end
+        setTextFlag(TF_SELECTED, selection != null)
+        invalidateDraw()
+    }
+
+    internal val isParagraphRtl: Boolean
+        get() = effectiveRtl() || paragraphRtl
+
+    /**
+     * What maps characters to places for a selection. One shaped line has no platform [Layout], so it
+     * gets one of its own the first time it's selected, kept until the text or its style changes.
+     */
+    private fun selectionLayout(): Layout? {
+        editableLayout()?.let {
+            return it
+        }
+        if (!drawsShaped()) return null
+        val e = textExt()
+        val kept = e.lineLayout
+        if (kept != null && e.lineLayoutText === text && e.lineLayoutStyle === style) return kept
+        // Wider than the line, so rounding never wraps it.
+        return buildLayout(contentWidth * 2 + style.lineHeight).also {
+            e.lineLayout = it
+            e.lineLayoutText = text
+            e.lineLayoutStyle = style
+        }
+    }
+
+    /**
+     * Where the left edge of [selectionLayout] is drawn, from this node's left edge: the same place
+     * [drawContent] puts the text, whichever way it draws it.
+     */
+    private fun layoutOriginX(l: Layout): Float {
+        val boxW = (measuredWidth - contentInsetLeft - contentInsetRight).coerceAtLeast(0)
+        val x = contentInsetLeft + singleLineShift(boxW)
+        return when {
+            drawsShaped() -> x - l.getLineLeft(0)
+            linesAlignRight && boxW < l.width -> x + (boxW - l.width)
+            else -> x
+        }
+    }
+
+    /** The character offset nearest to ([x], [y]) in this node's coordinates. */
+    internal fun selectionOffsetAt(x: Float, y: Float): Int {
+        val l = selectionLayout() ?: return text.length
+        val last = min(l.lineCount, maxLines) - 1
+        val line = l.getLineForVertical((y - contentInsetTop).toInt()).coerceIn(0, maxOf(last, 0))
+        return l.getOffsetForHorizontal(line, x - layoutOriginX(l)).coerceIn(0, text.length)
+    }
+
+    /**
+     * Where a selection's edge at [offset] is, in this node's coordinates: `out[0]` its x, `out[1]`
+     * and `out[2]` the top and bottom of its line. An [isEnd] edge at a line's wrap is at the end of
+     * that line, not at the start of the next.
+     */
+    internal fun selectionEdge(offset: Int, isEnd: Boolean, out: FloatArray) {
+        out.fill(0f)
+        val l = selectionLayout() ?: return
+        if (l.lineCount <= 0) return
+        val at = offset.coerceIn(0, text.length)
+        val visible = min(l.lineCount, maxLines) - 1
+        val line = l.getLineForOffset(if (isEnd && at > 0) at - 1 else at).coerceIn(0, maxOf(visible, 0))
+        val wraps = isEnd && at >= l.getLineEnd(line) && line < l.lineCount - 1
+        val x =
+            when {
+                !wraps -> l.getPrimaryHorizontal(at)
+                l.getParagraphDirection(line) == Layout.DIR_RIGHT_TO_LEFT -> l.getLineLeft(line)
+                else -> l.getLineRight(line)
+            }
+        out[0] = layoutOriginX(l) + x
+        out[1] = contentInsetTop + l.getLineTop(line).toFloat()
+        out[2] = contentInsetTop + l.getLineBottom(line).toFloat()
+    }
+
+    private fun drawSelection(canvas: Canvas, ox: Float, oy: Float) {
+        val e = textExt ?: return
+        val selection = e.selection ?: return
+        val l = selectionLayout() ?: return
+        val x = ox + layoutOriginX(l)
+        val y = oy + contentInsetTop
+        selectionPaint.color = selection.highlightColor(this)
+        forEachSelectionLineRect(e.selectionStart, e.selectionEnd) { left, top, right, bottom ->
+            canvas.drawRect(x + left, y + top, x + right, y + bottom, selectionPaint)
+        }
     }
 
     /**
@@ -1824,35 +1935,55 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         return false
     }
 
+    /** Whether [drawContent] draws the shaped glyphs of one line, not a platform [Layout]. */
+    private fun drawsShaped(): Boolean =
+        singleLine &&
+            !editable &&
+            !keepLayout &&
+            text !is Spanned &&
+            Build.VERSION.SDK_INT >= 29
+
+    /**
+     * How far one line moves right in a box [boxW] wide, per the logical alignment, as buildLayout's
+     * StaticLayout would. Start is the right edge in an RTL layout, and in an LTR layout for a
+     * right-to-left paragraph.
+     */
+    private fun singleLineShift(boxW: Int): Float {
+        if (!singleLine || editable) return 0f
+        val free = boxW - contentWidth
+        if (free <= 0) return 0f
+        val startRight = effectiveRtl() || paragraphRtl
+        return when (style.align) {
+            TextNodeStyle.ALIGN_CENTER -> free / 2f
+            TextNodeStyle.ALIGN_END -> if (startRight) 0f else free.toFloat()
+            else -> if (startRight) free.toFloat() else 0f
+        }
+    }
+
     override fun drawContent(canvas: Canvas, ox: Float, oy: Float) {
         if (text.isEmpty()) return
+        if ((textFlags and TF_SELECTED) == 0) {
+            drawText(canvas, ox, oy)
+            return
+        }
+        drawSelection(canvas, ox, oy)
+        drawText(canvas, ox, oy)
+        // The handles of a text that is selected on its own; a container draws its own over all of
+        // its text.
+        val own = textSelection ?: return
+        val at = IntArray(2)
+        positionInRoot(at)
+        own.drawHandles(canvas, ox - at[0], oy - at[1])
+    }
+
+    private fun drawText(canvas: Canvas, ox: Float, oy: Float) {
         val bx = ox + contentInsetLeft
         val by = oy + contentInsetTop
-        var x = bx
         val rtl = effectiveRtl()
         val boxW = (measuredWidth - contentInsetLeft - contentInsetRight).coerceAtLeast(0)
         val boxH = (measuredHeight - contentInsetTop - contentInsetBottom).coerceAtLeast(0)
-        if (singleLine && !editable) {
-            // One line in a wider box: place it per the logical alignment, as buildLayout's
-            // StaticLayout would. Start is the right edge in an RTL layout, and in an LTR layout
-            // for a right-to-left paragraph.
-            val startRight = rtl || paragraphRtl
-            val free = boxW - contentWidth
-            if (free > 0) {
-                when (style.align) {
-                    TextNodeStyle.ALIGN_CENTER -> x += free / 2f
-                    TextNodeStyle.ALIGN_END -> if (!startRight) x += free.toFloat()
-                    else -> if (startRight) x += free.toFloat()
-                }
-            }
-        }
-        if (
-            singleLine &&
-                !editable &&
-                !keepLayout &&
-                text !is Spanned &&
-                Build.VERSION.SDK_INT >= 29
-        ) {
+        val x = bx + singleLineShift(boxW)
+        if (drawsShaped()) {
             drawMeasured(canvas, bx, by, x, boxW.toFloat(), boxH.toFloat(), rtl)
             return
         }
@@ -2216,6 +2347,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TF_LAYOUT_OVERFLOW_W: Int = 1 shl 14
         private const val TF_MIXED_DIR_FALLBACK: Int = 1 shl 15
         private const val TF_PENDING_SHAPE_RTL: Int = 1 shl 16
+        private const val TF_SELECTED: Int = 1 shl 17
+        private const val TF_TAPS_TEXT: Int = 1 shl 18
+        private const val TF_TAP_OPENS_LINK: Int = 1 shl 19
+        private val selectionPaint = android.graphics.Paint()
 
         /**
          * [TextNode.overflow] mode: clip overflowing text at the node's bounds without an ellipsis.

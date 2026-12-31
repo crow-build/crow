@@ -199,6 +199,20 @@ internal class NodeExt {
             inputExtra().touchLongClick = value
         }
 
+    var textSelection: TextSelectionController?
+        get() = input?.extra?.textSelection
+        set(value) {
+            if (value == null && input?.extra == null) return
+            inputExtra().textSelection = value
+        }
+
+    var selectionDisabled: Boolean
+        get() = input?.extra?.selectionDisabled ?: false
+        set(value) {
+            if (!value && input?.extra == null) return
+            inputExtra().selectionDisabled = value
+        }
+
     var hapticOnLongClick: Boolean
         get() = input?.extra?.hapticOnLongClick ?: true
         set(value) {
@@ -1726,6 +1740,8 @@ internal class NodeInputExtra {
     var onDoubleClick: (() -> Unit)? = null
     var doubleClickLabel: String? = null
     var touchLongClick: Boolean = false
+    var textSelection: TextSelectionController? = null
+    var selectionDisabled: Boolean = false
     var hapticOnLongClick: Boolean = true
     var horizontalDrag: DragHandler? = null
     var verticalDrag: DragHandler? = null

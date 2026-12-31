@@ -396,6 +396,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         blockedTouch = false
         actionMode?.finish()
         actionMode = null
+        textSelectionTouchOrNull?.clear()
         scroller.stop()
         flingTarget = null
         velocity?.recycle()
@@ -1077,6 +1078,26 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     /**
+     * What holds the selectable text at ([x], [y]), when a long press there would pick a word: not
+     * on a button inside it, nor under something that covers it.
+     */
+    private fun selectableTextAt(root: LNode, x: Int, y: Int, pressed: LNode?): LNode? {
+        val found =
+            root.nodeAt(x, y, longPressPoint) { it.textSelection != null || it.blocksHits }
+                ?: return null
+        if (found.textSelection == null) return null
+        if (pressed == null || (pressed is TextNode && pressed.tapsText)) return found
+        // Text on something clickable (a message that shows its actions on a tap) is selectable;
+        // a button among the text isn't.
+        var n: LNode? = found
+        while (n != null) {
+            if (n === pressed) return found
+            n = n.parent
+        }
+        return null
+    }
+
+    /**
      * A draggable that starts immediately but waits because a scroll on the other axis may want the
      * touch: a tap (lifting before the touch slop) still starts and ends a drag on it.
      */
@@ -1194,6 +1215,13 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
         // The long press already acted (node long-click or text selection menu).
         if (longPressFired) return
+        val selecting = textSelectionTouchOrNull
+        if (selecting?.isDragging == true) return
+        if (selecting?.isSelecting == true && withinTapSlop(ex, ey)) {
+            // A tap drops the selection; on text that's all it does.
+            selecting.clear()
+            if ((pressed as? TextNode)?.tapsText == true) return
+        }
         val field = downField
         if (field != null) {
             if (withinTapSlop(ex, ey)) tapField(field, fieldPoint[0], fieldPoint[1])
@@ -1231,6 +1259,15 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     private val nodeLongPress = Runnable {
         val target = longPressTarget ?: return@Runnable
+        val selection = target.textSelection
+        if (selection != null && target.onLongClick == null) {
+            if (textSelectionTouch().longPress(selection, downX, downY)) {
+                longPressFired = true
+                pressed = null
+                parent?.requestDisallowInterceptTouchEvent(true)
+            }
+            return@Runnable
+        }
         if (!target.isEnabled || !target.hasTouchLongClick) return@Runnable
         val handler = target.onLongClick ?: return@Runnable
         longPressFired = true
@@ -1295,6 +1332,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     internal fun cancelTouches() {
         releasePress()
         pressed = null
+        textSelectionTouchOrNull?.up()
         mainHandler.removeCallbacks(showPress)
         removeCallbacks(longPress)
         mainHandler.removeCallbacks(nodeLongPress)
@@ -1507,7 +1545,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 pressed = hit?.takeIf { it.onClick != null && it.isEnabled }
                 longPressTarget =
                     if (stoppedFling || caughtOverscroll) null
-                    else longPressTargetAt(node, x, y, pressed)
+                    else
+                        longPressTargetAt(node, x, y, pressed)
+                            ?: selectableTextAt(node, x, y, pressed)
                 if (pressed != null) {
                     pressLocalX = pressPoint[0] + (ex - x)
                     pressLocalY = pressPoint[1] + (ey - y)
@@ -1598,6 +1638,21 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 longPressFired = false
                 removeCallbacks(longPress)
                 mainHandler.removeCallbacks(nodeLongPress)
+                val selecting = textSelectionTouchOrNull?.takeIf { it.isSelecting }
+                if (
+                    selecting != null &&
+                        !stoppedFling &&
+                        !caughtOverscroll &&
+                        selecting.down(ex, ey, hit)
+                ) {
+                    pressed = null
+                    longPressTarget = null
+                    downField = null
+                    horizontalScrollTarget = null
+                    verticalScrollTarget = null
+                    parent?.requestDisallowInterceptTouchEvent(true)
+                    return true
+                }
                 if (downField != null) {
                     postDelayed(
                         longPress,
@@ -1643,7 +1698,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         downField != null ||
                         stoppedFling ||
                         focus.focused is TextFieldNode
-                if (!consumed) activePointerId = MotionEvent.INVALID_POINTER_ID
+                if (!consumed) {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                    selecting?.clear() // the rest of this tap doesn't come here
+                }
                 return consumed
             }
             MotionEvent.ACTION_POINTER_DOWN -> {
@@ -1840,6 +1898,11 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     invalidate()
                     return true
                 }
+                val selecting = textSelectionTouchOrNull
+                if (selecting?.isDragging == true) {
+                    selecting.move(ex, ey)
+                    return true
+                }
                 tracker.addMovement(event)
                 glassTouches?.touchMove(ex, ey)
                 if (!dragging) {
@@ -1990,6 +2053,11 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                val selecting = textSelectionTouchOrNull
+                if (selecting?.isDragging == true) {
+                    selecting.up()
+                    longPressFired = true // a handle's touch is no tap on what's under it
+                }
                 val finishedHandleField = draggingHandleField
                 if (finishedHandleField != null) {
                     draggingHandleField = null
@@ -2129,6 +2197,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 return index >= 0
             }
             MotionEvent.ACTION_CANCEL -> {
+                textSelectionTouchOrNull?.up()
                 activePointerId = MotionEvent.INVALID_POINTER_ID
                 handedOverWithoutDrag = false
                 tapDrag = null
@@ -2443,6 +2512,16 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             node = node.parent
         }
         return false
+    }
+
+    /**
+     * Scrolls [target] up or down by [by] pixels for a finger that isn't dragging the content itself,
+     * such as one holding a selection handle at the edge. Everything that follows a drag hears it,
+     * so a chat pinned to its newest line lets go.
+     */
+    internal fun scrollForDrag(target: LNode, by: Int) {
+        pendingDelta = 0f
+        dispatchNestedScrollStep(target, -by.toFloat(), false, crow.ui.NestedScrollSource.Drag)
     }
 
     /**
@@ -2777,6 +2856,11 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     private var longPressFired = false
     private var stopImeSync: (() -> Unit)? = null
     private var actionMode: android.view.ActionMode? = null
+    private var textSelectionTouchOrNull: TextSelectionTouch? = null
+
+    /** The window's text selection, made the first time there is one. */
+    internal fun textSelectionTouch(): TextSelectionTouch =
+        textSelectionTouchOrNull ?: TextSelectionTouch(this).also { textSelectionTouchOrNull = it }
 
     init {
         RenderWarmup.start()
@@ -2984,6 +3068,13 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
         val focused = focus.focused
         if (focused is TextFieldNode && editKey(focused, event)) return true
+        val selecting = textSelectionTouchOrNull
+        if (
+            keyCode == KeyEvent.KEYCODE_C &&
+                event.isCtrlPressed &&
+                selecting?.act(android.R.id.copy) == true
+        )
+            return true
         if (
             focused != null &&
                 withChangeOrigin(ChangeOrigin.Person) { focused.dispatchKeyEvent(event) }

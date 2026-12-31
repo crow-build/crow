@@ -25,11 +25,14 @@ import crow.signals.bindInt
 import crow.signals.currentOwner
 import crow.signals.derived
 import crow.signals.externalSignal
+import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.signals.untrackOr
 import crow.ui.node.SemanticsAction
 import crow.ui.node.TextNode
+import crow.ui.node.TextSelectionController
+import crow.ui.node.textSelection
 import crow.ui.node.contentInsetLeft
 import crow.ui.node.contentInsetTop
 import crow.ui.node.lastPointerLocalX
@@ -557,6 +560,9 @@ private class LinkActions(
                 }
             }
         current = node.replaceSemanticsActions(current, next)
+        // One link is what a click without a position opens (Enter, TalkBack's double tap).
+        node.tapOpensLink = next.size == 1
+        node.setFocusable(next.size == 1)
     }
 }
 
@@ -615,7 +621,10 @@ public fun Text(
             )
         }
     }
-    if (onLinkClick != null) node.keepLayout = true
+    if (onLinkClick != null) {
+        node.keepLayout = true
+        node.tapsText = true
+    }
     node.setColor(untrackOr(Unspecified) { color })
     node.setMaxLines(untrackOr(Int.MAX_VALUE) { maxLines })
     node.setMinLines(untrackOr(1) { minLines })
@@ -669,7 +678,7 @@ public fun Text(
  * Reactive selection controller for [SelectableText] (outside editable [TextField]s).
  *
  * Tracks the currently selected character [range] (`null` when nothing is selected) in the
- * immediate lane so selection highlights redraw cleanly in `drawBehind` with zero relayout.
+ * immediate lane, so a highlight redraws in the frame it changes, with no relayout.
  */
 public class TextSelectionState {
     private val rangeSignal = externalSignal<TextRange?>(null, lane = Lane.Immediate)
@@ -700,6 +709,12 @@ public class TextSelectionState {
         val clampedEnd = current.end.coerceIn(0, text.length)
         rangeSignal.value =
             if (clampedStart == clampedEnd) null else TextRange(clampedStart, clampedEnd)
+    }
+
+    /** Follows what a person selected on screen. */
+    internal fun show(start: Int?, end: Int?) {
+        val next = if (start == null || end == null) null else TextRange(start, end)
+        if (rangeSignal.peek() != next) rangeSignal.value = next
     }
 
     /** Selects `[start, end)` clamped to the current text length. */
@@ -742,12 +757,14 @@ public class TextSelectionState {
 }
 
 /**
- * Displays non-editable [text] that users can long-press to select (selecting the word under the
- * finger with haptic feedback) and copy to the system clipboard.
+ * Shows [text] people can select: a long press picks a word, dragging on or moving the handles takes
+ * more, and Android's menu copies or shares it. [state] reads and sets the selection;
+ * [onSelectionChange] gets the selected text whenever a person changes it.
  *
- * Selection highlights render directly in `drawBehind` using [LocalTextSelectionColors] with zero
- * relayout. Tapping while a selection is active clears the selection (or invokes [onLinkClick] when
- * tapping a link).
+ * For a selection that runs across several texts, put them in a [SelectionContainer] instead. In
+ * one, this is a plain [Text]: the selection is the container's.
+ *
+ * @param copyOnLongPress Also copies the word a long press picks, without asking.
  */
 @Ui
 public fun SelectableText(
@@ -805,61 +822,42 @@ public fun SelectableText(
     val brushOwner = currentOwner()
     if (initialStyle.brush != null) node.setBrush(initialStyle.brush, brushOwner)
 
-    val selectionColors = LocalTextSelectionColors.current
-    val highlightModifier =
-        modifier
-            .drawBehind {
-                val range = state.range.value ?: return@drawBehind
-                if (range.collapsed) return@drawBehind
-                val fillColor =
-                    selectionColors?.value?.selection ?: ((node.color and 0x00FFFFFF) or 0x40000000)
-                // Canvas is already translated to the content-box origin by DrawModifier.
-                node.forEachSelectionLineRect(range.min, range.max) { left, top, right, bottom ->
-                    drawRect(
-                        color = fillColor,
-                        left = left,
-                        top = top,
-                        right = right,
-                        bottom = bottom,
-                    )
-                }
+    val effectiveModifier =
+        if (onLinkClick != null) {
+            node.tapsText = true
+            modifier.clickable {
+                val hit = clickedAnnotation(node, currentAnnotated)
+                if (hit != null) onLinkClick(hit.tag, hit.value)
             }
-            .combinedClickable(
-                onLongClick = {
-                    val x = node.lastPointerLocalX
-                    val y = node.lastPointerLocalY
-                    node.setLastPointerLocal(Float.NaN, Float.NaN)
-                    if (x.isNaN() || y.isNaN()) {
-                        // A long press without a pointer (TalkBack's double tap and hold): select
-                        // it all.
-                        state.selectAll()
-                    } else {
-                        state.selectWordAt(
-                            node.offsetAt(x - node.contentInsetLeft, y - node.contentInsetTop)
-                        )
-                    }
-                    val picked = untrack { state.selectedText.value }
-                    if (copyOnLongPress && picked.isNotEmpty()) {
-                        env.context.copyToClipboard(picked)
-                    }
-                    onSelectionChange?.invoke(picked)
-                },
-                onClick = {
-                    if (onLinkClick != null) {
-                        val hit = clickedAnnotation(node, currentAnnotated)
-                        if (hit != null) {
-                            onLinkClick(hit.tag, hit.value)
-                            return@combinedClickable
-                        }
-                    }
-                    if (untrack { state.hasSelection }) {
-                        state.clear()
-                        onSelectionChange?.invoke("")
-                    }
-                },
-            )
+        } else {
+            modifier
+        }
 
-    emit(scope, node, highlightModifier)
+    emit(scope, node, effectiveModifier)
+    if (!LocalInSelectionContainer.current) {
+        lateinit var selection: TextSelectionController
+        selection =
+            TextSelectionController(node, LocalTextSelectionColors.current) { byPerson ->
+                state.show(selection.start?.offset, selection.end?.offset)
+                if (byPerson) onSelectionChange?.invoke(untrack { state.selectedText.value })
+            }
+        if (copyOnLongPress) {
+            selection.onWordSelected = { env.context.copyToClipboard(it) }
+        }
+        selection.onFirstSelection = backRegistration(selection)
+        node.textSelection = selection
+        onCleanup { selection.clear(byPerson = false) }
+        // What the app selects through the state.
+        renderEffect({ state.range.value }) { range, _ ->
+            if (range == null) selection.clear(byPerson = false)
+            else
+                selection.select(
+                    TextSelectionController.End(node, range.min),
+                    TextSelectionController.End(node, range.max),
+                    byPerson = false,
+                )
+        }
+    }
     val links = onLinkClick?.let { LinkActions(node, it) }
     links?.update(currentAnnotated)
 

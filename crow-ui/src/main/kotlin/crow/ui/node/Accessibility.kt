@@ -513,7 +513,10 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, classNameFor(node))
             return true
         }
-        return false
+        val selection = (node as? TextNode)?.enclosingSelection() ?: return false
+        if (!host.textSelectionTouch().selectNode(selection, node)) return false
+        sendEvent(virtualViewId, AccessibilityEvent.TYPE_VIEW_LONG_CLICKED, classNameFor(node))
+        return true
     }
 
     private fun performDoubleClick(virtualViewId: Int, node: LNode): Boolean {
@@ -838,7 +841,7 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
         )
 
         // Click, long-click, and double-click.
-        val clickable = node.onClick != null || node is TextFieldNode
+        val clickable = node.isClickAction || node is TextFieldNode
         info.isClickable = clickable
         if (clickable && enabled) {
             val label = node.clickLabel
@@ -853,10 +856,15 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
                 info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK)
             }
         }
-        val longClickable = node.onLongClick != null || node is TextFieldNode
+        val selectable = node is TextNode && node.enclosingSelection() != null
+        val longClickable = node.onLongClick != null || node is TextFieldNode || selectable
+        if (selectable && android.os.Build.VERSION.SDK_INT >= 33) info.isTextSelectable = true
         info.isLongClickable = longClickable
         if (longClickable && enabled) {
-            val label = node.longClickLabel
+            val label =
+                node.longClickLabel
+                    ?: if (selectable) host.resources.getString(android.R.string.selectTextMode)
+                    else null
             if (label != null) {
                 info.addAction(
                     AccessibilityNodeInfo.AccessibilityAction(
