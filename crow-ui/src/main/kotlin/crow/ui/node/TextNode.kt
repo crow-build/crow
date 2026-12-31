@@ -1716,7 +1716,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 return BoringLayout.make(
                     text,
                     paint,
-                    maxWidth,
+                    // Without a bound, centered text would be centered in INFINITE.
+                    if (maxWidth == INFINITE) boring.width else maxWidth,
                     style.layoutAlignment,
                     1f,
                     0f,

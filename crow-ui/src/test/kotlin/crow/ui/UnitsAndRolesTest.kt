@@ -2,6 +2,7 @@ package crow.ui
 
 import crow.ui.node.LNode
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Test
 
 /** Paper cuts from the first real apps: `1.5.dp` / `1.6.sp` literals, and roles by name. */
@@ -43,5 +44,21 @@ class UnitsAndRolesTest {
                 Role.TabList,
             ),
         )
+    }
+
+    @Test
+    fun lengthsAddScaleAndCompare() {
+        assertEquals(58.dp, 16.dp + 30.dp + 12.dp)
+        assertEquals(4.dp, 16.dp - 12.dp)
+        assertEquals((-8).dp, -(8.dp))
+        assertEquals(24.dp, 16.dp * 1.5f)
+        assertEquals(32.dp, 16.dp * 2)
+        assertEquals(4.dp, 10.dp / 2.5f)
+        assertEquals(5.dp, 10.dp / 2)
+        assertEquals(2.5f, 10.dp / 4.dp)
+        assertTrue(8.dp < 16.dp)
+        assertEquals(16.dp, maxOf(8.dp, 16.dp))
+        assertEquals(600.dp, 1000.dp.coerceAtMost(600.dp))
+        assertTrue((Dp.Unspecified + 8.dp).value.isNaN(), "arithmetic keeps an unspecified length")
     }
 }

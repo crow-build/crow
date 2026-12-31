@@ -56,12 +56,41 @@ public enum class IntrinsicSize {
 }
 
 /**
- * A length in density-independent pixels.
+ * A length in density-independent pixels. Lengths add, scale and compare like numbers, so a size
+ * can be written as what it's made of: `16.dp + 30.dp`, `gap * 2`, `if (width < 600.dp)`. Arithmetic
+ * with [Unspecified] stays [Unspecified].
  *
  * @param value Magnitude in dp (or [Float.NaN] for [Unspecified]).
  */
 @JvmInline
-public value class Dp(public val value: Float) {
+public value class Dp(public val value: Float) : Comparable<Dp> {
+    /** The two lengths end to end. */
+    public operator fun plus(other: Dp): Dp = Dp(value + other.value)
+
+    /** What's left of this length after [other]. */
+    public operator fun minus(other: Dp): Dp = Dp(value - other.value)
+
+    /** This length in the other direction, for offsets. */
+    public operator fun unaryMinus(): Dp = Dp(-value)
+
+    /** This length [factor] times over. */
+    public operator fun times(factor: Float): Dp = Dp(value * factor)
+
+    /** This length [factor] times over. */
+    public operator fun times(factor: Int): Dp = Dp(value * factor)
+
+    /** One of [parts] equal parts of this length. */
+    public operator fun div(parts: Float): Dp = Dp(value / parts)
+
+    /** One of [parts] equal parts of this length. */
+    public operator fun div(parts: Int): Dp = Dp(value / parts)
+
+    /** How many times [other] fits in this length. */
+    public operator fun div(other: Dp): Float = value / other.value
+
+    /** Orders lengths by size. */
+    override fun compareTo(other: Dp): Int = value.compareTo(other.value)
+
     /** Companion holding [Unspecified]. */
     public companion object {
         /** An unspecified [Dp] bound. */

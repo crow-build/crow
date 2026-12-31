@@ -8,6 +8,7 @@ import android.view.inputmethod.EditorInfo
 import android.widget.PopupMenu
 import androidx.test.core.app.ApplicationProvider
 import crow.runtime.GroupingTransformation
+import crow.runtime.LayoutDirection
 import crow.runtime.PasswordTransformation
 import crow.runtime.TextState
 import crow.signals.derived
@@ -20,6 +21,7 @@ import crow.ui.KeyboardType
 import crow.ui.LocalContentColor
 import crow.ui.LocalTextStyle
 import crow.ui.Text
+import crow.ui.TextAlign
 import crow.ui.TextField
 import crow.ui.TextStyle
 import crow.ui.Unspecified
@@ -450,5 +452,34 @@ class TextFieldParityTest {
                     "PRESSED must be cleared on disable",
                 )
             }
+    }
+
+    @Test
+    fun aSingleLineThatFitsIsPlacedByItsAlignmentAndDirection() {
+        fun caretFor(align: TextAlign, text: String, rtl: Boolean = false): Int {
+            var x = -1
+            val direction = if (rtl) LayoutDirection.Rtl else LayoutDirection.Ltr
+            headless(widthDp = 200, heightDp = 80, density = 1f, layoutDirection = direction) {
+                    TextField(TextState(text), style = TextStyle(fontSizeSp = 16f, textAlign = align))
+                }
+                .use { app ->
+                    app.settle()
+                    val bounds = IntArray(3)
+                    collectFields(app.root).single().caretBounds(bounds)
+                    x = bounds[0]
+                }
+            return x
+        }
+        // The caret of an empty field shows where its text would begin.
+        assertEquals(0, caretFor(TextAlign.Start, ""))
+        assertEquals(98, caretFor(TextAlign.Center, ""))
+        assertEquals(196, caretFor(TextAlign.End, ""))
+        assertEquals(196, caretFor(TextAlign.Start, "", rtl = true), "start is the right edge in RTL")
+
+        // At the end of a centered word, half the word is right of the middle.
+        val word = caretFor(TextAlign.Start, "Raven")
+        assertEquals(98f + word / 2f, caretFor(TextAlign.Center, "Raven").toFloat(), 2f)
+        // A long line still scrolls to its caret.
+        assertTrue(caretFor(TextAlign.Center, "Raven ".repeat(40)) in 190..200)
     }
 }

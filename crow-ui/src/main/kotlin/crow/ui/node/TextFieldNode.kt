@@ -3,6 +3,7 @@ package crow.ui.node
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
+import android.text.TextDirectionHeuristics
 import android.text.InputType
 import crow.runtime.OffsetMapping
 import crow.runtime.OutputTransformation
@@ -139,6 +140,10 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
             invalidateDraw()
         }
 
+    /**
+     * How far the line is moved left of the content's edge: positive once it's scrolled, negative
+     * when it fits and is centered or at the end.
+     */
     private var textScrollX = 0
     private var blinkStart = 0L
 
@@ -241,12 +246,11 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
     override fun placeCustomChildren(left: Int, top: Int) {
         val inner = measuredWidth - left - contentInsetRight
         if (singleLine) {
-            // Keep the caret inside the visible width.
-            val caret = textNode.caretX(toTransformed(state?.selection?.end ?: 0)).toInt()
-            if (caret - textScrollX > inner - CARET_WIDTH) textScrollX = caret - inner + CARET_WIDTH
-            if (caret < textScrollX) textScrollX = caret
-            textScrollX =
-                textScrollX.coerceIn(0, maxOf(0, textNode.measuredWidth - inner + CARET_WIDTH))
+            val room = inner - CARET_WIDTH - textNode.measuredWidth
+            if (room >= 0) {
+                // It all fits: place the line as Text would, by its alignment and direction.
+                textScrollX = -(room * alignedFraction()).toInt()
+            } else keepCaretVisible(inner)
         } else {
             textScrollX = 0
         }
@@ -255,6 +259,29 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         placeholderNode?.let { p ->
             p.moveTo(left, top)
             p.place()
+        }
+    }
+
+    /** Scrolls a line longer than the [inner] width so the caret is inside it. */
+    private fun keepCaretVisible(inner: Int) {
+        val caret = textNode.caretX(toTransformed(state?.selection?.end ?: 0)).toInt()
+        if (caret - textScrollX > inner - CARET_WIDTH) textScrollX = caret - inner + CARET_WIDTH
+        if (caret < textScrollX) textScrollX = caret
+        textScrollX = textScrollX.coerceIn(0, textNode.measuredWidth - inner + CARET_WIDTH)
+    }
+
+    /**
+     * How much of the free width goes left of a line that fits: none at the left edge, half when
+     * centered. Start is the right edge in an RTL layout and for a right-to-left text.
+     */
+    private fun alignedFraction(): Float {
+        val text = textNode.text
+        val startRight =
+            effectiveRtl() || TextDirectionHeuristics.FIRSTSTRONG_LTR.isRtl(text, 0, text.length)
+        return when (textNode.style.align) {
+            TextNodeStyle.ALIGN_CENTER -> 0.5f
+            TextNodeStyle.ALIGN_END -> if (startRight) 0f else 1f
+            else -> if (startRight) 1f else 0f
         }
     }
 

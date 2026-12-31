@@ -785,18 +785,29 @@ public final class crow/ui/DisclosureState {
 	public final fun toggle ()V
 }
 
-public final class crow/ui/Dp {
+public final class crow/ui/Dp : java/lang/Comparable {
 	public static final field Companion Lcrow/ui/Dp$Companion;
 	public static final synthetic fun box-impl (F)Lcrow/ui/Dp;
+	public synthetic fun compareTo (Ljava/lang/Object;)I
+	public fun compareTo-nihZgGQ (F)I
+	public static fun compareTo-nihZgGQ (FF)I
 	public static fun constructor-impl (F)F
+	public static final fun div-HcPzOgQ (FF)F
+	public static final fun div-HcPzOgQ (FI)F
+	public static final fun div-nihZgGQ (FF)F
 	public fun equals (Ljava/lang/Object;)Z
 	public static fun equals-impl (FLjava/lang/Object;)Z
 	public static final fun equals-impl0 (FF)Z
 	public final fun getValue ()F
 	public fun hashCode ()I
 	public static fun hashCode-impl (F)I
+	public static final fun minus-Nq0MABs (FF)F
+	public static final fun plus-Nq0MABs (FF)F
+	public static final fun times-HcPzOgQ (FF)F
+	public static final fun times-HcPzOgQ (FI)F
 	public fun toString ()Ljava/lang/String;
 	public static fun toString-impl (F)Ljava/lang/String;
+	public static final fun unaryMinus-r2nrmko (F)F
 	public final synthetic fun unbox-impl ()F
 }
 
