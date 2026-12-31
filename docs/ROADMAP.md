@@ -42,5 +42,5 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Apps
 
-- **Raven** ([RAVEN.md](proposal/RAVEN.md)): R9 browser, R11 export and import, a per-raven switch for generative UI. Still to do by hand: one real OpenRouter sign-in. Waiting for the founder: web search through OpenRouter (it costs money per search, and what it finds must count as outside content).
+- **Raven** ([RAVEN.md](proposal/RAVEN.md)): R9 browser, R11 export and import, a per-raven switch for generative UI. Still to do by hand: one real OpenRouter sign-in, and one real web search (the exact request is untested against OpenRouter itself; its search tool is in beta).
 - **A native social client** (120 Hz mixed-media feed, inline video, shared-element photo viewer) comes after Raven is in daily use.

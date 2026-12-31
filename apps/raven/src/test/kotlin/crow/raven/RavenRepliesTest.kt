@@ -1100,6 +1100,7 @@ class RavenRepliesTest {
                 "list_timers",
                 "cancel_timer",
                 "send_to_raven",
+                "web_search",
             ),
             toolNames,
         )
