@@ -182,6 +182,8 @@ public class RavenReplies(
      * capabilities enter the pool.
      */
     private val phonePoolState: Read<PhonePoolState>? = null,
+    /** An app's name by its package, for saying where something came from; `null` when unknown. */
+    private val appName: (packageName: String) -> String? = { null },
     /** Reads the device's location for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
     private val location: LocationBackend? = null,
     /** Searches device contacts for `DeviceDataTools` (`RAVEN-R8.md` §6.1). */
@@ -617,7 +619,7 @@ public class RavenReplies(
             return
         }
         if (bubble.confirmingJob?.isActive == true) return
-        val current = bubble.message.approval.peek() ?: approvalFor(pending, ravenNames = currentRavenNames())
+        val current = bubble.message.approval.peek() ?: approvalFor(pending, ravenNames = currentRavenNames(), appName = appName)
         bubble.message.approval.value = current.copy(confirming = true, feedback = null)
         val request =
             BiometricRequest(
@@ -1765,11 +1767,15 @@ public class RavenReplies(
             }
         }
 
+    /** What the person calls [source], one of a message's taint sources: "WhatsApp", "a picture". */
+    internal fun sourceName(source: String): String =
+        shortTaintLabel(source, currentRavenNames(), appName)
+
     private fun showApproval(bubble: RunBubble, pending: PendingApproval) {
         bubble.approvalLookupJob?.cancel()
         bubble.approvalLookupJob = null
         val names = currentRavenNames()
-        bubble.message.approval.value = approvalFor(pending, ravenNames = names)
+        bubble.message.approval.value = approvalFor(pending, ravenNames = names, appName = appName)
         if (pending.toolName == "reply_notification" && notificationBackend != null) {
             val id = jsonFields(pending.argumentsJson).text("id").trim()
             if (id.isNotEmpty()) {
@@ -2002,6 +2008,7 @@ public class RavenReplies(
             pending: PendingApproval,
             notificationAppLabel: String? = null,
             ravenNames: Map<String, String> = emptyMap(),
+            appName: (packageName: String) -> String? = { null },
         ): ReplyApproval {
             val args = jsonFields(pending.argumentsJson)
             val path = args.text("path")
@@ -2046,7 +2053,7 @@ public class RavenReplies(
                     pending.kind == ApprovalKind.ScopeGrant &&
                     !pending.requiresBiometrics
             val (taintReason, taintFresh) =
-                if (pending.tainted) taintExplanation(pending.taintSources, ravenNames) else ("" to false)
+                if (pending.tainted) taintExplanation(pending.taintSources, ravenNames, appName) else ("" to false)
             val reason =
                 when {
                     pending.kind == ApprovalKind.PhonePoolMissing -> {
@@ -2091,6 +2098,7 @@ public class RavenReplies(
         internal fun taintExplanation(
             taintSources: List<String>,
             ravenNames: Map<String, String> = emptyMap(),
+            appName: (packageName: String) -> String? = { null },
         ): Pair<String, Boolean> {
             // Empty only on approvals logged before R7b named their sources.
             if (taintSources.isEmpty()) {
@@ -2109,7 +2117,7 @@ public class RavenReplies(
                     }
                 val also =
                     if (otherSources.isNotEmpty()) {
-                        " Also saw ${otherSources.joinToString(", ") { shortTaintLabel(it, ravenNames) }}."
+                        " Also saw ${otherSources.joinToString(", ") { shortTaintLabel(it, ravenNames, appName) }}."
                     } else {
                         ""
                     }
@@ -2123,9 +2131,9 @@ public class RavenReplies(
                     val paths = otherSources.joinToString(", ") { it.removePrefix(TaintSources.PREFIX_FILE) }
                     "It read unreviewed notes ($paths) in this conversation"
                 } else {
-                    val primary = describeTaintSource(otherSources.first(), ravenNames)
+                    val primary = describeTaintSource(otherSources.first(), ravenNames, appName)
                     if (otherSources.size > 1) {
-                        val extras = otherSources.drop(1).joinToString(", ") { shortTaintLabel(it, ravenNames) }
+                        val extras = otherSources.drop(1).joinToString(", ") { shortTaintLabel(it, ravenNames, appName) }
                         "$primary; also: $extras"
                     } else {
                         primary
@@ -2137,9 +2145,14 @@ public class RavenReplies(
         private val PROMPT_FILE_SOURCES: Set<String> =
             setOf(TaintSources.FILE_USER, TaintSources.FILE_MEMORY_INDEX)
 
+        /** An app's own name, or its package when the phone no longer knows it. */
+        private fun nameOfApp(packageName: String, appName: (String) -> String?): String =
+            appName(packageName)?.trim()?.takeIf { it.isNotEmpty() } ?: packageName
+
         private fun describeTaintSource(
             source: String,
             ravenNames: Map<String, String> = emptyMap(),
+            appName: (packageName: String) -> String? = { null },
         ): String =
             when {
                 source.startsWith(TaintSources.PREFIX_FILE) ->
@@ -2147,9 +2160,9 @@ public class RavenReplies(
                 source.startsWith(TaintSources.PREFIX_TIMER) ->
                     "A timer set after outside text woke it (${source.removePrefix(TaintSources.PREFIX_TIMER)})"
                 source.startsWith(TaintSources.PREFIX_NOTIFICATION) ->
-                    "It read a notification (${source.removePrefix(TaintSources.PREFIX_NOTIFICATION)}) in this conversation"
+                    "It read a notification from ${nameOfApp(source.removePrefix(TaintSources.PREFIX_NOTIFICATION), appName)} in this conversation"
                 source.startsWith(TaintSources.PREFIX_SCREEN) ->
-                    "It read screen text (${source.removePrefix(TaintSources.PREFIX_SCREEN)}) in this conversation"
+                    "It read what was on screen in ${nameOfApp(source.removePrefix(TaintSources.PREFIX_SCREEN), appName)} in this conversation"
                 source.startsWith(TaintSources.PREFIX_WEB) ->
                     "It read a web page (${source.removePrefix(TaintSources.PREFIX_WEB)}) in this conversation"
                 source.startsWith(TaintSources.PREFIX_RAVEN) -> {
@@ -2158,14 +2171,14 @@ public class RavenReplies(
                     if (senderName != null) {
                         "It received a message from $senderName in this conversation"
                     } else {
-                        "It received a message from another raven ($senderId) in this conversation"
+                        "It received a message from another raven in this conversation"
                     }
                 }
                 source.startsWith(TaintSources.PREFIX_SHARE) -> {
                     val origin = source.removePrefix(TaintSources.PREFIX_SHARE)
                     when (origin) {
                         "text" -> "It received shared text in this conversation"
-                        "image" -> "It received a shared image in this conversation"
+                        "image" -> "It looked at a picture in this conversation"
                         else -> "It received something shared ($origin) in this conversation"
                     }
                 }
@@ -2175,32 +2188,34 @@ public class RavenReplies(
                 else -> "It read outside text ($source) in this conversation"
             }
 
-        private fun shortTaintLabel(
+        /** What the person calls [source], inside a sentence: "a picture", "your calendar". */
+        internal fun shortTaintLabel(
             source: String,
             ravenNames: Map<String, String> = emptyMap(),
+            appName: (packageName: String) -> String? = { null },
         ): String =
             when {
                 source.startsWith(TaintSources.PREFIX_FILE) -> source.removePrefix(TaintSources.PREFIX_FILE)
-                source.startsWith(TaintSources.PREFIX_TIMER) -> "timer ${source.removePrefix(TaintSources.PREFIX_TIMER)}"
+                source.startsWith(TaintSources.PREFIX_TIMER) -> "the timer ${source.removePrefix(TaintSources.PREFIX_TIMER)}"
                 source.startsWith(TaintSources.PREFIX_NOTIFICATION) ->
-                    "notification ${source.removePrefix(TaintSources.PREFIX_NOTIFICATION)}"
+                    "a notification from ${nameOfApp(source.removePrefix(TaintSources.PREFIX_NOTIFICATION), appName)}"
                 source.startsWith(TaintSources.PREFIX_SCREEN) ->
-                    "screen ${source.removePrefix(TaintSources.PREFIX_SCREEN)}"
+                    "what was on screen in ${nameOfApp(source.removePrefix(TaintSources.PREFIX_SCREEN), appName)}"
                 source.startsWith(TaintSources.PREFIX_WEB) -> source.removePrefix(TaintSources.PREFIX_WEB)
                 source.startsWith(TaintSources.PREFIX_RAVEN) -> {
                     val senderId = source.removePrefix(TaintSources.PREFIX_RAVEN)
-                    ravenNames[senderId]?.takeIf { it.isNotBlank() } ?: "raven $senderId"
+                    ravenNames[senderId]?.takeIf { it.isNotBlank() } ?: "another raven"
                 }
                 source.startsWith(TaintSources.PREFIX_SHARE) -> {
                     val origin = source.removePrefix(TaintSources.PREFIX_SHARE)
                     when (origin) {
                         "text" -> "shared text"
-                        "image" -> "shared image"
+                        "image" -> "a picture"
                         else -> "shared from $origin"
                     }
                 }
-                source == TaintSources.CONTACTS -> "contacts"
-                source == TaintSources.CALENDAR -> "calendar"
+                source == TaintSources.CONTACTS -> "your contacts"
+                source == TaintSources.CALENDAR -> "your calendar"
                 source == TaintSources.UNLABELED -> "something from outside"
                 else -> source
             }

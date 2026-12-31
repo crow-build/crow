@@ -428,18 +428,18 @@ private fun ApprovalPrompt(
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     text = message.approval.value?.reason.orEmpty(),
-                    style = Lens.typography.footnote,
+                    style = Lens.typography.subheadline,
                     color = Lens.colors.mutedForeground,
                 )
                 if (!message.approval.value?.feedback.isNullOrBlank()) {
                     Text(
                         text = message.approval.value?.feedback.orEmpty(),
-                        style = Lens.typography.caption1,
+                        style = Lens.typography.subheadline,
                         color = Lens.colors.orange,
                     )
                 }
                 if (message.approval.value?.canStartFresh == true) {
-                    Button(onClick = onStartFresh, variant = ButtonVariant.Outline, size = ButtonSize.Sm) {
+                    Button(onClick = onStartFresh, variant = ButtonVariant.Link, size = ButtonSize.Sm) {
                         Text("Start fresh")
                     }
                 }

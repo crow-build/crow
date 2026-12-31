@@ -39,7 +39,10 @@ public class ConversationState(
     /** Where card answers wait [ReplyCards.SAVE_DELAY_MS] before saving; `null` saves at once. */
     cardScope: CoroutineScope? = null,
 ) : CardActions {
-    private val cards = ReplyCards(repository, this, cardScope)
+    private val cards =
+        ReplyCards(repository, this, cardScope) { source ->
+            ravenReplies?.sourceName(source) ?: RavenReplies.shortTaintLabel(source)
+        }
 
     /** A card's action waiting for the person to confirm it, or `null` (`RAVEN-R10.md` §5). */
     public val cardConfirm: Signal<CardConfirm?> = signal(null)

@@ -44,6 +44,7 @@ import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.ReactiveVaultStore
 import crow.raven.safety.SensitiveClipboard
 import crow.raven.safety.loadAppIcon
+import crow.raven.safety.appLabel
 import crow.raven.safety.queryLauncherApps
 import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
@@ -323,6 +324,7 @@ public fun ravenReplies(
                 AndroidIntentExecutor(context, isForegroundNow = { process.isForeground.peek() })
             },
         phonePoolState = phonePool.state,
+        appName = { name -> androidContext?.let { appLabel(it, name) } },
         location =
             androidContext?.let { context ->
                 AndroidLocationBackend(context, isForegroundNow = { process.isForeground.peek() })

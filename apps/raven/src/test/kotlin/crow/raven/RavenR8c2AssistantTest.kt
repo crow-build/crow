@@ -607,7 +607,7 @@ class RavenR8c2AssistantTest {
                         val approval = assertNotNull(replyMsg.approval.peek())
                         assertTrue(approval.untrusted, "Approval must be marked untrusted")
                         assertTrue(
-                            "screen text (com.android.chrome)" in approval.reason,
+                            "on screen in com.android.chrome" in approval.reason,
                             "Approval reason must cite screen source: ${approval.reason}",
                         )
                         assertFalse(

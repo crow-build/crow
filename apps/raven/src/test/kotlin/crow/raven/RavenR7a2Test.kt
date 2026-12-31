@@ -771,7 +771,7 @@ class RavenR7a2Test {
                     )
                     awaitUiCondition(app) { onScreen(app, "Save memory/tainted.md?") != null }
                     app.settle()
-                    assertNotNull(onScreen(app, "Untrusted source"))
+                    assertNotNull(onScreen(app, "Outside content"))
                     assertNotNull(onScreen(app, "Allow"))
                     assertNotNull(onScreen(app, "Deny"))
                     assertNull(onScreen(app, "For this task"), "Tainted card must hide For this task")

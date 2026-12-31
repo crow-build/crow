@@ -157,3 +157,12 @@ internal suspend fun loadAppIcon(context: Context, packageName: String): Drawabl
             null
         }
     }
+
+/** [packageName]'s name as the launcher shows it, or `null` when the app is gone. */
+internal fun appLabel(context: Context, packageName: String): String? =
+    try {
+        val pm = context.packageManager
+        pm.getApplicationLabel(pm.getApplicationInfo(packageName, 0)).toString()
+    } catch (_: PackageManager.NameNotFoundException) {
+        null
+    }

@@ -7,6 +7,7 @@ import crow.genui.GenUiStateRegistry
 import crow.lens.agent.LensGenUiCards
 import crow.raven.data.ConversationRepository
 import crow.raven.data.MessageStatus
+import crow.raven.ravens.RavenReplies
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -48,6 +49,8 @@ internal class ReplyCards(
     private val repository: ConversationRepository,
     private val actions: CardActions,
     private val scope: CoroutineScope?,
+    /** What the person calls a source an answer was built from. */
+    private val sourceName: (source: String) -> String = { RavenReplies.shortTaintLabel(it) },
 ) {
     private class Reply(val conversationId: String, val registry: GenUiStateRegistry)
 
@@ -72,10 +75,12 @@ internal class ReplyCards(
                     ) { blockId -> repository.cardEdits(message.id, blockId) },
                 )
             }
+        val sources = if (tainted) message.taintSources.peek() else emptyList()
         val security =
             GenUiSecurityPolicy(
                 tainted = tainted,
-                taintSources = if (tainted) message.taintSources.peek() else emptyList(),
+                taintSources = sources,
+                sourceNames = sources.map(sourceName),
             )
         return LensGenUiCards(reply.registry, Handler(message), security)
     }

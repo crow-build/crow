@@ -679,7 +679,7 @@ class RavenShareTest {
                                 graph.conversation.messages.peek().last { it.approval.peek() != null }.approval.peek()
                             )
                         assertTrue(approval.untrusted)
-                        assertTrue("shared image" in approval.reason, approval.reason)
+                        assertTrue("a picture" in approval.reason, approval.reason)
                     }
             } finally {
                 process.close()
