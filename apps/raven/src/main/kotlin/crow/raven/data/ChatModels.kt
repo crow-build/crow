@@ -126,11 +126,13 @@ public enum class ChatEffort(
 }
 
 /**
- * Accent color picked in Settings, from Lens's accents; drives buttons, links and the send glass.
+ * Accent color picked in Settings; drives buttons, links and the send glass. [Raven] takes the open
+ * raven's own color, so each conversation looks like its raven. The others are Lens's accents, and
  * [Wallpaper] follows the wallpaper's hue through Lens (its [color] is the fallback when the device
  * reports no wallpaper colors).
  */
 public enum class ChatAccent(public val color: Int, public val label: String) {
+    Raven(0xFF4F46E5.toInt(), "Each raven's own"),
     Wallpaper(0xFF2563EB.toInt(), "Wallpaper"),
     Blue(0xFF2563EB.toInt(), "Blue"),
     Indigo(0xFF4F46E5.toInt(), "Indigo"),

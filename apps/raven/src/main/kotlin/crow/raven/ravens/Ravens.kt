@@ -169,22 +169,11 @@ public class Ravens(public val directory: AgentDirectory) {
         public fun ravenIdOf(conversationId: String): String? =
             conversationId.takeIf { it.startsWith(PREFIX) }?.removePrefix(PREFIX)
 
-        /** Avatars offered when making or editing a raven. */
-        public val AVATARS: List<String> =
-            listOf("🐦‍⬛", "🦉", "🦊", "🐙", "🌿", "🛒", "📚", "🧭", "🎨", "🍳", "💪", "✈️")
+        /** The emoji of the faces offered when making or editing a raven. */
+        public val AVATARS: List<String> = RAVEN_FACES.map { it.emoji }
 
         /** Colors offered when making or editing a raven (ARGB). */
-        public val COLORS: List<Int> =
-            listOf(
-                0xFF4F46E5.toInt(), // indigo
-                0xFF0EA5E9.toInt(), // sky
-                0xFF10B981.toInt(), // emerald
-                0xFFF59E0B.toInt(), // amber
-                0xFFEF4444.toInt(), // red
-                0xFFEC4899.toInt(), // pink
-                0xFF8B5CF6.toInt(), // violet
-                0xFF64748B.toInt(), // slate
-            )
+        public val COLORS: List<Int> = RAVEN_COLORS.map { it.first }
 
         /** The primary raven's soul until the person writes one. */
         public const val DEFAULT_PRIMARY_SOUL: String =

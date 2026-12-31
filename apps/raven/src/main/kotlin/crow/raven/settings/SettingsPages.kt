@@ -6,6 +6,7 @@ import crow.lens.ListRow
 import crow.lens.RadioGroup
 import crow.lens.RadioItem
 import crow.lens.SegmentedControl
+import crow.lens.SwitchRow
 import crow.raven.chrome.GroupedPage
 import crow.raven.chrome.resolveAccent
 import crow.raven.connect.OpenRouterConnector
@@ -99,7 +100,7 @@ private fun RepliesPage(
     @Once models: ModelCatalog,
     @Once onOpenModels: () -> Unit,
 ) {
-    ListGroup(header = "MODEL", footer = "A raven can have its own model: set it on the raven's page.") {
+    ListGroup(header = "Model", footer = "A raven can have its own model: set it on the raven's page.") {
         ListRow(
             title = ModelPicker.name(settings.modelId.value, models.models.value),
             subtitle = settings.modelId.value,
@@ -107,7 +108,7 @@ private fun RepliesPage(
             divider = false,
         )
     }
-    ListGroup(header = "THINKING", footer = "Higher effort thinks longer and costs more.") {
+    ListGroup(header = "Thinking", footer = "Higher effort thinks longer and costs more.") {
         SegmentedControl(
             items = ChatEffort.entries.map { it.label },
             selected = ChatEffort.entries.indexOf(settings.effort.value),
@@ -119,7 +120,7 @@ private fun RepliesPage(
 
 @Ui
 private fun PicturesAndVoicePage(@Once settings: ChatSettings) {
-    ListGroup(header = "PICTURES", footer = "Pictures run through fal and bill to your fal account.") {
+    ListGroup(header = "Pictures", footer = "Pictures run through fal and bill to your fal account.") {
         RadioGroup(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
             for (option in ImageModelOption.entries) {
                 RadioItem(
@@ -132,7 +133,7 @@ private fun PicturesAndVoicePage(@Once settings: ChatSettings) {
         }
     }
     ListGroup(
-        header = "DICTATION",
+        header = "Dictation",
         footer = "The mic in the composer types what you say. Nothing is sent until you send it.",
     ) {
         RadioGroup(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
@@ -151,7 +152,7 @@ private fun PicturesAndVoicePage(@Once settings: ChatSettings) {
 @Ui
 private fun AppearancePage(@Once settings: ChatSettings) {
     val wallpaper = wallpaperColor()
-    ListGroup(header = "THEME") {
+    ListGroup(header = "Theme") {
         SegmentedControl(
             items = ThemeMode.entries.map { it.label },
             selected = ThemeMode.entries.indexOf(settings.theme.value),
@@ -159,14 +160,25 @@ private fun AppearancePage(@Once settings: ChatSettings) {
             modifier = Modifier.fillMaxWidth().padding(16.dp),
         )
     }
-    ListGroup(header = "THEME COLOR") {
+    ListGroup(header = "Color") {
+        SwitchRow(
+            title = "Match each raven",
+            subtitle = "Every conversation takes its raven's color",
+            checked = settings.accent.value == ChatAccent.Raven,
+            onCheckedChange = { on ->
+                settings.accent.value = if (on) ChatAccent.Raven else ChatAccent.Blue
+            },
+        )
         Row(
             Modifier.fillMaxWidth().padding(16.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             for (accent in ChatAccent.entries) {
                 // Only offer the wallpaper when the device reports its colors.
-                if (accent != ChatAccent.Wallpaper || wallpaper.value != null) {
+                if (
+                    accent != ChatAccent.Raven &&
+                        (accent != ChatAccent.Wallpaper || wallpaper.value != null)
+                ) {
                     AccentSwatch(
                         accent = accent,
                         color = resolveAccent(accent, wallpaper.value),
@@ -177,7 +189,7 @@ private fun AppearancePage(@Once settings: ChatSettings) {
             }
         }
     }
-    ListGroup(header = "GLASS", footer = "The look of the bars and buttons that float over a chat.") {
+    ListGroup(header = "Glass", footer = "The look of the bars and buttons that float over a chat.") {
         SegmentedControl(
             items = GlassLook.entries.map { it.label },
             selected = GlassLook.entries.indexOf(settings.glass.value),
@@ -235,7 +247,7 @@ private fun AboutPage() {
     ListGroup {
         ListRow(title = "Version", trailing = { Text(version, style = Lens.typography.body) }, divider = false)
     }
-    ListGroup(header = "YOUR DATA") {
+    ListGroup(header = "Your data") {
         Column(
             Modifier.fillMaxWidth().padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),

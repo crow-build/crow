@@ -43,7 +43,7 @@ internal fun GroupedPage(
         ) {
             content()
         }
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
         GlassActionPill(
             symbol = Symbols.Rounded.ArrowBack,
             contentDescription = "Back",

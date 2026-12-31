@@ -45,7 +45,7 @@ internal fun SafetySettingsSection(
     val resetting = signal(false)
 
     ListGroup(
-        header = "RAVENS",
+        header = "Ravens",
         footer =
             "Simple starts a new raven with sensible permissions. Strict makes it ask for each one. " +
                 "Ravens you already have don't change.",

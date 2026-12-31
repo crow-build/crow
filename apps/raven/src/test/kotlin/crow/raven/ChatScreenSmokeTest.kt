@@ -105,7 +105,7 @@ class ChatScreenSmokeTest {
                 app.settle()
 
                 assertEquals("anthropic/claude-opus-5.5", graph.settings.modelId.peek())
-                assertNotNull(onScreen("THINKING"), "picking goes back to Settings")
+                assertNotNull(onScreen("Thinking"), "picking goes back to Settings")
                 assertNotNull(onScreen("anthropic/claude-opus-5.5"), "which shows the new model")
             }
     }
@@ -144,6 +144,14 @@ class ChatScreenSmokeTest {
                     }
                     error("couldn't scroll \"$text\" into view")
                 }
+                fun awaitSaved(saved: () -> Boolean) {
+                    val deadline = System.currentTimeMillis() + 5_000L
+                    while (!saved()) {
+                        check(System.currentTimeMillis() < deadline) { "the edit wasn't saved" }
+                        app.settle()
+                        Thread.sleep(10)
+                    }
+                }
 
                 scrollTo("Same as Settings")
                 tapVisible("Same as Settings")
@@ -152,19 +160,22 @@ class ChatScreenSmokeTest {
                 tapVisible("Claude Opus 5.5")
                 app.settle()
                 assertNotNull(onScreen("anthropic/claude-opus-5.5"), "the editor shows the pick")
-                assertNull(ravens.byId("huginn")?.model, "nothing is saved before Save")
-                tapVisible("Save")
-                app.settle()
-                assertEquals("anthropic/claude-opus-5.5", ravens.byId("huginn")?.model)
+                awaitSaved { ravens.byId("huginn")?.model == "anthropic/claude-opus-5.5" }
 
                 scrollTo("anthropic/claude-opus-5.5")
                 tapVisible("anthropic/claude-opus-5.5")
                 app.settle()
                 tapVisible("Same as Settings")
                 app.settle()
-                tapVisible("Save")
+                awaitSaved { ravens.byId("huginn")?.model == null }
+
+                // Leaving at once keeps what was just written, without waiting for the next save.
+                assertNotNull(onScreen("Name"))
+                tap(app, checkNotNull(visibleBounds(app) { _, info -> info.isEditable }))
                 app.settle()
-                assertNull(ravens.byId("huginn")?.model, "following Settings stores no model")
+                app.type("!")
+                app.close()
+                assertEquals(true, ravens.byId("huginn")?.identity?.name?.contains("!"))
                 assertEquals(BackendMode.Fake, graph.settings.backend.peek())
             }
     }
@@ -328,7 +339,8 @@ class ChatScreenSmokeTest {
                     onScreen("New raven"),
                     "the ravens page (with its button) is on screen",
                 )
-                assertNotNull(onScreen("Primary"))
+                assertNull(onScreen("Primary"), "with one raven there's nothing to tell apart")
+                assertNotNull(onScreen("Add one for a job"))
                 assertNotNull(onScreen("About you"))
                 assertNull(onScreen("Thought"), "the chat page is off screen")
                 assertTrue(app.back(), "back from the ravens page is handled")
@@ -438,12 +450,23 @@ class ChatScreenSmokeTest {
                     }
 
                     // First launch: onboarding, and nothing else.
-                    assertNotNull(onScreen("Meet your raven"))
+                    assertNotNull(onScreen("Meet Raven"))
                     assertNull(onScreen("Media"))
-                    scrollTo("Start")
+                    tapVisible("Get started")
+                    app.settle()
+                    assertNotNull(onScreen("Make it yours"))
+                    tapVisible("Owl")
+                    tapVisible("Continue")
+                    app.settle()
+                    assertNotNull(onScreen("What should it call you?"))
+                    assertTrue(app.back(), "back returns to the step before")
+                    app.settle()
+                    tapVisible("Continue")
+                    app.settle()
                     tapVisible("Start")
                     app.settle()
                     assertEquals("raven", ravens.primary()?.id)
+                    assertEquals("🦉", ravens.primary()?.identity?.avatar)
                     assertNotNull(onScreen("Hi, I'm Raven."), "onboarding opens the primary")
                     graph.conversation.send("Hello")
                     app.settle()

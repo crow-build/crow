@@ -135,7 +135,7 @@ private fun PageRow(
 @Ui
 private fun DebugGroup(@Once settings: ChatSettings) {
     ListGroup(
-        header = "DEBUG BUILD",
+        header = "Debug build",
         footer =
             "Cues: trigger:long, trigger:image, trigger:card, trigger:auth, trigger:rate, " +
                 "trigger:refusal, trigger:think.",

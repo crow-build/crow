@@ -39,7 +39,7 @@ import crow.ui.semantics
 internal fun ConnectionsPage(@Once keys: ChatKeys, @Once connector: OpenRouterConnector) {
     val pasting = signal(false)
     ListGroup(
-        header = "OPENROUTER",
+        header = "OpenRouter",
         footer =
             "Replies run on your own OpenRouter account, which bills you for what you use. " +
                 "Your key is encrypted on this phone and is never backed up.",
@@ -76,7 +76,7 @@ internal fun ConnectionsPage(@Once keys: ChatKeys, @Once connector: OpenRouterCo
         }
     }
     ListGroup(
-        header = "FAL",
+        header = "fal",
         footer = "Optional. Your ravens draw pictures with fal, and Whisper dictation uses it too.",
     ) {
         if (keys.fal.hasKey.value) {

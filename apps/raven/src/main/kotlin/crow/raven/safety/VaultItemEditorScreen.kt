@@ -16,7 +16,7 @@ import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.lens.Switch
 import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.ravens.Ravens
 import crow.runtime.For
 import crow.runtime.LocalProcessHost
@@ -501,7 +501,7 @@ internal fun VaultItemEditorScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Text(
-                        text = "TYPE",
+                        text = "Type",
                         style = Lens.typography.caption1,
                         color = Lens.colors.mutedForeground,
                     )
@@ -754,7 +754,7 @@ internal fun VaultItemEditorScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
 
         GlassActionPill(
             symbol = Symbols.Rounded.ArrowBack,

@@ -4,7 +4,7 @@ import crow.lens.Empty
 import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.raven.chrome.FloatingGlassTitlePill
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.chrome.imageKey
 import crow.raven.data.MediaItem
 import crow.raven.data.MediaRepository
@@ -81,7 +81,7 @@ internal fun MediaScreen(
                 MediaTile(item, onClick = { onOpenImage(item) })
             }
         }
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
         Box(
             Modifier.fillMaxWidth()
                 .align(Alignment.TopCenter)

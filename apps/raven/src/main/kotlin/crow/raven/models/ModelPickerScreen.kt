@@ -5,7 +5,7 @@ import crow.lens.Lens
 import crow.lens.ListRow
 import crow.lens.SearchField
 import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.data.ChatModelOption
 import crow.runtime.Once
 import crow.runtime.Ui
@@ -87,7 +87,7 @@ internal fun ModelPickerScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
         GlassActionPill(
             symbol = Symbols.Rounded.ArrowBack,
             contentDescription = "Back",

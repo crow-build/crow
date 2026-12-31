@@ -49,7 +49,7 @@ import crow.ui.width
 /**
  * One-card scope confirmation shown when creating a raven in `RavenEditorScreen` (`RAVEN-R7.md`
  * §2): summarizes what the raven will use, lets the person toggle individual active R7
- * capabilities right on the card via **`[Edit scopes]`**, and creates the raven on **`[Create]`**.
+ * capabilities right on the card via **`[Permissions]`**, and creates the raven on **`[Create]`**.
  */
 @Ui
 internal fun ScopeConfirmCard(
@@ -169,7 +169,7 @@ internal fun ScopeConfirmCard(
                     enabled = !creating,
                     modifier = Modifier.weight(1f),
                 ) {
-                    Text(if (editing.value) "Hide scopes" else "Edit scopes")
+                    Text(if (editing.value) "Show less" else "Permissions")
                 }
                 Button(
                     onClick = onConfirm,

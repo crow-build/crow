@@ -119,7 +119,7 @@ internal fun NotificationSettingsSection(@Once settings: ChatSettings) {
         process?.permissions?.status(RavenNotifications.POST_NOTIFICATIONS_PERMISSION)
 
     ListGroup(
-        header = "WHEN RAVENS SPEAK UP",
+        header = "When ravens speak up",
         footer =
             "Direct replies alert right away. Proactive alerts respect each raven's daily limit, Do Not Disturb, and quiet hours.",
     ) {
@@ -240,7 +240,7 @@ internal fun RavenNotificationRow(
     val process = LocalProcessHost.current
     val appHost = LocalAppHost.current
 
-    ListGroup(header = "NOTIFICATIONS", footer = "Overrides Settings for this raven.") {
+    ListGroup(header = "Notifications", footer = "Overrides Settings for this raven.") {
         Column(Modifier.fillMaxWidth()) {
             Row(
                 Modifier.fillMaxWidth()

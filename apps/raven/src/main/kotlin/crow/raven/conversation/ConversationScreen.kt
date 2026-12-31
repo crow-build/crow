@@ -7,14 +7,15 @@ import crow.agent.AgentProfile
 import crow.agent.PrivacyReceipt
 import crow.genui.GenUiSpec
 import crow.lens.AlertDialog
-import crow.lens.Button
-import crow.lens.ButtonVariant
 import crow.lens.Lens
+import crow.lens.LensColors
+import crow.lens.LensRadius
 import crow.raven.backend.Transcriber
 import crow.raven.backend.WhisperTranscriber
+import crow.raven.chrome.BottomEdge
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.connect.ConnectOpenRouter
 import crow.raven.connect.OpenRouterConnector
 import crow.raven.data.BackendMode
@@ -22,8 +23,9 @@ import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
 import crow.raven.notify.ApprovalFocusRequest
-import crow.raven.ravens.RavenAvatar
+import crow.raven.ravens.RavenPortrait
 import crow.raven.ravens.Ravens
+import crow.raven.ravens.suggestionsFor
 import crow.raven.safety.PrivacyReceiptSheet
 import crow.raven.settings.SettingsPage
 import crow.runtime.LocalAppHost
@@ -42,6 +44,7 @@ import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.KeyboardArrowDown
 import crow.symbols.rounded.Menu
+import crow.symbols.rounded.NorthWest
 import crow.symbols.rounded.PhotoLibrary
 import crow.symbols.rounded.RestartAlt
 import crow.system.dictation
@@ -54,10 +57,12 @@ import crow.ui.Column
 import crow.ui.Dp
 import crow.ui.FocusRequester
 import crow.ui.HapticType
+import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.LazyListState
 import crow.ui.Modifier
 import crow.ui.PaddingValues
+import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.SheetDetent
@@ -69,6 +74,8 @@ import crow.ui.WindowInsetsType
 import crow.ui.align
 import crow.ui.appContext
 import crow.ui.background
+import crow.ui.clickable
+import crow.ui.clip
 import crow.ui.contentDescription
 import crow.ui.copyToClipboard
 import crow.ui.displayDensity
@@ -365,7 +372,12 @@ internal fun ConversationScreen(
             )
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter), page = LensColors::background)
+        BottomEdge(
+            Modifier.align(Alignment.BottomCenter),
+            page = LensColors::background,
+            height = { (composerHeightPx.value / density + 12f).dp },
+        )
 
         // The composer and "Jump to latest" float over the list, above the navigation bar and IME.
         Column(
@@ -478,14 +490,6 @@ internal fun ConversationScreen(
     }
 }
 
-/** Things to try first, shown until the first message. Tapping one writes it in the composer. */
-private val STARTERS =
-    listOf(
-        "Remind me to stretch in an hour",
-        "Help me plan a weekend trip",
-        "What can you do for me?",
-    )
-
 /**
  * A conversation with no messages yet: the raven says hello (a chat from before ravens just asks).
  * Without an OpenRouter account it offers to connect one; with one, a few things to try.
@@ -522,12 +526,16 @@ private fun EmptyConversationPrompt(
             }
     Box(Modifier.fillMaxSize().padding(room), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 320.dp).verticalScroll(ScrollState()).padding(vertical = 12.dp),
+            Modifier.widthIn(max = 340.dp).verticalScroll(ScrollState()).padding(horizontal = 4.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             if (raven != null) {
-                RavenAvatar(identity = raven.identity, sizeDp = 72f)
+                RavenPortrait(
+                    identity = raven.identity,
+                    sizeDp = 88f,
+                    modifier = Modifier.padding(top = 32.dp, bottom = 16.dp),
+                )
                 Text(
                     text = "Hi, I'm ${raven.identity.name}.",
                     style = Lens.typography.title2.copy(textAlign = TextAlign.Center),
@@ -551,18 +559,40 @@ private fun EmptyConversationPrompt(
                     Modifier.fillMaxWidth().padding(top = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    for (starter in STARTERS) {
-                        Button(
-                            onClick = { onSuggestion(starter) },
-                            variant = ButtonVariant.Outline,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) {
-                            Text(starter)
-                        }
+                    for (suggestion in suggestionsFor(raven?.identity?.avatar)) {
+                        SuggestionRow(suggestion, onClick = { onSuggestion(suggestion) })
                     }
                 }
             }
         }
+    }
+}
+
+/** One thing to say first; the arrow says it goes to the composer, not off to the raven yet. */
+@Ui
+private fun SuggestionRow(@Once text: String, @Once onClick: () -> Unit) {
+    val shape = RoundedCornerShape(LensRadius.lg)
+    Row(
+        Modifier.fillMaxWidth()
+            .background(Lens.colors.secondaryBackground, shape)
+            .clip(shape)
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text,
+            style = Lens.typography.callout,
+            color = Lens.colors.foreground,
+            modifier = Modifier.weight(1f),
+        )
+        Icon(
+            symbol = Symbols.Rounded.NorthWest,
+            size = 18.dp,
+            tint = Lens.colors.tertiaryLabel,
+            contentDescription = null,
+        )
     }
 }
 

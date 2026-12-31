@@ -10,9 +10,9 @@ import crow.runtime.Ui
 import crow.signals.derived
 import crow.style.style
 import crow.symbols.Symbols
+import crow.symbols.rounded.ArrowUpward
 import crow.symbols.rounded.Close
 import crow.symbols.rounded.Mic
-import crow.symbols.rounded.Send
 import crow.symbols.rounded.Stop
 import crow.ui.Alignment
 import crow.ui.Arrangement
@@ -172,14 +172,14 @@ internal fun ChatComposerBar(
                             .minimumTouchTarget()
                             .contentDescription("Stop")
                             .glass(
-                                style = { LensGlass.prominent(Lens.colors.destructive) },
+                                style = { LensGlass.prominent(Lens.colors.foreground) },
                                 shape = CircleShape,
                             ),
                     style = style { shape(CircleShape) },
                 ) {
                     Box(
                         Modifier.size(12.dp)
-                            .background(0xFFFFFFFF.toInt(), RoundedCornerShape(3.dp))
+                            .background(Lens.colors.background, RoundedCornerShape(3.dp))
                     )
                 }
             } else {
@@ -207,8 +207,8 @@ internal fun ChatComposerBar(
                     enabled = canSend.value,
                 ) {
                     Icon(
-                        symbol = Symbols.Rounded.Send,
-                        size = 18.dp,
+                        symbol = Symbols.Rounded.ArrowUpward,
+                        size = 22.dp,
                         tint =
                             if (canSend.value) Lens.colors.onAccent else Lens.colors.tertiaryLabel,
                         contentDescription = null,

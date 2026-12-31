@@ -15,12 +15,12 @@ import crow.runtime.Ui
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
-import crow.ui.GlassStyle
+import crow.ui.Dp
 import crow.ui.Icon
 import crow.ui.Modifier
-import crow.ui.RectangleShape
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.ScrollEdge
 import crow.ui.Symbol
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -33,6 +33,7 @@ import crow.ui.glass
 import crow.ui.height
 import crow.ui.minimumTouchTarget
 import crow.ui.padding
+import crow.ui.scrollEdgeEffect
 import crow.ui.windowInsets
 
 internal val GlassPillShape = RoundedCornerShape(LensRadius.md)
@@ -130,42 +131,45 @@ internal fun GlassIconButton(
 }
 
 /**
- * Content scrolls under the status bar on every page; the status bar stays see-through. A strip of
- * Lens's frosted glass sits behind the status icons, so the content shows through blurred and the
- * icons stay legible over any text (bare, the clock collided with whatever scrolled under it).
- * Place it in a `Box` above the content.
+ * Content scrolls under the status bar and the floating buttons on every page: near the top it blurs
+ * and dissolves into [page], the page's own color, so the clock and the titles stay legible and no
+ * edge shows. Place it in a `Box` above the content and below the buttons.
  */
 @Ui
-internal fun StatusBarGlass(@Once modifier: Modifier = Modifier) {
+internal fun TopEdge(
+    @Once modifier: Modifier = Modifier,
+    @Once page: (LensColors) -> Int = LensColors::groupedBackground,
+) {
     val statusBar = windowInsets().asPaddingValues(WindowInsetsType.StatusBars)
+    // Read when it draws, outside this tree's theme: captured now, its colors stay live.
+    val colors = Lens.colors
     Box(
         modifier
             .fillMaxWidth()
-            .height { statusBar.top }
-            .glass(
-                style = { statusBarGlass(Lens.colors.groupedBackground) },
-                shape = RectangleShape,
-            )
+            .height { statusBar.top + TOP_EDGE_HEIGHT }
+            .scrollEdgeEffect(ScrollEdge.Top) { page(colors) }
     )
 }
 
-/**
- * A bar, not a floating card: blur and a translucent wash of the page color, with no rim,
- * refraction, fresnel or shadow, so it reads as part of the page rather than a box on top.
- */
-private fun statusBarGlass(page: Int): GlassStyle =
-    GlassStyle(
-        blur = 16.dp,
-        refractionHeight = 0.dp,
-        refractionAmount = 0.dp,
-        saturation = 1.1f,
-        tint = (page and 0x00FFFFFF) or 0xB3000000.toInt(),
-        rim = 0x00000000,
-        rimWidth = 0.dp,
-        fresnel = 0f,
-        shadow = null,
-        fallback = (page and 0x00FFFFFF) or 0xF2000000.toInt(),
+/** [TopEdge] for what floats at the bottom, [height] of it above the navigation bar or keyboard. */
+@Ui
+internal fun BottomEdge(
+    @Once modifier: Modifier = Modifier,
+    @Once page: (LensColors) -> Int = LensColors::groupedBackground,
+    @Once height: () -> Dp,
+) {
+    val insets = windowInsets().asPaddingValues(WindowInsetsType.SystemBars or WindowInsetsType.Ime)
+    val colors = Lens.colors
+    Box(
+        modifier
+            .fillMaxWidth()
+            .height { insets.bottom + height() }
+            .scrollEdgeEffect(ScrollEdge.Bottom) { page(colors) }
     )
+}
+
+/** The floating title row, 10 dp above and below 44 dp buttons, and a little to fade out in. */
+private val TOP_EDGE_HEIGHT = 72.dp
 
 /** The Lens glass for Chat's [GlassLook] setting (the names match). */
 internal fun GlassLook.lens(): LensGlassAppearance = LensGlassAppearance.valueOf(name)
@@ -178,9 +182,12 @@ internal fun GlassLook.lens(): LensGlassAppearance = LensGlassAppearance.valueOf
 internal fun imageKey(item: MediaItem): String = "image-${item.id}"
 
 /**
- * The accent to theme with: the picked color, or for [ChatAccent.Wallpaper] a Lens accent from the
- * wallpaper.
+ * The accent to theme with: the picked color, the open [raven]'s own for [ChatAccent.Raven], or for
+ * [ChatAccent.Wallpaper] a Lens accent from the wallpaper.
  */
-internal fun resolveAccent(accent: ChatAccent, wallpaper: Int?): Int =
-    if (accent == ChatAccent.Wallpaper && wallpaper != null) LensColors.fromSeed(wallpaper)
-    else accent.color
+internal fun resolveAccent(accent: ChatAccent, wallpaper: Int?, raven: Int? = null): Int =
+    when {
+        accent == ChatAccent.Raven && raven != null -> raven
+        accent == ChatAccent.Wallpaper && wallpaper != null -> LensColors.fromSeed(wallpaper)
+        else -> accent.color
+    }

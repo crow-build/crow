@@ -1,5 +1,6 @@
 package crow.raven
 
+import crow.agent.AgentHome
 import crow.agent.AgentIdentity
 import crow.agent.Capability
 import crow.agent.CapabilityGrantState
@@ -28,8 +29,11 @@ import crow.raven.notify.parseRavenDeepLink
 import crow.raven.notify.requestNotificationPermissionIfNeeded
 import crow.raven.ravens.AboutYouScreen
 import crow.raven.ravens.OnboardingScreen
+import crow.raven.data.ChatSettings
+import crow.raven.ravens.RavenDraft
 import crow.raven.ravens.RavenEditorScreen
 import crow.raven.ravens.Ravens
+import crow.raven.ravens.RavenStarter
 import crow.raven.ravens.RavensScreen
 import crow.raven.safety.ActivityLogScreen
 import crow.raven.safety.NotificationAccessScreen
@@ -496,6 +500,8 @@ public fun RavenRoot(
         _ ->
         if (id != null && none) conversation.open(Ravens.conversationId(id))
     }
+    val newRaven = RavenDraft()
+    val firstColor = signal(AgentHome.DEFAULT_COLOR)
     val systemDark = systemDarkTheme()
     val dark = derived {
         when (settings.theme.value) {
@@ -507,10 +513,11 @@ public fun RavenRoot(
     SystemBars(darkIcons = !dark.value)
 
     val wallpaper = wallpaperColor()
-    LensTheme(
+    RavenTheme(
+        settings,
         dark = dark.value,
-        accent = resolveAccent(settings.accent.value, wallpaper.value),
-        glass = settings.glass.value.lens(),
+        wallpaper = wallpaper.value,
+        color = ravens.selected()?.identity?.color ?: firstColor.value,
     ) {
         // Drag a pushed screen back from anywhere, iOS-style. An edge-only zone never fires on
         // Android 13 with gesture navigation: the system claims the edge for its own back. Only
@@ -526,7 +533,7 @@ public fun RavenRoot(
             )
         // Until onboarding has made the primary raven there's nothing else to show.
         if (ravens.primary() == null) {
-            OnboardingScreen(ravens)
+            OnboardingScreen(ravens, color = firstColor)
         } else
             Box(Modifier.fillMaxSize()) {
                 NavHost(
@@ -554,6 +561,10 @@ public fun RavenRoot(
                                 onOpenSettingsPage = { page -> stack.push(ChatRoute.SettingsSection(page)) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
+                                onNewRaven = { starter ->
+                                    if (starter != null) newRaven.fill(starter)
+                                    stack.push(ChatRoute.EditRaven(null))
+                                },
                                 onAboutYou = { stack.push(ChatRoute.AboutYou) },
                             )
                         is ChatRoute.EditRaven -> {
@@ -562,32 +573,42 @@ public fun RavenRoot(
                             // "" follows Settings' model; the editor saves it as no model at all.
                             val model = signal(existing?.model.orEmpty())
                             val pickModel = stack.resultLauncher<String> { id -> if (id != null) model.value = id }
-                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
-                                RavenEditorScreen(
-                                    ravens = ravens,
-                                    existing = existing,
-                                    models = graph.models,
-                                    settings = settings,
-                                    appModel = settings.modelId,
-                                    model = model,
-                                    timers = existing?.let { graph.timers.timers(it.id) },
-                                    onCancelTimer = { timerId ->
-                                        if (existing != null) graph.timers.cancel(existing.id, timerId)
-                                    },
-                                    reactiveScopes = graph.reactiveScopes,
-                                    onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
-                                    onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
-                                    onBack = { stack.pop() },
-                                    onCreated = { raven ->
-                                        stack.pop()
-                                        openRaven(graph, raven.id)
-                                        pager.scrollToPage(HomePage.CHAT)
-                                    },
-                                    onDelete = { raven ->
-                                        stack.pop()
-                                        deleteRaven(graph, raven.id)
-                                    },
-                                )
+                            val draft = if (existing == null) newRaven else RavenDraft(existing)
+                            // The raven being edited, in its own color as that's picked.
+                            RavenTheme(
+                                settings,
+                                dark = dark.value,
+                                wallpaper = wallpaper.value,
+                                color = draft.color.value,
+                            ) {
+                                Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                    RavenEditorScreen(
+                                        ravens = ravens,
+                                        existing = existing,
+                                        models = graph.models,
+                                        settings = settings,
+                                        appModel = settings.modelId,
+                                        model = model,
+                                        draft = draft,
+                                        timers = existing?.let { graph.timers.timers(it.id) },
+                                        onCancelTimer = { timerId ->
+                                            if (existing != null) graph.timers.cancel(existing.id, timerId)
+                                        },
+                                        reactiveScopes = graph.reactiveScopes,
+                                        onOpenPermissions = { id -> stack.push(ChatRoute.Permissions(id)) },
+                                        onPickModel = { pickModel.launch(ChatRoute.RavenModel(model.peek())) },
+                                        onBack = { stack.pop() },
+                                        onCreated = { raven ->
+                                            stack.pop()
+                                            openRaven(graph, raven.id)
+                                            pager.scrollToPage(HomePage.CHAT)
+                                        },
+                                        onDelete = { raven ->
+                                            stack.pop()
+                                            deleteRaven(graph, raven.id)
+                                        },
+                                    )
+                                }
                             }
                         }
                         ChatRoute.AboutYou ->
@@ -770,7 +791,8 @@ internal fun HomePager(
     @Once onOpenSettings: () -> Unit,
     @Once onOpenSettingsPage: (SettingsPage) -> Unit = {},
     @Once onOpenImage: (MediaItem) -> Unit,
-    @Once onEditRaven: (String?) -> Unit,
+    @Once onEditRaven: (String) -> Unit,
+    @Once onNewRaven: (RavenStarter?) -> Unit = {},
     @Once onAboutYou: () -> Unit,
 ) {
     val focus = focusController()
@@ -796,7 +818,8 @@ internal fun HomePager(
                     pager.animateScrollToPage(HomePage.CHAT)
                 },
                 onEditRaven = onEditRaven,
-                onNewRaven = { onEditRaven(null) },
+                onNewRaven = onNewRaven,
+                replies = graph.ravenReplies,
                 onAboutYou = onAboutYou,
                 onOpenConversation = { id ->
                     state.open(id)
@@ -875,4 +898,21 @@ private fun handleDebugDeepLink(uri: String, graph: RavenGraph) {
         graph.conversation.send(prompt)
         graph.store.flushDisk()
     }
+}
+
+/** Lens as Settings asks for it; [color] is the accent when each raven brings its own. */
+@Ui
+private fun RavenTheme(
+    @Once settings: ChatSettings,
+    dark: Boolean,
+    wallpaper: Int?,
+    color: Int,
+    @Once content: @Ui () -> Unit,
+) {
+    LensTheme(
+        dark = dark,
+        accent = resolveAccent(settings.accent.value, wallpaper, color),
+        glass = settings.glass.value.lens(),
+        content = content,
+    )
 }

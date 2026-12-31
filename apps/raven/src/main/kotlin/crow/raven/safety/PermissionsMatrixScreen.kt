@@ -15,7 +15,7 @@ import crow.lens.SegmentedControl
 import crow.lens.Switch
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
 import crow.runtime.AppHost
@@ -270,7 +270,7 @@ internal fun PermissionsMatrixScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
 
         Row(
             Modifier.fillMaxWidth()

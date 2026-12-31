@@ -15,7 +15,7 @@ import crow.lens.LensRadius
 import crow.lens.SegmentedControl
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.ravens.Ravens
 import crow.runtime.For
 import crow.runtime.LocalProcessHost
@@ -438,7 +438,7 @@ internal fun VaultScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
 
         Row(
             Modifier.fillMaxWidth()

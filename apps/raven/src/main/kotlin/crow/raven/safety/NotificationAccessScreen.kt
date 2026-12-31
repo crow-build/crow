@@ -10,7 +10,7 @@ import crow.lens.Lens
 import crow.lens.ListGroup
 import crow.lens.Switch
 import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.runtime.For
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
@@ -154,7 +154,7 @@ internal fun NotificationAccessScreen(
         ) {
             // 1. OS Notification access status row + Android 13+ restricted-settings hint
             ListGroup(
-                header = "NOTIFICATION ACCESS",
+                header = "Notification access",
                 footer =
                     "Turning on Notification access alone shares nothing. Ravens only see apps you " +
                         "turn on below, and each raven still asks before reading.",
@@ -236,7 +236,7 @@ internal fun NotificationAccessScreen(
 
             // 2. Recent notifications retention count + Clear action
             ListGroup(
-                header = "RECENT NOTIFICATIONS",
+                header = "Recent notifications",
                 footer =
                     "Kept on this phone only for up to 24 hours (max 100), never backed up. " +
                         "Turning off an app or revoking Notification access wipes its entries immediately.",
@@ -273,7 +273,7 @@ internal fun NotificationAccessScreen(
 
             // 3. Per-app allow-list (alphabetical, default empty, hard-excluded packages omitted)
             ListGroup(
-                header = "ALLOWED APPS",
+                header = "Allowed apps",
                 footer =
                     "Only apps switched on here can be read or replied to. System, Settings, " +
                         "lock-screen, and Raven itself are never listed.",
@@ -369,7 +369,7 @@ internal fun NotificationAccessScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        TopEdge(Modifier.align(Alignment.TopCenter))
 
         GlassActionPill(
             symbol = Symbols.Rounded.ArrowBack,

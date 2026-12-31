@@ -205,7 +205,7 @@ internal fun ExactAlarmsSettingsGroup() {
     val process = LocalProcessHost.current ?: return
     if (!process.alarms.exactAllowed.value) {
         ListGroup(
-            header = "TIMERS",
+            header = "Timers",
             footer = "Allow exact alarms so wall-clock timers fire on time instead of waiting for the system.",
         ) {
             ListRow(

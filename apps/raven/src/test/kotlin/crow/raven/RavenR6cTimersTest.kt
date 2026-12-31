@@ -294,7 +294,7 @@ class RavenR6cTimersTest {
                     fun scrollTo(text: String) {
                         repeat(8) {
                             val r = onScreen(text)
-                            if (r != null && r.bottom / app.density <= 780f) return
+                            if (r != null && r.bottom / app.density <= 870f) return
                             app.drag(200f, 700f, 200f, 300f)
                             app.settle()
                         }

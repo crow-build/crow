@@ -938,13 +938,13 @@ class RavenR6dTest {
                     assertEquals(QuietHours(22 * 60 + 30, 7 * 60), settings.defaultQuietHours())
                 }
 
-            // 2. RavenEditorScreen shows per-raven NOTIFICATIONS row and persists overrides on Save.
+            // 2. RavenEditorScreen shows a per-raven Notifications row and saves an override as it's picked.
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
                     RavenRoot(graph, initialRoute = ChatRoute.EditRaven(huginn.id))
                 }
                 .use { app ->
                     app.settle()
-                    scrollTo(app, "NOTIFICATIONS")
+                    scrollTo(app, "Notifications")
                     // The row formats times in the device locale, so build the label the same way.
                     val quietRow = "Quiet · Quiet ${formatMinuteOfDay(22 * 60 + 30)}–${formatMinuteOfDay(7 * 60)}"
                     assertNotNull(onScreen(app, quietRow))
@@ -953,12 +953,7 @@ class RavenR6dTest {
                     scrollTo(app, "Chatty (20/day)")
                     tapVisible(app, "Chatty (20/day)")
                     app.settle()
-                    assertTrue(
-                        settings.ravenNotificationOverride(huginn.id).isDefault,
-                        "Override must not save before tapping Save",
-                    )
-                    tapVisible(app, "Save")
-                    app.settle()
+                    app.close() // leaving the editor saves at once
                     assertEquals(
                         NotificationLevel.Chatty,
                         settings.ravenNotificationOverride(huginn.id).level,
@@ -1016,12 +1011,11 @@ class RavenR6dTest {
 
                     graph.conversation.open(Ravens.conversationId(huginn.id))
                     assertTrue(graph.conversation.send("Hello Huginn"))
-                    app.settle()
-
-                    assertTrue(
-                        settings.notificationPermissionPrompted.peek(),
-                        "A raven's first finished reply must mark permission as prompted",
-                    )
+                    // The reply finishes on the run's own thread; the prompt follows it.
+                    awaitCondition {
+                        app.settle()
+                        settings.notificationPermissionPrompted.peek()
+                    }
                     assertEquals(
                         PermissionStatus.Granted,
                         fakePerms.status(RavenNotifications.POST_NOTIFICATIONS_PERMISSION).peek(),
@@ -1132,7 +1126,7 @@ class RavenR6dTest {
     private fun tapVisible(app: HeadlessApp, text: String) =
         tap(app, checkNotNull(onScreen(app, text)) { "\"$text\" isn't on the visible page" })
 
-    private fun scrollTo(app: HeadlessApp, text: String, maxBottom: Float = 780f) {
+    private fun scrollTo(app: HeadlessApp, text: String, maxBottom: Float = 870f) {
         repeat(10) {
             val r = onScreen(app, text)
             if (r != null && r.top / app.density > 80f && r.bottom / app.density < maxBottom) return

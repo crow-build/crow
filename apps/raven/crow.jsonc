@@ -87,6 +87,7 @@
     "crow-agent-ui": "bom",
     "crow-genui": "bom",
     "crow-system": "bom",
+    "crow-color": "bom",
     "crow-lens": "bom",
     "crow-lens-agent": "bom",
     "crow-markdown": "bom",

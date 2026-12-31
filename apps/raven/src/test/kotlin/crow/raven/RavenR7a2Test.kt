@@ -190,7 +190,7 @@ class RavenR7a2Test {
 
             try {
                 // 1a. Simple mode: summary shows Files · Timers · Images · Shell (always asks),
-                // Edit scopes lets the user toggle Timers OFF, and scopes are written before publish.
+                // Permissions lets the user toggle Timers OFF, and scopes are written before publish.
                 headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
                         RavenRoot(graph, initialRoute = ChatRoute.EditRaven(null))
                     }
@@ -208,11 +208,11 @@ class RavenR7a2Test {
                             onScreen(app, "Shopping will use: Files · Timers · Images · Shell (always asks)"),
                             "Simple creation card must summarize default capabilities",
                         )
-                        assertNotNull(onScreen(app, "Edit scopes"))
+                        assertNotNull(onScreen(app, "Permissions"))
                         assertNotNull(onScreen(app, "Create"))
 
                         // Expand inline toggles and revoke Timers before creating.
-                        tapVisible(app, "Edit scopes")
+                        tapVisible(app, "Permissions")
                         app.settle()
                         assertNotNull(onScreen(app, "Always asks"), "Shell must show Always asks badge")
                         assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must stay hidden")
@@ -326,7 +326,7 @@ class RavenR7a2Test {
                 .use { app ->
                     app.settle()
                     scrollTo(app, "Make my other ravens ask first")
-                    assertNotNull(onScreen(app, "RAVENS"))
+                    assertNotNull(onScreen(app, "Ravens"))
                     assertNotNull(onScreen(app, "Who can do what"))
 
                     // Switch to Strict -> persists in ChatSettings; existing ravens keep their scopes.
@@ -905,14 +905,14 @@ class RavenR7a2Test {
                 assertFalse("{" in row.description, "Activity description must never contain raw JSON: ${row.description}")
             }
 
-            // Navigate via RavenEditorScreen -> "Permissions & activity" -> matrix -> one-tap Activity log!
+            // Navigate via RavenEditorScreen -> "Permissions and activity" -> matrix -> one-tap Activity log!
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
                     RavenRoot(graph, initialRoute = ChatRoute.EditRaven(shopping.id))
                 }
                 .use { app ->
                     app.settle()
-                    scrollTo(app, "Permissions & activity")
-                    tapVisible(app, "Permissions & activity")
+                    scrollTo(app, "Permissions and activity")
+                    tapVisible(app, "Permissions and activity")
                     app.settle()
                     assertNotNull(onScreen(app, "Who can do what"))
                     assertNotNull(onScreen(app, "Shopping"))
@@ -1137,7 +1137,7 @@ class RavenR7a2Test {
     private fun scrollTo(app: HeadlessApp, text: String) {
         repeat(10) {
             val r = onScreen(app, text)
-            if (r != null && r.top / app.density > 100f && r.bottom / app.density < 820f) return
+            if (r != null && r.top / app.density > 100f && r.bottom / app.density < 870f) return
             app.drag(200f, 700f, 200f, 280f)
             app.settle()
         }

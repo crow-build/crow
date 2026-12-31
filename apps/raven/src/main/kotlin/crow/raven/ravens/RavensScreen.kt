@@ -1,5 +1,6 @@
 package crow.raven.ravens
 
+import android.text.format.DateFormat
 import crow.agent.AgentProfile
 import crow.lens.AlertDialog
 import crow.lens.Badge
@@ -9,18 +10,22 @@ import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.lens.ListGroup
+import crow.lens.ListRow
 import crow.lens.SwipeToDismissRow
+import crow.raven.chrome.BottomEdge
 import crow.raven.chrome.FloatingGlassTitlePill
 import crow.raven.chrome.GlassIconButton
-import crow.raven.chrome.StatusBarGlass
+import crow.raven.chrome.TopEdge
 import crow.raven.conversation.ConversationState
 import crow.raven.data.Conversation
 import crow.runtime.Once
 import crow.runtime.Ui
+import crow.signals.getValue
+import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Add
-import crow.symbols.rounded.ChevronRight
 import crow.symbols.rounded.Edit
 import crow.symbols.rounded.Person
 import crow.symbols.rounded.Settings
@@ -28,6 +33,7 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
@@ -39,9 +45,11 @@ import crow.ui.Text
 import crow.ui.TextOverflow
 import crow.ui.WindowInsetsType
 import crow.ui.align
+import crow.ui.appContext
 import crow.ui.background
 import crow.ui.border
 import crow.ui.clickable
+import crow.ui.clip
 import crow.ui.combinedClickable
 import crow.ui.contentDescription
 import crow.ui.dp
@@ -50,57 +58,83 @@ import crow.ui.fillMaxWidth
 import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.plus
+import crow.ui.shimmer
 import crow.ui.statusBarsPadding
 import crow.ui.weight
 import crow.ui.windowInsets
 
 /**
- * Page 0 (`RAVEN.md` §3): the person's ravens, the primary first, each with its last message; tap
- * one to open its conversation, its pencil to edit it. Below: About you (`USER.md`) and the chats
- * from before ravens, which can still be read, continued and deleted. The button at the bottom
- * makes a new raven.
+ * Page 0 (`RAVEN.md` §3): the person's ravens, the primary first, each with its last message, when
+ * that was, and whether it's working or waiting for them; tap one to open its conversation, its
+ * pencil to edit it. While there's only the primary, a few ready-made ravens show what else they can
+ * do. Below: About you (`USER.md`) and the chats from before ravens, which can still be read,
+ * continued and deleted. The button at the bottom makes a new raven.
  */
 @Ui
 internal fun RavensScreen(
     @Once ravens: Ravens,
     @Once state: ConversationState,
+    @Once replies: RavenReplies? = null,
     @Once onOpenRaven: (String) -> Unit,
     @Once onEditRaven: (String) -> Unit,
-    @Once onNewRaven: () -> Unit,
+    @Once onNewRaven: (RavenStarter?) -> Unit,
     @Once onAboutYou: () -> Unit,
     @Once onOpenConversation: (String) -> Unit,
     @Once onOpenSettings: () -> Unit,
 ) {
     val pendingDelete = signal<Conversation?>(null)
+    val use24Hour = DateFormat.is24HourFormat(appContext())
 
     Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
         val listPadding =
             windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
-                PaddingValues(start = 16.dp, top = 68.dp, end = 16.dp, bottom = 96.dp)
+                PaddingValues(top = 72.dp, bottom = 104.dp)
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
             items(ravens.list.value, key = { it.id }) { raven ->
+                val conversationId = Ravens.conversationId(raven.id)
+                val conversation by {
+                    state.conversations.value.firstOrNull { it.id == conversationId }
+                }
                 RavenRow(
                     raven = raven,
-                    preview =
-                        state.conversations.value
-                            .firstOrNull { it.id == Ravens.conversationId(raven.id) }
-                            ?.lastPreview
+                    showPrimary = ravens.list.value.size > 1,
+                    preview = conversation?.lastPreview.orEmpty(),
+                    moment =
+                        conversation
+                            ?.takeIf { it.lastPreview.isNotEmpty() }
+                            ?.let {
+                                messageMoment(it.updatedAtMs, System.currentTimeMillis(), use24Hour)
+                            }
                             .orEmpty(),
+                    activity = ravenActivity(replies, conversationId),
                     onClick = { onOpenRaven(raven.id) },
                     onEdit = { onEditRaven(raven.id) },
                 )
             }
-            item(key = "about-you") { AboutYouRow(onClick = onAboutYou) }
-            val earlier = state.conversations.value.filter { Ravens.ravenIdOf(it.id) == null }
-            if (earlier.isNotEmpty()) {
-                item(key = "earlier-header") {
-                    Text(
-                        "EARLIER CHATS",
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.mutedForeground,
-                        modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 8.dp),
+            if (ravens.list.value.size == 1) {
+                item(key = "starters") { StarterSection(onPick = onNewRaven) }
+            }
+            item(key = "about-you") {
+                ListGroup(Modifier.padding(top = 12.dp)) {
+                    ListRow(
+                        title = "About you",
+                        subtitle = "What every raven knows about you",
+                        leading = {
+                            Icon(
+                                symbol = Symbols.Rounded.Person,
+                                size = 22.dp,
+                                tint = Lens.colors.secondaryLabel,
+                                contentDescription = null,
+                            )
+                        },
+                        onClick = onAboutYou,
+                        divider = false,
                     )
                 }
+            }
+            val earlier = state.conversations.value.filter { Ravens.ravenIdOf(it.id) == null }
+            if (earlier.isNotEmpty()) {
+                item(key = "earlier-header") { SectionTitle("Earlier chats") }
                 items(earlier, key = { it.id }) { conversation ->
                     ConversationListItem(
                         conversation = conversation,
@@ -112,7 +146,8 @@ internal fun RavensScreen(
             }
         }
 
-        StatusBarGlass(Modifier.align(Alignment.TopCenter))
+        BottomEdge(Modifier.align(Alignment.BottomCenter), height = { 24.dp })
+        TopEdge(Modifier.align(Alignment.TopCenter))
 
         Row(
             Modifier.fillMaxWidth()
@@ -131,7 +166,7 @@ internal fun RavensScreen(
         }
 
         Button(
-            onClick = onNewRaven,
+            onClick = { onNewRaven(null) },
             modifier =
                 Modifier.align(Alignment.BottomEnd)
                     .navigationBarsPadding()
@@ -161,47 +196,98 @@ internal fun RavensScreen(
     }
 }
 
-/** One raven: its face, name (with a Primary badge), last message, and an edit button. */
+/** What a raven is doing while the person looks at the list. */
+internal enum class RavenActivity {
+    Idle,
+    Working,
+
+    /** It stopped to ask the person something. */
+    Waiting,
+}
+
+/** Tracked: what the raven behind [conversationId] is doing now. */
+private fun ravenActivity(replies: RavenReplies?, conversationId: String): RavenActivity =
+    when {
+        replies == null || !replies.isRunning(conversationId).value -> RavenActivity.Idle
+        replies.activeMessage(conversationId)?.approval?.value != null -> RavenActivity.Waiting
+        else -> RavenActivity.Working
+    }
+
+/** One raven: its face, name, last message and when that was, or what it's doing right now. */
 @Ui
 private fun RavenRow(
     raven: AgentProfile,
+    showPrimary: Boolean,
     preview: String,
+    moment: String,
+    activity: RavenActivity,
     @Once onClick: () -> Unit,
     @Once onEdit: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.lg)
     Row(
         Modifier.fillMaxWidth()
-            .padding(bottom = 10.dp)
-            .background(Lens.colors.card, shape)
-            .border(1.dp, Lens.colors.border, shape)
+            .padding(horizontal = 8.dp)
+            .clip(RoundedCornerShape(LensRadius.lg))
             .clickable(onClick = onClick)
-            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(start = 10.dp, top = 12.dp, bottom = 12.dp, end = 2.dp),
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        RavenAvatar(identity = raven.identity)
+        RavenAvatar(identity = raven.identity, sizeDp = 54f)
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Row(
+                Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(
-                    raven.identity.name,
-                    style = Lens.typography.headline,
-                    color = Lens.colors.foreground,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                if (raven.primary) Badge(text = "Primary", variant = BadgeVariant.Secondary)
+                Row(
+                    Modifier.weight(1f),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        raven.identity.name,
+                        style = Lens.typography.headline,
+                        color = Lens.colors.foreground,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                    if (raven.primary && showPrimary) {
+                        Badge(text = "Primary", variant = BadgeVariant.Secondary)
+                    }
+                }
+                if (moment.isNotEmpty()) {
+                    Text(
+                        moment,
+                        style = Lens.typography.footnote,
+                        color = Lens.colors.mutedForeground,
+                    )
+                }
             }
-            Text(
-                preview.ifEmpty { "No messages yet" },
-                style = Lens.typography.subheadline,
-                color = Lens.colors.mutedForeground,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
+            when (activity) {
+                RavenActivity.Idle ->
+                    Text(
+                        preview.ifEmpty { "Say hello" },
+                        style = Lens.typography.subheadline,
+                        color = Lens.colors.mutedForeground,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                RavenActivity.Working ->
+                    Text(
+                        "Working on it",
+                        style = Lens.typography.subheadline,
+                        color = Lens.colors.mutedForeground,
+                        modifier = Modifier.shimmer(),
+                    )
+                RavenActivity.Waiting ->
+                    Text(
+                        "Needs your answer",
+                        style = Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium),
+                        color = Lens.colors.accent,
+                    )
+            }
         }
         Button(
             onClick = onEdit,
@@ -212,42 +298,29 @@ private fun RavenRow(
             Icon(
                 symbol = Symbols.Rounded.Edit,
                 size = 20.dp,
-                tint = Lens.colors.mutedForeground,
+                tint = Lens.colors.tertiaryLabel,
                 contentDescription = null,
             )
         }
     }
 }
 
-/** The way to `USER.md`. */
 @Ui
-private fun AboutYouRow(@Once onClick: () -> Unit) {
-    val shape = RoundedCornerShape(LensRadius.lg)
-    Row(
-        Modifier.fillMaxWidth()
-            .padding(top = 6.dp, bottom = 10.dp)
-            .background(Lens.colors.card, shape)
-            .border(1.dp, Lens.colors.border, shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(symbol = Symbols.Rounded.Person, size = 22.dp, contentDescription = null)
-        Column(Modifier.weight(1f)) {
-            Text("About you", style = Lens.typography.headline, color = Lens.colors.foreground)
-            Text(
-                "What every raven knows about you",
-                style = Lens.typography.subheadline,
-                color = Lens.colors.mutedForeground,
-            )
-        }
-        Icon(
-            symbol = Symbols.Rounded.ChevronRight,
-            size = 20.dp,
-            tint = Lens.colors.mutedForeground,
-            contentDescription = null,
-        )
+private fun SectionTitle(@Once text: String) {
+    Text(
+        text,
+        style = Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium),
+        color = Lens.colors.mutedForeground,
+        modifier = Modifier.padding(start = 32.dp, end = 32.dp, top = 20.dp, bottom = 8.dp),
+    )
+}
+
+/** Shown while there's one raven: that there can be more, and what for. */
+@Ui
+private fun StarterSection(@Once onPick: (RavenStarter) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        SectionTitle("Add one for a job")
+        Starters(onPick = onPick)
     }
 }
 
@@ -262,7 +335,7 @@ private fun ConversationListItem(
     val swipeState = SwipeToDismissState()
     val cardShape = RoundedCornerShape(LensRadius.lg)
 
-    Box(Modifier.fillMaxWidth().padding(bottom = 10.dp)) {
+    Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
         SwipeToDismissRow(
             state = swipeState,
             enableDismissFromStartToEnd = false,

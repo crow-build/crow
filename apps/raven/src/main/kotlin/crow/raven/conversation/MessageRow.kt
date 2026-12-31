@@ -7,6 +7,7 @@ import crow.agent.ui.ApprovalConfirmation
 import crow.agent.ui.MessageRole as AgentMessageRole
 import crow.agent.ui.MessageStatus as AgentMessageStatus
 import crow.agent.ui.TraceStatus
+import crow.color.withAlpha
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
@@ -53,12 +54,14 @@ import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.SymbolStyle
 import crow.ui.Text
 import crow.ui.background
 import crow.ui.border
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
+import crow.ui.weight
 
 /**
  * Markdown component policy for Raven replies: remote images render as a tap-to-load placeholder
@@ -412,53 +415,50 @@ private fun InlineMessageNotice(
     @Once onRetry: () -> Unit,
     @Once onOpenSettings: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.md)
-    Column(
+    val tone by { if (isRefusal) Lens.colors.orange else Lens.colors.destructive }
+    val shape = RoundedCornerShape(LensRadius.lg)
+    Row(
         Modifier.fillMaxWidth()
-            .background(Lens.colors.secondaryBackground, shape)
-            .border(1.dp, if (isRefusal) Lens.colors.orange else Lens.colors.destructive, shape)
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+            .background(tone.withAlpha(if (Lens.colors.dark) 0.14f else 0.07f), shape)
+            .padding(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                symbol = Symbols.Rounded.Error,
-                size = 18.dp,
-                tint = if (isRefusal) Lens.colors.orange else Lens.colors.destructive,
-                contentDescription = null,
-            )
+        Icon(
+            symbol = Symbols.Rounded.Error,
+            size = 20.dp,
+            tint = tone,
+            style = SymbolStyle.Filled,
+            contentDescription = null,
+        )
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
-                text = if (isRefusal) "Response declined" else "Could not complete reply",
+                text = if (isRefusal) "It declined to answer" else "That didn't go through",
                 style = Lens.typography.subheadline.copy(fontWeight = FontWeight.SemiBold),
                 color = Lens.colors.foreground,
             )
-        }
-        Text(
-            text = message,
-            style = Lens.typography.footnote,
-            color = Lens.colors.mutedForeground,
-        )
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (showRetry) {
-                Button(
-                    onClick = onRetry,
-                    variant = ButtonVariant.Secondary,
-                    size = ButtonSize.Sm,
+            Text(
+                text = message,
+                style = Lens.typography.subheadline,
+                color = Lens.colors.mutedForeground,
+            )
+            if (showRetry || showSettingsAction) {
+                Row(
+                    Modifier.padding(top = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Icon(Symbols.Rounded.Refresh, size = 14.dp, contentDescription = null)
-                    Text("Retry")
-                }
-            }
-            if (showSettingsAction) {
-                Button(
-                    onClick = onOpenSettings,
-                    variant = ButtonVariant.Outline,
-                    size = ButtonSize.Sm,
-                ) {
-                    Text("Connections")
+                    if (showSettingsAction) {
+                        Button(onClick = onOpenSettings, size = ButtonSize.Sm) { Text("Connections") }
+                    }
+                    if (showRetry) {
+                        Button(
+                            onClick = onRetry,
+                            variant = ButtonVariant.Outline,
+                            size = ButtonSize.Sm,
+                        ) {
+                            Icon(Symbols.Rounded.Refresh, size = 16.dp, contentDescription = null)
+                            Text("Retry")
+                        }
+                    }
                 }
             }
         }
