@@ -54,7 +54,63 @@ private class Branch : Tree(), UiRegion {
 
 private class Text(var text: String)
 
+/** Rows holding saved state under one compiler-assigned key, as `saved()` in a row component is. */
+@Ui
+private fun SavedRows(ids: List<Int>, @Once likes: HashMap<Int, Signal<Boolean>>) {
+    For(ids, key = { it }) { id -> likes[id] = savedState("liked", false) }
+}
+
 private data class Item(val id: Int, val name: String)
+
+/** [For] rows keep their saved values apart and find them again by key (issue 4). */
+class ForSavedStateTest {
+    @Test
+    fun rowsSaveUnderTheirOwnKeysAndSurviveAProcessDeathInAnyOrder() {
+        val first = SavedStateRegistry()
+        val likes = HashMap<Int, Signal<Boolean>>()
+        var vault: Map<String, ByteArray> = emptyMap()
+        root { dispose ->
+            // Two lists of the same rows on one screen don't collide either.
+            LocalSavedState(first) {
+                invokeUi({ SavedRows(listOf(1, 2, 3), likes) }, Tree())
+                invokeUi({ SavedRows(listOf(1, 2, 3), HashMap()) }, Tree())
+            }
+            likes.getValue(2).value = true
+            flush()
+            vault = first.save()
+            assertEquals(6, vault.size)
+            dispose()
+        }
+        assertEquals(emptySet(), first.liveKeys)
+
+        val restored = HashMap<Int, Signal<Boolean>>()
+        root { dispose ->
+            LocalSavedState(SavedStateRegistry(vault)) {
+                invokeUi({ SavedRows(listOf(3, 2, 1), restored) }, Tree())
+            }
+            assertEquals(mapOf(1 to false, 2 to true, 3 to false), restored.mapValues { it.value.peek() })
+            dispose()
+        }
+    }
+
+    @Test
+    fun aRowThatLeavesTheListStartsOver() {
+        val ids = signal(listOf(1, 2))
+        val likes = HashMap<Int, Signal<Boolean>>()
+        root { dispose ->
+            LocalSavedState(SavedStateRegistry()) {
+                invokeUi({ SavedRows(ids.value, likes) }, Tree())
+            }
+            likes.getValue(2).value = true
+            ids.value = listOf(1)
+            flush()
+            ids.value = listOf(1, 2)
+            flush()
+            assertEquals(false, likes.getValue(2).peek())
+            dispose()
+        }
+    }
+}
 
 private class Log {
     val mounts = ArrayList<Int>()

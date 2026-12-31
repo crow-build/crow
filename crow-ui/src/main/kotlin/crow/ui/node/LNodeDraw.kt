@@ -359,7 +359,8 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
  * reducing draw recordings.
  */
 private fun LNode.isRedundantLayerWrapper(): Boolean {
-    if (kind != LNode.BOX || background != 0 || has(LNode.F_CLIP)) return false
+    if (kind != LNode.BOX && kind != LNode.COLUMN && kind != LNode.ROW) return false
+    if (background != 0 || has(LNode.F_CLIP)) return false
     val list = children ?: return false
     val e = extOrNull
     if (e != null && (e.visual != null || e.layerExt?.extra != null || e.indication != null)) {

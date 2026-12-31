@@ -4,10 +4,12 @@ import crow.runtime.For
 import crow.runtime.LayoutDirection
 import crow.runtime.LazyItems
 import crow.runtime.Once
+import crow.runtime.SavedItems
 import crow.runtime.Ui
 import crow.runtime.UiScope
 import crow.runtime.currentUiScope
 import crow.runtime.invokeUi
+import crow.runtime.savedItems
 import crow.signals.Bindable
 import crow.signals.Owner
 import crow.signals.Prop
@@ -443,6 +445,9 @@ private fun crossAxisPadding(horizontal: Boolean, contentPadding: PaddingValues)
 
 private class StickyHandoffBridge {
     var onPinnedKeyChanged: ((key: Any?, fallbackMainPx: Int) -> Unit)? = null
+
+    /** The list's saved values: a header keeps its own as it moves between its slot and the pin. */
+    var saved: SavedItems? = null
 }
 
 @Ui
@@ -703,7 +708,7 @@ private fun StickyOverlayHost(
 
     val scope = currentUiScope() as UiNodeScope
     val dir = layoutDirection()
-    val hostNode = LNode(LNode.BOX)
+    val hostNode = LNode(if (horizontal) LNode.ROW else LNode.COLUMN)
     emit(
         scope,
         hostNode,
@@ -725,11 +730,14 @@ private fun StickyOverlayHost(
 
     val parentOwner = currentOwner()
     var mountedKey: Any? = null
-    var mountedDispose: (() -> Unit)? = null
+    var mountedOwner: Owner? = null
 
     fun unmountOverlay() {
-        mountedDispose?.invoke()
-        mountedDispose = null
+        mountedOwner?.let { owner ->
+            handoffBridge.saved?.keep(mountedKey)
+            owner.dispose()
+        }
+        mountedOwner = null
         mountedKey = null
         while (hostNode.childCount > 0) {
             hostNode.remove(hostNode.child(hostNode.childCount - 1))
@@ -739,7 +747,7 @@ private fun StickyOverlayHost(
 
     renderEffect({ activeStickyEntry.value }) { entry, _ ->
         val nextKey = entry?.key
-        if (nextKey == mountedKey && (entry == null || mountedDispose != null)) return@renderEffect
+        if (nextKey == mountedKey && (entry == null || mountedOwner != null)) return@renderEffect
 
         // 1. Dispose any previously pinned overlay BEFORE its inline slot can be restored.
         unmountOverlay()
@@ -752,13 +760,15 @@ private fun StickyOverlayHost(
         if (entry != null && entry.renderPinned != null) {
             mountedKey = nextKey
             runWithOwner(parentOwner) {
-                root { d ->
-                    mountedDispose = d
+                fun mount() {
+                    mountedOwner = currentOwner()
                     entry.renderPinned.invoke(
                         pinnedStickyScope,
                         UiNodeScope(hostNode, scope.env, null, null, 0),
                     )
                 }
+                val saved = handoffBridge.saved
+                if (saved != null) saved.item(nextKey) { mount() } else root { mount() }
             }
             hostNode.invalidateLayout()
         }
@@ -812,6 +822,7 @@ private fun DslLazyListCore(
             parent = currentOwner(),
         )
     handoffBridge.onPinnedKeyChanged = { k, px -> adapter.setPinnedKey(k, px) }
+    handoffBridge.saved = adapter.saved
     node.items = adapter
     state.attach(node, scope.env)
     adapter.update(initialEntries)
@@ -870,6 +881,7 @@ private class DslLazyAdapter(
             if (LocalLazyItemInserted.current == false) parent
             else LocalLazyItemInserted(false) { currentOwner() }
         }
+    val saved: SavedItems? = savedItems()
     private val fillCrossWidth: Boolean = !horizontal
     private var entries: List<DslEntry> = emptyList()
     private var indexByKey = HashMap<Any?, Int>()
@@ -942,6 +954,7 @@ private class DslLazyAdapter(
         for ((k, m) in mounted) {
             indexByKey[k]?.let { idx -> m.payload?.value = next[idx].payload }
         }
+        saved?.retain { nextIndex.containsKey(it) }
         container.invalidateLayout()
     }
 
@@ -961,7 +974,7 @@ private class DslLazyAdapter(
     }
 
     private fun mountEntry(entry: DslEntry): Mounted {
-        val wrapper = lazyItemWrapper(fillCrossWidth)
+        val wrapper = lazyItemWrapper(fillCrossWidth, if (horizontal) LNode.ROW else LNode.COLUMN)
         container.append(wrapper)
         nodes[entry.key] = wrapper
         val payloadSignal = if (staticEntries) null else signal(entry.payload)
@@ -985,28 +998,30 @@ private class DslLazyAdapter(
 
     private fun mountInlineContent(m: Mounted, entry: DslEntry) {
         val inserted = insertions.isInserted(m.key)
-        runWithOwner(itemParent) {
-            root {
-                // root() always executes inside the newly created Owner.
-                m.owner = currentOwner()!!
-                val itemScope = UiNodeScope(m.node, env, null, null, 0)
-                // A static DSL entry has no payload signal: it mounts its value as a plain value.
-                val payloadSig = m.payload
-                if (inserted) {
-                    LocalLazyItemInserted(true) {
-                        if (payloadSig != null) entry.mount(payloadSig, itemScope)
-                        else entry.mountStatic(entry.payload, itemScope)
-                    }
-                } else if (payloadSig != null) {
-                    entry.mount(payloadSig, itemScope)
-                } else {
-                    entry.mountStatic(entry.payload, itemScope)
+        fun mount() {
+            m.owner = currentOwner() // the item's own, newly created
+            val itemScope = UiNodeScope(m.node, env, null, null, 0)
+            // A static DSL entry has no payload signal: it mounts its value as a plain value.
+            val payloadSig = m.payload
+            if (inserted) {
+                LocalLazyItemInserted(true) {
+                    if (payloadSig != null) entry.mount(payloadSig, itemScope)
+                    else entry.mountStatic(entry.payload, itemScope)
                 }
+            } else if (payloadSig != null) {
+                entry.mount(payloadSig, itemScope)
+            } else {
+                entry.mountStatic(entry.payload, itemScope)
             }
+        }
+        runWithOwner(itemParent) {
+            if (saved != null) saved.item(m.key) { mount() } else root { mount() }
         }
     }
 
     private fun disposeInlineContent(m: Mounted) {
+        // Scrolled away or pinned, not removed: its saved values wait for it to mount again.
+        if (saved != null && !closing && m.owner != null && m.key in indexByKey) saved.keep(m.key)
         m.owner?.dispose()
         m.owner = null
         while (m.node.childCount > 0) {
@@ -1046,5 +1061,10 @@ private class DslLazyAdapter(
             .endLayout() // called once per layout pass: later mounts are scrolls, not insertions
     }
 
-    fun disposeAll() = retainOnly(emptySet())
+    private var closing = false
+
+    fun disposeAll() {
+        closing = true
+        retainOnly(emptySet())
+    }
 }

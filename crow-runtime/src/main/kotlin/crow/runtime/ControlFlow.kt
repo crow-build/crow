@@ -148,6 +148,8 @@ public fun uiIf(
  * what it built from the item updates in place, and its local state survives. Keys must be unique
  * within the list. Key by a stable id (`key = { it.id }`), not by the item itself: a data-class
  * item that changes is a new key, so its entry would be rebuilt.
+ *
+ * Each entry has its own [saved] values, found again by its key after process death.
  */
 @Ui
 public fun <T> For(each: List<T>, key: ((T) -> Any?)? = null, content: @Ui (item: T) -> Unit) {
@@ -171,15 +173,22 @@ public fun <T> For(each: List<T>, key: ((T) -> Any?)? = null, content: @Ui (item
     }
 }
 
-/** [For] for code that builds UI without the compiler (and what [For] lowers to). */
+/**
+ * [For] for code that builds UI without the compiler (and what [For] lowers to).
+ *
+ * @param mayReturn Whether an item that just left [items] may be back (a pager's page swiped out of
+ *   its window): its [savedState] values are then kept for its next mount instead of dropped.
+ */
 public fun <T> keyedList(
     scope: UiScope,
     items: () -> List<T>,
     key: (index: Int, item: T) -> Any?,
+    mayReturn: ((item: T) -> Boolean)? = null,
     content: (item: Read<T>, scope: UiScope) -> Unit,
 ) {
     val parent: Owner? = currentOwner()
     val region = scope.openRegion()
+    val saved = savedItems()
     var entries: List<ListEntry<T>> = emptyList()
     val byKey = HashMap<Any?, ListEntry<T>>()
     renderEffect({ items() }) { list, _ ->
@@ -200,6 +209,9 @@ public fun <T> keyedList(
         // Dispose the entries whose key left.
         for (entry in entries) {
             if (entry.key in keys) continue
+            if (saved != null && mayReturn != null && mayReturn(entry.item.peek())) {
+                saved.keep(entry.key)
+            }
             entry.owner?.dispose()
             region.removeChild(entry.region!!)
             byKey.remove(entry.key)
@@ -218,9 +230,18 @@ public fun <T> keyedList(
                 entry.region = r
                 entry.owner =
                     runWithOwner(parent) {
-                        root {
-                            mountWhenReady(r) { scope -> content(entry.item, scope) }
-                            currentOwner()
+                        // The provider of the entry's saved keys is itself an owner: it stands in
+                        // for the root, so an entry costs one owner either way.
+                        if (saved != null) {
+                            saved.item(entry.key) {
+                                mountWhenReady(r) { scope -> content(entry.item, scope) }
+                                currentOwner()
+                            }
+                        } else {
+                            root {
+                                mountWhenReady(r) { scope -> content(entry.item, scope) }
+                                currentOwner()
+                            }
                         }
                     }
                 byKey[entry.key] = entry

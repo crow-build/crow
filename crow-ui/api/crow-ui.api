@@ -203,6 +203,7 @@ public class crow/style/StylePropsScope {
 	public final fun scale (F)V
 	public final fun shape (Lcrow/ui/Shape;)V
 	public final fun textStyle (Lcrow/ui/TextStyle;)V
+	public final fun textStyle (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class crow/style/StyleScope : crow/style/StylePropsScope {
@@ -3740,6 +3741,8 @@ public final class crow/ui/WindowInsetsType$Companion {
 public final class crow/ui/WindowKt {
 	public static final fun KeepScreenOn (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static synthetic fun KeepScreenOn$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ReportFullyDrawn (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ReportFullyDrawn$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun ScreenOrientation (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static final fun SecureWindow (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static synthetic fun SecureWindow$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V

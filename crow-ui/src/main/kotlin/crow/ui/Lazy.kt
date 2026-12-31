@@ -4,10 +4,12 @@ import crow.motion.Animatable
 import crow.motion.Spring
 import crow.runtime.LazyItems
 import crow.runtime.Once
+import crow.runtime.SavedItems
 import crow.runtime.Ui
 import crow.runtime.currentUiScope
 import crow.runtime.invokeUi
 import crow.runtime.isLiveProp
+import crow.runtime.savedItems
 import crow.signals.Lane
 import crow.signals.Owner
 import crow.signals.Read
@@ -632,6 +634,7 @@ public fun <T> LazyColumn(
                 liveItems = true,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.COLUMN,
                 mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
                 mountStatic = null,
             )
@@ -647,6 +650,7 @@ public fun <T> LazyColumn(
                 liveItems = false,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.COLUMN,
                 mountLive = null,
                 mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
             )
@@ -705,6 +709,7 @@ public fun <T> LazyRow(
                 liveItems = true,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.ROW,
                 mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
                 mountStatic = null,
             )
@@ -720,6 +725,7 @@ public fun <T> LazyRow(
                 liveItems = false,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.ROW,
                 mountLive = null,
                 mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
             )
@@ -1319,6 +1325,7 @@ public fun <T> LazyVerticalGrid(
                 liveItems = true,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.BOX,
                 mountLive = { item, itemScope -> invokeUi({ content(item.value) }, itemScope) },
                 mountStatic = null,
             )
@@ -1334,6 +1341,7 @@ public fun <T> LazyVerticalGrid(
                 liveItems = false,
                 scope.env,
                 currentOwner(),
+                wrapperKind = LNode.BOX,
                 mountLive = null,
                 mountStatic = { value, itemScope -> invokeUi({ content(value) }, itemScope) },
             )
@@ -1354,8 +1362,10 @@ public fun <T> LazyVerticalGrid(
 // The container moves these wrappers every scroll frame. Record each mounted item once in
 // local coordinates so moving it only replays its display list. The normal layer path handles
 // child invalidations and size changes, and still draws inline on software and before API 29.
-internal fun lazyItemWrapper(fillCrossWidth: Boolean): LNode =
-    LNode(LNode.BOX).apply {
+//
+// A list's wrapper stacks what the item emits along the list; a grid's cell overlays it.
+internal fun lazyItemWrapper(fillCrossWidth: Boolean, kind: Int): LNode =
+    LNode(kind).apply {
         if (fillCrossWidth) width = LNode.FILL
         set(LNode.F_PROMOTE, true)
     }
@@ -1370,9 +1380,11 @@ private class LazyAdapter<T>(
     private val liveItems: Boolean,
     private val env: UiEnv,
     private val parent: Owner?,
+    private val wrapperKind: Int,
     private val mountLive: ((item: Read<T>, scope: UiNodeScope) -> Unit)?,
     private val mountStatic: ((item: T, scope: UiNodeScope) -> Unit)?,
 ) : LazyItems {
+    private val saved: SavedItems? = savedItems()
     private val itemParent: Owner? =
         runWithOwner(parent) {
             if (LocalLazyItemInserted.current == false) parent
@@ -1445,6 +1457,7 @@ private class LazyAdapter<T>(
                 for ((k, m) in mounted) next[k]?.let { m.item?.value = values[it] }
             }
         }
+        saved?.retain { indexOf(it) >= 0 }
         container.invalidateLayout()
     }
 
@@ -1469,31 +1482,32 @@ private class LazyAdapter<T>(
     private fun mountItem(index: Int, key: Any?): Mounted<T> {
         // Mounted while the container is measured: the host flushed before measuring and no other
         // mount is in progress, so the item builds from a scope of its own at depth 0.
-        val wrapper = lazyItemWrapper(fillCrossWidth)
+        val wrapper = lazyItemWrapper(fillCrossWidth, wrapperKind)
         container.append(wrapper)
         nodes[key] = wrapper
         val itemSignal = if (liveItems) signal(values[index]) else null
         lateinit var owner: Owner
         val inserted = insertions.isInserted(key)
-        runWithOwner(itemParent) {
-            root {
-                // root() always executes inside the newly created Owner.
-                owner = currentOwner()!!
-                val itemScope = UiNodeScope(wrapper, env, null, null, 0)
-                if (inserted) {
-                    LocalLazyItemInserted(true) {
-                        if (itemSignal != null) {
-                            mountLive?.invoke(itemSignal, itemScope)
-                        } else {
-                            mountStatic?.invoke(values[index], itemScope)
-                        }
+        fun mount() {
+            // Runs inside the item's newly created Owner.
+            owner = currentOwner()!!
+            val itemScope = UiNodeScope(wrapper, env, null, null, 0)
+            if (inserted) {
+                LocalLazyItemInserted(true) {
+                    if (itemSignal != null) {
+                        mountLive?.invoke(itemSignal, itemScope)
+                    } else {
+                        mountStatic?.invoke(values[index], itemScope)
                     }
-                } else if (itemSignal != null) {
-                    mountLive?.invoke(itemSignal, itemScope)
-                } else {
-                    mountStatic?.invoke(values[index], itemScope)
                 }
+            } else if (itemSignal != null) {
+                mountLive?.invoke(itemSignal, itemScope)
+            } else {
+                mountStatic?.invoke(values[index], itemScope)
             }
+        }
+        runWithOwner(itemParent) {
+            if (saved != null) saved.item(key) { mount() } else root { mount() }
         }
         return Mounted(wrapper, itemSignal, owner).also { mounted[key] = it }
     }
@@ -1510,6 +1524,8 @@ private class LazyAdapter<T>(
         while (iterator.hasNext()) {
             val (k, m) = iterator.next()
             if (k in keep) continue
+            // Scrolled away, not removed: its saved values wait for it to mount again.
+            if (saved != null && !closing && indexOf(k) >= 0) saved.keep(k)
             m.owner.dispose()
             container.remove(m.node)
             m.node.discardLayers()
@@ -1520,5 +1536,10 @@ private class LazyAdapter<T>(
             .endLayout() // called once per layout pass: later mounts are scrolls, not insertions
     }
 
-    fun disposeAll() = retainOnly(emptySet())
+    private var closing = false
+
+    fun disposeAll() {
+        closing = true
+        retainOnly(emptySet())
+    }
 }
