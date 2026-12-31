@@ -1,5 +1,7 @@
 package crow.lens
 
+import android.view.accessibility.AccessibilityNodeInfo
+import android.view.accessibility.AccessibilityNodeProvider
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -34,12 +36,17 @@ class ListRowsTest {
 
     /** What a screen reader says the state of the row named [label] is. */
     private fun state(app: HeadlessApp, label: String): String? {
-        val nodes = app.host.accessibilityNodeProvider
-        return (0..60)
-            .mapNotNull { nodes.createAccessibilityNodeInfo(it) }
-            .single { it.isClickable && label in "${it.contentDescription ?: it.text}" }
-            .stateDescription
-            ?.toString()
+        val provider = app.host.accessibilityNodeProvider
+        // The id of a child is only in its packed form; ids keep counting up across tests.
+        val childId = AccessibilityNodeInfo::class.java.getMethod("getChildId", Int::class.java)
+        val rows = ArrayList<AccessibilityNodeInfo>()
+        fun walk(id: Int) {
+            val info = provider.createAccessibilityNodeInfo(id) ?: return
+            if (info.isClickable && label in "${info.contentDescription ?: info.text}") rows += info
+            for (i in 0 until info.childCount) walk(((childId.invoke(info, i) as Long) shr 32).toInt())
+        }
+        walk(AccessibilityNodeProvider.HOST_VIEW_ID)
+        return rows.single().stateDescription?.toString()
     }
 
     @Test
