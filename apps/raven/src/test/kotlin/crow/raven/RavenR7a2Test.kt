@@ -94,8 +94,8 @@ import org.robolectric.annotation.Config
  * - Simple vs Strict settings mode + one-tap "Make my other ravens ask first" (primary kept).
  * - One-card scope confirmation on raven creation + write-before-publish ordering (never raced by
  *   `RavenReplies` Simple-default seeding).
- * - "Who can do what" matrix (6 active R7 capabilities only, By raven / By capability filters,
- *   `Always asks` badge on Shell, TalkBack labels, live mid-run revocation reaching `AgentRunner`).
+ * - "Who can do what" matrix (active permissions only, by raven or by permission, no "Allow"
+ *   for Shell, screen reader states, live mid-run revocation reaching `AgentRunner`).
  * - Activity log screen (one tap from matrix, `All`/`Actions`/`Approvals` pills only, human
  *   descriptions with zero raw JSON or secrets).
  * - Raven deletion revoking scopes via `AgentHost.forget` and zero subscriber leaks on unmount.
@@ -214,18 +214,18 @@ class RavenR7a2Test {
                         // Expand inline toggles and revoke Timers before creating.
                         tapVisible(app, "Permissions")
                         app.settle()
-                        assertNotNull(onScreen(app, "Always asks"), "Shell must show Always asks badge")
                         assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must stay hidden")
-
-                        val timersSwitch =
-                            checkNotNull(
-                                visibleBounds(app) { label, _ ->
-                                    label == "Allow Shopping to use Timers"
-                                }
-                            ) {
-                                "Timers switch with TalkBack label missing on creation card"
-                            }
-                        tap(app, timersSwitch)
+                        tapExactClickable(app, "Shell")
+                        app.settle()
+                        assertNull(
+                            visibleBounds(app) { label, info -> info.isClickable && label == "Allow" },
+                            "Shell always asks, so its menu must not offer to allow it",
+                        )
+                        tapExactClickable(app, "Ask first")
+                        app.settle()
+                        tapExactClickable(app, "Timers")
+                        app.settle()
+                        tapExactClickable(app, "Off")
                         app.settle()
                         assertNotNull(
                             onScreen(app, "Shopping will use: Files · Images · Shell (always asks)"),
@@ -477,14 +477,13 @@ class RavenR7a2Test {
                 }
                 .use { app ->
                     awaitUiCondition(app) {
-                        onScreen(app, "Allow Shopping to use Timers") != null &&
-                            onScreen(app, "Allowed") != null
+                        stateOf(app, "Timers") == "Allow"
                     }
-                    // Verify 6 active R7 capabilities + Always asks badge on Shell + no R8/R9 or phone pool.
+                    // Every active permission, Shell without an "Allow" it couldn't keep, no R9.
                     assertNotNull(onScreen(app, "Read files"))
                     assertNotNull(onScreen(app, "Write files"))
                     assertNotNull(onScreen(app, "Shell"))
-                    assertNotNull(onScreen(app, "Always asks"))
+                    assertEquals("Ask first", stateOf(app, "Shell"))
                     assertNotNull(onScreen(app, "Timers"))
                     assertNotNull(onScreen(app, "Images"))
                     assertNotNull(onScreen(app, "Vault"))
@@ -492,25 +491,26 @@ class RavenR7a2Test {
                     assertNull(onScreen(app, "Camera"), "Reserved R9 capabilities must be hidden")
                     assertNull(onScreen(app, "Browser"), "Reserved R9 capabilities must be hidden")
 
-                    // Verify TalkBack label & toggle Timers OFF mid-run.
-                    val switchRect =
-                        checkNotNull(
-                            visibleBounds(app) { label, _ ->
-                                label == "Allow Shopping to use Timers"
-                            }
-                        )
-                    tap(app, switchRect)
+                    // Turn Timers off mid-run.
+                    tapExactClickable(app, "Timers")
+                    app.settle()
+                    tapExactClickable(app, "Off")
                     awaitUiCondition(app) {
                         baseScopes.grantState(shopping.id, Capability.Timers) == CapabilityGrantState.Denied
                     }
 
-                    // Also exercise "By capability" filter tab.
-                    tapVisible(app, "By capability")
+                    // Off isn't for good: "Ask first" is still there to go back to.
                     app.settle()
-                    tapVisible(app, "Shell")
+                    assertEquals("Off", stateOf(app, "Timers"))
+
+                    // The same permission from the other side: by permission, then by raven.
+                    tapVisible(app, "By permission")
                     app.settle()
-                    assertNotNull(onScreen(app, "Always asks"))
-                    assertNotNull(onScreen(app, "Allow Shopping to use Shell"))
+                    tapVisible(app, "Permission,")
+                    app.settle()
+                    tapExactClickable(app, "Timers")
+                    app.settle()
+                    assertEquals("Off", stateOf(app, "Shopping"))
                 }
 
             // Release the mid-run latch -> AgentRunner receives set_timer and MUST deny it immediately!
@@ -917,7 +917,8 @@ class RavenR7a2Test {
                     assertNotNull(onScreen(app, "Who can do what"))
                     assertNotNull(onScreen(app, "Shopping"))
 
-                    // One tap on Shopping's Activity button opens per-raven Activity log.
+                    // One tap on Shopping's activity row opens its own log.
+                    scrollTo(app, "Activity for Shopping")
                     val actBtn =
                         checkNotNull(
                             visibleBounds(app) { label, info ->
@@ -1122,6 +1123,17 @@ class RavenR7a2Test {
     private fun tapVisible(app: HeadlessApp, text: String) {
         val r = checkNotNull(onScreen(app, text)) { "\"$text\" isn't on screen" }
         tap(app, r)
+    }
+
+    /** What a screen reader says the state of the row named [label] is. */
+    private fun stateOf(app: HeadlessApp, label: String): String? {
+        var state: String? = null
+        visibleBounds(app) { text, info ->
+            (info.isClickable && text == label).also {
+                if (it) state = info.stateDescription?.toString()
+            }
+        }
+        return state
     }
 
     private fun tapExactClickable(app: HeadlessApp, exactLabel: String) {

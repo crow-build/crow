@@ -470,11 +470,12 @@ class RavenR7eVaultUiTest {
             }
                 .use { app ->
                     app.setReducedMotion(true)
-                    awaitUiCondition(app) { onScreen(app, "Revoke Visa Main from Shopping") != null }
-                    assertNotNull(onScreen(app, "Revoke Visa Main from Huginn"))
+                    awaitUiCondition(app) { onScreen(app, "Revoke Visa Main from Huginn") != null }
                     assertNull(onScreen(app, "4111222233334242"))
 
                     tapVisible(app, "Revoke Visa Main from Huginn")
+                    tapVisible(app, "Shopping")
+                    app.settle()
                     tapVisible(app, "Revoke Visa Main from Shopping")
                     // Immediately unmount (simulating pressing Back right after revoking).
                     matrixMounted.value = false

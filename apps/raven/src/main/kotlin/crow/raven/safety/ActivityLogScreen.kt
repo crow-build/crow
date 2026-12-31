@@ -1,5 +1,6 @@
 package crow.raven.safety
 
+import android.text.format.DateFormat
 import crow.agent.PrivacyReceipt
 import crow.agent.VaultAuditEntry
 import crow.agent.VaultItemDescriptor
@@ -8,11 +9,13 @@ import crow.agent.android.AgentHost
 import crow.agent.android.AgentHostEvent
 import crow.lens.Empty
 import crow.lens.Lens
-import crow.lens.LensRadius
+import crow.lens.ListRow
 import crow.lens.SegmentedControl
-import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.TopEdge
+import crow.lens.listGroup
+import crow.raven.chrome.GroupedListPage
 import crow.raven.ravens.Ravens
+import crow.raven.ravens.clockTime
+import crow.raven.ravens.dayTitle
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.currentCoroutineScope
@@ -23,7 +26,6 @@ import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
-import crow.symbols.rounded.ArrowBack
 import crow.symbols.rounded.Build
 import crow.symbols.rounded.Cancel
 import crow.symbols.rounded.CheckCircle
@@ -33,42 +35,28 @@ import crow.symbols.rounded.Lock
 import crow.symbols.rounded.ReceiptLong
 import crow.symbols.rounded.Shield
 import crow.ui.Alignment
-import crow.ui.Arrangement
 import crow.ui.Box
-import crow.ui.Column
 import crow.ui.Icon
-import crow.ui.LazyColumn
 import crow.ui.Modifier
-import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.SheetDetent
 import crow.ui.SheetState
-import crow.ui.Text
-import crow.ui.align
-import crow.ui.background
-import crow.ui.border
-import crow.ui.clickable
+import crow.ui.Symbol
+import crow.ui.appContext
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.navigationBarsPadding
 import crow.ui.padding
-import crow.ui.statusBarsPadding
-import crow.ui.weight
 import java.time.ZoneId
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-private val ActivityRowShape = RoundedCornerShape(LensRadius.lg)
 
 /**
  * Durable activity log screen (`RAVEN-R7.md` §3): reads tool and approval entries via
  * [AgentHost.readActivity] on `Dispatchers.IO` for one raven ([ravenId]) or across all ravens
  * (`ravenId == null`).
  *
- * Exposes `All` / `Actions` / `Approvals` / `Vault` / `Receipts` filter pills and renders strictly
+ * Exposes `All` / `Actions` / `Approvals` / `Vault` / `Receipts` filters, a card for each day, and strictly
  * human-readable descriptions with zero raw JSON or secrets.
  */
 @Ui
@@ -166,6 +154,12 @@ internal fun ActivityLogScreen(
         receiptLoadJob?.cancel()
     }
 
+    val use24Hour = DateFormat.is24HourFormat(appContext())
+    // One card for each day, newest first.
+    val days = derived {
+        filteredItems.value.groupBy { dayTitle(it.timestampMillis, clock(), zone()) }.toList()
+    }
+
     // Stay live when new activity events land while the log is open; AgentHost.onRunEvent
     // automatically unsubscribes on Owner cleanup.
     host.onRunEvent { agentId, event ->
@@ -174,86 +168,43 @@ internal fun ActivityLogScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
-        Column(
-            Modifier.fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(top = 68.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
+    Box(Modifier.fillMaxSize()) {
+        GroupedListPage(title = title.value, onBack = onBack) {
+            item(key = "filter") {
                 SegmentedControl(
                     items = ActivityFilter.entries.map { it.label },
                     selected = ActivityFilter.entries.indexOf(selectedFilter.value).coerceAtLeast(0),
                     onSelect = { idx ->
                         ActivityFilter.entries.getOrNull(idx)?.let { selectedFilter.value = it }
                     },
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
                 )
             }
-
-            Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (loaded.value && filteredItems.value.isEmpty()) {
+            if (loaded.value && days.value.isEmpty()) {
+                item(key = "none") {
                     Box(
-                        Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 32.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 120.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Empty(
                             icon = Symbols.Rounded.History,
-                            title = "No activity yet",
-                            description =
-                                when (selectedFilter.value) {
-                                    ActivityFilter.All ->
-                                        "Tool actions and approval decisions will appear here."
-                                    ActivityFilter.Actions ->
-                                        "Tool calls run by your ravens will appear here."
-                                    ActivityFilter.Approvals ->
-                                        "Approval requests and capability grants will appear here."
-                                    ActivityFilter.Vault ->
-                                        "Vault creations, unlocks, updates, and revocations will appear here."
-                                    ActivityFilter.Receipts ->
-                                        "Outbound model and image requests will appear here."
-                                },
+                            title = "Nothing yet",
+                            description = selectedFilter.value.empty,
                         )
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(start = 16.dp, top = 4.dp, end = 16.dp, bottom = 28.dp),
-                    ) {
-                        items(filteredItems.value, key = { it.id }) { item ->
-                            ActivityRowCard(
-                                item = item,
-                                formattedTime =
-                                    ActivityFormatter.formatTime(
-                                        timestampMillis = item.timestampMillis,
-                                        nowMillis = clock(),
-                                        zone = zone(),
-                                    ),
-                                onOpenReceipt = {
-                                    val runId = item.runId
-                                    if (runId != null) openReceipt(item.agentId, runId)
-                                },
-                            )
-                        }
                     }
                 }
             }
+            for ((day, items) in days.value) {
+                listGroup(items, key = { it.id }, header = day) { item ->
+                    ActivityRow(
+                        item = item,
+                        time = clockTime(item.timestampMillis, use24Hour, zone()),
+                        showRaven = ravenId == null,
+                        onOpenReceipt = { runId -> openReceipt(item.agentId, runId) },
+                    )
+                }
+            }
         }
-
-        TopEdge(Modifier.align(Alignment.TopCenter))
-
-        GlassActionPill(
-            symbol = Symbols.Rounded.ArrowBack,
-            contentDescription = "Back",
-            title = title.value,
-            onClick = onBack,
-            modifier =
-                Modifier.align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-        )
 
         PrivacyReceiptSheet(
             receipts = activeReceipts,
@@ -264,26 +215,24 @@ internal fun ActivityLogScreen(
     }
 }
 
-@Ui
-private fun ActivityRowCard(
-    @Once item: ActivityItem,
-    formattedTime: String,
-    @Once onOpenReceipt: () -> Unit,
-) {
-    val icon by {
-        when {
-            item.category == ActivityCategory.Vault && item.tone == ActivityTone.Warning ->
-                Symbols.Rounded.GppMaybe
-            item.category == ActivityCategory.Vault -> Symbols.Rounded.Lock
-            item.category == ActivityCategory.Receipt -> Symbols.Rounded.ReceiptLong
-            item.category == ActivityCategory.Action && item.tone == ActivityTone.Error ->
-                Symbols.Rounded.Cancel
-            item.category == ActivityCategory.Action -> Symbols.Rounded.Build
-            item.tone == ActivityTone.Positive -> Symbols.Rounded.CheckCircle
-            item.tone == ActivityTone.Warning -> Symbols.Rounded.GppMaybe
-            else -> Symbols.Rounded.Shield
+/** What to expect under a filter that has nothing yet. */
+private val ActivityFilter.empty: String
+    get() =
+        when (this) {
+            ActivityFilter.All -> "What your ravens do, and what you allow, shows up here."
+            ActivityFilter.Actions -> "What your ravens do shows up here."
+            ActivityFilter.Approvals -> "What ravens ask for, and what you answer, shows up here."
+            ActivityFilter.Vault -> "Every time the vault is opened, used or changed shows up here."
+            ActivityFilter.Receipts -> "What was sent to models and image services shows up here."
         }
-    }
+
+@Ui
+private fun ActivityRow(
+    @Once item: ActivityItem,
+    time: String,
+    @Once showRaven: Boolean,
+    @Once onOpenReceipt: (runId: String) -> Unit,
+) {
     val tint by {
         when (item.tone) {
             ActivityTone.Positive -> Lens.colors.green
@@ -292,35 +241,28 @@ private fun ActivityRowCard(
             ActivityTone.Neutral -> Lens.colors.mutedForeground
         }
     }
-    Box(Modifier.fillMaxWidth().padding(bottom = 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth()
-                .background(Lens.colors.card, ActivityRowShape)
-                .border(1.dp, Lens.colors.border, ActivityRowShape)
-                // A row from a run opens that run's privacy receipt.
-                .then(if (item.runId != null) Modifier.clickable(onClick = onOpenReceipt) else Modifier)
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                symbol = icon,
-                size = 20.dp,
-                tint = tint,
-                contentDescription = null,
-            )
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = item.description,
-                    style = Lens.typography.body,
-                    color = Lens.colors.foreground,
-                )
-                Text(
-                    text = "${item.ravenName} · $formattedTime",
-                    style = Lens.typography.footnote,
-                    color = Lens.colors.mutedForeground,
-                )
-            }
-        }
-    }
+    val runId = item.runId
+    ListRow(
+        title = item.description,
+        subtitle = if (showRaven) "${item.ravenName} · $time" else time,
+        // A row from a run opens that run's privacy receipt.
+        onClick = if (runId != null) ({ onOpenReceipt(runId) }) else null,
+        leading = { Icon(item.symbol, size = 22.dp, tint = tint, contentDescription = null) },
+    )
 }
+
+private val ActivityItem.symbol: Symbol
+    get() =
+        when (category) {
+            ActivityCategory.Vault ->
+                if (tone == ActivityTone.Warning) Symbols.Rounded.GppMaybe else Symbols.Rounded.Lock
+            ActivityCategory.Receipt -> Symbols.Rounded.ReceiptLong
+            ActivityCategory.Action ->
+                if (tone == ActivityTone.Error) Symbols.Rounded.Cancel else Symbols.Rounded.Build
+            ActivityCategory.Approval ->
+                when (tone) {
+                    ActivityTone.Positive -> Symbols.Rounded.CheckCircle
+                    ActivityTone.Warning -> Symbols.Rounded.GppMaybe
+                    else -> Symbols.Rounded.Shield
+                }
+        }

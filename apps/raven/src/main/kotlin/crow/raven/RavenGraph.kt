@@ -43,6 +43,7 @@ import crow.raven.safety.RavenNotificationAccess
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.ReactiveVaultStore
 import crow.raven.safety.SensitiveClipboard
+import crow.raven.safety.loadAppIcon
 import crow.raven.safety.queryLauncherApps
 import crow.raven.timers.RavenTimers
 import crow.runtime.CrowApplication
@@ -283,6 +284,7 @@ public fun notificationAccess(
         store = store,
         backend = store?.let(::AndroidNotificationBackend),
         installedAppsLoader = context?.let { ctx -> { queryLauncherApps(ctx) } } ?: { emptyList() },
+        iconLoader = { name -> context?.let { loadAppIcon(it, name) } },
     )
 }
 

@@ -923,7 +923,7 @@ class RavenR8c2AssistantTest {
             val roleSubsBeforeMatrix =
                 subscriberCount(fakePermissions.special(SpecialAccess.AssistantRole))
 
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2000, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showMatrix.value) {
                             PermissionsMatrixScreen(
@@ -943,7 +943,7 @@ class RavenR8c2AssistantTest {
                     chip.getBoundsInScreen(chipRect)
                     assertTrue(
                         chipRect.height() >= 48,
-                        "Assistant phone-permission chip height must be >= 48dp (was ${chipRect.height()})",
+                        "Assistant phone-permission row height must be >= 48dp (was ${chipRect.height()})",
                     )
                     assertEquals("Off, opens settings", chip.stateDescription?.toString())
 

@@ -1,17 +1,17 @@
 package crow.raven.safety
 
+import android.graphics.drawable.Drawable
 import android.os.Build
-import crow.lens.Badge
-import crow.lens.BadgeVariant
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
+import crow.lens.LensRadius
 import crow.lens.ListGroup
-import crow.lens.Switch
-import crow.raven.chrome.GlassActionPill
-import crow.raven.chrome.TopEdge
-import crow.runtime.For
+import crow.lens.ListRow
+import crow.lens.SwitchRow
+import crow.lens.listGroup
+import crow.raven.chrome.GroupedListPage
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
@@ -21,52 +21,40 @@ import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.signals.signal
 import crow.symbols.Symbols
-import crow.symbols.rounded.ArrowBack
 import crow.symbols.rounded.ChevronRight
+import crow.symbols.rounded.Info
+import crow.symbols.rounded.Notifications
 import crow.system.SpecialAccess
 import crow.system.permissions
 import crow.ui.Alignment
-import crow.ui.Arrangement
 import crow.ui.Box
-import crow.ui.Column
 import crow.ui.Icon
+import crow.ui.Image
 import crow.ui.Modifier
 import crow.ui.Role
+import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.ScrollState
+import crow.ui.Symbol
 import crow.ui.Text
-import crow.ui.TextOverflow
-import crow.ui.align
 import crow.ui.background
-import crow.ui.clickable
 import crow.ui.contentDescription
 import crow.ui.dp
 import crow.ui.fillMaxSize
-import crow.ui.fillMaxWidth
-import crow.ui.height
-import crow.ui.minimumTouchTarget
-import crow.ui.navigationBarsPadding
 import crow.ui.padding
 import crow.ui.semantics
-import crow.ui.statusBarsPadding
-import crow.ui.verticalScroll
-import crow.ui.weight
+import crow.ui.size
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /** Restricted-settings guidance shown on Android 13+ (`RAVEN-R8.md` §9.3). */
 internal const val RESTRICTED_SETTINGS_HINT: String =
-    "If Android says this setting is restricted, open Raven's App info, ⋮ menu, Allow restricted settings."
+    "Open App info, tap ⋮ and choose Allow restricted settings."
 
 /**
- * Settings → Safety → **Notification access** screen (`RAVEN-R8.md` §§3.2–3.3, §9.3):
- * - Status row reflecting Android's live `SpecialAccess.NotificationListener` grant and opening
- *   Android's Notification access page.
- * - On Android 13+ ([apiLevel] ≥ 33), a concise restricted-settings hint with a direct `"Open App info"`
- *   action (`Permissions.openAppSettings()`).
- * - Recent notification retention count (`NotificationAccessStore.recentCount`) and `"Clear recent notifications"`.
- * - Alphabetical per-app allow-list (default empty; hard-excluded packages never listed) backed by
- *   `AndroidNotificationStore.setAllowed`.
+ * Settings, Permissions and safety, **Notification access** (`RAVEN-R8.md` §§3.2–3.3, §9.3): turns
+ * on Android's own access, clears what was kept, and picks the apps ravens may read from. Android 13
+ * and later ([apiLevel]) may hold the first of those back, so until it is on the page says how to
+ * get past that.
  */
 @Ui
 internal fun NotificationAccessScreen(
@@ -93,7 +81,12 @@ internal fun NotificationAccessScreen(
         uiScope.launch {
             try {
                 val raw = loadApps?.invoke() ?: access.loadEligibleApps()
-                apps.value = filterAndSortNotificationApps(raw, access::isHardExcluded)
+                // Those already on come first. Only when the page opens: a row mustn't jump away from
+                // the finger that just switched it.
+                val on = access.allowedPackages.peek()
+                apps.value =
+                    filterAndSortNotificationApps(raw, access::isHardExcluded)
+                        .sortedByDescending { it.packageName in on }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Exception) {
@@ -113,9 +106,9 @@ internal fun NotificationAccessScreen(
     val retainedCount by { access.recentCount.value }
     val retainedLabel by {
         when (retainedCount) {
-            0 -> "No recent notifications stored"
-            1 -> "1 recent notification stored"
-            else -> "$retainedCount recent notifications stored"
+            0 -> "None kept"
+            1 -> "1 kept"
+            else -> "$retainedCount kept"
         }
     }
 
@@ -143,243 +136,154 @@ internal fun NotificationAccessScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
-        Column(
-            Modifier.fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .verticalScroll(ScrollState())
-                .padding(top = 68.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            // 1. OS Notification access status row + Android 13+ restricted-settings hint
-            ListGroup(
-                header = "Notification access",
-                footer =
-                    "Turning on Notification access alone shares nothing. Ravens only see apps you " +
-                        "turn on below, and each raven still asks before reading.",
-            ) {
-                Row(
-                    Modifier.fillMaxWidth()
-                        .minimumTouchTarget()
-                        .clickable {
-                            permissions?.openSettings(SpecialAccess.NotificationListener)
-                        }
-                        .semantics {
-                            role = Role.Button
-                            contentDescription = "Notification access settings"
-                            stateDescription {
-                                if (listenerGranted) "On, opens Settings" else "Off, opens Settings"
-                            }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = "Notification access",
-                            style = Lens.typography.body,
-                            color = Lens.colors.foreground,
-                        )
-                        Text(
-                            text =
-                                if (listenerGranted) {
-                                    "On · Tap to manage in Android Settings"
-                                } else {
-                                    "Off · Tap to turn on in Android Settings"
-                                },
-                            style = Lens.typography.subheadline,
-                            color = Lens.colors.mutedForeground,
-                        )
-                    }
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        if (listenerGranted) {
-                            Badge(text = "On", variant = BadgeVariant.Default)
-                        } else {
-                            Badge(text = "Off", variant = BadgeVariant.Secondary)
-                        }
-                        Icon(
-                            symbol = Symbols.Rounded.ChevronRight,
-                            size = 20.dp,
-                            tint = Lens.colors.mutedForeground,
-                            contentDescription = null,
-                        )
-                    }
-                }
-
-                if (apiLevel >= 33) {
-                    Box(Modifier.fillMaxWidth().height(0.5f.dp).background(Lens.colors.separator))
-                    Column(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                    ) {
-                        Text(
-                            text = RESTRICTED_SETTINGS_HINT,
-                            style = Lens.typography.footnote,
-                            color = Lens.colors.mutedForeground,
-                        )
-                        Button(
-                            onClick = { permissions?.openAppSettings() },
-                            variant = ButtonVariant.Outline,
-                            size = ButtonSize.Sm,
-                            modifier = Modifier.contentDescription("Open Raven's App info"),
-                        ) {
-                            Text("Open App info")
-                        }
-                    }
-                }
-            }
-
-            // 2. Recent notifications retention count + Clear action
-            ListGroup(
-                header = "Recent notifications",
-                footer =
-                    "Kept on this phone only for up to 24 hours (max 100), never backed up. " +
-                        "Turning off an app or revoking Notification access wipes its entries immediately.",
-            ) {
-                Column(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = retainedLabel,
-                        style = Lens.typography.subheadline,
-                        color = Lens.colors.foreground,
-                    )
-                    Button(
-                        onClick = ::clearRecent,
-                        variant = ButtonVariant.Outline,
-                        size = ButtonSize.Sm,
-                        enabled = retainedCount > 0 && !clearing.value,
-                        modifier =
-                            Modifier.fillMaxWidth()
-                                .contentDescription("Clear recent notifications"),
-                    ) {
-                        Text("Clear recent notifications")
-                    }
-                    if (clearFeedback.value != null) {
-                        Text(
-                            text = clearFeedback.value.orEmpty(),
-                            style = Lens.typography.footnote,
-                            color = Lens.colors.mutedForeground,
-                        )
-                    }
-                }
-            }
-
-            // 3. Per-app allow-list (alphabetical, default empty, hard-excluded packages omitted)
-            ListGroup(
-                header = "Allowed apps",
-                footer =
-                    "Only apps switched on here can be read or replied to. System, Settings, " +
-                        "lock-screen, and Raven itself are never listed.",
-            ) {
-                if (!loaded.value) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text(
-                            text = "Loading installed apps…",
-                            style = Lens.typography.subheadline,
-                            color = Lens.colors.mutedForeground,
-                        )
-                    }
-                } else if (apps.value.isEmpty()) {
-                    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
-                        Text(
-                            text = "No installed apps available.",
-                            style = Lens.typography.subheadline,
-                            color = Lens.colors.mutedForeground,
-                        )
-                    }
-                } else {
-                    For(apps.value, key = { it.packageName }) { app ->
-                        val isAllowed by { app.packageName in access.allowedPackages.value }
-                        val isFirst by { apps.value.firstOrNull()?.packageName == app.packageName }
-                        Column(Modifier.fillMaxWidth()) {
-                            if (!isFirst) {
-                                Box(
-                                    Modifier.fillMaxWidth()
-                                        .padding(start = 16.dp)
-                                        .height(0.5f.dp)
-                                        .background(Lens.colors.separator)
-                                )
-                            }
-                            Row(
-                                Modifier.fillMaxWidth()
-                                    .minimumTouchTarget()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(
-                                    Modifier.weight(1f),
-                                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                                ) {
-                                    Text(
-                                        text = app.label,
-                                        style = Lens.typography.body,
-                                        color = Lens.colors.foreground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    Text(
-                                        text = app.packageName,
-                                        style = Lens.typography.caption1,
-                                        color = Lens.colors.mutedForeground,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                Switch(
-                                    checked = isAllowed,
-                                    onCheckedChange = { checked ->
-                                        writeScope.launch {
-                                            // A failed write (disk full) leaves the switch on its
-                                            // stored value; it must not crash the process scope.
-                                            try {
-                                                access.setAllowed(app.packageName, checked)
-                                            } catch (ce: CancellationException) {
-                                                throw ce
-                                            } catch (_: Exception) {
-                                                if (mounted.peek()) {
-                                                    allowFeedback.value =
-                                                        "Couldn't save the change for ${app.label}."
-                                                }
-                                            }
-                                        }
-                                    },
-                                    modifier =
-                                        Modifier.contentDescription("Allow notifications from ${app.label}"),
-                                )
-                            }
-                        }
-                    }
-                }
-                if (allowFeedback.value != null) {
-                    Text(
-                        text = allowFeedback.value.orEmpty(),
-                        style = Lens.typography.footnote,
-                        color = Lens.colors.destructive,
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                    )
+    fun allow(app: NotificationAppInfo, allowed: Boolean) {
+        allowFeedback.value = null
+        writeScope.launch {
+            // A failed write (disk full) leaves the switch on its stored value; it must not crash
+            // the process scope.
+            try {
+                access.setAllowed(app.packageName, allowed)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                if (mounted.peek()) {
+                    allowFeedback.value = "Couldn't save the change for ${app.label}."
                 }
             }
         }
-
-        TopEdge(Modifier.align(Alignment.TopCenter))
-
-        GlassActionPill(
-            symbol = Symbols.Rounded.ArrowBack,
-            contentDescription = "Back",
-            title = "Notification access",
-            onClick = onBack,
-            modifier =
-                Modifier.align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-        )
     }
+
+    GroupedListPage(title = "Notification access", onBack = onBack) {
+        item(key = "access") {
+            AccessGroup(
+                granted = listenerGranted,
+                mayBeRestricted = apiLevel >= 33,
+                onOpenSettings = { permissions?.openSettings(SpecialAccess.NotificationListener) },
+                onOpenAppInfo = { permissions?.openAppSettings() },
+            )
+        }
+        item(key = "recent") {
+            ListGroup(
+                header = "Recent notifications",
+                footer =
+                    "Kept on this phone for up to 24 hours, never backed up. Turning an app off " +
+                        "removes its notifications right away.",
+            ) {
+                ListRow(
+                    title = retainedLabel,
+                    subtitle = clearFeedback.value,
+                    trailing = {
+                        Button(
+                            onClick = ::clearRecent,
+                            variant = ButtonVariant.Outline,
+                            size = ButtonSize.Sm,
+                            enabled = retainedCount > 0 && !clearing.value,
+                            modifier = Modifier.contentDescription("Clear recent notifications"),
+                        ) {
+                            Text("Clear")
+                        }
+                    },
+                    divider = false,
+                )
+            }
+        }
+        val found = apps.value
+        val failure = allowFeedback.value
+        if (failure != null) item(key = "failure") { Notice(failure, error = true) }
+        when {
+            !loaded.value -> item(key = "loading") { Notice("Looking for your apps…") }
+            found.isEmpty() -> item(key = "none") { Notice("No apps found.") }
+            else ->
+                listGroup(
+                    found,
+                    key = { it.packageName },
+                    header = "Apps ravens can read",
+                    footer = "Android itself, your lock screen and this app are never listed.",
+                ) { app ->
+                    SwitchRow(
+                        title = app.label,
+                        checked = app.packageName in access.allowedPackages.value,
+                        onCheckedChange = { allow(app, it) },
+                        leading = { AppIcon(app.packageName, access) },
+                    )
+                }
+        }
+    }
+}
+
+@Ui
+private fun AccessGroup(
+    granted: Boolean,
+    @Once mayBeRestricted: Boolean,
+    @Once onOpenSettings: () -> Unit,
+    @Once onOpenAppInfo: () -> Unit,
+) {
+    ListGroup(
+        footer = "This alone shares nothing: ravens only see the apps you turn on below."
+    ) {
+        ListRow(
+            title = "Android's permission",
+            onClick = onOpenSettings,
+            modifier =
+                Modifier.semantics {
+                    role = Role.Button
+                    contentDescription = "Notification access settings"
+                    stateDescription { if (granted) "On, opens Settings" else "Off, opens Settings" }
+                },
+            leading = { RowIcon(Symbols.Rounded.Notifications) },
+            trailing = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(if (granted) "On" else "Off", style = Lens.typography.body)
+                    Icon(
+                        Symbols.Rounded.ChevronRight,
+                        size = 22.dp,
+                        tint = Lens.colors.tertiaryLabel,
+                        contentDescription = null,
+                    )
+                }
+            },
+            divider = mayBeRestricted,
+        )
+        if (mayBeRestricted && !granted) {
+            ListRow(
+                title = "Android won't let you?",
+                subtitle = RESTRICTED_SETTINGS_HINT,
+                onClick = onOpenAppInfo,
+                leading = { RowIcon(Symbols.Rounded.Info) },
+                modifier = Modifier.contentDescription("Open Raven's App info. $RESTRICTED_SETTINGS_HINT"),
+                divider = false,
+            )
+        }
+    }
+}
+
+@Ui
+private fun RowIcon(@Once symbol: Symbol) {
+    Icon(symbol, size = 22.dp, tint = Lens.colors.mutedForeground, contentDescription = null)
+}
+
+/** An app's launcher icon, with a plain tile while it loads and when it has none. */
+@Ui
+private fun AppIcon(@Once packageName: String, @Once access: NotificationAccessStore) {
+    val icon = signal<Drawable?>(null)
+    currentCoroutineScope().launch { icon.value = access.loadIcon(packageName) }
+    Box(
+        Modifier.size(30.dp)
+            .background(
+                if (icon.value == null) Lens.colors.secondaryFill else 0,
+                RoundedCornerShape(LensRadius.xs),
+            )
+    ) {
+        Image(icon.value, contentDescription = null, modifier = Modifier.fillMaxSize())
+    }
+}
+
+@Ui
+private fun Notice(text: String, @Once error: Boolean = false) {
+    Text(
+        text = text,
+        style = Lens.typography.subheadline,
+        color = if (error) Lens.colors.destructive else Lens.colors.mutedForeground,
+        modifier = Modifier.padding(horizontal = 32.dp, vertical = 12.dp),
+    )
 }

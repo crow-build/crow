@@ -548,7 +548,7 @@ class RavenR8e2DeviceDataTest {
         val calSubsBefore = subscriberCount(fakePermissions.status(PhonePermissions.READ_CALENDAR))
 
         try {
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2000, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showMatrix.value) {
                             PermissionsMatrixScreen(
@@ -577,7 +577,7 @@ class RavenR8e2DeviceDataTest {
                         node.getBoundsInScreen(rect)
                         assertTrue(
                             rect.height() >= 48,
-                            "$label phone permission chip height must be >= 48dp (was ${rect.height()})",
+                            "$label phone permission row height must be >= 48dp (was ${rect.height()})",
                         )
                         assertEquals("Off, tap to grant", node.stateDescription?.toString())
                     }

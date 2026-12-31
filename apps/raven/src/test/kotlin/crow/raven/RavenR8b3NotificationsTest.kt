@@ -113,7 +113,7 @@ import org.robolectric.annotation.Config
  *   and lands the Q-LLM `PrivacyReceipt` (with redacted `hiddenItems`) in `RavenReplies.readReceipts`.
  * - Settings → Safety → `NotificationAccessScreen`: status row, alphabetical per-app allow-list
  *   with hard-excluded packages omitted, persistent `store.setAllowed`, retained count +
- *   `"Clear recent notifications"` emptying the store, Android 13+ MIUI restricted-settings hint,
+ *   "Clear" emptying the store, Android 13+ MIUI restricted-settings hint,
  *   and zero subscriber leaks.
  */
 @RunWith(RobolectricTestRunner::class)
@@ -423,7 +423,7 @@ class RavenR8b3NotificationsTest {
         val notifSubsBefore = subscriberCount(fakePermissions.special(SpecialAccess.NotificationListener))
 
         try {
-            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+            headless(widthDp = 411, heightDp = 2000, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showMatrix.value) {
                             PermissionsMatrixScreen(
@@ -443,7 +443,7 @@ class RavenR8b3NotificationsTest {
                     chip.getBoundsInScreen(rect)
                     assertTrue(
                         rect.height() >= 48,
-                        "Notifications chip height must be >= 48dp (was ${rect.height()})",
+                        "Notifications row height must be >= 48dp (was ${rect.height()})",
                     )
                     assertEquals("Off, opens settings", chip.stateDescription?.toString())
 
@@ -909,18 +909,18 @@ class RavenR8b3NotificationsTest {
                 }
                 .use { app ->
                     awaitUiCondition(app) {
-                        findNodeByContentDescription(app, "Allow notifications from WhatsApp") != null
+                        findNodeByContentDescription(app, "WhatsApp") != null
                     }
 
                     // 1. Default allow-list empty; hard-excluded apps never listed; alphabetical order.
                     assertTrue(store.allowedPackages.peek().isEmpty())
-                    val gmailNode = assertNotNull(findNodeByContentDescription(app, "Allow notifications from Gmail"))
-                    val messagesNode = assertNotNull(findNodeByContentDescription(app, "Allow notifications from Messages"))
-                    val whatsappNode = assertNotNull(findNodeByContentDescription(app, "Allow notifications from WhatsApp"))
-                    assertNull(findNodeByContentDescription(app, "Allow notifications from System UI"))
-                    assertNull(findNodeByContentDescription(app, "Allow notifications from Android System"))
-                    assertNull(findNodeByContentDescription(app, "Allow notifications from Settings"))
-                    assertNull(findNodeByContentDescription(app, "Allow notifications from RavenAI"))
+                    val gmailNode = assertNotNull(findNodeByContentDescription(app, "Gmail"))
+                    val messagesNode = assertNotNull(findNodeByContentDescription(app, "Messages"))
+                    val whatsappNode = assertNotNull(findNodeByContentDescription(app, "WhatsApp"))
+                    assertNull(findNodeByContentDescription(app, "System UI"))
+                    assertNull(findNodeByContentDescription(app, "Android System"))
+                    assertNull(findNodeByContentDescription(app, "Settings"))
+                    assertNull(findNodeByContentDescription(app, "RavenAI"))
 
                     val gmailRect = Rect().also(gmailNode::getBoundsInScreen)
                     val messagesRect = Rect().also(messagesNode::getBoundsInScreen)
@@ -930,8 +930,8 @@ class RavenR8b3NotificationsTest {
                     assertTrue(whatsappRect.height() >= 48, "Switch touch target must be >= 48dp")
 
                     // 2. Android 13+ MIUI/restricted settings hint and "Open App info" button.
-                    assertNotNull(onScreen(app, RESTRICTED_SETTINGS_HINT))
-                    tapByContentDescription(app, "Open Raven's App info")
+                    assertNotNull(findNodeByContentDescription(app, "Open Raven's App info. $RESTRICTED_SETTINGS_HINT"))
+                    tapByContentDescription(app, "Open Raven's App info. $RESTRICTED_SETTINGS_HINT")
                     app.frame(dtMillis = 16L)
                     assertEquals(1, fakePermissions.appSettingsOpenCount)
 
@@ -943,7 +943,7 @@ class RavenR8b3NotificationsTest {
                     assertEquals(listOf(SpecialAccess.NotificationListener), fakePermissions.openedSettings)
 
                     // 4. Toggle WhatsApp ON -> persists to notification_apps.json.
-                    tapByContentDescription(app, "Allow notifications from WhatsApp")
+                    tapByContentDescription(app, "WhatsApp")
                     awaitUiCondition(app) { "com.whatsapp" in store.allowedPackages.peek() }
                     assertTrue(allowListFile.isFile, "notification_apps.json must be written")
 
@@ -988,7 +988,7 @@ class RavenR8b3NotificationsTest {
                     )
                     awaitUiCondition(app) {
                         store.recentCount.peek() == 2 &&
-                            onScreen(app, "2 recent notifications stored") != null
+                            onScreen(app, "2 kept") != null
                     }
                     assertEquals(
                         "On, opens Settings",
@@ -1000,7 +1000,7 @@ class RavenR8b3NotificationsTest {
                     tapByContentDescription(app, "Clear recent notifications")
                     awaitUiCondition(app) {
                         store.recentCount.peek() == 0 &&
-                            onScreen(app, "No recent notifications stored") != null
+                            onScreen(app, "None kept") != null
                     }
                     assertTrue(runBlocking { store.list() }.isEmpty())
 
@@ -1023,7 +1023,7 @@ class RavenR8b3NotificationsTest {
                 }
                 .use { app ->
                     app.settle()
-                    assertNull(onScreen(app, RESTRICTED_SETTINGS_HINT))
+                    assertNull(findNodeByContentDescription(app, "Open Raven's App info. $RESTRICTED_SETTINGS_HINT"))
                 }
         } finally {
             access.close()
@@ -1061,9 +1061,9 @@ class RavenR8b3NotificationsTest {
                 }
                 .use { app ->
                     awaitUiCondition(app) {
-                        findNodeByContentDescription(app, "Allow notifications from WhatsApp") != null
+                        findNodeByContentDescription(app, "WhatsApp") != null
                     }
-                    tapByContentDescription(app, "Allow notifications from WhatsApp")
+                    tapByContentDescription(app, "WhatsApp")
                     awaitUiCondition(app) {
                         onScreen(app, "Couldn't save the change for WhatsApp.") != null
                     }
@@ -1126,7 +1126,7 @@ class RavenR8b3NotificationsTest {
                     val rowRect = assertNotNull(target, "Could not scroll to Notification access row")
                     app.tap(rowRect.exactCenterX(), rowRect.exactCenterY())
                     app.settle()
-                    assertNotNull(onScreen(app, "Clear recent notifications"))
+                    assertNotNull(findNodeByContentDescription(app, "Clear recent notifications"))
                     assertNotNull(findNodeByContentDescription(app, "Notification access settings"))
                 }
         } finally {
@@ -1159,7 +1159,7 @@ class RavenR8b3NotificationsTest {
     ): AccessibilityNodeInfo? {
         var found: AccessibilityNodeInfo? = null
         walkA11y(app) { info ->
-            if (found == null && info.contentDescription?.toString() == desc) {
+            if (found == null && (info.contentDescription ?: info.text)?.toString() == desc) {
                 found = info
             }
         }

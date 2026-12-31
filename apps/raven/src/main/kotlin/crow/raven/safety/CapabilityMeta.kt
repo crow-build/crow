@@ -125,20 +125,35 @@ internal object CapabilityMeta {
 
     fun label(capability: Capability): String = info(capability).label
 
-    fun stateSubtitle(capability: Capability, state: CapabilityGrantState): String =
-        when (state) {
-            CapabilityGrantState.Allowed ->
-                if (info(capability).isAlwaysAsk) "Allowed · always asks before running"
-                else "Allowed"
-            CapabilityGrantState.Ask ->
-                if (info(capability).isAlwaysAsk) "Always asks before running"
-                else "Asks before use"
-            CapabilityGrantState.Denied -> "Off"
+    /**
+     * What a person can pick for [capability], most open first. One that asks every time anyway
+     * has no "Allow": it would promise something the harness never does.
+     */
+    fun choices(capability: Capability): List<CapabilityGrantState> =
+        if (info(capability).isAlwaysAsk) {
+            listOf(CapabilityGrantState.Ask, CapabilityGrantState.Denied)
+        } else {
+            listOf(CapabilityGrantState.Allowed, CapabilityGrantState.Ask, CapabilityGrantState.Denied)
         }
 
-    /** TalkBack content description for a raven's capability toggle switch (`RAVEN-R7.md` §3). */
-    fun switchLabel(ravenName: String, capability: Capability): String =
-        "Allow $ravenName to use ${label(capability)}"
+    /** Where [state] is in [choices]. */
+    fun choiceIndex(capability: Capability, state: CapabilityGrantState): Int {
+        val shown =
+            if (info(capability).isAlwaysAsk && state == CapabilityGrantState.Allowed) {
+                CapabilityGrantState.Ask
+            } else {
+                state
+            }
+        return choices(capability).indexOf(shown)
+    }
+
+    /** The name of [state] as a choice. */
+    fun choiceLabel(state: CapabilityGrantState): String =
+        when (state) {
+            CapabilityGrantState.Allowed -> "Allow"
+            CapabilityGrantState.Ask -> "Ask first"
+            CapabilityGrantState.Denied -> "Off"
+        }
 
     /**
      * One-line summary for the new-raven scope confirmation card (`RAVEN-R7.md` §2), e.g.:

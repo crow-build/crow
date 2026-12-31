@@ -1,5 +1,6 @@
 package crow.raven
 
+import crow.raven.ravens.dayTitle
 import crow.raven.ravens.messageMoment
 import java.time.LocalDateTime
 import java.time.ZoneId
@@ -23,6 +24,16 @@ class MessageMomentTest {
         assertEquals("Friday", moment(now.minusDays(6)))
         assertEquals("24 Dec", moment(now.minusDays(7)))
         assertEquals("31 Dec 2025", moment(now.minusYears(1)))
+    }
+
+    @Test
+    fun aDaysHeadingNamesTheDay() {
+        fun ms(time: LocalDateTime) = time.atZone(zone).toInstant().toEpochMilli()
+        fun title(at: LocalDateTime) = dayTitle(ms(at), ms(now), zone, Locale.UK)
+        assertEquals("Today", title(now.withHour(0).withMinute(0)))
+        assertEquals("Today", title(now.plusDays(1)))
+        assertEquals("Yesterday", title(now.minusDays(1).withHour(23)))
+        assertEquals("24 Dec", title(now.minusDays(7)))
     }
 
     @Test
