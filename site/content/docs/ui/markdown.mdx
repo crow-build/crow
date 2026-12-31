@@ -129,6 +129,8 @@ fun HelpPage(text: String, onOpenLink: (String) -> Unit) {
 
 `MarkdownCallbacks` also handles citation (`onCitationClick`), image (`onImageClick`), and code-copy (`onCodeCopy`) taps. Setting `onTableExpand` shows an Expand button on tables so you can present wide tables in a sheet or dialog. Pass `imageContent` or `codeBlockContent` to replace the built-in image or code block renderers.
 
+A rendered Markdown document acts as one selection. Long-pressing selects a word, and moving the handles extends the selection across paragraphs, lists, tables, and code blocks. A code block's language label is excluded from selection. When the document sits inside an existing `SelectionContainer`, it joins that container's selection.
+
 When using Lens, `AgentMarkdown` from `crow-lens-agent` applies Lens colors and typography across light and dark themes (see [Agent chat UI](/docs/app/agent-ui)).
 
 ## Next

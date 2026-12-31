@@ -236,6 +236,27 @@ fun observeShares(process: ProcessHost, onText: (String) -> Unit): () -> Unit =
 
 `IncomingShare` enforces capture-time safety caps (`MAX_TEXT_LENGTH` = 64 KiB chars, `MAX_STREAMS` = 8, `MAX_STREAM_BYTES` = 25 MiB per stream). Call `share.release()` once you have moved or read the copied files; unreleased files are swept after 24 hours (`IncomingShare.RETENTION_MILLIS`). Test share delivery with `FakeShares`.
 
+## Share files and save pictures
+
+`crow.system` provides suspend extensions on `Context` for sharing a file and saving images to the gallery.
+
+```kotlin title="ExportReport.kt"
+import android.content.Context // hide
+import crow.system.shareFile // hide
+import java.io.File // hide
+
+suspend fun exportReport(context: Context, report: File): Boolean =
+    context.shareFile(
+        file = report,
+        mimeType = "application/pdf",
+        title = "Share report",
+    )
+```
+
+`Context.shareFile(file, mimeType, name = file.name, title = null)` opens the Android share sheet for one file. You do not need to declare a provider or a `FileProvider` paths file because `crow-system` declares it. The chosen app can read only a copy of that file and nothing else in your app, and copies are cleared after a day. It returns `false` if the file cannot be read or nothing can receive it.
+
+`Context.saveImageToGallery(file, mimeType, name, album)` saves an image to `Pictures/<album>` without asking for permissions. A failed save leaves no half-written entry. It works on Android 10 (API 29) and later and returns `false` on earlier versions, so show the save button only when `canSaveImageToGallery` is true.
+
 ## Dictate speech and record voice audio
 
 `crow-system` provides two separate microphone services so you can choose between on-device speech-to-text and audio capture for external transcription:

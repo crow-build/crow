@@ -135,6 +135,13 @@ import crow.ui.isNetworkConnected // hide
 - **Network state:** Call `isNetworkConnected()` inside `@Ui` to read a process-shared `NetworkMonitor.isConnected: Read<Boolean>` backed by `ConnectivityManager.registerDefaultNetworkCallback`.
 - **Clipboard and share sheet:** Call `context.copyToClipboard(text)`, `context.readClipboard()`, and `context.shareText(text, title)` where you hold an Android `Context` (for example `process.androidContext` at the platform boundary).
 
+## Open links and pick pictures
+
+`crow.ui` includes helpers for opening external links and selecting images through system UI.
+
+- **Open links safely:** `context.openUrl(url)` returns `Boolean` and opens the link in the user's app for that scheme, such as a browser for `https` or a mail app for `mailto`. It returns `false` when nothing can open the link and refuses schemes that reach into apps or files (`intent`, `android-app`, `file`, `content`, `javascript`, `data`), making it safe for external links such as a model's answer.
+- **Pick images without permissions:** `ActivityContracts.PickImages(max)` opens the system photo picker for up to `max` pictures and returns `List<Uri>`, which is empty if nothing is picked. Launch it with `activityResult(key, contract, onResult)`. Your app receives only the selected items, so no permission is needed. Android 13 and later use the built-in photo picker, while earlier versions open the document picker showing images; read the pictures soon because access ends with your app's process.
+
 ## Declare `@Preview` functions
 
 Annotate top-level `@Ui` functions with `@Preview` (`crow.runtime.Preview`). The annotation is repeatable so one component can render multiple sizes, themes, font scales (`fontScale`), or directions (`rtl = true`). Pair with `@PreviewGraph(FakeGraph::class)` when a screen reads bindings from `crow-inject`:

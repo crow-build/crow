@@ -1,9 +1,9 @@
 ---
 title: "Text and input"
-description: "Display plain, rich, and selectable text and collect keyboard input with Text, AnnotatedText, SelectableText, and TextField."
+description: "Display plain, rich, and selectable text and collect keyboard input with Text, AnnotatedText, SelectionContainer, and TextField."
 ---
 
-Display strings with `Text`, add inline styles and clickable links with `AnnotatedText`, allow text copying with `SelectableText`, and collect input with `TextField`.
+Display strings with `Text`, add inline styles and clickable links with `AnnotatedText`, let people select and copy text with `SelectionContainer`, and collect input with `TextField`.
 
 ## Display text with `Text`
 
@@ -77,9 +77,51 @@ When you pass `onLinkClick`, tapping an annotated span resolves the character of
 
 For text that is monospace throughout (code, logs, terminals), set `TextStyle(monospace = true)` instead of wrapping the entire text in a monospace span. `TextStyle` sets the typeface once, whereas a span reapplies it across every styled run on every measure and draw.
 
-## Allow text copying with `SelectableText`
+## Let people select text
 
-Use [`SelectableText`](/api/crow-ui/crow.ui/-selectable-text.html) for read-only text that users may highlight and copy. Long-pressing selects the word under the finger (or the entire text via TalkBack) and draws the selection highlight in `drawBehind` using [`LocalTextSelectionColors`](/api/crow-ui/crow.ui/-local-text-selection-colors.html) without relayout.
+Wrap read-only text in `SelectionContainer` so people can highlight and act on text across multiple `Text` elements.
+
+```kotlin title="ArticleView.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun ArticleView(title: String, byline: String, body: String) {
+    val selection = SelectionContainerState()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SelectionContainer(state = selection) {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(title, fontSize = 18.sp)
+                Text(byline, modifier = Modifier.disableSelection(), fontSize = 12.sp)
+                Text(body, fontSize = 14.sp)
+            }
+        }
+        if (selection.hasSelection) {
+            Text(selection.selectedText.value, fontSize = 12.sp)
+        }
+    }
+}
+```
+
+A long press selects a word, and dragging or moving the handles extends the selection across as many `Text` elements as the container holds. Android's system menu copies or shares the selection, or hands it to another app such as Translate. Pressing system back clears the selection before leaving the screen.
+
+Place `SelectionContainer` around content that belongs together, such as an article or a message. Inside a lazy list, place it inside each item because text that scrolls out of a lazy list is no longer there to select.
+
+A nested `SelectionContainer` joins the outer container's selection. Labels inside buttons and other clickables are skipped, along with any subtree carrying `Modifier.disableSelection()`.
+
+Pass a `SelectionContainerState` to `SelectionContainer(modifier, state)` to read or control the selection:
+
+| Member | Behavior |
+| --- | --- |
+| `selectedText` | `Read<String>` containing the selection with line breaks between paragraphs, or `""` when nothing is selected. Read with `.value`. |
+| `hasSelection` | `Boolean` indicating whether text is currently selected. |
+| `selectAll()` | Selects all selectable text in the container. |
+| `clear()` | Clears the active selection. |
+| `find(text)` | Returns `Boolean`. Selects the first case-insensitive match and scrolls to it if off-screen, such as when opening a search result. Returns `false` if the text is absent, split across two `Text` elements, or not laid out yet. |
+
+### Single-text selection with `SelectableText`
+
+Use [`SelectableText`](/api/crow-ui/crow.ui/-selectable-text.html) when you want custom control over one read-only text element, such as a token copied on long press.
 
 ```kotlin title="TokenPreview.kt"
 import crow.runtime.Ui // hide
@@ -102,7 +144,7 @@ fun TokenPreview(token: String) {
 }
 ```
 
-Pass `copyOnLongPress = true` to copy the selected text directly to the Android clipboard, or pass a [`TextSelectionState`](/api/crow-ui/crow.ui/-text-selection-state/index.html) to observe `selectedText` and call `selectAll()` or `clear()`.
+Pass `copyOnLongPress = true` to copy on long press, or pass a [`TextSelectionState`](/api/crow-ui/crow.ui/-text-selection-state/index.html) to observe `selectedText` and call `selectAll()` or `clear()`.
 
 ## Collect input with `TextField`
 

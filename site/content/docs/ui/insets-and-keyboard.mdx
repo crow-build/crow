@@ -84,6 +84,35 @@ fun EdgeToEdgeFeed(items: List<String>) {
 
 Call [`windowInsets()`](/api/crow-ui/crow.ui/window-insets.html) at mount to get [`WindowInsetsState`](/api/crow-ui/crow.ui/-window-insets-state/index.html), then call `asPaddingValues(type)`. It converts pixels to `Dp` using host density, maps physical left and right insets to logical `start` and `end` for RTL, and stays reactive when combined with `+`.
 
+## Keep content readable in wide windows
+
+On a tablet, rows as wide as the screen are hard to read. Pass `WindowSize.centeredPadding(maxWidth)` to a list's `contentPadding` instead of narrowing the list itself, so people can still scroll from anywhere on the screen.
+
+```kotlin title="CenteredFeed.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun CenteredFeed(items: List<String>) {
+    val insets = windowInsets()
+    val window = windowSize()
+    LazyColumn(
+        items = items,
+        key = { it },
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = insets.asPaddingValues(WindowInsetsType.SystemBars) +
+            window.centeredPadding(720.dp) +
+            PaddingValues(horizontal = 16.dp),
+    ) { item ->
+        Text(item, modifier = Modifier.padding(vertical = 10.dp))
+    }
+}
+```
+
+Call `windowSize()` at mount, then call `centeredPadding(maxWidth)`. It returns horizontal `PaddingValues` that leave a centered column of at most `maxWidth`, and no padding while the window is narrower. Combine it with system bar insets and base margins using `+`.
+
+The padding updates live on rotation, folding, and split-screen changes. Because `centeredPadding` measures the window, use it only for content that spans the window rather than inside a pane or a sheet.
+
 ## Track 1:1 IME animations
 
 On Android 11 (API 30) and later, Crow feeds `WindowInsetsAnimation` directly into [`WindowInsetsState`](/api/crow-ui/crow.ui/-window-insets-state/index.html). Use `Modifier.imePadding()` when the list above should shrink as the keyboard rises, or read `insets.bottom(WindowInsetsType.Ime)` inside `Modifier.offset { }` to move a floating bar in the placement phase without re-laying out siblings.
