@@ -257,6 +257,14 @@ internal object VaultMeta {
             else -> fieldName.replace('_', ' ').replaceFirstChar { it.uppercaseChar() }
         }
 
+    /** [value] as it is printed on the card or paper: a card number in fours. Copying keeps it whole. */
+    fun displayValue(fieldName: String, value: String): String =
+        if (fieldName == "number" && value.length > 4 && value.all { it in '0'..'9' }) {
+            value.chunked(4).joinToString(" ")
+        } else {
+            value
+        }
+
     /** Returns `true` for high-sensitivity fields masked during text entry in the editor. */
     fun isSecretInputField(fieldName: String): Boolean =
         fieldName == "password" || fieldName == "cvv" || fieldName == "id_number"
@@ -317,30 +325,25 @@ internal object VaultMeta {
         val item = itemLabels[entry.itemId] ?: entry.itemId
         val agent = entry.agentId?.let { ravenNames[it] ?: it }
         val fieldsText =
-            if (entry.fields.isEmpty()) "" else " (${entry.fields.joinToString(", ")})"
+            if (entry.fields.isEmpty()) "" else " (${entry.fields.joinToString(", ", transform = ::fieldLabel)})"
         val targetText =
             entry.target?.takeIf { it.isNotBlank() && it != "ui" }?.let { " on $it" }.orEmpty()
+        val who = agent ?: "a raven"
         return when (entry.outcome) {
             VaultAuditOutcome.Created -> "Added $item to vault"
             VaultAuditOutcome.Updated ->
-                if (agent != null) "Revoked $agent from $item"
-                else "Updated $item"
+                if (agent != null) "Stopped sharing $item with $agent" else "Updated $item"
             VaultAuditOutcome.Deleted -> "Deleted $item from vault"
             VaultAuditOutcome.RevealedInUi -> "Revealed $item$fieldsText"
             VaultAuditOutcome.Substituted ->
-                if (agent != null) "$agent used $item$targetText"
-                else "Used $item$targetText"
-            VaultAuditOutcome.BlockedPolicy ->
-                if (agent != null) "Blocked $agent from $item (policy)"
-                else "Blocked access to $item (policy)"
+                if (agent != null) "$agent used $item$targetText" else "Used $item$targetText"
+            VaultAuditOutcome.BlockedPolicy -> "Stopped $who using $item: it isn't allowed to"
             VaultAuditOutcome.BlockedTarget ->
-                if (agent != null) "Blocked $agent from $item$targetText (unbound)"
-                else "Blocked access to $item$targetText (unbound)"
+                "Stopped $who using $item$targetText: it doesn't work there"
             VaultAuditOutcome.BlockedTainted ->
-                if (agent != null) "Blocked $agent from $item (untrusted input)"
-                else "Blocked access to $item (untrusted input)"
+                "Stopped $who using $item: it had read something you didn't write"
             VaultAuditOutcome.BiometricFailed ->
-                "Biometric unlock failed for $item"
+                "Couldn't unlock $item: it wasn't confirmed"
         }
     }
 }

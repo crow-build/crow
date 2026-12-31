@@ -1,12 +1,10 @@
 package crow.raven.safety
 
-import android.graphics.drawable.Drawable
 import android.os.Build
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
-import crow.lens.LensRadius
 import crow.lens.ListGroup
 import crow.lens.ListRow
 import crow.lens.SwitchRow
@@ -27,19 +25,14 @@ import crow.symbols.rounded.Notifications
 import crow.system.SpecialAccess
 import crow.system.permissions
 import crow.ui.Alignment
-import crow.ui.Box
 import crow.ui.Icon
-import crow.ui.Image
 import crow.ui.Modifier
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Symbol
 import crow.ui.Text
-import crow.ui.background
 import crow.ui.contentDescription
 import crow.ui.dp
-import crow.ui.fillMaxSize
 import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.size
@@ -204,7 +197,7 @@ internal fun NotificationAccessScreen(
                         title = app.label,
                         checked = app.packageName in access.allowedPackages.value,
                         onCheckedChange = { allow(app, it) },
-                        leading = { AppIcon(app.packageName, access) },
+                        leading = { AppIcon(app.packageName, access::loadIcon) },
                     )
                 }
         }
@@ -260,22 +253,6 @@ private fun AccessGroup(
 @Ui
 private fun RowIcon(@Once symbol: Symbol) {
     Icon(symbol, size = 22.dp, tint = Lens.colors.mutedForeground, contentDescription = null)
-}
-
-/** An app's launcher icon, with a plain tile while it loads and when it has none. */
-@Ui
-private fun AppIcon(@Once packageName: String, @Once access: NotificationAccessStore) {
-    val icon = signal<Drawable?>(null)
-    currentCoroutineScope().launch { icon.value = access.loadIcon(packageName) }
-    Box(
-        Modifier.size(30.dp)
-            .background(
-                if (icon.value == null) Lens.colors.secondaryFill else 0,
-                RoundedCornerShape(LensRadius.xs),
-            )
-    ) {
-        Image(icon.value, contentDescription = null, modifier = Modifier.fillMaxSize())
-    }
 }
 
 @Ui
