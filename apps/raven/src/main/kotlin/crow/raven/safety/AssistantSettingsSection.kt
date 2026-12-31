@@ -4,8 +4,7 @@ import crow.lens.Badge
 import crow.lens.BadgeVariant
 import crow.lens.Lens
 import crow.lens.ListGroup
-import crow.lens.ListRow
-import crow.lens.Switch
+import crow.lens.SwitchRow
 import crow.raven.data.ChatSettings
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
@@ -41,15 +40,12 @@ internal const val ASSISTANT_PRIVACY_FOOTER: String =
     "Text from secure screens and password, card, or PIN fields is never read, and screenshots are never taken."
 
 /**
- * Dedicated **ASSISTANT** settings group inside `SettingsScreen` (`RAVEN-R8.md` §4.2–4.3, decision
+ * The assistant group on Settings' Digital assistant page (`RAVEN-R8.md` §4.2–4.3, decision
  * 10C):
  * - `"Digital assistant"` row reflecting `permissions.special(SpecialAccess.AssistantRole)`
  *   (`On`/`Off`) and opening Android's Digital assistant settings.
- * - `"Include screen text when invoked"` switch persisted in [ChatSettings.includeScreenText]
+ * - `"Include screen text"` switch persisted in [ChatSettings.includeScreenText]
  *   (default OFF).
- *
- * Kept in its own `ListGroup` below `SAFETY & PERMISSIONS` so [ASSISTANT_PRIVACY_FOOTER] sits
- * directly under the two assistant controls instead of sharing the Simple/Strict scope footer.
  */
 @Ui
 internal fun AssistantSettingsSection(
@@ -61,7 +57,6 @@ internal fun AssistantSettingsSection(
     }
 
     ListGroup(
-        header = "ASSISTANT",
         footer = ASSISTANT_PRIVACY_FOOTER,
     ) {
         Row(
@@ -121,17 +116,12 @@ internal fun AssistantSettingsSection(
                 .height(0.5f.dp)
                 .background(Lens.colors.separator)
         )
-        ListRow(
-            title = "Include screen text when invoked",
-            subtitle = "Attach visible text from the current screen as a dismissible tag",
+        SwitchRow(
+            title = "Include screen text",
+            subtitle = "Attach the text on your screen when you open Raven this way. You can remove it before you send.",
+            checked = settings.includeScreenText.value,
+            onCheckedChange = { settings.includeScreenText.value = it },
             divider = false,
-            trailing = {
-                Switch(
-                    modifier = Modifier.contentDescription("Include screen text when invoked"),
-                    checked = settings.includeScreenText.value,
-                    onCheckedChange = { settings.includeScreenText.value = it },
-                )
-            },
         )
     }
 }

@@ -8,7 +8,6 @@ import crow.agent.PrivacyReceipt
 import crow.genui.GenUiSpec
 import crow.lens.AlertDialog
 import crow.lens.Button
-import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
 import crow.lens.Lens
 import crow.raven.backend.Transcriber
@@ -16,6 +15,8 @@ import crow.raven.backend.WhisperTranscriber
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.StatusBarGlass
+import crow.raven.connect.ConnectOpenRouter
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
@@ -24,6 +25,7 @@ import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.ravens.RavenAvatar
 import crow.raven.ravens.Ravens
 import crow.raven.safety.PrivacyReceiptSheet
+import crow.raven.settings.SettingsPage
 import crow.runtime.LocalAppHost
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
@@ -57,6 +59,7 @@ import crow.ui.LazyListState
 import crow.ui.Modifier
 import crow.ui.PaddingValues
 import crow.ui.Row
+import crow.ui.ScrollState
 import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.StickToBottomState
@@ -82,6 +85,7 @@ import crow.ui.plus
 import crow.ui.size
 import crow.ui.statusBarsPadding
 import crow.ui.stickToBottom
+import crow.ui.verticalScroll
 import crow.ui.weight
 import crow.ui.widthIn
 import crow.ui.windowInsets
@@ -101,6 +105,7 @@ internal fun ConversationScreen(
     @Once ravens: Ravens,
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
+    @Once connector: OpenRouterConnector,
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once composerFocus: Read<ComposerFocusRequest?>? = null,
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
@@ -114,7 +119,7 @@ internal fun ConversationScreen(
     @Once onConsumeShareAttachment: () -> Unit = {},
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
-    @Once onOpenSettings: () -> Unit,
+    @Once onOpenSettings: (SettingsPage) -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
     /** Turns a Whisper recording into text; `null` uses Whisper on fal with [keys]' fal key. */
     @Once transcriber: Transcriber? = null,
@@ -168,8 +173,8 @@ internal fun ConversationScreen(
                     onMic()
                 }
             }
-            DictationProblemAction.UseWhisper,
-            DictationProblemAction.AddFalKey -> onOpenSettings()
+            DictationProblemAction.UseWhisper -> onOpenSettings(SettingsPage.PicturesAndVoice)
+            DictationProblemAction.AddFalKey -> onOpenSettings(SettingsPage.Connections)
         }
     }
 
@@ -318,8 +323,9 @@ internal fun ConversationScreen(
                         },
                         // Cards copy as their fallback text, never as raw JSON lines.
                         onCopy = { context.copyToClipboard(GenUiSpec.extractFallbackText(msg.text.peek())) },
-                        onOpenSettings = onOpenSettings,
+                        onOpenSettings = { onOpenSettings(SettingsPage.Connections) },
                         onOpenImage = onOpenImage,
+                        onOpenLink = { url -> state.openLink(msg, url) },
                         onAnswer = { approved, duration ->
                             haptics.perform(HapticType.Light)
                             state.answer(approved, duration)
@@ -349,7 +355,13 @@ internal fun ConversationScreen(
                 raven = raven.value,
                 settings = settings,
                 keys = keys,
-                onOpenSettings = onOpenSettings,
+                connector = connector,
+                bottomPadding = composerHeightPx,
+                onSuggestion = { text ->
+                    haptics.perform(HapticType.Selection)
+                    composer.setText(text)
+                    composerFocusRequester.requestFocus()
+                },
             )
         }
 
@@ -466,20 +478,51 @@ internal fun ConversationScreen(
     }
 }
 
+/** Things to try first, shown until the first message. Tapping one writes it in the composer. */
+private val STARTERS =
+    listOf(
+        "Remind me to stretch in an hour",
+        "Help me plan a weekend trip",
+        "What can you do for me?",
+    )
+
 /**
- * A conversation with no messages yet: the raven says hello (a chat from before ravens just asks),
- * with a way to the key when there isn't one yet.
+ * A conversation with no messages yet: the raven says hello (a chat from before ravens just asks).
+ * Without an OpenRouter account it offers to connect one; with one, a few things to try.
  */
 @Ui
 private fun EmptyConversationPrompt(
     raven: AgentProfile?,
     @Once settings: ChatSettings,
     @Once keys: ChatKeys,
-    @Once onOpenSettings: () -> Unit,
+    @Once connector: OpenRouterConnector,
+    @Once bottomPadding: Read<Int>,
+    @Once onSuggestion: (String) -> Unit,
 ) {
-    Box(Modifier.fillMaxSize().padding(horizontal = 32.dp), contentAlignment = Alignment.Center) {
+    val density = displayDensity()
+    val needsAccount = derived {
+        settings.backend.value == BackendMode.OpenRouter && !keys.openRouter.hasKey.value
+    }
+    // The room left between the top bar and the composer, which rides the keyboard: with the
+    // keyboard up the content stays above it, and scrolls if it doesn't fit.
+    val room =
+        windowInsets().asPaddingValues(WindowInsetsType.SystemBars or WindowInsetsType.Ime) +
+            object : PaddingValues {
+                override val start: Dp
+                    get() = 32.dp
+
+                override val end: Dp
+                    get() = 32.dp
+
+                override val top: Dp
+                    get() = 64.dp
+
+                override val bottom: Dp
+                    get() = (bottomPadding.value / density).dp
+            }
+    Box(Modifier.fillMaxSize().padding(room), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 300.dp),
+            Modifier.widthIn(max = 320.dp).verticalScroll(ScrollState()).padding(vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -492,25 +535,31 @@ private fun EmptyConversationPrompt(
                 )
             }
             Text(
-                text = "What can I help with?",
+                text =
+                    if (needsAccount.value) "Connect an OpenRouter account and I can answer. You pay OpenRouter for what you use."
+                    else "What can I help with?",
                 style =
                     (if (raven != null) Lens.typography.body else Lens.typography.title2).copy(
                         textAlign = TextAlign.Center
                     ),
                 color = if (raven != null) Lens.colors.mutedForeground else Lens.colors.foreground,
             )
-            if (settings.backend.value == BackendMode.OpenRouter && !keys.openRouter.hasKey.value) {
-                Text(
-                    text = "Add your OpenRouter key to start.",
-                    style = Lens.typography.subheadline.copy(textAlign = TextAlign.Center),
-                    color = Lens.colors.mutedForeground,
-                )
-                Button(
-                    onClick = onOpenSettings,
-                    variant = ButtonVariant.Outline,
-                    size = ButtonSize.Sm,
+            if (needsAccount.value) {
+                ConnectOpenRouter(connector, Modifier.padding(top = 4.dp))
+            } else {
+                Column(
+                    Modifier.fillMaxWidth().padding(top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text("Open Settings")
+                    for (starter in STARTERS) {
+                        Button(
+                            onClick = { onSuggestion(starter) },
+                            variant = ButtonVariant.Outline,
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(starter)
+                        }
+                    }
                 }
             }
         }

@@ -1,8 +1,5 @@
 package crow.raven
 
-import android.content.ActivityNotFoundException
-import android.content.Intent
-import android.net.Uri
 import crow.agent.AgentDirectory
 import crow.agent.Capability
 import crow.agent.FileScopeStore
@@ -25,6 +22,7 @@ import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
 import crow.raven.backend.FalImageBackend
 import crow.raven.backend.OpenRouterBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationState
 import crow.raven.conversation.TurnRunner
 import crow.raven.data.ChatKeys
@@ -58,6 +56,7 @@ import crow.system.SpecialAccess
 import crow.system.assistant
 import crow.system.permissions
 import crow.ui.node.androidContext
+import crow.ui.openUrl
 import crow.ui.secrets
 import java.io.File
 
@@ -70,6 +69,7 @@ public interface RavenGraph {
     public val store: ReactiveStore
     public val settings: ChatSettings
     public val keys: ChatKeys
+    public val connector: OpenRouterConnector
     public val images: ImageStore
     public val conversation: ConversationState
     public val models: ModelCatalog
@@ -139,6 +139,11 @@ public fun chatKeys(process: ProcessHost): ChatKeys =
         openRouter = SecretApiKeyStore(process.secrets, OPENROUTER_KEY),
         fal = SecretApiKeyStore(process.secrets, FAL_KEY),
     )
+
+/** Signs in to OpenRouter in the browser; it outlives the window the browser covers. */
+@Provides(App::class)
+public fun openRouterConnector(keys: ChatKeys, process: ProcessHost): OpenRouterConnector =
+    OpenRouterConnector(keys.openRouter, process.owner.coroutineScope)
 
 @Provides(App::class)
 public fun chatBackends(): ChatBackends =
@@ -353,17 +358,7 @@ public fun conversationState(
         ravenReplies,
         isRavenConversation = { Ravens.ravenIdOf(it) != null },
         // A card's link opens in the browser; a card only ever offers https:// (`RAVEN-R10.md` §5).
-        openUrl = { url ->
-            if (androidContext != null) {
-                try {
-                    androidContext.startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse(url)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    )
-                } catch (_: ActivityNotFoundException) {
-                    // No browser or handler available; stay in the conversation.
-                }
-            }
-        },
+        openUrl = { url -> androidContext?.openUrl(url) },
         cardScope = process.owner.coroutineScope,
     )
 }

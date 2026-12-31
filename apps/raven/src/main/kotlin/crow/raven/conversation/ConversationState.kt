@@ -47,6 +47,9 @@ public class ConversationState(
     /** The live cards for [message]'s reply text ([ReplyCards]). */
     internal fun cardsFor(message: LiveMessage, tainted: Boolean): LensGenUiCards = cards.cardsFor(message, tainted)
 
+    /** Opens a link tapped in [message]'s text, asking first when the reply read outside content. */
+    internal fun openLink(message: LiveMessage, url: String): Unit = cards.openLink(message, url)
+
     /** Does the confirmed card action, or drops it when [confirmed] is `false`. */
     public fun answerCard(confirmed: Boolean) {
         val request = cardConfirm.peek() ?: return

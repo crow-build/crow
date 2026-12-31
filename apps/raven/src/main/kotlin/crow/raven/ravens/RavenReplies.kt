@@ -1575,7 +1575,7 @@ public class RavenReplies(
                     initialStatus = MessageStatus.Error,
                     initialErrorKind = ChatErrorKind.MissingKey,
                     initialErrorMessage =
-                        "Add your OpenRouter API key in Settings, or switch to FakeBackend for offline testing.",
+                        "Connect your OpenRouter account to get replies.",
                 )
             persistMessage(failed, flush = true)
             notifyAttached(failed)

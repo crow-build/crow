@@ -90,9 +90,7 @@ class RavenR8a2SensitiveFilterTest {
                 .use { app ->
                     app.settle()
                     app.find("In web pages and other outside text, before a model reads it")
-                    // The row title has the same text; tap the switch, which carries it as its label.
-                    val switch = app.findAll { it.contentDescription == "Hide 2FA codes and money amounts" }.single()
-                    val tapSwitch = { app.tap((switch.left + switch.right) / 2, (switch.top + switch.bottom) / 2) }
+                    val tapSwitch = { app.tap("Hide 2FA codes and money amounts") }
                     tapSwitch()
                     app.settle()
                     assertFalse(settings.hideSensitive.peek())

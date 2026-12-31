@@ -32,6 +32,7 @@ import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.settings.SettingsPage
 import crow.raven.timers.RavenTimers
 import crow.raven.timers.TimerFormatting
 import crow.runtime.TestProcessHost
@@ -536,7 +537,7 @@ class RavenR6cTimersTest {
 
         createHarness(provider, exactAllowed = true).use { h ->
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = h.process) {
-                    RavenRoot(h.graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(h.graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Notifications))
                 }
                 .use { app ->
                     app.settle()

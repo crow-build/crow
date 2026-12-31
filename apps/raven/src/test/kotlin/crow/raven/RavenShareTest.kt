@@ -450,7 +450,7 @@ class RavenShareTest {
                 }
                 .use { app ->
                     app.settle()
-                    assertNotNull(app.findOrNull("Theme color"), "Expected Settings initial route")
+                    assertNotNull(app.findOrNull("About Raven"), "Expected Settings initial route")
 
                     // 1. Direct Share to Muninn pops Settings, opens Muninn's chat, focuses composer.
                     fakeShares.send(
@@ -469,7 +469,7 @@ class RavenShareTest {
                                 null
                     }
                     app.settle()
-                    assertNull(app.findOrNull("Theme color"), "Direct Share must pop back stack to Home")
+                    assertNull(app.findOrNull("About Raven"), "Direct Share must pop back stack to Home")
                     assertTrue(
                         "raven:$specialistId" in fakeShortcuts.usedIds,
                         "Direct Share must report shortcut usage",

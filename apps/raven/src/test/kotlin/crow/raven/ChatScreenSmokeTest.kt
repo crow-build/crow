@@ -27,6 +27,7 @@ import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
 import crow.raven.data.MediaRepository
 import crow.raven.data.ThemeMode
+import crow.raven.settings.SettingsPage
 import crow.raven.models.ModelCatalog
 import crow.raven.ravens.Ravens
 import crow.signals.subscriberCount
@@ -72,7 +73,7 @@ class ChatScreenSmokeTest {
                 )
             }
         headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                RavenRoot(graph, initialRoute = ChatRoute.Settings)
+                RavenRoot(graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Replies))
             }
             .use { app ->
                 app.settle()
@@ -104,7 +105,7 @@ class ChatScreenSmokeTest {
                 app.settle()
 
                 assertEquals("anthropic/claude-opus-5.5", graph.settings.modelId.peek())
-                assertNotNull(onScreen("OPENROUTER API KEY"), "picking goes back to Settings")
+                assertNotNull(onScreen("THINKING"), "picking goes back to Settings")
                 assertNotNull(onScreen("anthropic/claude-opus-5.5"), "which shows the new model")
             }
     }
@@ -352,26 +353,17 @@ class ChatScreenSmokeTest {
                 // back.
                 tapVisible("Settings")
                 app.settle()
-                assertNotNull(onScreen("OPENROUTER API KEY"))
-                assertNotNull(onScreen("GPT-6 Luna"))
-                assertNotNull(onScreen("FAL API KEY"))
-                // The appearance controls are further down Settings: scroll until they're well
-                // inside the screen.
-                fun scrollTo(text: String, maxBottom: Float = 760f) {
-                    repeat(6) {
-                        val r = onScreen(text)
-                        if (
-                            r != null &&
-                                r.top / app.density > 140f &&
-                                r.bottom / app.density < maxBottom
-                        )
-                            return
-                        app.drag(200f, 700f, 200f, 300f)
-                        app.settle()
-                    }
-                    error("couldn't scroll \"$text\" into view")
-                }
-                scrollTo("Teal theme color")
+                assertNotNull(onScreen("Connect an account to start"), "each row says what it's set to")
+                assertNotNull(onScreen("GPT-6 Luna · High effort"))
+                tapVisible("Connections")
+                app.settle()
+                assertNotNull(onScreen("Connect with OpenRouter"))
+                assertNotNull(onScreen("Get a key"))
+                assertTrue(app.back())
+                app.settle()
+
+                tapVisible("Appearance")
+                app.settle()
                 tapVisible("Light")
                 app.settle()
                 assertEquals(ThemeMode.Light, settings.theme.peek())
@@ -381,24 +373,15 @@ class ChatScreenSmokeTest {
                 tapVisible("Frosted")
                 app.settle()
                 assertEquals(GlassLook.Frosted, settings.glass.peek())
+                assertTrue(app.back())
+                app.settle()
+                assertNotNull(onScreen("Light · Teal"), "a row follows its page")
+
                 // Drag it away from mid-screen, iOS-style (the edge belongs to the system on
                 // Android 13).
-                // Start on plain text: a segmented control under the finger keeps a horizontal
-                // drag.
-                // The last thing on the page: at the end of the scroll it sits low, above the nav
-                // bar.
-                scrollTo("FakeBackend streams canned replies", maxBottom = 870f)
-                val plain =
-                    checkNotNull(onScreen("FakeBackend streams canned replies")) {
-                        "Debug footer not on screen"
-                    }
-                val y = plain.exactCenterY() / app.density
-                app.fling(120f, y, 400f, y)
+                app.fling(120f, 780f, 400f, 780f)
                 app.settle()
-                assertNull(
-                    onScreen("OPENROUTER API KEY"),
-                    "a drag from mid-screen dismisses Settings",
-                )
+                assertNull(onScreen("About Raven"), "a drag from mid-screen dismisses Settings")
                 assertNotNull(onScreen("New raven"), "back from Settings shows the ravens again")
             }
 

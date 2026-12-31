@@ -20,6 +20,7 @@ import crow.lens.agent.LensGenUiCards
 import crow.lens.agent.MessageStatusIndicator
 import crow.lens.agent.ReasoningBlock
 import crow.lens.agent.TraceRow
+import crow.markdown.MarkdownCallbacks
 import crow.markdown.MarkdownComponents
 import crow.markdown.RemoteImagePolicy
 import crow.raven.data.ChatErrorKind
@@ -79,6 +80,8 @@ internal fun MessageRow(
     @Once onCopy: () -> Unit,
     @Once onOpenSettings: () -> Unit,
     @Once onOpenImage: (MediaItem) -> Unit,
+    /** Opens a link in the reply's text. */
+    @Once onOpenLink: (url: String) -> Unit = {},
     /** Answers the approval the reply waits for ([LiveMessage.approval]). */
     @Once onAnswer: (approved: Boolean, grantDuration: GrantDuration) -> Unit = { _, _ -> },
     @Once onStartFresh: () -> Unit = {},
@@ -110,6 +113,7 @@ internal fun MessageRow(
             )
         }
     } else {
+        val links = MarkdownCallbacks(onLinkClick = onOpenLink)
         // Not while a step runs (or waits on the person's approval, or resumes after a kill): its
         // row says what's happening.
         val thinkingLive by {
@@ -203,6 +207,7 @@ internal fun MessageRow(
                         text = message.text.value,
                         isStreaming = message.status.value == MessageStatus.Streaming,
                         components = RavenMarkdownComponents,
+                        callbacks = links,
                         genUi = cards?.invoke(true),
                     )
                 } else {
@@ -210,6 +215,7 @@ internal fun MessageRow(
                         text = message.text.value,
                         isStreaming = message.status.value == MessageStatus.Streaming,
                         components = RavenMarkdownComponents,
+                        callbacks = links,
                         genUi = cards?.invoke(false),
                     )
                 }
@@ -452,7 +458,7 @@ private fun InlineMessageNotice(
                     variant = ButtonVariant.Outline,
                     size = ButtonSize.Sm,
                 ) {
-                    Text("Settings")
+                    Text("Connections")
                 }
             }
         }

@@ -116,7 +116,7 @@ public class TurnRunner(
         if (mode == BackendMode.OpenRouter && key.isBlank()) {
             reply.fail(
                 ChatErrorKind.MissingKey,
-                "Add your OpenRouter API key in Settings, or switch to FakeBackend for offline testing.",
+                "Connect your OpenRouter account to get replies.",
             )
             return
         }

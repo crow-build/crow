@@ -50,7 +50,8 @@ import crow.raven.safety.CapabilityMeta
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.PhonePermissions
 import crow.raven.safety.ReactiveScopeStore
-import crow.raven.settings.SettingsScreen
+import crow.raven.settings.SettingsPage
+import crow.raven.settings.SettingsPageScreen
 import crow.runtime.TestProcessHost
 import crow.signals.flush
 import crow.signals.signal
@@ -845,14 +846,14 @@ class RavenR8c2AssistantTest {
             headless(widthDp = 411, heightDp = 3600, density = 1f, processHost = process) {
                     LensTheme(dark = true) {
                         if (showSettings.value) {
-                            SettingsScreen(
+                            SettingsPageScreen(
+                                page = SettingsPage.Assistant,
                                 settings = graph.settings,
                                 keys = graph.keys,
+                                connector = graph.connector,
                                 models = graph.models,
                                 ravens = graph.ravens,
                                 reactiveScopes = graph.reactiveScopes,
-                                onOpenModels = {},
-                                onOpenPermissions = {},
                                 onBack = {},
                             )
                         }
@@ -883,9 +884,10 @@ class RavenR8c2AssistantTest {
                         findNodeByContentDescription(app, "Digital assistant")?.stateDescription?.toString(),
                     )
 
-                    // Switch "Include screen text when invoked" starts OFF, toggles ON and updates assistant.
+                    // The "Include screen text" row is one switch: it starts off, and a tap turns
+                    // it on for the assistant too.
                     val switchNode =
-                        assertNotNull(findNodeByContentDescription(app, "Include screen text when invoked"))
+                        assertNotNull(collectSemanticsNodes(app).singleOrNull { it.isCheckable })
                     val switchRect = Rect()
                     switchNode.getBoundsInScreen(switchRect)
                     assertTrue(
@@ -894,7 +896,7 @@ class RavenR8c2AssistantTest {
                     )
                     assertFalse(graph.settings.includeScreenText.peek())
                     assertFalse(fakeAssistant.screenTextEnabled)
-                    tapByContentDescription(app, "Include screen text when invoked")
+                    app.tap("Include screen text")
                     app.settle()
                     assertTrue(graph.settings.includeScreenText.peek())
                     assertTrue(fakeAssistant.screenTextEnabled)

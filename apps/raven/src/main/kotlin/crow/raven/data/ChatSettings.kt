@@ -62,7 +62,7 @@ public class ChatSettings(
     public val glass: Signal<GlassLook> =
         store.state(StoreKeys.enum("settings.glass", GlassLook.entries, GlassLook.Liquid))
     public val theme: Signal<ThemeMode> =
-        store.state(StoreKeys.enum("settings.theme", ThemeMode.entries, ThemeMode.Dark))
+        store.state(StoreKeys.enum("settings.theme", ThemeMode.entries, ThemeMode.System))
     public val backend: Signal<BackendMode> =
         store.state(StoreKeys.enum("settings.backend", BackendMode.entries, defaultBackend))
 

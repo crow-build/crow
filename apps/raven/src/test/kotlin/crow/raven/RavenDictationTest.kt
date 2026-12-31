@@ -9,6 +9,7 @@ import android.view.accessibility.AccessibilityNodeProvider
 import crow.agent.AgentDirectory
 import crow.agent.AgentIdentity
 import crow.lens.LensTheme
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.AttachedShareContext
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.ChatSettings
@@ -35,6 +36,8 @@ import java.nio.file.Files
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -77,6 +80,7 @@ class RavenDictationTest {
                                 ravens = ravens,
                                 settings = chat.settings,
                                 keys = chat.keys,
+                                connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                                 onOpenRavens = {},
                                 onOpenMedia = {},
                                 onOpenSettings = {},

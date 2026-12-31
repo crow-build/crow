@@ -15,6 +15,8 @@ import crow.raven.conversation.ConversationScreen
 import crow.raven.conversation.ShareAttachments
 import crow.raven.data.BackendMode
 import crow.raven.data.MediaItem
+import crow.raven.data.MessageRole
+import crow.raven.data.MessageStatus
 import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
 import crow.raven.media.MediaScreen
@@ -34,6 +36,8 @@ import crow.raven.safety.NotificationAccessScreen
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.VaultItemEditorScreen
 import crow.raven.safety.VaultScreen
+import crow.raven.settings.SettingsPage
+import crow.raven.settings.SettingsPageScreen
 import crow.raven.settings.SettingsScreen
 import crow.runtime.AppHost
 import crow.runtime.BackStack
@@ -49,6 +53,7 @@ import crow.runtime.currentEntry
 import crow.runtime.onBack
 import crow.signals.Read
 import crow.signals.currentCoroutineScope
+import crow.signals.derived
 import crow.signals.effect
 import crow.signals.onCleanup
 import crow.signals.renderEffect
@@ -71,6 +76,7 @@ import crow.ui.fillMaxSize
 import crow.ui.focusController
 import crow.ui.interactiveNavGesture
 import crow.ui.spatialTransition
+import crow.ui.systemDarkTheme
 import crow.ui.wallpaperColor
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Job
@@ -89,6 +95,9 @@ public sealed interface ChatRoute {
     public data object AboutYou : ChatRoute
 
     public data object Settings : ChatRoute
+
+    /** One of Settings' pages. */
+    public data class SettingsSection(val page: SettingsPage) : ChatRoute
 
     /** Every OpenRouter model, to pick the one replies use. */
     public data object Models : ChatRoute
@@ -459,11 +468,16 @@ public fun RavenRoot(
                 }
             }
     }
-    // Request POST_NOTIFICATIONS once on a raven's first foreground run so background replies
-    // and approval alerts can reach the shade later (`RAVEN-R6.md` §5).
-    renderEffect({ conversation.isStreaming.value }) { streaming, _ ->
-        val openConv = conversation.activeConversationId.peek()
-        if (streaming && openConv != null && Ravens.ravenIdOf(openConv) != null) {
+    // Ask for notifications once, after a raven's first new reply: the person has seen what it does,
+    // and the dialog doesn't cover the reply being written (`RAVEN-R6.md` §5).
+    val finishedReply = derived {
+        val last = conversation.messages.value.lastOrNull()
+        val done = last?.role == MessageRole.Assistant && last.status.value == MessageStatus.Complete
+        conversation.activeConversationId.value to last?.id?.takeIf { done }
+    }
+    renderEffect({ finishedReply.value }) { (openConv, reply), previous ->
+        val isNew = previous?.first == openConv && previous?.second != reply
+        if (isNew && reply != null && openConv != null && Ravens.ravenIdOf(openConv) != null) {
             requestNotificationPermissionIfNeeded(
                 appHost = appHost,
                 process = processHost,
@@ -482,11 +496,19 @@ public fun RavenRoot(
         _ ->
         if (id != null && none) conversation.open(Ravens.conversationId(id))
     }
-    SystemBars(darkIcons = settings.theme.value == ThemeMode.Light)
+    val systemDark = systemDarkTheme()
+    val dark = derived {
+        when (settings.theme.value) {
+            ThemeMode.System -> systemDark.value
+            ThemeMode.Light -> false
+            ThemeMode.Dark -> true
+        }
+    }
+    SystemBars(darkIcons = !dark.value)
 
     val wallpaper = wallpaperColor()
     LensTheme(
-        dark = settings.theme.value == ThemeMode.Dark,
+        dark = dark.value,
         accent = resolveAccent(settings.accent.value, wallpaper.value),
         glass = settings.glass.value.lens(),
     ) {
@@ -529,6 +551,7 @@ public fun RavenRoot(
                                 onDismissShareImage = ::dismissShareImage,
                                 onConsumeShareAttachment = { attachedShare.value = null },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
+                                onOpenSettingsPage = { page -> stack.push(ChatRoute.SettingsSection(page)) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
                                 onEditRaven = { id -> stack.push(ChatRoute.EditRaven(id)) },
                                 onAboutYou = { stack.push(ChatRoute.AboutYou) },
@@ -576,6 +599,18 @@ public fun RavenRoot(
                                 SettingsScreen(
                                     settings = settings,
                                     keys = graph.keys,
+                                    models = graph.models,
+                                    onOpen = { page -> stack.push(ChatRoute.SettingsSection(page)) },
+                                    onBack = { stack.pop() },
+                                )
+                            }
+                        is ChatRoute.SettingsSection ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(navTransition)) {
+                                SettingsPageScreen(
+                                    page = route.page,
+                                    settings = settings,
+                                    keys = graph.keys,
+                                    connector = graph.connector,
                                     models = graph.models,
                                     ravens = ravens,
                                     reactiveScopes = graph.reactiveScopes,
@@ -733,6 +768,7 @@ internal fun HomePager(
     @Once onDismissShareImage: (String) -> Unit = {},
     @Once onConsumeShareAttachment: () -> Unit = {},
     @Once onOpenSettings: () -> Unit,
+    @Once onOpenSettingsPage: (SettingsPage) -> Unit = {},
     @Once onOpenImage: (MediaItem) -> Unit,
     @Once onEditRaven: (String?) -> Unit,
     @Once onAboutYou: () -> Unit,
@@ -774,6 +810,7 @@ internal fun HomePager(
                 ravens = graph.ravens,
                 settings = graph.settings,
                 keys = graph.keys,
+                connector = graph.connector,
                 approvalFocus = approvalFocus,
                 composerFocus = composerFocus,
                 screenAttachment = screenAttachment,
@@ -784,7 +821,7 @@ internal fun HomePager(
                 onConsumeShareAttachment = onConsumeShareAttachment,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
-                onOpenSettings = onOpenSettings,
+                onOpenSettings = onOpenSettingsPage,
                 onOpenImage = onOpenImage,
             )
         } else {

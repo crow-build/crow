@@ -34,6 +34,7 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -54,6 +55,7 @@ import crow.raven.safety.ActivityLogScreen
 import crow.raven.safety.CapabilityMeta
 import crow.raven.safety.PermissionsMatrixScreen
 import crow.raven.safety.ReactiveScopeStore
+import crow.raven.settings.SettingsPage
 import crow.runtime.TestProcessHost
 import crow.signals.effect
 import crow.signals.flush
@@ -78,6 +80,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -88,7 +91,7 @@ import org.robolectric.annotation.Config
  * Headless UI, integration, ordering, accessibility, and reactive-leak tests for Raven slice R7a2:
  * - Approval card grant durations (`Once` / `For this task` / `Always` only for clean `ScopeGrant`;
  *   tainted, `AlwaysAsk`, and `PhonePoolMissing` stay `Once`/Deny; notification stays Review/Deny).
- * - Simple vs Strict settings mode + one-tap "Reset all specialists to Ask" (primary kept).
+ * - Simple vs Strict settings mode + one-tap "Make my other ravens ask first" (primary kept).
  * - One-card scope confirmation on raven creation + write-before-publish ordering (never raced by
  *   `RavenReplies` Simple-default seeding).
  * - "Who can do what" matrix (6 active R7 capabilities only, By raven / By capability filters,
@@ -298,7 +301,7 @@ class RavenR7a2Test {
         }
     }
 
-    // --- 2. Settings Simple/Strict + one-tap "Reset all specialists to Ask" ----------------------
+    // --- 2. Settings Simple/Strict + one-tap "Make my other ravens ask first" ----------------------
 
     @Test
     fun settingsSimpleStrictAndResetAllSpecialistsKeepPrimaryUntouched() {
@@ -318,12 +321,12 @@ class RavenR7a2Test {
             assertEquals(CapabilityGrantState.Allowed, graph.scopes.grantState(shopping.id, Capability.Timers))
 
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                    RavenRoot(graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Safety))
                 }
                 .use { app ->
                     app.settle()
-                    scrollTo(app, "Reset all specialists to Ask")
-                    assertNotNull(onScreen(app, "SAFETY & PERMISSIONS"))
+                    scrollTo(app, "Make my other ravens ask first")
+                    assertNotNull(onScreen(app, "RAVENS"))
                     assertNotNull(onScreen(app, "Who can do what"))
 
                     // Switch to Strict -> persists in ChatSettings; existing ravens keep their scopes.
@@ -337,7 +340,7 @@ class RavenR7a2Test {
                     )
 
                     // Tap one-tap reset -> specialist becomes all Ask, primary keeps PRIMARY_SIMPLE.
-                    tapVisible(app, "Reset all specialists to Ask")
+                    tapVisible(app, "Make my other ravens ask first")
                     awaitUiCondition(app) {
                         graph.scopes.grantState(shopping.id, Capability.Timers) == CapabilityGrantState.Ask
                     }
@@ -348,7 +351,7 @@ class RavenR7a2Test {
                         "Reset all specialists must never reset the primary raven",
                     )
                     // The label follows the reset's write, which lands after the scopes do.
-                    awaitUiCondition(app) { onScreen(app, "Reset 1 specialist to Ask") != null }
+                    awaitUiCondition(app) { onScreen(app, "1 raven now asks first") != null }
                 }
         } finally {
             graph.close()
@@ -688,6 +691,7 @@ class RavenR7a2Test {
                             ravens = ravens,
                             settings = chat.settings,
                             keys = chat.keys,
+                            connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},

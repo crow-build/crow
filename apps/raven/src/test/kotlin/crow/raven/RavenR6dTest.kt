@@ -47,6 +47,7 @@ import crow.raven.notify.approvalDeepLink
 import crow.raven.notify.parseRavenDeepLink
 import crow.raven.ravens.RavenReplies
 import crow.raven.ravens.Ravens
+import crow.raven.settings.SettingsPage
 import crow.runtime.PermissionStatus
 import crow.runtime.TestProcessHost
 import crow.signals.Owner
@@ -795,12 +796,12 @@ class RavenR6dTest {
                 }
                 .use { app ->
                     app.settle()
-                    assertNotNull(onScreen(app, "OPENROUTER API KEY"), "Starts on Settings")
+                    assertNotNull(onScreen(app, "About Raven"), "Starts on Settings")
 
                     // Unknown id is ignored safely: stays on Settings.
                     app.openDeepLink("raven://agent/does-not-exist")
                     app.settle()
-                    assertNotNull(onScreen(app, "OPENROUTER API KEY"))
+                    assertNotNull(onScreen(app, "About Raven"))
 
                     // Deep link to Huginn pops Settings and opens Huginn's conversation.
                     app.openDeepLink("raven://agent/${huginn.id}")
@@ -866,7 +867,7 @@ class RavenR6dTest {
         try {
             // 1. SettingsScreen shows NOTIFICATIONS section, denied banner, level picker, and quiet hours.
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                    RavenRoot(graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Notifications))
                 }
                 .use { app ->
                     app.setPermission(
@@ -1019,12 +1020,12 @@ class RavenR6dTest {
 
                     assertTrue(
                         settings.notificationPermissionPrompted.peek(),
-                        "First foreground raven run must mark permission as prompted",
+                        "A raven's first finished reply must mark permission as prompted",
                     )
                     assertEquals(
                         PermissionStatus.Granted,
                         fakePerms.status(RavenNotifications.POST_NOTIFICATIONS_PERMISSION).peek(),
-                        "First foreground raven run must request POST_NOTIFICATIONS",
+                        "A raven's first finished reply must request POST_NOTIFICATIONS",
                     )
                     awaitCondition { !graph.conversation.isStreaming.peek() }
                 }

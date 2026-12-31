@@ -39,6 +39,7 @@ import crow.lens.LensTheme
 import crow.raven.backend.ChatBackends
 import crow.raven.backend.FakeBackend
 import crow.raven.backend.FakeImageBackend
+import crow.raven.connect.OpenRouterConnector
 import crow.raven.conversation.ConversationScreen
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
@@ -58,6 +59,7 @@ import crow.raven.safety.RESTRICTED_SETTINGS_HINT
 import crow.raven.safety.RavenNotificationAccess
 import crow.raven.safety.ReactiveScopeStore
 import crow.raven.safety.filterAndSortNotificationApps
+import crow.raven.settings.SettingsPage
 import crow.runtime.TestProcessHost
 import crow.signals.Read
 import crow.signals.flush
@@ -87,6 +89,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.junit.runner.RunWith
@@ -535,6 +538,7 @@ class RavenR8b3NotificationsTest {
                             ravens = ravens,
                             settings = chat.settings,
                             keys = chat.keys,
+                            connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},
@@ -648,6 +652,7 @@ class RavenR8b3NotificationsTest {
                             ravens = ravens,
                             settings = chat.settings,
                             keys = chat.keys,
+                            connector = OpenRouterConnector(chat.keys.openRouter, CoroutineScope(Dispatchers.Unconfined)),
                             onOpenRavens = {},
                             onOpenMedia = {},
                             onOpenSettings = {},
@@ -1103,7 +1108,7 @@ class RavenR8b3NotificationsTest {
 
             // Settings -> Safety -> "Notification access" navigates to NotificationAccessScreen.
             headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
-                    RavenRoot(graph = graph, initialRoute = ChatRoute.Settings)
+                    RavenRoot(graph = graph, initialRoute = ChatRoute.SettingsSection(SettingsPage.Safety))
                 }
                 .use { app ->
                     app.settle()

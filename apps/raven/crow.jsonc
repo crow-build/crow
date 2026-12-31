@@ -33,8 +33,9 @@
     ],
     // open_app finds installed apps by name (launcher apps only, never QUERY_ALL_PACKAGES).
     "queryLauncherApps": true,
-    // Notification taps, assistant handoff, and links open a raven or its approval card.
-    "deepLinks": ["raven://agent", "raven://assistant"],
+    // Notification taps, assistant handoff, and links open a raven or its approval card; the browser
+    // comes back through raven://connected after an OpenRouter sign-in.
+    "deepLinks": ["raven://agent", "raven://assistant", "raven://connected"],
     // Static launcher shortcuts (2 statics + up to 2 dynamic conversations = 4-item menu budget).
     "shortcuts": [
       {

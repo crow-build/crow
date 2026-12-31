@@ -143,6 +143,8 @@ public enum class ChatAccent(public val color: Int, public val label: String) {
 
 /** Theme appearance preference stored in Settings. */
 public enum class ThemeMode(public val label: String) {
+    /** Follows the phone. */
+    System("System"),
     Light("Light"),
     Dark("Dark"),
 }
