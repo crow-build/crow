@@ -261,6 +261,56 @@ class ChatScreenSmokeTest {
     }
 
     @Test
+    fun picturesMadeInTheChatOpenFullScreenAndClose() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val mediaDir = Files.createTempDirectory("raven-pictures").toFile()
+        val process = TestProcessHost()
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(ImageStore(MediaRepository(store), mediaDir))
+                replace<Ravens>(ravens())
+            }
+        try {
+            headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) {
+                    RavenRoot(graph)
+                }
+                .use { app ->
+                    app.settle()
+                    // The whole label: a picture's is its prompt, which the message above it repeats.
+                    fun onScreen(text: String): Rect? = visibleBounds(app) { label, _ -> label == text }
+                    fun await(text: String, there: Boolean = true) {
+                        val deadline = System.currentTimeMillis() + 10_000
+                        while ((onScreen(text) != null) != there) {
+                            check(System.currentTimeMillis() < deadline) { "\"$text\": $there" }
+                            app.settle()
+                            Thread.sleep(10)
+                        }
+                    }
+                    // Two, so two image workers decode at once.
+                    for (what in listOf("a red kite", "a blue heron")) {
+                        graph.conversation.send("trigger:image $what")
+                        await(what)
+                    }
+                    tap(app, checkNotNull(onScreen("a blue heron")))
+                    await("Close")
+                    assertTrue(app.back())
+                    await("Close", there = false)
+                    assertNotNull(onScreen("a blue heron"), "back in the chat")
+                }
+        } finally {
+            graph.close()
+            process.close()
+            mediaDir.deleteRecursively()
+        }
+    }
+
+    @Test
     fun startFreshFromTheTopBarLeavesADivider() {
         val store = ReactiveStore(InMemoryStoreBackend())
         val fake = FakeBackend(synchronous = true)
