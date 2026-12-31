@@ -100,7 +100,7 @@ fun SwipeToDismissRow(state: SwipeToDismissState = SwipeToDismissState(), modifi
 fun PullToRefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, state: PullToRefreshState = PullToRefreshState(), threshold: Dp = 80.dp, content: @Ui () -> Unit)
 fun LensScaffold(modifier: Modifier = Modifier, topBar: @Ui () -> Unit = {}, bottomBar: @Ui () -> Unit = {}, content: @Ui (padding: PaddingValues) -> Unit)
 fun NavigationBar(title: String, modifier: Modifier = Modifier, largeTitle: Boolean = true, leading: (@Ui () -> Unit)? = null, trailing: (@Ui () -> Unit)? = null, scrollBehavior: ScrollBehavior = Collapsible())
-fun Sheet(state: SheetState, onDismissRequest: () -> Unit = { state.hide() }, showGrabber: Boolean = true, content: @Ui () -> Unit)
+fun Sheet(state: SheetState, onDismissRequest: () -> Unit = { state.hide() }, showGrabber: Boolean = true, edgeToEdge: Boolean = false, content: @Ui () -> Unit)
 fun LensSheetPresenter(detents: List<SheetDetent> = listOf(SheetDetent.Medium, SheetDetent.Large), dismissible: Boolean = true, showGrabber: Boolean = true, content: @Ui () -> Unit)
 fun Menu(open: Boolean, anchor: AnchorRef, onDismissRequest: () -> Unit, alignment: PopupAlignment = PopupAlignment.End, content: @Ui () -> Unit)
 fun MenuItem(label: String, onClick: () -> Unit, icon: Symbol? = null, destructive: Boolean = false, modifier: Modifier = Modifier, enabled: Boolean = true, interaction: Interaction = Interaction())

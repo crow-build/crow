@@ -154,12 +154,18 @@ public fun NavigationBar(
  * with a centered grabber that transitions smoothly to a solid Zinc surface at full expansion.
  * Built strictly on core's headless [SheetBase] (drag physics, detents, nested scroll handoff,
  * predictive back, and scrim dismissal).
+ *
+ * [content] stops above the navigation bar. With [edgeToEdge] it reaches the panel's bottom edge
+ * instead, for a list that scrolls under the bar: give that list
+ * `windowInsets().asPaddingValues(WindowInsetsType.NavigationBars)` as its content padding, so its
+ * last row can still be scrolled clear of it.
  */
 @Ui
 public fun Sheet(
     @Once state: SheetState,
     @Once onDismissRequest: () -> Unit = { state.hide() },
     @Once showGrabber: Boolean = true,
+    @Once edgeToEdge: Boolean = false,
     @Once content: @Ui () -> Unit,
 ) {
     val shape = RoundedCornerShape(LensRadius.sheet)
@@ -201,7 +207,8 @@ public fun Sheet(
                     }
                     // The content gets the rest of the panel (bounded, so a list inside can
                     // scroll).
-                    Box(Modifier.fillMaxWidth().weight(1f).navigationBarsPadding()) {
+                    val body = Modifier.fillMaxWidth().weight(1f)
+                    Box(if (edgeToEdge) body else body.navigationBarsPadding()) {
                         LocalContentColor(derived { Lens.colors.label }) { content() }
                     }
                 }
