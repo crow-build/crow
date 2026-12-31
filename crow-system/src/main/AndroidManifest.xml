@@ -15,6 +15,12 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+        <!-- Copies made by shareFile. Not exported: an app reads one only with the grant it was shared with. -->
+        <provider
+            android:name="crow.system.CrowShareFileProvider"
+            android:authorities="${applicationId}.crow-share"
+            android:exported="false"
+            android:grantUriPermissions="true" />
         <receiver
             android:name="crow.system.CrowNotificationReceiver"
             android:exported="false" />

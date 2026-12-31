@@ -241,6 +241,14 @@ public final class crow/ui/ActivityContracts$PickFile : crow/ui/ActivityContract
 	public synthetic fun parseResult (ILandroid/content/Intent;)Ljava/lang/Object;
 }
 
+public final class crow/ui/ActivityContracts$PickImages : crow/ui/ActivityContract {
+	public fun <init> (I)V
+	public synthetic fun createIntent (Ljava/lang/Object;)Landroid/content/Intent;
+	public fun createIntent (Lkotlin/Unit;)Landroid/content/Intent;
+	public synthetic fun parseResult (ILandroid/content/Intent;)Ljava/lang/Object;
+	public fun parseResult (ILandroid/content/Intent;)Ljava/util/List;
+}
+
 public final class crow/ui/ActivityContracts$StartIntent : crow/ui/ActivityContract {
 	public static final field INSTANCE Lcrow/ui/ActivityContracts$StartIntent;
 	public fun createIntent (Landroid/content/Intent;)Landroid/content/Intent;
