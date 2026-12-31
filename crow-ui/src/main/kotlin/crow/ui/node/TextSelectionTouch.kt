@@ -59,6 +59,10 @@ internal class TextSelectionTouch(private val view: CrowView) {
             // telling the selection. Clearing writes state, which a draw must not.
             if (!selection.revalidate()) handler.post { selection.clear(byPerson = false) }
             else {
+                if (revealPending) {
+                    revealPending = false
+                    handler.post { if (active === selection) selection.scrollToSelection(view) }
+                }
                 val now = Rect()
                 if (selection.bounds(now) && now != menuBounds) {
                     menuBounds = now
@@ -98,6 +102,22 @@ internal class TextSelectionTouch(private val view: CrowView) {
         else view.postOnAnimation { scrollFrame(0L) }
     }
 
+    /** A scroll to the selection that waits for the layout its place depends on. */
+    private var revealPending = false
+
+    /**
+     * Scrolls to [selection], which the app just made. Text in a list row that was scrolled to in
+     * the same go is measured but not placed yet: then it happens after the frame that places it.
+     */
+    fun reveal(selection: TextSelectionController) {
+        if (view.isLayoutRequested) {
+            revealPending = true
+            view.invalidate()
+        } else {
+            selection.scrollToSelection(view)
+        }
+    }
+
     fun activate(selection: TextSelectionController) {
         if (active === selection) return
         active?.clear(byPerson = false)
@@ -109,6 +129,7 @@ internal class TextSelectionTouch(private val view: CrowView) {
         if (active !== selection) return
         endDrag()
         active = null
+        revealPending = false
         view.beforeDraw -= followSelection
         hideMenu()
     }

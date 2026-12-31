@@ -49,6 +49,13 @@ public class SelectionContainerState {
         controller?.selectAll(byPerson = false)
     }
 
+    /**
+     * Selects the first place that reads [text], ignoring case, and scrolls up or down to it when
+     * it's out of view: a search result opening on its words. Text split over two [Text]s isn't
+     * found. Returns `false` when it's nowhere here, or not laid out yet.
+     */
+    public fun find(text: String): Boolean = controller?.find(text) == true
+
     /** Selects nothing. */
     public fun clear() {
         controller?.clear(byPerson = false)
@@ -76,8 +83,7 @@ public class SelectionContainerState {
  * select.
  *
  * A container inside another is part of the outer one's selection. The labels of buttons and other
- * clickables aren't selected, nor is
- * anything under [Modifier.disableSelection].
+ * clickables aren't selected, nor is anything under [Modifier.disableSelection].
  */
 @Ui
 public fun SelectionContainer(

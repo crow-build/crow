@@ -176,6 +176,44 @@ internal class TextSelectionController(
         return select(End(first, 0), End(last, last.text.length), byPerson)
     }
 
+    /** Selects the first place that reads [text] and scrolls to it. */
+    fun find(text: String): Boolean {
+        if (text.isEmpty()) return false
+        for (node in texts()) {
+            val at = node.text.indexOf(text, ignoreCase = true)
+            if (at < 0) continue
+            select(End(node, at), End(node, at + text.length), byPerson = false)
+            (container.hostOf(container) as? CrowView)?.textSelectionTouch()?.reveal(this)
+            return true
+        }
+        return false
+    }
+
+    /** Scrolls what's selected to a third of the way down, unless it's in view already. */
+    fun scrollToSelection(view: CrowView) {
+        val at = Rect()
+        if (!bounds(at)) return
+        val pos = IntArray(2)
+        var node = container.parent
+        while (node != null) {
+            if (node.isScrollContainer && !node.scrollsHorizontally) {
+                node.positionInRoot(pos)
+                // Content padding is where a list's bars are, which would cover the text.
+                val list = node as? LazyListNode
+                val top = pos[1] + (list?.padTop ?: 0)
+                val bottom = pos[1] + node.measuredHeight - (list?.padBottom ?: 0)
+                if (at.top < top || at.bottom > bottom) {
+                    val by = at.top - (top + (bottom - top) / 3)
+                    if (by != 0 && node.canScroll(by)) {
+                        view.scrollForDrag(node, by)
+                        at.offset(0, -by)
+                    }
+                }
+            }
+            node = node.parent
+        }
+    }
+
     fun clear(byPerson: Boolean) {
         if (!isActive) return
         for (node in selected) node.setSelection(null, 0, 0)

@@ -321,6 +321,68 @@ class SelectionContainerTest {
     }
 
     @Test
+    fun findSelectsTheWordsAndScrollsToThem() {
+        val list = LazyListState()
+        val stick = StickToBottomState(list)
+        headless(widthDp = 320, heightDp = 400, density = 1f) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize().stickToBottom(stick),
+                    state = list,
+                    contentPadding = PaddingValues(vertical = 60.dp),
+                ) {
+                    item {
+                        SelectionContainer(state = state) {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                For((1..40).toList()) { Text("Paragraph $it") }
+                            }
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertTrue(state.find("paragraph 12"))
+                app.settle()
+                assertEquals("Paragraph 12", state.selectedText.peek())
+                val (_, y) = app.on("Paragraph 12")
+                assertTrue(y in 60f..340f, "in view, clear of the padding: $y")
+
+                val at = list.firstVisibleItemScrollOffset
+                assertTrue(state.find("Paragraph 13"))
+                app.settle()
+                assertEquals(at, list.firstVisibleItemScrollOffset, "already in view: stays put")
+                assertFalse(state.find("Nowhere"))
+            }
+    }
+
+    @Test
+    fun findWaitsForALayoutThatIsStillToCome() {
+        val list = LazyListState()
+        headless(widthDp = 320, heightDp = 400, density = 1f) {
+                LazyColumn(modifier = Modifier.fillMaxSize(), state = list) {
+                    item { Box(Modifier.size(200.dp)) {} }
+                    item {
+                        SelectionContainer(state = state) {
+                            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                                For((1..40).toList()) { Text("Line $it") }
+                            }
+                        }
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                // What a search result does: scroll to the row, then look for the words in it.
+                list.scrollToItem(1)
+                assertTrue(state.find("Line 30"))
+                repeat(4) { app.frame() }
+                app.settle()
+                val (_, y) = app.on("Line 30")
+                assertEquals(400f / 3, y, 20f, "a third of the way down")
+            }
+    }
+
+    @Test
     fun handlesHangOutwardInBothDirections() {
         for (direction in LayoutDirection.entries) {
             val content = if (direction == LayoutDirection.Rtl) "سلام دنیا" else "Hello world"

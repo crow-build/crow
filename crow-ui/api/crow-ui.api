@@ -2508,6 +2508,7 @@ public final class crow/ui/SelectionContainerKt {
 public final class crow/ui/SelectionContainerState {
 	public fun <init> ()V
 	public final fun clear ()V
+	public final fun find (Ljava/lang/String;)Z
 	public final fun getHasSelection ()Z
 	public final fun getSelectedText ()Lcrow/signals/Read;
 	public final fun selectAll ()V

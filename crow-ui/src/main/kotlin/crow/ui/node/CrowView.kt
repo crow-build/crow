@@ -2515,9 +2515,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     /**
-     * Scrolls [target] up or down by [by] pixels for a finger that isn't dragging the content itself,
-     * such as one holding a selection handle at the edge. Everything that follows a drag hears it,
-     * so a chat pinned to its newest line lets go.
+     * Scrolls [target] up or down by [by] pixels to follow a selection: a finger holding a handle
+     * at the edge, or text that was looked for. Everything that follows a drag hears it, so a chat
+     * pinned to its newest line lets go.
      */
     internal fun scrollForDrag(target: LNode, by: Int) {
         pendingDelta = 0f
