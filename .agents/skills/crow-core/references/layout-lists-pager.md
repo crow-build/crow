@@ -128,6 +128,7 @@ Text(
     overflow = TextOverflow.Ellipsis, // Clip | Ellipsis | StartEllipsis | MiddleEllipsis
 )
 ```
+- **Selecting text:** wrap any content in `SelectionContainer { ... }` and people can long-press a word, drag handles across paragraphs, and use the system's Copy/Share menu. The selected text copies as it looks (rows with a space, paragraphs with a blank line). Buttons and other clickables are left out; leave out more with `Modifier.disableSelection()`. Pass a `SelectionContainerState` for `selectedText`, `hasSelection`, `selectAll()`, `clear()`. A container inside another is part of the outer one. `SelectableText` is the same for one text. Never build long-press copy by hand.
 - `TextField` accepts either `@Once state: TextState` or `@Once value: Signal<String>`:
   ```kotlin
   val state = TextState(initial = "").apply {

@@ -5,7 +5,7 @@ description: >-
   (signal, val by { }, effect, reaction, saved), CR1001-CR1005 diagnostics, layouts
   (Box, Row, Column, FlowRow, Layout, ScaffoldBase), Modifier, LazyColumn/LazyRow/
   LazyVerticalGrid (reverseLayout/scrollToEnd), HorizontalPager/VerticalPager,
-  AnnotatedText/SelectableText, TextField, windowInsets()/IME, Image/imageResource,
+  AnnotatedText/SelectionContainer, TextField, windowInsets()/IME, Image/imageResource,
   Canvas/drawBehind/AGSL ShaderBrush, blur/contentShader/animateBounds/transformable,
   crow-motion (Spring, Animatable, AnimatedVisibility, AnimatedContent, graphicsLayer),
   @CrowApp/ProcessHost, hapticFeedback/NetworkMonitor, NativeView, crow-media
