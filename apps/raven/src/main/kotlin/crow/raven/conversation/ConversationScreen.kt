@@ -37,6 +37,7 @@ import crow.runtime.PermissionStatus
 import crow.runtime.TextState
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.Signal
 import crow.signals.currentCoroutineScope
 import crow.signals.derived
 import crow.signals.effect
@@ -117,6 +118,7 @@ internal fun ConversationScreen(
     @Once connector: OpenRouterConnector,
     @Once approvalFocus: Read<ApprovalFocusRequest?>? = null,
     @Once composerFocus: Read<ComposerFocusRequest?>? = null,
+    @Once messageFocus: Signal<MessageFocusRequest?>? = null,
     @Once screenAttachment: Read<AttachedScreenContext?>? = null,
     /** Drops the screen chip after a send or `×`; the relay entry was consumed when it appeared. */
     @Once onClearScreenAttachment: () -> Unit = {},
@@ -272,6 +274,17 @@ internal fun ConversationScreen(
         }
     }
 
+    // A search result: its message comes into view, then its row finds the words (MessageRow).
+    if (messageFocus != null) {
+        renderEffect({ messageFocus.value }) { request, _ ->
+            if (request == null) return@renderEffect
+            val at = state.messages.peek().indexOfFirst { it.id == request.messageId }
+            if (at < 0) return@renderEffect
+            stickToBottom.unstick()
+            listState.scrollToItem(at)
+        }
+    }
+
     fun tryFocusComposer() {
         val req = composerFocus?.peek() ?: return
         if (req.sequence == lastComposerFocusSeq) return
@@ -376,6 +389,7 @@ internal fun ConversationScreen(
                             }
                         },
                         onOpenPhoto = onOpenPhoto,
+                        focus = messageFocus,
                     )
                     if (msg.freshAfter.value) FreshDivider()
                 }

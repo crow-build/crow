@@ -22,6 +22,10 @@ import crow.raven.data.ChatAccent
 import crow.raven.data.ChatErrorKind
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
+import crow.raven.data.MessageRole
+import crow.raven.data.ConversationRepository
+import crow.raven.data.Conversation
+import crow.raven.data.ChatMessage
 import crow.raven.data.GlassLook
 import crow.raven.data.ImageStore
 import crow.raven.data.InMemoryApiKeyStore
@@ -177,6 +181,82 @@ class ChatScreenSmokeTest {
                 app.close()
                 assertEquals(true, ravens.byId("huginn")?.identity?.name?.contains("!"))
                 assertEquals(BackendMode.Fake, graph.settings.backend.peek())
+            }
+    }
+
+    @Test
+    fun aSearchResultOpensTheChatOnItsWords() {
+        val store = ReactiveStore(InMemoryStoreBackend())
+        val fake = FakeBackend(synchronous = true)
+        val fakeImages = FakeImageBackend(synchronous = true)
+        val process = TestProcessHost()
+        val ravens = ravens()
+        val chat = Ravens.conversationId("huginn")
+        ConversationRepository(store).let { repository ->
+            fun save(id: String, at: Long, role: MessageRole, text: String) =
+                repository.saveMessage(
+                    ChatMessage(id, chat, role, text, createdAtMs = at),
+                    Conversation(chat, "Huginn", 1, at, text.take(40)),
+                )
+            val steps = (1..60).joinToString("\n\n") { if (it == 30) "Take the ferry to Naxos." else "Step $it." }
+            save("m1", 1, MessageRole.User, "Plan the islands")
+            save("m2", 2, MessageRole.Assistant, steps)
+            for (i in 3..60) save("m$i", i.toLong(), MessageRole.User, "And then? $i")
+        }
+        val graph =
+            createGraph<RavenGraph>(process) {
+                replace<ReactiveStore>(store)
+                replace<ChatSettings>(ChatSettings(store, BackendMode.Fake))
+                replace<ChatKeys>(ChatKeys(InMemoryApiKeyStore(), InMemoryApiKeyStore()))
+                replace<ChatBackends>(ChatBackends(fake, fake, fakeImages, fakeImages))
+                replace<ImageStore>(
+                    ImageStore(MediaRepository(store), Files.createTempDirectory("raven-search").toFile())
+                )
+                replace<Ravens>(ravens)
+            }
+        headless(widthDp = 411, heightDp = 891, density = 1f, processHost = process) { RavenRoot(graph) }
+            .use { app ->
+                app.settle()
+                fun onScreen(text: String): Rect? =
+                    visibleBounds(app) { label, _ -> label != null && text in label }
+                fun tapVisible(text: String) =
+                    tap(app, checkNotNull(onScreen(text)) { "\"$text\" isn't on the visible page" })
+                fun await(text: String): Rect {
+                    val deadline = System.currentTimeMillis() + 5_000
+                    while (onScreen(text) == null) {
+                        check(System.currentTimeMillis() < deadline) { "\"$text\" never came" }
+                        app.settle()
+                        Thread.sleep(10)
+                    }
+                    return checkNotNull(onScreen(text))
+                }
+                assertNotNull(onScreen("And then? 60"), "the chat opens at its end")
+                tapVisible("Ravens")
+                app.settle()
+                tapVisible("Search chats")
+                app.settle()
+                app.type("naxos ferry")
+                await("Take the ferry to Naxos")
+                assertNull(onScreen("About you"), "results take the list's place")
+
+                app.type("zzz")
+                await("No results")
+                assertTrue(app.back(), "back ends the search")
+                app.settle()
+                assertNotNull(onScreen("About you"))
+
+                tapVisible("Search chats")
+                app.settle()
+                app.type("ferry")
+                tap(app, await("Take the ferry to Naxos"))
+                val found = await("Take the ferry to Naxos")
+                repeat(30) { app.frame() }
+                app.settle()
+                assertNotNull(onScreen("Step 31."), "inside the long reply")
+                assertTrue(found.width() > 0)
+                val at = checkNotNull(onScreen("Take the ferry to Naxos"))
+                assertTrue(at.top in 64..760, "between the bars: $at")
+                assertNull(onScreen("And then? 60"), "and it stays there")
             }
     }
 

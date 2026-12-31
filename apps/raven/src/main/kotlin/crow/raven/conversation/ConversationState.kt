@@ -78,6 +78,14 @@ public class ConversationState(
     public val conversations: Read<List<Conversation>>
         get() = repository.conversations.items
 
+    /** Every saved message of every conversation, for searching. */
+    internal val allMessages: Read<List<ChatMessage>>
+        get() = repository.messages.items
+
+    /** What [conversationId] is called. */
+    internal fun titleOf(conversationId: String): String =
+        repository.conversation(conversationId)?.title ?: Turns.DEFAULT_TITLE
+
     /** The open conversation's id, or `null` for an unsent new chat. */
     public val activeConversationId: Signal<String?> = signal(null)
 

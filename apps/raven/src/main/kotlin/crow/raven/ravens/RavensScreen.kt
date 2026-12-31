@@ -12,6 +12,7 @@ import crow.lens.Lens
 import crow.lens.LensRadius
 import crow.lens.ListGroup
 import crow.lens.ListRow
+import crow.lens.SearchField
 import crow.lens.SwipeToDismissRow
 import crow.raven.chrome.BottomEdge
 import crow.raven.chrome.FloatingGlassTitlePill
@@ -19,8 +20,12 @@ import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.TopEdge
 import crow.raven.conversation.ConversationState
 import crow.raven.data.Conversation
+import crow.raven.data.MessageHit
 import crow.runtime.Once
+import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.runtime.onBack
+import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.provideDelegate
 import crow.signals.signal
@@ -34,12 +39,14 @@ import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.FontWeight
+import crow.ui.GlassGroup
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PaddingValues
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.Spacer
 import crow.ui.SwipeToDismissState
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -62,6 +69,8 @@ import crow.ui.shimmer
 import crow.ui.statusBarsPadding
 import crow.ui.weight
 import crow.ui.windowInsets
+import kotlin.coroutines.CoroutineContext
+import kotlinx.coroutines.Dispatchers
 
 /**
  * Page 0 (`RAVEN.md` §3): the person's ravens, the primary first, each with its last message, when
@@ -81,7 +90,17 @@ internal fun RavensScreen(
     @Once onAboutYou: () -> Unit,
     @Once onOpenConversation: (String) -> Unit,
     @Once onOpenSettings: () -> Unit,
+    @Once onOpenHit: (MessageHit) -> Unit = {},
+    @Once searchWork: CoroutineContext = Dispatchers.Default,
 ) {
+    val query = TextState("")
+    val searching = signal(false)
+    val looking = derived { searching.value && query.text.isNotBlank() }
+    fun stopSearching() {
+        query.setText("")
+        searching.value = false
+    }
+    onBack(enabled = { searching.value }) { stopSearching() }
     val pendingDelete = signal<Conversation?>(null)
     val use24Hour = DateFormat.is24HourFormat(appContext())
 
@@ -89,7 +108,17 @@ internal fun RavensScreen(
         val listPadding =
             windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
                 PaddingValues(top = 72.dp, bottom = 104.dp)
-        LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
+        if (looking.value) {
+            SearchResults(
+                query = derived { query.text },
+                ravens = ravens,
+                state = state,
+                use24Hour = use24Hour,
+                onOpenRaven = onOpenRaven,
+                onOpenHit = onOpenHit,
+                work = searchWork,
+            )
+        } else LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
             items(ravens.list.value, key = { it.id }) { raven ->
                 val conversationId = Ravens.conversationId(raven.id)
                 val conversation by {
@@ -149,23 +178,40 @@ internal fun RavensScreen(
         BottomEdge(Modifier.align(Alignment.BottomCenter), height = { 24.dp })
         TopEdge(Modifier.align(Alignment.TopCenter))
 
-        Row(
+        // The search button grows into the field, over the title and Settings.
+        GlassGroup(
             Modifier.fillMaxWidth()
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
+            spacing = 0.dp,
         ) {
-            FloatingGlassTitlePill(title = "Ravens")
-            GlassIconButton(
-                symbol = Symbols.Rounded.Settings,
-                contentDescription = "Settings",
-                onClick = onOpenSettings,
-            )
+            Row(
+                Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (!searching.value) {
+                    FloatingGlassTitlePill(title = "Ravens")
+                    Spacer(Modifier.weight(1f))
+                }
+                SearchField(
+                    state = query,
+                    placeholder = "Search chats",
+                    expandFrom = "search",
+                    expanded = searching,
+                )
+                if (!searching.value) {
+                    GlassIconButton(
+                        symbol = Symbols.Rounded.Settings,
+                        contentDescription = "Settings",
+                        onClick = onOpenSettings,
+                    )
+                }
+            }
         }
 
-        Button(
+        if (!searching.value) Button(
             onClick = { onNewRaven(null) },
             modifier =
                 Modifier.align(Alignment.BottomEnd)
@@ -306,7 +352,7 @@ private fun RavenRow(
 }
 
 @Ui
-private fun SectionTitle(@Once text: String) {
+internal fun SectionTitle(@Once text: String) {
     Text(
         text,
         style = Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium),

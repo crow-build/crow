@@ -14,6 +14,7 @@ import crow.raven.conversation.AttachedShareContext
 import crow.raven.conversation.AttachedSharedImage
 import crow.raven.conversation.ComposerFocusRequest
 import crow.raven.conversation.ConversationScreen
+import crow.raven.conversation.MessageFocusRequest
 import crow.raven.conversation.ShareAttachments
 import crow.raven.data.BackendMode
 import crow.raven.data.ChatSettings
@@ -877,6 +878,7 @@ internal fun HomePager(
 ) {
     val focus = focusController()
     val state = graph.conversation
+    val messageFocus = signal<MessageFocusRequest?>(null)
 
     renderEffect({ pager.targetPage }) { page, _ ->
         if (page != HomePage.CHAT) focus.clearFocus()
@@ -906,6 +908,13 @@ internal fun HomePager(
                     pager.animateScrollToPage(HomePage.CHAT)
                 },
                 onOpenSettings = onOpenSettings,
+                onOpenHit = { hit ->
+                    focus.clearFocus()
+                    val raven = Ravens.ravenIdOf(hit.conversationId)
+                    if (raven != null) openRaven(graph, raven) else state.open(hit.conversationId)
+                    messageFocus.value = MessageFocusRequest(hit.messageId, hit.find)
+                    pager.animateScrollToPage(HomePage.CHAT)
+                },
             )
         } else if (page == HomePage.CHAT) {
             ConversationScreen(
@@ -916,6 +925,7 @@ internal fun HomePager(
                 connector = graph.connector,
                 approvalFocus = approvalFocus,
                 composerFocus = composerFocus,
+                messageFocus = messageFocus,
                 screenAttachment = screenAttachment,
                 onClearScreenAttachment = onClearScreenAttachment,
                 shareAttachment = shareAttachment,

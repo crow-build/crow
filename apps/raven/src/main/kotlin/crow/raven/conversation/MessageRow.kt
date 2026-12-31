@@ -36,7 +36,11 @@ import crow.runtime.LocalProcessHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Read
+import crow.signals.Signal
+import crow.signals.currentCoroutineScope
+import crow.signals.effect
 import crow.signals.getValue
+import crow.signals.onCleanup
 import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.Error
@@ -56,6 +60,7 @@ import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SymbolStyle
 import crow.ui.SelectionContainer
+import crow.ui.SelectionContainerState
 import crow.ui.Text
 import crow.ui.background
 import crow.ui.border
@@ -64,6 +69,9 @@ import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.weight
 import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * Markdown component policy for Raven replies: remote images render as a tap-to-load placeholder
@@ -102,7 +110,25 @@ internal fun MessageRow(
     /** The file behind one of the message's [LiveMessage.photos], or `null` outside a raven's chat. */
     @Once photoFile: (path: String) -> File? = { null },
     @Once onOpenPhoto: (File) -> Unit = {},
+    /** A search result to show in this chat; cleared once its words are selected on screen. */
+    @Once focus: Signal<MessageFocusRequest?>? = null,
 ) {
+    val selection = SelectionContainerState()
+    if (focus != null) {
+        val scope = currentCoroutineScope()
+        effect({ focus.value?.takeIf { it.messageId == message.id } }) { request, _ ->
+            if (request == null) return@effect
+            val job =
+                scope.launch {
+                    // The row was only just scrolled to: its text is there in a frame or two.
+                    withTimeoutOrNull(FOCUS_WAIT_MS) {
+                        while (request.find.none(selection::find)) delay(FOCUS_RETRY_MS)
+                    }
+                    focus.value = null
+                }
+            onCleanup { job.cancel() }
+        }
+    }
     if (message.role == MessageRole.User) {
         val userStatus by {
             if (isSeen) AgentMessageStatus.Seen else AgentMessageStatus.Sent
@@ -121,7 +147,7 @@ internal fun MessageRow(
             showUserBubble = message.text.value.isNotEmpty(),
             statusSlot = { s -> MessageStatusIndicator(status = s) },
         ) {
-            SelectionContainer {
+            SelectionContainer(state = selection) {
                 Text(
                     text = message.text.value,
                     style = Lens.typography.body,
@@ -219,22 +245,24 @@ internal fun MessageRow(
             if (message.text.value.isNotEmpty()) {
                 // A reply learns it read outside content when its turn is logged: the Markdown is
                 // drawn again with tainted cards (their state is kept in ReplyCards).
-                if (message.tainted.value) {
-                    AgentMarkdown(
-                        text = message.text.value,
-                        isStreaming = message.status.value == MessageStatus.Streaming,
-                        components = RavenMarkdownComponents,
-                        callbacks = links,
-                        genUi = cards?.invoke(true),
-                    )
-                } else {
-                    AgentMarkdown(
-                        text = message.text.value,
-                        isStreaming = message.status.value == MessageStatus.Streaming,
-                        components = RavenMarkdownComponents,
-                        callbacks = links,
-                        genUi = cards?.invoke(false),
-                    )
+                SelectionContainer(state = selection) {
+                    if (message.tainted.value) {
+                        AgentMarkdown(
+                            text = message.text.value,
+                            isStreaming = message.status.value == MessageStatus.Streaming,
+                            components = RavenMarkdownComponents,
+                            callbacks = links,
+                            genUi = cards?.invoke(true),
+                        )
+                    } else {
+                        AgentMarkdown(
+                            text = message.text.value,
+                            isStreaming = message.status.value == MessageStatus.Streaming,
+                            components = RavenMarkdownComponents,
+                            callbacks = links,
+                            genUi = cards?.invoke(false),
+                        )
+                    }
                 }
             }
 
@@ -478,3 +506,7 @@ private fun InlineMessageNotice(
         }
     }
 }
+
+/** How long a row waits for its text before it gives up on showing a search result's words. */
+private const val FOCUS_WAIT_MS = 1_000L
+private const val FOCUS_RETRY_MS = 16L
