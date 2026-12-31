@@ -121,7 +121,8 @@ class RavenR7eVaultUiTest {
         val clock = TestAgentClock(initialMillis = 500_000L)
         val vault = AndroidVaultStore(File(dir, "crow-vault"), secrets, clock, fsync = false)
         val reactiveVault = ReactiveVaultStore(vault, process.owner.coroutineScope, io = Dispatchers.IO)
-        val clipboard = SensitiveClipboard(process.owner.coroutineScope, clearDelayMs = 80L)
+        // Long enough to still hold the copy when it's read back below, however slow the machine.
+        val clipboard = SensitiveClipboard(process.owner.coroutineScope, clearDelayMs = 60_000L)
 
         // Seed one biometric-locked card shared with Shopping.
         val secretNumber = "4111222233334242"
@@ -184,7 +185,7 @@ class RavenR7eVaultUiTest {
                     assertNotNull(onScreen(app, secretCvv))
                     assertEquals(1, fakeBio.requests.size)
 
-                    // 4. Tap Copy -> clipboard receives value with EXTRA_IS_SENSITIVE and auto-clears!
+                    // 4. Tap Copy -> clipboard receives value with EXTRA_IS_SENSITIVE (clearing has its own test).
                     tapVisible(app, "Copy Card number")
                     app.frames(2)
                     val cm =
