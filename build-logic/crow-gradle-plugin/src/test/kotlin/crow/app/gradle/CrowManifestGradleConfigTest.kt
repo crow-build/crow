@@ -553,6 +553,43 @@ class CrowManifestGradleConfigTest {
     }
 
     @Test
+    fun withoutCrowJsoncTheAppTargetsJava17UnlessItChoseANewerOne() {
+        fun app(name: String, configure: (ApplicationExtension) -> Unit): ApplicationExtension {
+            val dir = Files.createTempDirectory("crow-plugin-java-").toFile()
+            try {
+                val project = ProjectBuilder.builder().withProjectDir(dir).withName(name).build()
+                project.plugins.apply("com.android.application")
+                project.plugins.apply(CrowAppPlugin::class.java)
+                val android = project.extensions.getByType(ApplicationExtension::class.java)
+                android.namespace = "com.example.java"
+                android.compileSdk = 36
+                configure(android)
+                (project as ProjectInternal).evaluate()
+                return android
+            } finally {
+                dir.deleteRecursively()
+            }
+        }
+        assertEquals(JavaVersion.VERSION_17, app("default") {}.compileOptions.targetCompatibility)
+        val newer =
+            app("newer") {
+                it.compileOptions.sourceCompatibility = JavaVersion.VERSION_21
+                it.compileOptions.targetCompatibility = JavaVersion.VERSION_21
+            }
+        assertEquals(JavaVersion.VERSION_21, newer.compileOptions.targetCompatibility)
+        val error =
+            assertFailsWith<Throwable> {
+                app("older") {
+                    it.compileOptions.sourceCompatibility = JavaVersion.VERSION_11
+                    it.compileOptions.targetCompatibility = JavaVersion.VERSION_11
+                }
+            }
+        val message = generateSequence(error) { it.cause }.mapNotNull { it.message }.joinToString("\n")
+        assertTrue("Crow needs Java 17" in message, message)
+        assertTrue("crow.jsonc" !in message, message)
+    }
+
+    @Test
     fun crowAppPluginFailsWhenBuildScriptOverridesRoutesDirOrPackage() {
         val dir = Files.createTempDirectory("crow-plugin-routes-conflict-").toFile()
         try {

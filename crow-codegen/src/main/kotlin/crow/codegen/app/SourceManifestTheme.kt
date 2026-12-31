@@ -10,8 +10,8 @@ private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
 
 /**
  * Fails when a hand-written `src/main/AndroidManifest.xml` sets an `android:theme` that differs
- * from [configuredTheme], the theme `crow.jsonc` `android.theme` resolves to (`Crow.Theme` unless
- * set).
+ * from [configuredTheme]: `android.theme` in `crow.jsonc`, or `crowApp { theme }` in a Gradle project
+ * without one (`Crow.Theme` unless set).
  *
  * The manifest's value wins at merge time, so without this check `android.background`,
  * `android.backgroundDark` and `android.splash` silently do nothing. Only `<application>` and the
@@ -21,21 +21,34 @@ private const val ANDROID_NS = "http://schemas.android.com/apk/res/android"
  *
  * Unparseable XML is left to the manifest merger, which reports it with a better message.
  *
+ * @param usesCrowJsonc Whether the project has a `crow.jsonc`: the error names the file its theme is
+ *   really set in.
  * @throws CrowAppException naming the element, both themes, and the one-line fix.
  */
-public fun checkSourceManifestTheme(sourceManifestXml: String?, configuredTheme: String) {
+public fun checkSourceManifestTheme(
+    sourceManifestXml: String?,
+    configuredTheme: String,
+    usesCrowJsonc: Boolean = true,
+) {
     val app = parseApplicationElement(sourceManifestXml) ?: return
     val launcher = childElements(app, "activity").firstOrNull(::isLauncher)
     val errors = buildList {
         androidAttr(app, "theme")?.let { theme ->
             if (theme != configuredTheme)
-                add(sourceThemeError("<application>", theme, configuredTheme))
+                add(sourceThemeError("<application>", theme, configuredTheme, usesCrowJsonc))
         }
         launcher?.let { activity ->
             val theme = androidAttr(activity, "theme") ?: return@let
             if (theme != configuredTheme) {
                 val name = androidAttr(activity, "name").orEmpty()
-                add(sourceThemeError("<activity android:name=\"$name\">", theme, configuredTheme))
+                add(
+                    sourceThemeError(
+                        "<activity android:name=\"$name\">",
+                        theme,
+                        configuredTheme,
+                        usesCrowJsonc,
+                    )
+                )
             }
         }
     }
@@ -46,17 +59,26 @@ private fun sourceThemeError(
     element: String,
     manifestTheme: String,
     configuredTheme: String,
-): String =
-    if (configuredTheme == CrowThemeResources.THEME) {
-        "src/main/AndroidManifest.xml sets android:theme=\"$manifestTheme\" on $element, which replaces " +
-            "Crow.Theme, so android.background, android.backgroundDark and android.splash in crow.jsonc " +
-            "do nothing. Remove android:theme from the manifest to use Crow.Theme, or keep your theme by " +
-            "moving it to crow.jsonc: \"android\": { \"theme\": \"$manifestTheme\" }."
-    } else {
-        "src/main/AndroidManifest.xml sets android:theme=\"$manifestTheme\" on $element, but crow.jsonc " +
-            "android.theme is \"$configuredTheme\". Set the theme in one place: remove android:theme " +
-            "from the manifest and keep android.theme in crow.jsonc."
+    usesCrowJsonc: Boolean,
+): String {
+    val found = "src/main/AndroidManifest.xml sets android:theme=\"$manifestTheme\" on $element"
+    if (configuredTheme != CrowThemeResources.THEME) {
+        val setting = if (usesCrowJsonc) "crow.jsonc android.theme" else "crowApp { theme }"
+        val home = if (usesCrowJsonc) "android.theme in crow.jsonc" else "crowApp { theme }"
+        return "$found, but $setting is \"$configuredTheme\". Set the theme in one place: remove " +
+            "android:theme from the manifest and keep $home."
     }
+    return if (usesCrowJsonc) {
+        "$found, which replaces Crow.Theme, so android.background, android.backgroundDark and " +
+            "android.splash in crow.jsonc do nothing. Remove android:theme from the manifest to use " +
+            "Crow.Theme, or keep your theme by moving it to crow.jsonc: " +
+            "\"android\": { \"theme\": \"$manifestTheme\" }."
+    } else {
+        "$found, which replaces Crow.Theme, so the background and splash set in crowApp { } do " +
+            "nothing. Remove android:theme from the manifest to use Crow.Theme, or keep your theme " +
+            "by moving it to the build script: crowApp { theme.set(\"$manifestTheme\") }."
+    }
+}
 
 private fun parseApplicationElement(xml: String?): Element? {
     if (xml.isNullOrBlank()) return null
