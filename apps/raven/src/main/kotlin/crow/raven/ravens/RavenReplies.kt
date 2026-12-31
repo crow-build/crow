@@ -105,6 +105,7 @@ import java.io.File
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
+import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 import java.util.UUID
@@ -1242,6 +1243,7 @@ public class RavenReplies(
             maxTokens = ChatRequest.DEFAULT_MAX_TOKENS,
             scopeStore = EnsuringScopeStore(scopeStore, profile),
             phonePool = effectivePhonePool,
+            timeZone = ZoneId::systemDefault,
         )
     }
 

@@ -56,6 +56,11 @@ public data class ModelMessage(
      * between tool calls (signed or encrypted thinking) continues from its own reasoning.
      */
     val reasoningDetailsJson: String? = null,
+    /**
+     * When a [ModelRole.User] message was sent, or `null` when unknown. Not on the wire by itself:
+     * [AgentRunner] writes it into [content] when it tells the model the time (its `timeZone`).
+     */
+    val sentAtMillis: Long? = null,
 )
 
 /** Complete outbound chat-completion request sent to a [ModelProvider]. */

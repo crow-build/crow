@@ -10,6 +10,7 @@ import crow.agent.AgentIdentity
 import crow.agent.AgentRunStatus
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
+import crow.agent.MessageTime
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
 import crow.agent.ModelStreamEvent
@@ -447,7 +448,7 @@ class RavenImageOrderTest {
                             ModelResponse(text = "")
                         }
                         else -> {
-                            val sawSteer = req.messages.any { it.content == "Add a short caption" }
+                            val sawSteer = req.messages.any { MessageTime.unstamped(it.content) == "Add a short caption" }
                             ModelResponse(if (sawSteer) "Cedar crow at dawn." else "Missed steer.")
                         }
                     }

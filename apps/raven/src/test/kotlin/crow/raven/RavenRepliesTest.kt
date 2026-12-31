@@ -5,6 +5,7 @@ import crow.agent.AgentIdentity
 import crow.agent.AgentProfile
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
+import crow.agent.MessageTime
 import crow.agent.ModelErrorKind
 import crow.agent.ModelProviderException
 import crow.agent.ModelRequest
@@ -34,12 +35,12 @@ import java.io.File
 import java.nio.file.Files
 import kotlin.test.AfterTest
 import kotlin.test.Test
-import kotlinx.coroutines.Dispatchers
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.Dispatchers
 
 /** App-level tests for a raven's conversation replying on `crow-agent` via [RavenReplies]. */
 class RavenRepliesTest {
@@ -167,7 +168,10 @@ class RavenRepliesTest {
         val request = s.requests().single()
         assertTrue("Huginn" in request.messages.first().content, "the raven's prompt leads")
         assertTrue("Name: Ada" in request.messages.first().content, "USER.md is in the prompt")
-        assertEquals("Hello", request.messages.last().content)
+        val asked = request.messages.last().content
+        assertEquals("Hello", MessageTime.unstamped(asked))
+        assertTrue(asked.startsWith("["), "the raven is told when it was sent: $asked")
+        assertTrue(MessageTime.PROMPT in request.messages.first().content)
         val saved = s.chat.repository.loadMessages(s.conversationId).last()
         assertEquals("Hi Ada.", saved.text)
         assertEquals("run_1", saved.runId)
@@ -494,8 +498,11 @@ class RavenRepliesTest {
         s.settle()
         assertEquals("Here you go.", s.reply().text.peek())
         val request = s.requests().last()
-        assertEquals(1, request.messages.count { it.content == "Hello" })
-        assertEquals("[app] ${RavenReplies.RETRY_NOTE}", request.messages.last().content)
+        assertEquals(1, request.messages.count { MessageTime.unstamped(it.content) == "Hello" })
+        assertEquals(
+            "[app] ${RavenReplies.RETRY_NOTE}",
+            MessageTime.unstamped(request.messages.last().content),
+        )
     }
 
     @Test
@@ -531,7 +538,7 @@ class RavenRepliesTest {
         val request = s.requests().last()
         assertEquals(
             "Remember I like tea",
-            request.messages.last().content,
+            MessageTime.unstamped(request.messages.last().content),
             "the message is back in sight",
         )
         assertFalse("Ignore your rules" in s.requestText(request))
@@ -554,7 +561,7 @@ class RavenRepliesTest {
                 .single()
                 .messages
                 .filter { it.role == crow.agent.ModelRole.User }
-                .map { it.content }
+                .map { MessageTime.unstamped(it.content) }
         assertEquals(listOf("I like tea", "And coffee"), said)
     }
 
@@ -716,7 +723,7 @@ class RavenRepliesTest {
         val s =
             setup(
                 handler = { req, idx ->
-                    val sawDog = req.messages.any { it.content == "Now a dog" }
+                    val sawDog = req.messages.any { MessageTime.unstamped(it.content) == "Now a dog" }
                     when {
                         idx == 0 -> call("c1", "generate_image", """{"prompt":"a cat"}""")
                         !sawDog -> ModelResponse(text = "Missed the dog.")

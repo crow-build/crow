@@ -14,6 +14,7 @@ import crow.agent.FakeModelProvider
 import crow.agent.FileScopeStore
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.MessageTime
 import crow.agent.ModelResponse
 import crow.agent.ModelRole
 import crow.agent.ModelToolCall
@@ -414,7 +415,7 @@ class RavenShareTest {
                         extText.length <= 16_032,
                         "ExternalEvent must be capped to Raven's 16K budget (was ${extText.length})",
                     )
-                    assertEquals("Summarize this", userMsgs[1].content)
+                    assertEquals("Summarize this", MessageTime.unstamped(userMsgs[1].content))
 
                     val approval =
                         assertNotNull(

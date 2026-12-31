@@ -11,6 +11,7 @@ import crow.agent.AgentRunStatus
 import crow.agent.FakeModelProvider
 import crow.agent.FileAgentEventLog
 import crow.agent.InboxEvent
+import crow.agent.MessageTime
 import crow.agent.ModelProvider
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
@@ -648,7 +649,7 @@ class RavenR6b2Test {
                         )
                     }
                     else -> {
-                        val sawSteer = req.messages.any { it.content == "make it brief" }
+                        val sawSteer = req.messages.any { MessageTime.unstamped(it.content) == "make it brief" }
                         ModelResponse(if (sawSteer) "Brief answer." else "Missed steer.")
                     }
                 }
@@ -724,7 +725,7 @@ class RavenR6b2Test {
                             ),
                     )
                 } else {
-                    val steered = req.messages.any { it.content == "steer me" }
+                    val steered = req.messages.any { MessageTime.unstamped(it.content) == "steer me" }
                     ModelResponse(if (steered) "Steered!" else "Not steered")
                 }
             }

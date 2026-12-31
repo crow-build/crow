@@ -16,6 +16,7 @@ import crow.agent.FakeModelProvider
 import crow.agent.FileScopeStore
 import crow.agent.HiddenItem
 import crow.agent.HiddenItemKind
+import crow.agent.MessageTime
 import crow.agent.ModelRequest
 import crow.agent.ModelResponse
 import crow.agent.ModelRole
@@ -597,7 +598,7 @@ class RavenR8c2AssistantTest {
                         assertTrue("URL: https://recipes.example/bread" in extBody, extBody)
                         assertTrue("[hidden:2fa-code]" in extBody, extBody)
                         assertFalse("849201" in extBody, "Raw OTP must never reach the model: $extBody")
-                        assertEquals("Summarize this page", userTurnMsgs[1].content)
+                        assertEquals("Summarize this page", MessageTime.unstamped(userTurnMsgs[1].content))
 
                         // Side-effect tool `write` paused tainted citing screen:com.android.chrome!
                         val replyMsg =
@@ -693,7 +694,7 @@ class RavenR8c2AssistantTest {
             val next = provider.recordedRequests[2].userTexts()
             val screenIdx = next.indexOfFirst { "Bread recipe" in it }
             assertTrue(screenIdx >= 0, "Screen event missing from the next run: $next")
-            assertEquals("Summarize this", next[screenIdx + 1])
+            assertEquals("Summarize this", MessageTime.unstamped(next[screenIdx + 1]))
         } finally {
             process.close()
         }

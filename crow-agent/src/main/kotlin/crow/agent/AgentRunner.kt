@@ -3,6 +3,7 @@ package crow.agent
 import crow.schema.JsonParser
 import crow.schema.JsonValue
 import crow.schema.ParseResult
+import java.time.ZoneId
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -12,9 +13,9 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Lifecycle state of an [AgentRunner] or replayed run. */
 public enum class AgentRunStatus {
@@ -339,7 +340,12 @@ public object AgentReplay {
                     if (activeRunId != null && e.hopCount > activeRunHopCount) {
                         activeRunHopCount = e.hopCount
                     }
-                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg =
+                        ModelMessage(
+                            role = ModelRole.User,
+                            content = e.text,
+                            sentAtMillis = e.timestampMillis,
+                        )
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     // Never interleave a user message between an Assistant(toolCalls) turn and its
@@ -352,7 +358,12 @@ public object AgentReplay {
                 }
                 is AgentEvent.SystemNote -> {
                     absorbedIds += e.id
-                    val msg = ModelMessage(role = ModelRole.User, content = e.text)
+                    val msg =
+                        ModelMessage(
+                            role = ModelRole.User,
+                            content = e.text,
+                            sentAtMillis = e.timestampMillis,
+                        )
                     val tainted = e.provenance == Provenance.Untrusted
                     val sources = if (tainted && e.source != null) listOf(e.source) else emptyList()
                     if (requestedCalls.isNotEmpty()) {
@@ -669,6 +680,14 @@ public class AgentRunner(
      * filtered.
      */
     private val sensitiveFilterMode: () -> SensitiveFilterMode = { SensitiveFilterMode.ExternalOnly },
+    /**
+     * The person's time zone. When set, every user message and event the model sees starts with the
+     * moment it was sent ([MessageTime.stamp]) and the system prompt says so: without it a model has
+     * no idea what day it is, so "tomorrow at 9" or "last week" is a guess. The time goes on the
+     * messages and not in the system prompt because a prompt that changes every minute can never be
+     * reused from a provider's cache, while a sent message's time stays as it is.
+     */
+    private val timeZone: (() -> ZoneId)? = null,
 ) {
     init {
         require(contextExchanges > 0) { "contextExchanges must be at least 1" }
@@ -1101,8 +1120,11 @@ public class AgentRunner(
 
                     // 2d. Build redacted ModelRequest + PrivacyReceipt and call provider.
                     val secretValues = vault.knownSecretValues()
+                    val zone = timeZone?.invoke()
                     val safeSystemPrompt =
-                        VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues)
+                        VaultPlaceholders.redactSecrets(runSystemPrompt.text, secretValues).let {
+                            if (zone == null) it else "$it\n\n${MessageTime.PROMPT}".trimStart()
+                        }
                     val windowStart =
                         AgentReplay.windowStart(state.messages, contextExchanges, contextChars, state.contextStart)
                     // Tainted when anything the model will see came from outside (RAVEN-R5C.md §3.1).
@@ -1129,7 +1151,8 @@ public class AgentRunner(
                             add(ModelMessage(role = ModelRole.System, content = safeSystemPrompt))
                         }
                         for (i in windowStart until state.messages.size) {
-                            add(scrubModelMessage(state.messages[i], secretValues))
+                            val message = scrubModelMessage(state.messages[i], secretValues)
+                            add(if (zone == null) message else MessageTime.stamped(message, zone))
                         }
                     }
                     val request =
