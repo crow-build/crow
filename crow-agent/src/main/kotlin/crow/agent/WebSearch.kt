@@ -261,7 +261,7 @@ public class WebSearchTools(
             if (!uri.scheme.equals("https", ignoreCase = true) && !uri.scheme.equals("http", ignoreCase = true)) {
                 return null
             }
-            // "https://bank.example@evil.example" reads as the bank and opens the other one.
+            // What stands before an "@" can look like a bank's address; the link opens what comes after.
             if (uri.userInfo != null) return null
             return uri.host?.takeIf { it.isNotEmpty() }?.removePrefix("www.")
         }

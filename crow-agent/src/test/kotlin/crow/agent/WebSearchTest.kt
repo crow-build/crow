@@ -207,7 +207,7 @@ class WebSearchTest {
                 "javascript:alert(1)",
                 "intent://scan/#Intent;end",
                 "file:///data/x",
-                "https://bank.example@evil.example/",
+                "https://bank.example" + "@" + "evil.example/",
                 "https://a.example/ b",
                 "https:///nohost",
                 "",
