@@ -62,7 +62,7 @@ internal fun lerpColor(from: Int, to: Int, t: Float): Int {
 }
 
 /**
- * Tactile Lens switch: a 51 × 31 dp capsule that fills with [tint] ([LensColors.green] by default)
+ * Tactile Lens switch: a 51 × 31 dp capsule that fills with [tint] ([LensColors.accent] by default)
  * as the thumb slides across on a snappy spring. While held, the thumb stretches into a clear
  * refractive Liquid Glass lens over the track. Built on core's headless [SwitchBase].
  *
@@ -80,7 +80,7 @@ public fun Switch(
     val on = animateFloat(LensMotion.snappy) { if (checked) 1f else 0f }
     val track = style {
         shape(LensShape.Capsule)
-        background { lerpColor(Lens.colors.fill, tint ?: Lens.colors.green, on.value) }
+        background { lerpColor(Lens.colors.fill, tint ?: Lens.colors.accent, on.value) }
         disabled { alpha(0.4f) }
     }
     SwitchBase(
@@ -101,7 +101,7 @@ internal fun SwitchLook(checked: Boolean, @Once interaction: Interaction) {
     val on = animateFloat(LensMotion.snappy) { if (checked) 1f else 0f }
     Box(
         Modifier.size(51.dp, 31.dp)
-            .background(lerpColor(Lens.colors.fill, Lens.colors.green, on.value), LensShape.Capsule),
+            .background(lerpColor(Lens.colors.fill, Lens.colors.accent, on.value), LensShape.Capsule),
         contentAlignment = Alignment.Center,
     ) {
         SwitchThumb(on, interaction)

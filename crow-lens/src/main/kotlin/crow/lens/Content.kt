@@ -10,6 +10,7 @@ import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
+import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
@@ -50,8 +51,8 @@ public fun ListGroup(
             LocalContentColor(derived { Lens.colors.secondaryLabel }) {
                 Text(
                     header,
-                    style = Lens.typography.footnote,
-                    modifier = Modifier.padding(start = 12.dp, bottom = 6.dp),
+                    style = Lens.typography.subheadline.copy(fontWeight = FontWeight.Medium),
+                    modifier = Modifier.padding(start = 16.dp, bottom = 8.dp, end = 16.dp),
                 )
             }
         }
@@ -68,7 +69,7 @@ public fun ListGroup(
                 Text(
                     footer,
                     style = Lens.typography.footnote,
-                    modifier = Modifier.padding(start = 12.dp, top = 6.dp, end = 12.dp),
+                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, end = 16.dp),
                 )
             }
         }
@@ -195,7 +196,7 @@ private fun RowContent(
 private fun RowDivider(@Once inset: Boolean) {
     Box(
         Modifier.fillMaxWidth()
-            .padding(start = if (inset) 58.dp else 16.dp)
+            .padding(start = if (inset) 16.dp + LeadingWidth + 12.dp else 16.dp)
             .height(0.5f.dp)
             .background(Lens.colors.separator)
     )

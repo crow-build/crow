@@ -246,17 +246,11 @@ public fun TextArea(
     @Once onImeAction: ((ImeAction) -> Boolean)? = null,
     @Once interaction: Interaction = Interaction(),
 ) {
-    require(minLines >= 1) { "minLines must be >= 1, got $minLines" }
-    require(maxLines >= minLines) { "maxLines ($maxLines) must be >= minLines ($minLines)" }
-
     syncErrorFlag(interaction, hasError = { error != null }, isLiveError = isLiveProp(error))
     val ringAlpha: Read<Float> =
         animateFloat(LensMotion.snappy) {
             if (enabled && interaction.has(Interaction.FOCUSED)) 1f else 0f
         }
-    val textColor: Read<Int> = derived {
-        if (enabled) Lens.colors.label else Lens.colors.tertiaryLabel
-    }
     val borderColor: Read<Int> = derived {
         when {
             !enabled -> Lens.colors.border
@@ -269,11 +263,6 @@ public fun TextArea(
         if (enabled) Lens.colors.tertiaryBackground else Lens.colors.tertiaryFill
     }
 
-    val bodyStyle = Lens.typography.body
-    val lineHeightDp = bodyStyle.fontSizeSp * LINE_HEIGHT_MULTIPLIER
-    val minHeight = (minLines * lineHeightDp).dp
-    val maxHeight = (maxLines * lineHeightDp).dp
-
     Column(modifier.fillMaxWidth()) {
         Box(Modifier.fillMaxWidth().focusRing(ringAlpha) { error != null }) {
             Box(
@@ -283,24 +272,62 @@ public fun TextArea(
                     .clip(InputShape)
                     .padding(horizontal = 12.dp, vertical = 10.dp)
             ) {
-                VerticalScroll(Modifier.fillMaxWidth().heightIn(min = minHeight, max = maxHeight)) {
-                    LensFieldInput(
-                        state = state,
-                        enabled = enabled,
-                        modifier = Modifier.fillMaxWidth().semantics { error { error } },
-                        textColor = textColor,
-                        textStyle = bodyStyle,
-                        placeholder = placeholder,
-                        keyboardOptions = keyboardOptions,
-                        singleLine = false,
-                        onImeAction = onImeAction,
-                        interaction = interaction,
-                        outputTransformation = null,
-                    )
-                }
+                GrowingInput(
+                    state = state,
+                    enabled = enabled,
+                    modifier = Modifier.semantics { error { error } },
+                    placeholder = placeholder,
+                    minLines = minLines,
+                    maxLines = maxLines,
+                    keyboardOptions = keyboardOptions,
+                    onImeAction = onImeAction,
+                    interaction = interaction,
+                )
             }
         }
         ErrorMessage(error = error, startPadding = 4.dp)
+    }
+}
+
+/** A multi-line input that grows with its text from [minLines] to [maxLines], then scrolls. */
+@Ui
+private fun GrowingInput(
+    @Once state: TextState,
+    enabled: Boolean,
+    @Once modifier: Modifier,
+    @Once placeholder: String?,
+    @Once minLines: Int,
+    @Once maxLines: Int,
+    @Once keyboardOptions: KeyboardOptions,
+    @Once onImeAction: ((ImeAction) -> Boolean)?,
+    @Once interaction: Interaction,
+) {
+    require(minLines >= 1) { "minLines must be >= 1, got $minLines" }
+    require(maxLines >= minLines) { "maxLines ($maxLines) must be >= minLines ($minLines)" }
+    val textColor: Read<Int> = derived {
+        if (enabled) Lens.colors.label else Lens.colors.tertiaryLabel
+    }
+    val bodyStyle = Lens.typography.body
+    // A typography of one's own may leave the line height to the font.
+    val lineHeightDp =
+        if (bodyStyle.lineHeightSp.isNaN()) bodyStyle.fontSizeSp * LINE_HEIGHT_MULTIPLIER
+        else bodyStyle.lineHeightSp
+    val minHeight = (minLines * lineHeightDp).dp
+    val maxHeight = (maxLines * lineHeightDp).dp
+    VerticalScroll(Modifier.fillMaxWidth().heightIn(min = minHeight, max = maxHeight)) {
+        LensFieldInput(
+            state = state,
+            enabled = enabled,
+            modifier = Modifier.fillMaxWidth().then(modifier),
+            textColor = textColor,
+            textStyle = bodyStyle,
+            placeholder = placeholder,
+            keyboardOptions = keyboardOptions,
+            singleLine = false,
+            onImeAction = onImeAction,
+            interaction = interaction,
+            outputTransformation = null,
+        )
     }
 }
 
@@ -393,6 +420,51 @@ public fun ListTextField(
                     LocalContentColor(derived { Lens.colors.secondaryLabel }) { trailing() }
                 }
             }
+        }
+        if (divider) {
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(start = 16.dp)
+                    .height(0.5f.dp)
+                    .background(Lens.colors.separator)
+            )
+        }
+    }
+}
+
+/**
+ * Borderless multi-line text field that fills a [ListGroup] row, for a paragraph the group's header
+ * already names: the group is its frame, so it doesn't draw a box inside a box as a [TextArea]
+ * would. It grows from [minLines] to [maxLines], then scrolls. [label] is what a screen reader calls
+ * it.
+ */
+@Ui
+public fun ListTextArea(
+    @Once label: String,
+    @Once state: TextState,
+    @Once modifier: Modifier = Modifier,
+    @Once placeholder: String? = null,
+    @Once minLines: Int = 2,
+    @Once maxLines: Int = 10,
+    enabled: Boolean = true,
+    @Once divider: Boolean = false,
+    @Once keyboardOptions: KeyboardOptions = KeyboardOptions(),
+    @Once onImeAction: ((ImeAction) -> Boolean)? = null,
+    @Once interaction: Interaction = Interaction(),
+) {
+    Column(modifier.fillMaxWidth()) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 14.dp)) {
+            GrowingInput(
+                state = state,
+                enabled = enabled,
+                modifier = Modifier.semantics { this.label = label },
+                placeholder = placeholder,
+                minLines = minLines,
+                maxLines = maxLines,
+                keyboardOptions = keyboardOptions,
+                onImeAction = onImeAction,
+                interaction = interaction,
+            )
         }
         if (divider) {
             Box(

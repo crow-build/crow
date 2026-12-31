@@ -5,6 +5,7 @@ import crow.agent.ui.MessageRole
 import crow.agent.ui.MessageStatus
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.getValue
@@ -27,6 +28,7 @@ import crow.ui.CircleShape
 import crow.ui.Column
 import crow.ui.Icon
 import crow.ui.Modifier
+import crow.ui.Offset
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Symbol
@@ -34,9 +36,12 @@ import crow.ui.UiThread
 import crow.ui.background
 import crow.ui.clickable
 import crow.ui.contentDescription
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.fillMaxWidth
+import crow.ui.layoutDirection
 import crow.ui.minimumTouchTarget
+import crow.ui.offset
 import crow.ui.padding
 import crow.ui.semantics
 import crow.ui.size
@@ -211,6 +216,7 @@ public fun AgentMessage(
                         {
                             if (showFooter && hasVisibleFooterActions) {
                                 Row(
+                                    modifier = flushIconsWithText(),
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
@@ -255,6 +261,22 @@ public fun AgentMessage(
 }
 
 /**
+ * Moves a reply's action row toward the reading start by the empty part of its first button, so the
+ * icon, not its press surface, lines up with the text above.
+ */
+@Ui
+private fun flushIconsWithText(): Modifier {
+    val inset = (ACTION_BUTTON_DP - ACTION_ICON_DP) / 2f * displayDensity()
+    val direction = layoutDirection()
+    return Modifier.offset {
+        Offset(if (direction.value == LayoutDirection.Rtl) inset else -inset, 0f)
+    }
+}
+
+private const val ACTION_BUTTON_DP = 32f
+private const val ACTION_ICON_DP = 18f
+
+/**
  * Compact 32 dp ghost icon button with a 48 dp minimum touch target and TalkBack accessibility
  * label (`CHAT-V1.md` §3).
  *
@@ -272,14 +294,15 @@ public fun AgentActionButton(
 ) {
     ButtonBase(
         onClick = onClick,
-        modifier = modifier.size(32.dp).minimumTouchTarget().contentDescription(label),
+        modifier =
+            modifier.size(ACTION_BUTTON_DP.dp).minimumTouchTarget().contentDescription(label),
         style = GhostActionButtonStyle,
         enabled = enabled,
         interaction = interaction,
     ) {
         Icon(
             symbol = symbol,
-            size = 18.dp,
+            size = ACTION_ICON_DP.dp,
             contentDescription = null,
         )
     }

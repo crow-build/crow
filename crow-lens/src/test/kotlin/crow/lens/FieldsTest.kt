@@ -30,7 +30,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Headless host tests for Lens form fields: Input, TextArea, ListTextField, SearchField, OtpInput.
+ * Headless host tests for Lens form fields: Input, TextArea, ListTextField, ListTextArea, SearchField, OtpInput.
  */
 @RunWith(RobolectricTestRunner::class)
 class FieldsTest {
@@ -128,6 +128,32 @@ class FieldsTest {
                 app.type("!")
                 app.settle()
                 assertEquals("Locked!", state.text)
+            }
+    }
+
+    @Test
+    fun listTextAreaFillsItsRowGrowsAndNamesItself() {
+        val state = TextState("")
+
+        headless(density = 1f) {
+            LensTheme {
+                ListGroup(header = "Notes") {
+                    ListTextArea(label = "Notes", state = state, minLines = 2, maxLines = 4)
+                }
+            }
+        }
+            .use { app ->
+                app.settle()
+                val scroll = checkNotNull(findFirstScroll(app.root))
+                assertEquals(48, scroll.measuredHeight, "two lines of body text")
+                app.tapField(0)
+                app.type("1\n2\n3")
+                app.settle()
+                assertEquals("1\n2\n3", state.text)
+                assertEquals(72, scroll.measuredHeight, "grows with its text")
+                state.setText("1\n2\n3\n4\n5\n6")
+                app.settle()
+                assertEquals(96, scroll.measuredHeight, "and stops at maxLines")
             }
     }
 

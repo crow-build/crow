@@ -49,6 +49,24 @@ import org.robolectric.shadows.ShadowLooper
 class LensAgentComponentsTest {
 
     @Test
+    fun aRepliesFirstActionIconLinesUpWithItsText() {
+        for (direction in LayoutDirection.entries) {
+            headless(widthDp = 300, heightDp = 300, density = 1f, layoutDirection = direction) {
+                    LensTheme {
+                        AgentMessage(role = MessageRole.Assistant, onCopy = {}) { Text("Reply") }
+                    }
+                }
+                .use { app ->
+                    app.settle()
+                    // A 32 dp button around an 18 dp icon: 7 dp of it hang outside the column.
+                    val copy = app.find("Copy")
+                    if (direction == LayoutDirection.Ltr) assertEquals(-7f, copy.left)
+                    else assertEquals(307f, copy.right)
+                }
+        }
+    }
+
+    @Test
     fun agentMessageUserBubbleAndAssistantFooterCopyRetryBehavior() {
         var userCopied = 0
         var userEdited = 0
