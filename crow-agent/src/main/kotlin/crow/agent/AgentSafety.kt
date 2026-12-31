@@ -33,8 +33,9 @@ public enum class Provenance {
  *   - `"share:<host>"` / `"share:text"` / `"share:image"` — content shared from another app ([share]).
  *   - `"contacts"` — contact search output ([CONTACTS]).
  *   - `"calendar"` — calendar event output ([CALENDAR]).
+ *   - `"web:search"` — what a web search returned ([WEB_SEARCH]).
  * - Reserved for later slices:
- *   - `"web:<host>"` — web page or search content fetched from `<host>`.
+ *   - `"web:<host>"` — web page content fetched from `<host>`.
  *
  * Collections keep at most [MAX_SOURCES] distinct labels in **oldest-first** order so the root
  * cause that originally tainted the window — and especially system-prompt sources such as
@@ -98,6 +99,12 @@ public object TaintSources {
 
     /** Canonical label for untrusted Android calendar event results (`RAVEN-R8.md` §6.1). */
     public const val CALENDAR: String = "calendar"
+
+    /**
+     * Label for what a web search returned ([WebSearchTools]). One search reads several pages and
+     * retells them in one answer, so no single host is its source.
+     */
+    public const val WEB_SEARCH: String = "${PREFIX_WEB}search"
 
     private val CONTROL_CHARS = Regex("[\\p{Cntrl}]+")
 

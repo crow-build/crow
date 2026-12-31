@@ -59,6 +59,9 @@ public enum class Capability {
 
     /** Reserved for R8 photos/media library permission. */
     Photos,
+
+    /** Searching the web through the model provider, paid per search (`WebSearchTools`). */
+    WebSearch,
 }
 
 /**
@@ -153,6 +156,7 @@ public data class PhonePoolState(
                 Capability.ImageGeneration,
                 Capability.Vault,
                 Capability.Intents,
+                Capability.WebSearch,
             )
 
         /** Default phone pool containing all [NO_OS_GATE] capabilities. */
