@@ -413,16 +413,18 @@ internal class ScrollEdgeModifier(
             else untrack(color)
         }
         val detach = attachPlatformScrollEdge(node, env, edge, resolvedColor, blur)
+        // The edge reads its color as it draws; a new one (the theme turned dark) has to ask for that.
+        renderEffect(color) { _, previous -> if (previous != null) node.invalidateDraw() }
         onCleanup(detach)
     }
 }
 
 /**
  * iOS 26's scroll edge effect behind a bar: content scrolling under this node is blurred toward its
- * [edge] and dissolves into [color] (the screen's background, read at each draw, so it follows the
- * theme), instead of meeting a hard bar. Put it on the bar's background, sized to the bar (status
- * bar included for a top bar), and fade it in with `graphicsLayer { alpha }` once content is under
- * the bar. Below Android 12 only the color fades.
+ * [edge] and dissolves into [color] (the screen's background; tracked, so it follows the theme),
+ * instead of meeting a hard bar. Put it on the bar's background, sized to the bar (status bar
+ * included for a top bar), and fade it in with `graphicsLayer { alpha }` once content is under the
+ * bar. Below Android 12 only the color fades.
  */
 public fun Modifier.scrollEdgeEffect(
     edge: ScrollEdge = ScrollEdge.Top,
