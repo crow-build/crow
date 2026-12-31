@@ -30,6 +30,7 @@ import crow.raven.ravens.Ravens
 import crow.raven.ravens.suggestionsFor
 import crow.raven.safety.PrivacyReceiptSheet
 import crow.raven.settings.SettingsPage
+import crow.runtime.For
 import crow.runtime.LocalAppHost
 import crow.runtime.LocalProcessHost
 import crow.runtime.Once
@@ -349,49 +350,53 @@ internal fun ConversationScreen(
         ) {
             itemsIndexed(state.messages.value, key = { _, msg -> msg.id }) { index, msg ->
                 Column {
-                    MessageRow(
-                        message = msg,
-                        isStreaming = state.isStreaming.value,
-                        canRetry =
-                            !state.isStreaming.value && state.messages.value.lastOrNull()?.id == msg.id,
-                        isSeen = state.isUserMessageSeenAt(index),
-                        onRetry = {
-                            haptics.perform(HapticType.Light)
-                            stickToBottom.jumpToBottom(animate = false)
-                            state.retry(msg.id)
-                        },
-                        // Cards copy as their fallback text, never as raw JSON lines.
-                        onCopy = { context.copyToClipboard(GenUiSpec.extractFallbackText(msg.text.peek())) },
-                        onOpenSettings = { onOpenSettings(SettingsPage.Connections) },
-                        onOpenImage = onOpenImage,
-                        onOpenLink = { url -> state.openLink(msg, url) },
-                        onAnswer = { approved, duration ->
-                            haptics.perform(HapticType.Light)
-                            state.answer(approved, duration)
-                        },
-                        onStartFresh = {
-                            haptics.perform(HapticType.Medium)
-                            state.startFresh()
-                        },
-                        onOpenReceipt = { runId ->
-                            haptics.perform(HapticType.Light)
-                            openReceipt(runId)
-                        },
-                        biometricAvailability = state.biometricAvailability,
-                        onSetScreenLock = {
-                            haptics.perform(HapticType.Light)
-                            state.openSecuritySettings()
-                        },
-                        cards = { tainted -> state.cardsFor(msg, tainted) },
-                        photoFile = { path ->
-                            Ravens.ravenIdOf(msg.conversationId)?.let { id ->
-                                File(ravens.directory.home(id).workspace, path)
-                            }
-                        },
-                        onOpenPhoto = onOpenPhoto,
-                        focus = messageFocus,
-                    )
-                    if (msg.freshAfter.value) FreshDivider()
+                    // A reply drawn from the store is replaced, under the same id, by the live one
+                    // its raven's recovery opens. A row reads its message once, so it starts over.
+                    For(listOf(msg), key = { it }) { message ->
+                        MessageRow(
+                            message = message,
+                            isStreaming = state.isStreaming.value,
+                            canRetry =
+                                !state.isStreaming.value && state.messages.value.lastOrNull()?.id == message.id,
+                            isSeen = state.isUserMessageSeenAt(index),
+                            onRetry = {
+                                haptics.perform(HapticType.Light)
+                                stickToBottom.jumpToBottom(animate = false)
+                                state.retry(message.id)
+                            },
+                            // Cards copy as their fallback text, never as raw JSON lines.
+                            onCopy = { context.copyToClipboard(GenUiSpec.extractFallbackText(message.text.peek())) },
+                            onOpenSettings = { onOpenSettings(SettingsPage.Connections) },
+                            onOpenImage = onOpenImage,
+                            onOpenLink = { url -> state.openLink(message, url) },
+                            onAnswer = { approved, duration ->
+                                haptics.perform(HapticType.Light)
+                                state.answer(approved, duration)
+                            },
+                            onStartFresh = {
+                                haptics.perform(HapticType.Medium)
+                                state.startFresh()
+                            },
+                            onOpenReceipt = { runId ->
+                                haptics.perform(HapticType.Light)
+                                openReceipt(runId)
+                            },
+                            biometricAvailability = state.biometricAvailability,
+                            onSetScreenLock = {
+                                haptics.perform(HapticType.Light)
+                                state.openSecuritySettings()
+                            },
+                            cards = { tainted -> state.cardsFor(message, tainted) },
+                            photoFile = { path ->
+                                Ravens.ravenIdOf(message.conversationId)?.let { id ->
+                                    File(ravens.directory.home(id).workspace, path)
+                                }
+                            },
+                            onOpenPhoto = onOpenPhoto,
+                            focus = messageFocus,
+                        )
+                        if (message.freshAfter.value) FreshDivider()
+                    }
                 }
             }
         }
