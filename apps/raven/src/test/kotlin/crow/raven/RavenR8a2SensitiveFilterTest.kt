@@ -89,7 +89,7 @@ class RavenR8a2SensitiveFilterTest {
                 }
                 .use { app ->
                     app.settle()
-                    app.find("In web pages and other outside text, before a model reads it")
+                    app.find("In outside text, before a model reads it. Web search results keep their prices.")
                     val tapSwitch = { app.tap("Hide 2FA codes and money amounts") }
                     tapSwitch()
                     app.settle()

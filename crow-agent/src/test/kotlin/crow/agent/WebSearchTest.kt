@@ -263,6 +263,17 @@ class WebSearchTest {
     }
 
     @Test
+    fun aSearchKeepsItsPricesAndStillHidesCodesAndCards() {
+        val page = "Deposit $45.50 to your account, balance $1,200. Card 4111 1111 1111 1111. Your verification code is 482913."
+        val answer = WebSearchTools.parseOutput(run(FakeSearch { WebSearchResult(page, emptyList()) }).output)?.answer.orEmpty()
+        assertTrue("$45.50" in answer && "$1,200" in answer, answer)
+        assertFalse("4111" in answer, answer)
+        assertFalse("482913" in answer, answer)
+        // The same words in a notification are the person's own money.
+        assertFalse("45.50" in SensitiveContentFilter.filter(page, "notification:com.example").text)
+    }
+
+    @Test
     fun anAnswerWithoutSourcesSaysItIsUnverified() {
         val result = run(FakeSearch { WebSearchResult("I think so.", emptyList()) })
         assertTrue("memory" in (json(result.output).getValue("note") as JsonValue.Str).value)

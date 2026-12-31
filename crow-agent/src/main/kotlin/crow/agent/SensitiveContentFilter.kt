@@ -66,7 +66,8 @@ public data class SensitiveFilterResult(
  * Redacts OTP/2FA codes, financial amounts/balances/account tails, Luhn-valid card numbers, and
  * raw credentials (PEM private keys and known API token prefixes) before external content enters
  * durable logs, quarantined readers, or outbound model requests. Matched plaintext is never
- * retained or logged; callers receive only the rewritten text and [HiddenItem] counts.
+ * retained or logged; callers receive only the rewritten text and [HiddenItem] counts. Web search
+ * results ([TaintSources.WEB_SEARCH]) are public, so they keep their amounts; the rest still applies.
  *
  * Every detection pass runs in strictly linear time `O(n)` with zero catastrophic backtracking and
  * is idempotent: filtering already-filtered output produces identical text with no new hidden items.
@@ -505,6 +506,9 @@ public object SensitiveContentFilter {
     // --- Pass 3: Financial amounts, balances, and account/card tails --------------------------
 
     private fun isFinancialContext(text: String, source: String?): Boolean {
+        // This pass keeps the person's own bank alerts from a model. A search reads public pages,
+        // where the amounts are prices, rates and fees: often the very thing they asked for.
+        if (source == TaintSources.WEB_SEARCH) return false
         if (source != null) {
             val lowerSource = source.lowercase()
             if (FINANCIAL_SOURCE_HINTS.any { it in lowerSource }) return true
