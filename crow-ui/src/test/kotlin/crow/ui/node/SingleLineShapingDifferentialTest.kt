@@ -22,6 +22,7 @@ import crow.ui.test.headless
 import crow.ui.width
 import kotlin.math.abs
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 import kotlin.random.Random
 import kotlin.test.assertEquals
@@ -35,8 +36,8 @@ import org.robolectric.annotation.GraphicsMode
 
 /**
  * Differential verification of the new single-line shaping path (`Paint.getRunAdvance` +
- * `Canvas.drawTextRun(CharSequence)` for plain LTR text without letter spacing, falling back to
- * `MeasuredText` for BiDi and non-zero letter spacing) against the previous `MeasuredText` path.
+ * `Canvas.drawTextRun(CharSequence)` for plain LTR text, falling back to `MeasuredText` for BiDi)
+ * against the previous `MeasuredText` path.
  *
  * Checks exact float/int widths (`laidOutMaxLineWidth`, `contentWidth`, `contentHeight`), pixel-
  * identical rendering (`maxPixelDiff == 0`), texts straddling exact width limits, brushes,
@@ -121,7 +122,13 @@ class SingleLineShapingDifferentialTest {
                 }
                 val mt = builder.setComputeLayout(true).build()
                 measured = mt
-                measuredWidth = mt.getWidth(0, array.size)
+                // A letter-spaced sum carries float noise (308.00003): the old path paid a pixel for
+                // it, the new one doesn't, so the reference drops it too.
+                measuredWidth =
+                    mt.getWidth(0, array.size).let { w ->
+                        val whole = floor(w)
+                        if (style.paint.letterSpacing != 0f && w - whole < 1f / 256f) whole else w
+                    }
                 runWidths =
                     runs?.let { r ->
                         FloatArray(r.size / 3) { mt.getWidth(r[it * 3], r[it * 3 + 1]) }
@@ -268,10 +275,13 @@ class SingleLineShapingDifferentialTest {
         node.measure(maxWidth = boxW, maxHeight = LNode.INFINITE)
         assertTrue(oracle.fitsSingleLine, "test fixture '$text' should fit in $boxW")
         assertTrue(node.drawsShapedRuns, "'$text' should stay on single-line fast path")
+        // Letter-spaced advances are summed word by word: equal up to float rounding, and never a
+        // pixel wider for it.
         assertEquals(
             oracle.measuredWidth,
             node.laidOutMaxLineWidth,
-            "exact float width mismatch for '$text' (rtl=$inRtlLayout ls=${style.letterSpacingEm})",
+            if (style.paint.letterSpacing == 0f) 0f else 1f / 256f,
+            "float width mismatch for '$text' (rtl=$inRtlLayout ls=${style.letterSpacingEm})",
         )
         assertEquals(
             oracle.contentWidth,
@@ -283,8 +293,8 @@ class SingleLineShapingDifferentialTest {
             node.contentHeight,
             "contentHeight mismatch for '$text' (rtl=$inRtlLayout)",
         )
-        // Plain LTR text with zero letter spacing must NOT allocate a native MeasuredText.
-        if (oracle.runs == null && style.paint.letterSpacing == 0f) {
+        // Plain LTR text must NOT allocate a native MeasuredText.
+        if (oracle.runs == null) {
             assertFalse(
                 node.hasMeasuredText,
                 "plain LTR '$text' should not allocate MeasuredText",
@@ -381,8 +391,7 @@ class SingleLineShapingDifferentialTest {
                     paint.textScaleX = 1.33f
                 },
             )
-        // Include the exact string that triggers a 1-px ceil divergence if letterSpacing skips
-        // MeasuredText.
+        // Include a string whose letter-spaced advance lands a rounding error above a whole pixel.
         val all = generated + "hr UoHuoUeUVU-aBrlk!NHQ中é"
         for (style in styles) {
             for ((idx, s) in all.withIndex()) {
@@ -632,10 +641,10 @@ class SingleLineShapingDifferentialTest {
             bmpNew.recycle()
         }
 
-        // 2. Non-zero letterSpacing -> zero letterSpacing via setStyle must drop MeasuredText.
+        // 2. Letter spacing never needs MeasuredText, and a style change re-measures.
         val lsNode = TextNode("Tracked label", lsStyle).apply { width = boxW }
         lsNode.measure(maxWidth = boxW, maxHeight = LNode.INFINITE)
-        assertTrue(lsNode.hasMeasuredText)
+        assertFalse(lsNode.hasMeasuredText)
         lsNode.setStyle(plainStyle)
         lsNode.measure(maxWidth = boxW, maxHeight = LNode.INFINITE)
         assertFalse(lsNode.hasMeasuredText)

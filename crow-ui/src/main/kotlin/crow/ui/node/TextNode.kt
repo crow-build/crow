@@ -23,6 +23,7 @@ import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import crow.signals.Bindable
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 
 /**
@@ -167,9 +168,9 @@ private class CustomLineHeightSpan(private val targetHeight: Int) : LineHeightSp
  * Text leaf node (RFC §10).
  *
  * Non-editable single-line text without newlines on API 29+ that fits within the measured width
- * measures plain LTR text (zero letter spacing) directly through `Paint.getRunAdvance` (hitting
+ * measures plain LTR text directly through `Paint.getRunAdvance` (hitting
  * Minikin's `LayoutCache` without allocating a `CharArray` or native `MeasuredText`) and draws via
- * `Canvas.drawTextRun` on the `CharSequence`. Bidirectional text and non-zero `letterSpacing` shape
+ * `Canvas.drawTextRun` on the `CharSequence`. Bidirectional text shapes
  * once into a [MeasuredText] (released after hardware recording to save memory). Multi-line text,
  * editable text, and API 26–28 use `BoringLayout` or `StaticLayout`.
  *
@@ -1332,13 +1333,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             }
             return
         }
-        // Plain LTR text with no RTL characters needs no CharArray, no ICU Bidi run, and (when
-        // letterSpacing == 0f) no MeasuredText: Paint.getRunAdvance hits Minikin's LayoutCache
-        // directly, returns the bit-exact same float advance as MeasuredText.getWidth, and warms
-        // the same cache entry that Canvas.drawTextRun(CharSequence) reads during record.
-        // Non-zero letterSpacing stays on MeasuredText because per-word float summation in
-        // getRunAdvance can differ by 1-2 ULPs from MeasuredText's per-character sum and flip
-        // ceil() at integer pixel boundaries.
+        // Plain LTR text with no RTL characters needs no CharArray, no ICU Bidi run, and no
+        // MeasuredText: Paint.getRunAdvance hits Minikin's LayoutCache directly, returns the
+        // bit-exact same float advance as MeasuredText.getWidth, and warms the same cache entry
+        // that Canvas.drawTextRun(CharSequence) reads during record.
         val hasRtl = containsRtlChars(text)
         var array: CharArray? = null
         val runs =
@@ -1354,9 +1352,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 array = chars
                 visualBidiRuns(chars, inRtlLayout)
             }
-        if (runs == null && paint.letterSpacing == 0f) {
+        if (runs == null) {
             measured = null
-            measuredTextWidth = paint.getRunAdvance(text, 0, n, 0, n, false, n)
+            val advance = paint.getRunAdvance(text, 0, n, 0, n, false, n)
+            // With letter spacing the advance is summed word by word and can land a rounding error
+            // above the per-character sum: a hair over a whole pixel must not cost another one.
+            measuredTextWidth =
+                if (paint.letterSpacing == 0f) advance
+                else floor(advance).let { if (advance - it < ADVANCE_ROUNDING_PX) it else advance }
             textExt?.let {
                 it.bidiRuns = null
                 it.bidiRunWidths = null
@@ -1365,32 +1368,21 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val chars = array ?: CharArray(n).also { text.toString().toCharArray(it, 0, 0, n) }
         val builder = MeasuredText.Builder(chars)
-        if (runs == null) {
-            builder.appendStyleRun(paint, chars.size, false)
-        } else {
-            // MeasuredText takes style runs in logical order; each is shaped in its own direction,
-            // as StaticLayout shapes a bidi run.
-            var next = 0
-            while (next < chars.size) {
-                var i = 0
-                while (runs[i] != next) i += 3
-                builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
-                next = runs[i + 1]
-            }
+        // MeasuredText takes style runs in logical order; each is shaped in its own direction, as
+        // StaticLayout shapes a bidi run.
+        var next = 0
+        while (next < chars.size) {
+            var i = 0
+            while (runs[i] != next) i += 3
+            builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
+            next = runs[i + 1]
         }
         val mt = builder.setComputeLayout(true).build()
         measured = mt
         measuredTextWidth = mt.getWidth(0, chars.size)
-        if (runs != null) {
-            val te = textExt()
-            te.bidiRuns = runs
-            te.bidiRunWidths = FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
-        } else {
-            textExt?.let {
-                it.bidiRuns = null
-                it.bidiRunWidths = null
-            }
-        }
+        val te = textExt()
+        te.bidiRuns = runs
+        te.bidiRunWidths = FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
     }
 
     /**
@@ -2329,6 +2321,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
         /** Internal [TextNode.applyInt] slot: ambient content color ([TextNode.setContentColor]). */
         internal const val SLOT_CONTENT_COLOR: Int = 13
+
+        /** Far below anything visible, far above a float's rounding error at text widths. */
+        private const val ADVANCE_ROUNDING_PX: Float = 1f / 256f
 
         private const val TF_SOFT_WRAP: Int = 1 shl 0
         private const val TF_PARAGRAPH_RTL: Int = 1 shl 1
