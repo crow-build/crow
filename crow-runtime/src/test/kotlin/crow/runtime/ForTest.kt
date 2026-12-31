@@ -106,6 +106,28 @@ class ForTest {
     }
 
     @Test
+    fun aListChangedWhileAnEntryMountsShowsOnlyTheNewEntry() {
+        val items = signal(listOf(1))
+        val log = ArrayList<String>()
+        crow.signals.Reactivity.scheduler = crow.signals.Scheduler.Manual
+        val tree = Tree()
+        root {
+            keyedList(tree, { items.value }, { _, item -> item }) { item, scope ->
+                val id = item.peek()
+                log += "start $id"
+                (scope as Tree).children += Text("$id:head")
+                // What a component does that writes its own state and flushes as it is created.
+                if (id == 1) flush { items.value = listOf(2) }
+                scope.children += Text("$id:tail")
+                log += "end $id"
+            }
+        }
+        flush()
+        assertEquals("2:head 2:tail", tree.render())
+        assertEquals(listOf("start 1", "end 1", "start 2", "end 2"), log)
+    }
+
+    @Test
     fun reorderingMovesEntriesWithoutRebuildingThem() {
         val log = Log()
         val items = signal(listOf(Item(1, "a"), Item(2, "b"), Item(3, "c"), Item(4, "d")))

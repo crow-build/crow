@@ -29,24 +29,20 @@ public class StreamingMarkdownState(
     public val speculativeStreaming: Boolean = true,
     finished: Boolean = false,
 ) {
-    private val parser = IncrementalMarkdownParser(options, speculativeStreaming)
+    private val parser =
+        IncrementalMarkdownParser(options, speculativeStreaming).also {
+            if (initial.isNotEmpty()) it.append(initial)
+            if (finished) it.finish()
+        }
 
+    // Created with the parsed content, not written after: a state is often made while UI mounts,
+    // where a write would need a flush.
     private val committedSignal =
-        externalSignal<List<MarkdownBlockEntry>>(emptyList(), Equality.Referential)
+        externalSignal<List<MarkdownBlockEntry>>(parser.committedBlocks, Equality.Referential)
     private val tailSignal =
-        externalSignal<List<MarkdownBlockEntry>>(emptyList(), Equality.Structural)
+        externalSignal<List<MarkdownBlockEntry>>(parser.tailBlocks, Equality.Structural)
     private val streamingSignal = externalSignal(!finished, Equality.Structural)
     private val versionSignal = externalSignal(0, Equality.Structural)
-
-    init {
-        if (initial.isNotEmpty()) {
-            parser.append(initial)
-        }
-        if (finished) {
-            parser.finish()
-        }
-        publishParserState(forceCommitted = true)
-    }
 
     /** Finished blocks whose IDs and AST instances stay stable across future appends. Tracked. */
     public val committedBlocks: Read<List<MarkdownBlockEntry>>

@@ -137,7 +137,14 @@ public fun <T> renderEffect(
 ): Disposable {
     val owner = Runtime.owner ?: throw NoOwnerException("renderEffect() needs an owner")
     val node = EffectNode(owner, track, apply, render = true)
-    if (node.firstRun()) node.runBody()
+    if (node.firstRun()) {
+        Runtime.mounting++
+        try {
+            node.runBody()
+        } finally {
+            Runtime.mounting--
+        }
+    }
     return node
 }
 
