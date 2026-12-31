@@ -1722,7 +1722,7 @@ public final class crow/ui/ModifierKt {
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment$Horizontal;)Lcrow/ui/Modifier;
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment$Vertical;)Lcrow/ui/Modifier;
 	public static final fun align (Lcrow/ui/Modifier;Lcrow/ui/Alignment;)Lcrow/ui/Modifier;
-	public static final fun applyBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/signals/IntProp;Lcrow/ui/Shape;)V
+	public static final fun applyBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/signals/IntProp;Lcrow/ui/Shape;)Lcrow/signals/IntBindable;
 	public static final fun applyClickable (Lcrow/ui/node/LNode;Lkotlin/jvm/functions/Function0;)V
 	public static final fun applyClip (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Shape;)V
 	public static final fun applyDefaultMinSize (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FF)V
@@ -1758,10 +1758,10 @@ public final class crow/ui/ModifierKt {
 	public static final fun fuseAlignVertical (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Alignment$Vertical;)V
 	public static final fun fuseAspectRatio (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FZ)V
 	public static synthetic fun fuseAspectRatio$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FZILjava/lang/Object;)V
-	public static final fun fuseBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;)V
-	public static synthetic fun fuseBackground$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;ILjava/lang/Object;)V
-	public static final fun fuseBorder-ywrLGhM (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;)V
-	public static synthetic fun fuseBorder-ywrLGhM$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;ILjava/lang/Object;)V
+	public static final fun fuseBackground (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;)Lcrow/signals/IntBindable;
+	public static synthetic fun fuseBackground$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;ILcrow/ui/Shape;Lcrow/signals/IntProp;Lcrow/signals/Prop;ILjava/lang/Object;)Lcrow/signals/IntBindable;
+	public static final fun fuseBorder-ywrLGhM (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;)Lcrow/signals/IntBindable;
+	public static synthetic fun fuseBorder-ywrLGhM$default (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FILcrow/ui/Shape;Lcrow/signals/IntProp;ILjava/lang/Object;)Lcrow/signals/IntBindable;
 	public static final fun fuseClickable (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lkotlin/jvm/functions/Function0;)V
 	public static final fun fuseClip (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;Lcrow/ui/Shape;)V
 	public static final fun fuseDefaultMinSize-jAMAOOA (Lcrow/ui/node/LNode;Lcrow/ui/UiEnv;FF)V
