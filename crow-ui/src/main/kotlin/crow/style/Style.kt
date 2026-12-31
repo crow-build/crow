@@ -6,6 +6,7 @@ import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.onCleanup
 import crow.signals.renderEffect
+import crow.signals.untrack
 import crow.ui.Dp
 import crow.ui.Modifier
 import crow.ui.Shape
@@ -80,7 +81,7 @@ public class StyleProps internal constructor() {
     internal var scale: Float? = null
     internal var elevation: Dp? = null
     internal var offset: FloatArray? = null // dp: x, y
-    internal var textStyle: TextStyle? = null
+    internal var textStyle: (() -> TextStyle)? = null
 
     /** Copies every property [other] sets over this one's. */
     internal fun overlay(other: StyleProps) {
@@ -258,6 +259,19 @@ internal constructor(internal val props: StyleProps, private val inState: Boolea
         require(!inState) {
             "textStyle can't change per state yet: set it in the style's base block"
         }
+        props.textStyle = { style }
+    }
+
+    /**
+     * Sets the default [TextStyle] from a theme: [style] is read when the component mounts, so one
+     * shared style value (`ButtonDefaults.Filled`) follows whichever typography is in scope there.
+     *
+     * Like the constant overload, base block only.
+     */
+    public fun textStyle(style: () -> TextStyle) {
+        require(!inState) {
+            "textStyle can't change per state yet: set it in the style's base block"
+        }
         props.textStyle = style
     }
 }
@@ -337,10 +351,10 @@ internal constructor(
      * vary by interaction state in v1).
      *
      * Unstyled components read this alongside [contentColor] to supply `LocalTextStyle` to their
-     * content.
+     * content. A style set from a lambda is read, untracked, on each access.
      */
     public val textStyle: TextStyle?
-        get() = base.textStyle
+        get() = base.textStyle?.let { untrack(it) }
 
     /** This style, then [other] over it; state blocks merge property by property. */
     public operator fun plus(other: Style): Style {

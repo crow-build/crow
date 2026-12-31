@@ -14,6 +14,7 @@ import crow.signals.signal
 import crow.style.LocalMotionScheme
 import crow.style.MotionScheme
 import crow.ui.FontWeight
+import crow.ui.LocalTextStyle
 import crow.ui.Text
 import crow.ui.TextStyle
 import crow.ui.node.CrowView
@@ -35,23 +36,31 @@ class TypographyMotionThemeTest {
     }
 
     @Test
-    fun all15RolesMatch2024Material3Spec() {
-        val t = Typography()
-        assertEquals(TextStyle(fontSizeSp = 57f, fontWeight = FontWeight.Normal), t.displayLarge)
-        assertEquals(TextStyle(fontSizeSp = 45f, fontWeight = FontWeight.Normal), t.displayMedium)
-        assertEquals(TextStyle(fontSizeSp = 36f, fontWeight = FontWeight.Normal), t.displaySmall)
-        assertEquals(TextStyle(fontSizeSp = 32f, fontWeight = FontWeight.Normal), t.headlineLarge)
-        assertEquals(TextStyle(fontSizeSp = 28f, fontWeight = FontWeight.Normal), t.headlineMedium)
-        assertEquals(TextStyle(fontSizeSp = 24f, fontWeight = FontWeight.Normal), t.headlineSmall)
-        assertEquals(TextStyle(fontSizeSp = 22f, fontWeight = FontWeight.Normal), t.titleLarge)
-        assertEquals(TextStyle(fontSizeSp = 16f, fontWeight = FontWeight.Medium), t.titleMedium)
-        assertEquals(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium), t.titleSmall)
-        assertEquals(TextStyle(fontSizeSp = 16f, fontWeight = FontWeight.Normal), t.bodyLarge)
-        assertEquals(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Normal), t.bodyMedium)
-        assertEquals(TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Normal), t.bodySmall)
-        assertEquals(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium), t.labelLarge)
-        assertEquals(TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Medium), t.labelMedium)
-        assertEquals(TextStyle(fontSizeSp = 11f, fontWeight = FontWeight.Medium), t.labelSmall)
+    fun rolesHaveMaterialsWeights() {
+        val medium = setOf(7, 8, 12, 13, 14)
+        allRoles(Typography()).forEachIndexed { i, role ->
+            assertEquals(if (i in medium) FontWeight.Medium else FontWeight.Normal, role.fontWeight, "role $i")
+        }
+    }
+
+    @Test
+    fun labelsOfButtonsChipsAndTabsFollowTheAppsTypography() {
+        val mine = TextStyle(fontSizeSp = 19f, letterSpacingSp = 1f)
+        val title = TextStyle(fontSizeSp = 21f)
+        val seen = ArrayList<TextStyle>()
+        crow.ui.test
+            .headless(widthDp = 360, heightDp = 640) {
+                MaterialTheme(typography = Typography(labelLarge = mine, titleSmall = title)) {
+                    Button(onClick = {}) { seen += LocalTextStyle.current }
+                    AssistChip(onClick = {}, label = { seen += LocalTextStyle.current })
+                    ExtendedFloatingActionButton(onClick = {}, content = { seen += LocalTextStyle.current })
+                    PrimaryTabRow(selectedTabIndex = 0) {
+                        Tab(selected = true, onClick = {}, text = { seen += LocalTextStyle.current })
+                    }
+                }
+            }
+            .use { app -> app.settle() }
+        assertEquals(listOf(mine, mine, mine, title), seen)
     }
 
     @Test
@@ -168,6 +177,33 @@ class TypographyMotionThemeTest {
         } finally {
             owner.dispose()
         }
+    }
+
+    @Test
+    fun everyRoleHasMaterialsLineHeightAndLetterSpacing() {
+        val expected =
+            listOf(
+                Triple(57f, 64f, -0.25f),
+                Triple(45f, 52f, 0f),
+                Triple(36f, 44f, 0f),
+                Triple(32f, 40f, 0f),
+                Triple(28f, 36f, 0f),
+                Triple(24f, 32f, 0f),
+                Triple(22f, 28f, 0f),
+                Triple(16f, 24f, 0.15f),
+                Triple(14f, 20f, 0.1f),
+                Triple(16f, 24f, 0.5f),
+                Triple(14f, 20f, 0.25f),
+                Triple(12f, 16f, 0.4f),
+                Triple(14f, 20f, 0.1f),
+                Triple(12f, 16f, 0.5f),
+                Triple(11f, 16f, 0.5f),
+            )
+        val actual =
+            allRoles(Typography()).map {
+                Triple(it.fontSizeSp, it.lineHeightSp, it.letterSpacingSp.takeIf { s -> !s.isNaN() } ?: 0f)
+            }
+        assertEquals(expected, actual)
     }
 
     private fun allRoles(t: Typography): List<TextStyle> =

@@ -671,29 +671,43 @@ public fun rememberSystemColorScheme(
     return scheme
 }
 
+/** A role of the Material 3 type scale. Text has its line height even on a single line. */
+private fun m3Style(
+    size: Float,
+    lineHeight: Float,
+    tracking: Float = 0f,
+    weight: FontWeight = FontWeight.Normal,
+): TextStyle =
+    TextStyle(
+        fontSizeSp = size,
+        fontWeight = weight,
+        lineHeightSp = lineHeight,
+        letterSpacingSp = if (tracking == 0f) Float.NaN else tracking,
+    )
+
 /**
  * Material 3's full 15-role type scale (display, headline, title, body, label × large, medium,
- * small), with Material 3 sizes (in sp) and weights.
+ * small), with Material 3's sizes, line heights, letter spacing (in sp) and weights.
  *
  * Every role is backed by a reactive signal, so switching typography in place via [applyFrom]
  * updates only the text bindings that read a changed role without remounting.
  */
 public class Typography(
-    displayLarge: TextStyle = TextStyle(fontSizeSp = 57f, fontWeight = FontWeight.Normal),
-    displayMedium: TextStyle = TextStyle(fontSizeSp = 45f, fontWeight = FontWeight.Normal),
-    displaySmall: TextStyle = TextStyle(fontSizeSp = 36f, fontWeight = FontWeight.Normal),
-    headlineLarge: TextStyle = TextStyle(fontSizeSp = 32f, fontWeight = FontWeight.Normal),
-    headlineMedium: TextStyle = TextStyle(fontSizeSp = 28f, fontWeight = FontWeight.Normal),
-    headlineSmall: TextStyle = TextStyle(fontSizeSp = 24f, fontWeight = FontWeight.Normal),
-    titleLarge: TextStyle = TextStyle(fontSizeSp = 22f, fontWeight = FontWeight.Normal),
-    titleMedium: TextStyle = TextStyle(fontSizeSp = 16f, fontWeight = FontWeight.Medium),
-    titleSmall: TextStyle = TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium),
-    bodyLarge: TextStyle = TextStyle(fontSizeSp = 16f, fontWeight = FontWeight.Normal),
-    bodyMedium: TextStyle = TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Normal),
-    bodySmall: TextStyle = TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Normal),
-    labelLarge: TextStyle = TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium),
-    labelMedium: TextStyle = TextStyle(fontSizeSp = 12f, fontWeight = FontWeight.Medium),
-    labelSmall: TextStyle = TextStyle(fontSizeSp = 11f, fontWeight = FontWeight.Medium),
+    displayLarge: TextStyle = m3Style(57f, 64f, tracking = -0.25f),
+    displayMedium: TextStyle = m3Style(45f, 52f),
+    displaySmall: TextStyle = m3Style(36f, 44f),
+    headlineLarge: TextStyle = m3Style(32f, 40f),
+    headlineMedium: TextStyle = m3Style(28f, 36f),
+    headlineSmall: TextStyle = m3Style(24f, 32f),
+    titleLarge: TextStyle = m3Style(22f, 28f),
+    titleMedium: TextStyle = m3Style(16f, 24f, tracking = 0.15f, weight = FontWeight.Medium),
+    titleSmall: TextStyle = m3Style(14f, 20f, tracking = 0.1f, weight = FontWeight.Medium),
+    bodyLarge: TextStyle = m3Style(16f, 24f, tracking = 0.5f),
+    bodyMedium: TextStyle = m3Style(14f, 20f, tracking = 0.25f),
+    bodySmall: TextStyle = m3Style(12f, 16f, tracking = 0.4f),
+    labelLarge: TextStyle = m3Style(14f, 20f, tracking = 0.1f, weight = FontWeight.Medium),
+    labelMedium: TextStyle = m3Style(12f, 16f, tracking = 0.5f, weight = FontWeight.Medium),
+    labelSmall: TextStyle = m3Style(11f, 16f, tracking = 0.5f, weight = FontWeight.Medium),
 ) {
     /** Largest display style (57 sp, Normal), reserved for short hero text or numerals. */
     public var displayLarge: TextStyle by signal(displayLarge)

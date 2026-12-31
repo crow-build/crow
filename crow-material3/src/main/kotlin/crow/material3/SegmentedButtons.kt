@@ -16,7 +16,6 @@ import crow.ui.Box
 import crow.ui.CheckboxBase
 import crow.ui.Dp
 import crow.ui.DrawPath
-import crow.ui.FontWeight
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RadioButtonBase
@@ -29,7 +28,6 @@ import crow.ui.Shape
 import crow.ui.Stroke
 import crow.ui.StrokeCap
 import crow.ui.StrokeJoin
-import crow.ui.TextStyle
 import crow.ui.TypeaheadState
 import crow.ui.dp
 import crow.ui.drawBehind
@@ -77,7 +75,7 @@ public object SegmentedButtonDefaults {
      */
     public val Item: Style = style {
         padding(horizontal = 12.dp)
-        textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium))
+        textStyle { MaterialTheme.typography.labelLarge }
         contentColor { MaterialTheme.colorScheme.onSurface }
         selected {
             background { MaterialTheme.colorScheme.secondaryContainer }
