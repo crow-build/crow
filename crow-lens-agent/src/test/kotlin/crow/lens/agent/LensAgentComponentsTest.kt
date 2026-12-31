@@ -318,7 +318,7 @@ class LensAgentComponentsTest {
                 assertNotNull(app.findOrNull("Export CSV"))
 
                 // Untrusted badge and buttons visible on ApprovalCard.
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNotNull(app.findOrNull("Approve"))
                 assertNotNull(app.findOrNull("Deny"))
 
@@ -469,13 +469,13 @@ class LensAgentComponentsTest {
                 app.settle()
                 assertEquals(1, approves)
 
-                // Screen lock mode + tainted shows both category and Untrusted source badges.
+                // Screen lock mode + tainted shows both category and Outside content badges.
                 provenance.value = Provenance.Untrusted
                 category.value = AlwaysAskCategory.ActingAsPerson
                 confirmation.value = ApprovalConfirmation.ScreenLock
                 app.settle()
                 assertNotNull(app.findOrNull("Acts as you"))
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNotNull(app.findOrNull("Confirm with screen lock"))
                 app.tap("Confirm with screen lock")
                 app.settle()
@@ -506,7 +506,7 @@ class LensAgentComponentsTest {
                 app.settle()
                 assertNotNull(app.findOrNull("Denied"))
                 assertNotNull(app.findOrNull("Credentials"))
-                assertNotNull(app.findOrNull("Untrusted source"))
+                assertNotNull(app.findOrNull("Outside content"))
                 assertNull(app.findOrNull("Set a screen lock"))
                 assertNull(
                     app.findOrNull("Set a screen lock in Android Settings to confirm this action.")
@@ -518,6 +518,37 @@ class LensAgentComponentsTest {
                 assertEquals(0, subscriberCount(category))
                 assertEquals(0, subscriberCount(provenance))
                 assertEquals(0, subscriberCount(decision))
+            }
+    }
+
+    @Test
+    fun approvalAnswersShareTheCardsWidthAndStackWhenTheLabelIsLong() {
+        val confirmation = signal(ApprovalConfirmation.Tap)
+        headless(widthDp = 360, heightDp = 600, density = 1f) {
+                LensTheme {
+                    ApprovalCard(
+                        title = "Send payment",
+                        actionSummary = "Pay $24.00 to Acme Coffee",
+                        onApprove = {},
+                        onDeny = {},
+                        provenance = Provenance.Untrusted,
+                        confirmation = confirmation.value,
+                        approveLabel = "Allow",
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val deny = app.find("Deny")
+                val allow = app.find("Allow")
+                assertEquals(deny.top, allow.top, "the two answers share a line")
+                assertTrue(deny.right < 180f && allow.left > 180f, "half the card each, yes last: $deny $allow")
+                assertTrue(app.find("Outside content").top >= app.find("Send payment").bottom)
+
+                confirmation.value = ApprovalConfirmation.Biometrics
+                app.settle()
+                val confirm = app.find("Confirm with biometrics")
+                assertTrue(app.find("Deny").top >= confirm.bottom, "a long label gets the whole width")
             }
     }
 

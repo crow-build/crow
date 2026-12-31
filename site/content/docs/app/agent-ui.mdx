@@ -105,7 +105,7 @@ fun ConfirmSend(
 }
 ```
 
-Pass `Provenance.Untrusted` whenever untrusted input (web pages, incoming mail, or tainted cards) influenced the request so the card shows an untrusted badge. With `crow-agent`, call `event.provenance()` on an `AgentEvent.ApprovalRequested`. Once resolved (`Approved` or `Denied`), the card shows the outcome and disables its action buttons.
+Pass `Provenance.Untrusted` whenever untrusted input (web pages, incoming mail, or tainted cards) influenced the request so the card shows an "Outside content" badge. With `crow-agent`, call `event.provenance()` on an `AgentEvent.ApprovalRequested`. Once resolved (`Approved` or `Denied`), the card shows the outcome and disables its action buttons.
 
 ## Track long-running work with `TaskCard`
 
