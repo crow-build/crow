@@ -704,7 +704,7 @@ public fun ActivityIndicator(
 
 // --- Checkbox (shadcn look on ToggleBase) ---------------------------------------------------
 
-private val LensDisabledFadeStyle: Style = style {
+internal val LensDisabledFadeStyle: Style = style {
     disabled { alpha(0.4f) }
 }
 
@@ -853,6 +853,8 @@ public fun RadioGroup(
  * shadcn-styled radio item over core's [RadioButtonBase] (`ToggleBase` with [Role.RadioButton]): an
  * 18 dp circular ring (`border`, turning `primary` when [selected]) with an 8 dp `primary` inner
  * dot that springs in when [selected]. Place options inside [RadioGroup].
+ *
+ * A [description] explains the option in smaller text under its [label], inside the same target.
  */
 @Ui
 public fun RadioItem(
@@ -862,6 +864,7 @@ public fun RadioItem(
     @Once modifier: Modifier = Modifier,
     enabled: Boolean = true,
     @Once interaction: Interaction = Interaction(),
+    description: String? = null,
 ) {
     @Ui
     fun ring() {
@@ -898,7 +901,15 @@ public fun RadioItem(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 ring()
-                Text(label, style = Lens.typography.body)
+                Column {
+                    Text(label, style = Lens.typography.body)
+                    if (description != null)
+                        Text(
+                            description.orEmpty(),
+                            style = Lens.typography.footnote,
+                            color = Lens.colors.secondaryLabel,
+                        )
+                }
             }
         }
     }

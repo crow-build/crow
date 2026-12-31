@@ -3,16 +3,20 @@ package crow.lens
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
+import crow.style.Interaction
 import crow.symbols.Symbols
 import crow.symbols.rounded.ChevronRight
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.Dp
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
+import crow.ui.PaddingValues
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
+import crow.ui.SwitchBase
 import crow.ui.Symbol
 import crow.ui.SymbolStyle
 import crow.ui.Text
@@ -23,6 +27,7 @@ import crow.ui.clip
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.height
+import crow.ui.minimumTouchTarget
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.weight
@@ -71,14 +76,15 @@ public fun ListGroup(
 
 /**
  * A row in a [ListGroup]: [title], an optional [subtitle], a [leading] slot (an icon tile) and a
- * [trailing] slot (a value, a switch; a chevron by default when the row is tappable). [divider]
- * draws the inset hairline under it (leave it off for the last row).
+ * [trailing] slot (a value; a chevron by default when the row is tappable). [divider] draws the
+ * inset hairline under it (leave it off for the last row). [title] and [subtitle] are live. For an
+ * on/off setting use [SwitchRow].
  */
 @Ui
 public fun ListRow(
     title: String,
     @Once modifier: Modifier = Modifier,
-    @Once subtitle: String? = null,
+    subtitle: String? = null,
     @Once onClick: (() -> Unit)? = null,
     @Once leading: (@Ui () -> Unit)? = null,
     @Once trailing: (@Ui () -> Unit)? = null,
@@ -86,20 +92,7 @@ public fun ListRow(
 ) {
     val tappable = if (onClick != null) modifier.clickable { onClick() } else modifier
     Column(tappable.fillMaxWidth()) {
-        Row(
-            Modifier.fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = if (subtitle == null) 12.dp else 9.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            if (leading != null) Box(Modifier.padding(end = 12.dp)) { leading() }
-            Column(Modifier.weight(1f)) {
-                Text(title, style = Lens.typography.body)
-                if (subtitle != null) {
-                    LocalContentColor(derived { Lens.colors.secondaryLabel }) {
-                        Text(subtitle, style = Lens.typography.subheadline)
-                    }
-                }
-            }
+        RowContent(title, subtitle, leading) {
             LocalContentColor(derived { Lens.colors.secondaryLabel }) {
                 if (trailing != null) trailing()
                 else if (onClick != null)
@@ -110,14 +103,89 @@ public fun ListRow(
                     )
             }
         }
-        if (divider)
-            Box(
-                Modifier.fillMaxWidth()
-                    .padding(start = if (leading != null) 58.dp else 16.dp)
-                    .height(0.5f.dp)
-                    .background(Lens.colors.separator)
-            )
+        if (divider) RowDivider(inset = leading != null)
     }
+}
+
+/**
+ * A setting in a [ListGroup] that is on or off: a [title], an optional [subtitle] and a [Switch].
+ * The whole row is the switch, so it can be tapped anywhere and a screen reader reads its text with
+ * its state. Prefer it to a [ListRow] with a [Switch] in the trailing slot, which leaves the switch
+ * without a name and most of the row dead to touch.
+ *
+ * The caller owns the state: [onCheckedChange] gets the new value. [title], [subtitle], [checked]
+ * and [enabled] are live.
+ */
+@Ui
+public fun SwitchRow(
+    title: String,
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+    @Once modifier: Modifier = Modifier,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    @Once leading: (@Ui () -> Unit)? = null,
+    @Once divider: Boolean = true,
+    @Once interaction: Interaction = Interaction(),
+) {
+    Column(modifier.fillMaxWidth()) {
+        SwitchBase(
+            checked,
+            onCheckedChange,
+            Modifier.fillMaxWidth().minimumTouchTarget(),
+            style = LensDisabledFadeStyle,
+            enabled = enabled,
+            interaction = interaction,
+        ) {
+            RowContent(title, subtitle, leading) {
+                Box(Modifier.padding(start = 12.dp)) { SwitchLook(checked, interaction) }
+            }
+        }
+        if (divider) RowDivider(inset = leading != null)
+    }
+}
+
+/** What [ListRow] and [SwitchRow] share: the text beside its slots, tighter with two lines. */
+@Ui
+private fun RowContent(
+    title: String,
+    subtitle: String?,
+    @Once leading: (@Ui () -> Unit)?,
+    @Once trailing: @Ui () -> Unit,
+) {
+    val padding =
+        object : PaddingValues {
+            override val start = 16.dp
+            override val end = 16.dp
+            override val top: Dp
+                get() = if (subtitle == null) 12.dp else 9.dp
+
+            override val bottom: Dp
+                get() = top
+        }
+    Row(Modifier.fillMaxWidth().padding(padding), verticalAlignment = Alignment.CenterVertically) {
+        if (leading != null) Box(Modifier.padding(end = 12.dp)) { leading() }
+        Column(Modifier.weight(1f)) {
+            Text(title, style = Lens.typography.body)
+            if (subtitle != null) {
+                LocalContentColor(derived { Lens.colors.secondaryLabel }) {
+                    Text(subtitle.orEmpty(), style = Lens.typography.subheadline)
+                }
+            }
+        }
+        trailing()
+    }
+}
+
+/** The hairline under a row, starting where its text does. */
+@Ui
+private fun RowDivider(@Once inset: Boolean) {
+    Box(
+        Modifier.fillMaxWidth()
+            .padding(start = if (inset) 58.dp else 16.dp)
+            .height(0.5f.dp)
+            .background(Lens.colors.separator)
+    )
 }
 
 /** A rounded neutral-tinted icon tile for a [ListRow]'s leading slot. */

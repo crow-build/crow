@@ -1,0 +1,104 @@
+package crow.lens
+
+import crow.signals.getValue
+import crow.signals.setValue
+import crow.signals.signal
+import crow.ui.node.LNode
+import crow.ui.test.headless
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+
+@RunWith(RobolectricTestRunner::class)
+class ListRowsTest {
+
+    private fun nodes(root: LNode, role: Int): List<LNode> = buildList {
+        fun walk(n: LNode) {
+            if (n.role == role) add(n)
+            for (i in 0 until n.childCount) walk(n.child(i))
+        }
+        walk(root)
+    }
+
+    @Test
+    fun aListRowsSubtitleIsLive() {
+        var subtitle by signal<String?>("GPT-6 Luna")
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme { ListGroup { ListRow("Model", subtitle = subtitle) } }
+            }
+            .use { app ->
+                app.settle()
+                assertNotNull(app.findOrNull("GPT-6 Luna"))
+                subtitle = "Opus"
+                app.settle()
+                assertNull(app.findOrNull("GPT-6 Luna"))
+                assertNotNull(app.findOrNull("Opus"))
+                val two = app.find("Model").top
+                subtitle = null
+                app.settle()
+                assertNull(app.findOrNull("Opus"))
+                assertEquals(two + 3f, app.find("Model").top) // one line has more room around it
+            }
+    }
+
+    @Test
+    fun aSwitchRowIsOneSwitchNamedByItsText() {
+        var on by signal(false)
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme {
+                    ListGroup {
+                        SwitchRow("Quiet hours", on, { on = it }, subtitle = "22:00 to 7:00")
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val row = nodes(app.root, LNode.ROLE_SWITCH).single()
+                assertTrue(row.measuredWidth > 280, "the whole row: ${row.measuredWidth}")
+                app.tap("Quiet hours") // the text, not the thumb
+                app.settle()
+                assertTrue(on)
+                app.tap(290f, 40f) // the switch itself
+                app.settle()
+                assertEquals(false, on)
+            }
+    }
+
+    @Test
+    fun aDisabledSwitchRowIgnoresTaps() {
+        var on by signal(false)
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme { ListGroup { SwitchRow("Locked", on, { on = it }, enabled = false) } }
+            }
+            .use { app ->
+                app.settle()
+                app.tap("Locked")
+                app.settle()
+                assertEquals(false, on)
+            }
+    }
+
+    @Test
+    fun aRadioItemsDescriptionIsPartOfItsTarget() {
+        var picked by signal(0)
+        headless(widthDp = 320, heightDp = 200, density = 1f) {
+                LensTheme {
+                    RadioGroup {
+                        RadioItem(picked == 0, { picked = 0 }, "On this phone", description = "Free")
+                        RadioItem(picked == 1, { picked = 1 }, "Whisper", description = "Uses fal")
+                    }
+                }
+            }
+            .use { app ->
+                app.settle()
+                assertTrue(app.find("Uses fal").top > app.find("Whisper").top)
+                app.tap("Uses fal")
+                app.settle()
+                assertEquals(1, picked)
+            }
+    }
+}
