@@ -385,6 +385,48 @@ class DiagnosticsTest {
         assertTrue("'outerProp' is reactive" in result.messages, result.messages)
     }
 
+    /** A function is never a prop, so one picked by a reactive read would stay what it was at mount. */
+    @Test
+    fun cr1005RejectsReactiveChoiceOfAFunctionArgument() {
+        val result =
+            onceCompile(
+                """
+                import crow.runtime.*
+                import crow.signals.*
+
+                @Ui fun Actions(onEdit: (() -> Unit)?, extra: (@Ui () -> Unit)? = null) { onEdit?.invoke(); extra?.invoke() }
+                inline fun now(block: () -> Unit) { block() }
+
+                class Row(val onEdit: () -> Unit)
+
+                @Ui fun FrozenHandlers(row: Row) {
+                    val ready = signal(false)
+                    Actions(onEdit = if (ready.value) { { println("edit") } } else null)
+                    Actions(onEdit = row.onEdit)
+                    Actions(onEdit = null, extra = if (ready.value) { { Leaf("x") } } else null)
+                }
+
+                @Ui fun LiveHandlers(row: Row, @Once fixed: Row, @Once maybe: (() -> Unit)?) {
+                    val ready = signal(false)
+                    Actions(onEdit = { if (ready.value) println("edit") })
+                    Actions(onEdit = { row.onEdit() })
+                    Actions(onEdit = fixed.onEdit)
+                    Actions(onEdit = if (maybe != null) { { maybe() } } else null)
+                    Actions(onEdit = untrack { row.onEdit })
+                    now { Leaf(if (ready.value) "a" else "b") }
+                }
+                """
+                    .trimIndent()
+            )
+        assertEquals(
+            listOf("CR1005", "CR1005", "CR1005"),
+            Regex("""\[(CR\d{4})]""").findAll(result.messages).map { it.groupValues[1] }.toList(),
+            result.messages,
+        )
+        assertTrue("'onEdit' is a function" in result.messages, result.messages)
+        assertTrue("'extra' is a function" in result.messages, result.messages)
+    }
+
     @Test
     fun cr1005AllowsLivePropsNonInlineLambdasUntrackBranchingAndSignalObjects() {
         val result =
