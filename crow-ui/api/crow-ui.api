@@ -2201,6 +2201,7 @@ public final class crow/ui/PlatformUtilsKt {
 	public static final fun getNetworkMonitorProcessKey ()Lcrow/runtime/ProcessKey;
 	public static final fun hapticFeedback (Lcrow/runtime/UiScope;)Lcrow/ui/HapticFeedback;
 	public static final fun isNetworkConnected (Lcrow/runtime/UiScope;)Lcrow/signals/Read;
+	public static final fun openUrl (Landroid/content/Context;Ljava/lang/String;)Z
 	public static final fun performHaptic (Landroid/view/View;Lcrow/ui/HapticType;)Z
 	public static final fun readClipboard (Landroid/content/Context;)Ljava/lang/String;
 	public static final fun shareText (Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z

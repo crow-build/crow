@@ -539,4 +539,31 @@ class EffectsTransformAndHeadlessTest {
                 )
             }
     }
+
+    @Test
+    fun openUrlStartsABrowsableViewAndRefusesPrivateSchemes() {
+        val app = org.robolectric.RuntimeEnvironment.getApplication()
+        val shadow = org.robolectric.Shadows.shadowOf(app)
+
+        assertTrue(app.openUrl(" HTTPS://crow.build/docs "))
+        val started = checkNotNull(shadow.nextStartedActivity)
+        assertEquals(android.content.Intent.ACTION_VIEW, started.action)
+        assertEquals("https://crow.build/docs", started.dataString)
+        assertTrue(started.hasCategory(android.content.Intent.CATEGORY_BROWSABLE))
+        assertTrue(app.openUrl("mailto:someone@example.com"))
+        checkNotNull(shadow.nextStartedActivity)
+
+        for (refused in
+            listOf(
+                "crow.build",
+                "",
+                "intent://x#Intent;component=a/.Private;end",
+                "file:///data/secret",
+                "content://provider/1",
+                "JavaScript:alert(1)",
+            )) {
+            assertFalse(app.openUrl(refused), refused)
+            assertEquals(null, shadow.nextStartedActivity, refused)
+        }
+    }
 }
