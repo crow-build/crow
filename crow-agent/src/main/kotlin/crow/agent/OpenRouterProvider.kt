@@ -285,6 +285,26 @@ public class OpenRouterProvider(
             return if (line.length <= MAX_SERVER_MESSAGE) line else line.take(MAX_SERVER_MESSAGE - 1) + "…"
         }
 
+        /** [msg]'s text, or its text and pictures as parts (text first, as OpenRouter asks). */
+        private fun content(msg: ModelMessage): JsonValue {
+            if (msg.images.isEmpty()) return JsonValue.Str(msg.content)
+            val text =
+                msg.content.ifEmpty { null }?.let {
+                    JsonValue.Obj(linkedMapOf("type" to JsonValue.Str("text"), "text" to JsonValue.Str(it)))
+                }
+            val pictures =
+                msg.images.map { image ->
+                    val url = "data:${image.mimeType};base64,${image.base64}"
+                    JsonValue.Obj(
+                        linkedMapOf(
+                            "type" to JsonValue.Str("image_url"),
+                            "image_url" to JsonValue.Obj(linkedMapOf("url" to JsonValue.Str(url))),
+                        )
+                    )
+                }
+            return JsonValue.Arr(listOfNotNull(text) + pictures)
+        }
+
         /** Builds the OpenRouter chat-completions JSON body for [request]. */
         fun buildRequestJson(request: ModelRequest, stream: Boolean): String {
             val fields = LinkedHashMap<String, JsonValue>()
@@ -295,7 +315,7 @@ public class OpenRouterProvider(
                     request.messages.map { msg ->
                         val m = LinkedHashMap<String, JsonValue>()
                         m["role"] = JsonValue.Str(msg.role.wireName)
-                        m["content"] = JsonValue.Str(msg.content)
+                        m["content"] = content(msg)
                         if (msg.toolCallId != null) {
                             m["tool_call_id"] = JsonValue.Str(msg.toolCallId)
                         }

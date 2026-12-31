@@ -994,6 +994,7 @@ public class AgentHost(
                 approvalProofs = approvalProofs,
                 sensitiveFilterMode = sensitiveFilterMode,
                 timeZone = config.timeZone,
+                readImage = config.readImage,
             )
 
         val stoppedBeforeStart =

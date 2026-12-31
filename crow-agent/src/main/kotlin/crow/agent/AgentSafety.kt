@@ -240,7 +240,10 @@ public data class PrivacyReceipt(
     val model: String,
     /** Outbound endpoint URL or target description. */
     val destination: String,
-    /** Redacted outbound JSON payload sent to the provider. */
+    /**
+     * Redacted outbound JSON payload sent to the provider. A picture's bytes are left out and its
+     * size stands in for them; [payloadBytes] still counts them.
+     */
     val requestPayloadRedacted: String,
     /** Names of any vault placeholders resolved at the outbound boundary (never values). */
     val substitutedSecrets: List<String>,
@@ -251,7 +254,7 @@ public data class PrivacyReceipt(
      * generation) and legacy receipts decoded from logs written before R7f (`RAVEN-R7.md` §7).
      */
     val turnIndex: Int = 0,
-    /** Exact UTF-8 byte length of [requestPayloadRedacted]. */
+    /** Exact UTF-8 byte length of the payload as sent. */
     val payloadBytes: Int = requestPayloadRedacted.toByteArray(Charsets.UTF_8).size,
     /**
      * Aggregated counts of sensitive tokens redacted by [SensitiveContentFilter] from inputs
