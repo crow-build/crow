@@ -7,11 +7,13 @@ import crow.signals.signal
 import crow.style.Interaction
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.CrowSemanticsSpi
 import crow.ui.GlassGroup
 import crow.ui.ImeAction
 import crow.ui.KeyboardOptions
 import crow.ui.KeyboardType
 import crow.ui.Modifier
+import crow.ui.SemanticNode
 import crow.ui.Text
 import crow.ui.dp
 import crow.ui.fillMaxWidth
@@ -131,6 +133,7 @@ class FieldsTest {
             }
     }
 
+    @OptIn(CrowSemanticsSpi::class)
     @Test
     fun listTextAreaFillsItsRowGrowsAndNamesItself() {
         val state = TextState("")
@@ -138,7 +141,7 @@ class FieldsTest {
         headless(density = 1f) {
             LensTheme {
                 ListGroup(header = "Notes") {
-                    ListTextArea(label = "Notes", state = state, minLines = 2, maxLines = 4)
+                    ListTextArea(label = "What to remember", state = state, minLines = 2, maxLines = 4)
                 }
             }
         }
@@ -146,6 +149,9 @@ class FieldsTest {
                 app.settle()
                 val scroll = checkNotNull(findFirstScroll(app.root))
                 assertEquals(48, scroll.measuredHeight, "two lines of body text")
+                fun labels(node: SemanticNode): List<String> =
+                    listOfNotNull(node.fieldLabel) + node.children.flatMap(::labels)
+                assertEquals(listOf("What to remember"), labels(app.semanticWindow.root()))
                 app.tapField(0)
                 app.type("1\n2\n3")
                 app.settle()
