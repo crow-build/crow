@@ -812,17 +812,17 @@ class RavenR7a2Test {
 
     @Test
     fun activityLogShowsHumanDescriptionsNeverRawJsonOrSecretsAndFiltersCleanly() {
-        val (process, graph) = buildGraph()
-        try {
-            val primary = checkNotNull(graph.ravens.primary())
-            val shopping =
-                graph.ravens.create(
-                    AgentProfile(id = "", identity = AgentIdentity("Shopping", "🛒", Ravens.COLORS[1]))
-                )
-            graph.ravenReplies
-
-            // Seed durable events in Shopping's events.wal including sensitive content & raw JSON.
-            val walFile = File(graph.ravens.directory.home(shopping.id).root, "events.wal")
+        val dataDir = tempDir("raven-activity")
+        val onDisk = Ravens(AgentDirectory(File(File(dataDir, "raven"), "ravens")))
+        onDisk.createPrimary(AgentIdentity("Huginn", "🐦‍⬛", Ravens.COLORS.first()), "Ada")
+        val shopping =
+            onDisk.create(
+                AgentProfile(id = "", identity = AgentIdentity("Shopping", "🛒", Ravens.COLORS[1]))
+            )
+        // Durable events in Shopping's events.wal, including sensitive content & raw JSON. Written
+        // before the graph starts: from then on its host is the file's only writer.
+        val walFile = File(onDisk.directory.home(shopping.id).root, "events.wal")
+        val sampleEntries =
             FileAgentEventLog(walFile, fsync = false).use { log ->
                 log.append(AgentEvent.RunStarted("run_1", listOf(1L), 10_000L))
                 log.append(
@@ -885,13 +885,16 @@ class RavenR7a2Test {
                         timestampMillis = 10_050L,
                     )
                 )
+                // Ended, so starting the app has nothing to recover and writes nothing more.
+                log.append(AgentEvent.RunStopped("run_1", partialText = "", timestampMillis = 10_060L))
+                log.readFrom(0L).map { AgentActivityEntry(shopping.id, it.seq, it.event) }
             }
 
+        val (process, graph) = buildGraph(dataDir = dataDir, withPrimary = false)
+        try {
+            graph.ravenReplies
+
             // Pure formatter assertions: zero raw JSON, zero secret values.
-            val sampleEntries =
-                FileAgentEventLog(walFile, fsync = false).use { log ->
-                    log.readFrom(0L).map { AgentActivityEntry(shopping.id, it.seq, it.event) }
-                }
             val formatted = ActivityFormatter.format(sampleEntries, mapOf(shopping.id to "Shopping"))
             assertTrue(formatted.any { it.description == "Saved memory/x.md" && it.category == ActivityCategory.Action })
             assertTrue(formatted.any { it.description == "Asked to run sh" && it.category == ActivityCategory.Approval })
@@ -966,8 +969,6 @@ class RavenR7a2Test {
                     app.settle()
                     assertNotNull(onScreen(app, "Activity log"))
                 }
-
-            assertNotNull(primary)
         } finally {
             graph.close()
             process.close()
