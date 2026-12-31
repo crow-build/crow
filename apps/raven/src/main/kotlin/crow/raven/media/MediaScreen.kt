@@ -12,6 +12,8 @@ import crow.runtime.For
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
+import crow.signals.getValue
+import crow.signals.provideDelegate
 import crow.symbols.Symbols
 import crow.symbols.rounded.BrokenImage
 import crow.symbols.rounded.PhotoLibrary
@@ -29,7 +31,6 @@ import crow.ui.Row
 import crow.ui.Text
 import crow.ui.WindowInsetsType
 import crow.ui.align
-import crow.ui.appContext
 import crow.ui.aspectRatio
 import crow.ui.background
 import crow.ui.clickable
@@ -45,6 +46,7 @@ import crow.ui.sharedElement
 import crow.ui.statusBarsPadding
 import crow.ui.weight
 import crow.ui.windowInsets
+import crow.ui.windowSize
 import java.io.File
 import java.time.Instant
 import java.time.ZoneId
@@ -95,12 +97,12 @@ internal fun MediaScreen(
     @Once media: MediaRepository?,
     @Once onOpenImage: (MediaItem) -> Unit,
 ) {
-    val context = appContext()
     val sections = derived {
         mediaSections(media?.items?.value.orEmpty(), System.currentTimeMillis())
     }
-    // About 130 dp a tile, at least three across, fixed for the page's life.
-    val columns = (context.resources.configuration.screenWidthDp / 130).coerceAtLeast(3)
+    // About 130 dp a tile, at least three across, also after the window turns or resizes.
+    val window = windowSize()
+    val columns by { (window.width.value / 130f).toInt().coerceAtLeast(3) }
     val padding =
         windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
             PaddingValues(start = 16.dp, top = 64.dp, end = 16.dp, bottom = 24.dp)

@@ -6,6 +6,8 @@ import crow.lens.Lens
 import crow.lens.LensMotion
 import crow.lens.LensShape
 import crow.lens.ListGroup
+import crow.motion.animateFloat
+import crow.raven.chrome.pageMargins
 import crow.runtime.Once
 import crow.runtime.TextState
 import crow.runtime.Ui
@@ -30,7 +32,6 @@ import crow.ui.Symbol
 import crow.ui.Text
 import crow.ui.TextAlign
 import crow.ui.align
-import crow.motion.animateFloat
 import crow.ui.background
 import crow.ui.contentDescription
 import crow.ui.dp
@@ -102,6 +103,7 @@ internal fun OnboardingScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(scroll)
+                .padding(pageMargins())
                 .padding(top = 72.dp, bottom = PINNED_ACTION_SPACE + 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {

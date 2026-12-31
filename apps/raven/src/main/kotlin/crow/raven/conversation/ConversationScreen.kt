@@ -15,7 +15,9 @@ import crow.raven.backend.WhisperTranscriber
 import crow.raven.chrome.BottomEdge
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
+import crow.raven.chrome.PAGE_WIDTH
 import crow.raven.chrome.TopEdge
+import crow.raven.chrome.pageMargins
 import crow.raven.connect.ConnectOpenRouter
 import crow.raven.connect.OpenRouterConnector
 import crow.raven.data.BackendMode
@@ -230,6 +232,7 @@ internal fun ConversationScreen(
     val composerHeightPx = signal(0)
     val listPadding =
         windowInsets().asPaddingValues(WindowInsetsType.SystemBars or WindowInsetsType.Ime) +
+            pageMargins() +
             object : PaddingValues {
                 override val start: Dp
                     get() = 16.dp
@@ -442,7 +445,7 @@ internal fun ConversationScreen(
                 )
             }
             Box(
-                Modifier.fillMaxWidth().onSizeChanged { _, height ->
+                Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().onSizeChanged { _, height ->
                     composerHeightPx.value = height
                 }
             ) {

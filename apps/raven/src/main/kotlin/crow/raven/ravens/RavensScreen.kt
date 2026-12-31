@@ -18,6 +18,7 @@ import crow.raven.chrome.BottomEdge
 import crow.raven.chrome.FloatingGlassTitlePill
 import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.TopEdge
+import crow.raven.chrome.pageMargins
 import crow.raven.conversation.ConversationState
 import crow.raven.data.Conversation
 import crow.raven.data.MessageHit
@@ -38,6 +39,7 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.GlassGroup
 import crow.ui.Icon
@@ -107,6 +109,7 @@ internal fun RavensScreen(
     Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
         val listPadding =
             windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
+                pageMargins() +
                 PaddingValues(top = 72.dp, bottom = 104.dp)
         if (looking.value) {
             SearchResults(
@@ -286,10 +289,12 @@ private fun RavenRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(
+                // The name comes first: with large text the badge goes under it, not into it.
+                FlowRow(
                     Modifier.weight(1f),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         raven.identity.name,
@@ -297,7 +302,6 @@ private fun RavenRow(
                         color = Lens.colors.foreground,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f, fill = false),
                     )
                     if (raven.primary && showPrimary) {
                         Badge(text = "Primary", variant = BadgeVariant.Secondary)

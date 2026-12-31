@@ -17,6 +17,7 @@ import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.GlassIconButton
 import crow.raven.chrome.GroupedPage
 import crow.raven.chrome.TopEdge
+import crow.raven.chrome.pageMargins
 import crow.raven.data.ChatSettings
 import crow.raven.data.RavenNotificationOverride
 import crow.raven.models.ModelCatalog
@@ -175,6 +176,7 @@ internal fun RavenEditorScreen(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(ScrollState())
+                .padding(pageMargins())
                 .padding(top = 84.dp, bottom = if (existing == null) PINNED_ACTION_SPACE else 32.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,

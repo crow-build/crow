@@ -17,6 +17,7 @@ import crow.ui.ScrollState
 import crow.ui.WindowInsetsType
 import crow.ui.align
 import crow.ui.background
+import crow.ui.centeredPadding
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.imePadding
@@ -26,6 +27,7 @@ import crow.ui.plus
 import crow.ui.statusBarsPadding
 import crow.ui.verticalScroll
 import crow.ui.windowInsets
+import crow.ui.windowSize
 
 /**
  * A pushed page of grouped rows: the content scrolls under the status bar, and a glass pill with
@@ -45,6 +47,7 @@ internal fun GroupedPage(
                 .navigationBarsPadding()
                 .imePadding()
                 .verticalScroll(ScrollState())
+                .padding(pageMargins())
                 .padding(top = PAGE_TOP, bottom = PAGE_BOTTOM),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -66,6 +69,7 @@ internal fun GroupedListPage(
             modifier = Modifier.fillMaxSize(),
             contentPadding =
                 windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
+                    pageMargins() +
                     PaddingValues(top = PAGE_TOP, bottom = PAGE_BOTTOM),
             content = content,
         )
@@ -103,6 +107,12 @@ private fun PageFrame(
         }
     }
 }
+
+/** The widest a page's content gets: on a tablet it's a centered column, not lines across it all. */
+internal val PAGE_WIDTH = 720.dp
+
+/** What centers a page's content in a wide window; nothing on a phone held upright. */
+@Ui internal fun pageMargins(): PaddingValues = windowSize().centeredPadding(PAGE_WIDTH)
 
 /** Room for the floating title above the first row, and for a thumb below the last. */
 private val PAGE_TOP = 64.dp

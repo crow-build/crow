@@ -10,6 +10,7 @@ import crow.lens.ListRow
 import crow.lens.SearchField
 import crow.raven.chrome.GlassActionPill
 import crow.raven.chrome.TopEdge
+import crow.raven.chrome.pageMargins
 import crow.raven.data.ChatModelOption
 import crow.runtime.Once
 import crow.runtime.Ui
@@ -60,6 +61,7 @@ internal fun ModelPickerScreen(
     Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
         val listPadding =
             windowInsets().asPaddingValues(WindowInsetsType.SystemBars) +
+                pageMargins() +
                 PaddingValues(top = 64.dp, bottom = 28.dp)
         LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
             item(key = "search") {

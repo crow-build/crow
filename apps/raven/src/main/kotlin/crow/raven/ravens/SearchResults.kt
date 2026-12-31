@@ -4,6 +4,7 @@ import crow.agent.AgentProfile
 import crow.lens.Empty
 import crow.lens.Lens
 import crow.lens.LensRadius
+import crow.raven.chrome.pageMargins
 import crow.raven.conversation.ConversationState
 import crow.raven.data.MessageHit
 import crow.raven.data.MessageSearch
@@ -91,6 +92,7 @@ internal fun SearchResults(
     }
     val padding =
         windowInsets().asPaddingValues(WindowInsetsType.SystemBars or WindowInsetsType.Ime) +
+            pageMargins() +
             PaddingValues(top = 72.dp, bottom = 24.dp)
 
     Box(Modifier.fillMaxSize()) {
