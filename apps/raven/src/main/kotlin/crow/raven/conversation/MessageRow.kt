@@ -55,6 +55,7 @@ import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SymbolStyle
+import crow.ui.SelectionContainer
 import crow.ui.Text
 import crow.ui.background
 import crow.ui.border
@@ -120,11 +121,13 @@ internal fun MessageRow(
             showUserBubble = message.text.value.isNotEmpty(),
             statusSlot = { s -> MessageStatusIndicator(status = s) },
         ) {
-            Text(
-                text = message.text.value,
-                style = Lens.typography.body,
-                color = Lens.colors.foreground,
-            )
+            SelectionContainer {
+                Text(
+                    text = message.text.value,
+                    style = Lens.typography.body,
+                    color = Lens.colors.foreground,
+                )
+            }
         }
     } else {
         val links = MarkdownCallbacks(onLinkClick = onOpenLink)
