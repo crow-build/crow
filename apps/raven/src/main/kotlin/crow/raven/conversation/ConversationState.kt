@@ -228,7 +228,16 @@ public class ConversationState(
         val now = nextTime()
         val displayText = if (text.isNotEmpty()) text else checkNotNull(share).bubbleSummary()
         val conversation = touch(preview = displayText, now = now)
-        val user = LiveMessage(ids(), conversation.id, MessageRole.User, now, initialText = displayText)
+        val user =
+            LiveMessage(
+                ids(),
+                conversation.id,
+                MessageRole.User,
+                now,
+                // Pictures speak for themselves: no "2 photos" bubble under two photos.
+                initialText = if (text.isEmpty() && share?.hasTextContent == false) "" else displayText,
+                photos = share?.images.orEmpty().map { it.workspaceRelativePath },
+            )
         repository.saveMessage(user.toSnapshot(), conversation)
         val updated = messages.peek() + user
         messages.value = updated

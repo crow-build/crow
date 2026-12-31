@@ -1,5 +1,6 @@
 package crow.raven
 
+import android.net.Uri
 import crow.agent.AgentHome
 import crow.agent.AgentIdentity
 import crow.agent.Capability
@@ -15,12 +16,14 @@ import crow.raven.conversation.ComposerFocusRequest
 import crow.raven.conversation.ConversationScreen
 import crow.raven.conversation.ShareAttachments
 import crow.raven.data.BackendMode
+import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
 import crow.raven.data.MessageRole
 import crow.raven.data.MessageStatus
 import crow.raven.data.ThemeMode
 import crow.raven.media.ImageViewer
 import crow.raven.media.MediaScreen
+import crow.raven.media.PhotoViewer
 import crow.raven.models.ModelPickerScreen
 import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.notify.RavenDeepLink
@@ -29,11 +32,10 @@ import crow.raven.notify.parseRavenDeepLink
 import crow.raven.notify.requestNotificationPermissionIfNeeded
 import crow.raven.ravens.AboutYouScreen
 import crow.raven.ravens.OnboardingScreen
-import crow.raven.data.ChatSettings
 import crow.raven.ravens.RavenDraft
 import crow.raven.ravens.RavenEditorScreen
-import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavenStarter
+import crow.raven.ravens.Ravens
 import crow.raven.ravens.RavensScreen
 import crow.raven.safety.ActivityLogScreen
 import crow.raven.safety.NotificationAccessScreen
@@ -53,6 +55,7 @@ import crow.runtime.Once
 import crow.runtime.ProcessHost
 import crow.runtime.ResultRoute
 import crow.runtime.Ui
+import crow.runtime.savedState
 import crow.runtime.currentEntry
 import crow.runtime.onBack
 import crow.signals.Read
@@ -65,6 +68,7 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.system.IncomingShare
 import crow.system.shares
+import crow.ui.ActivityContracts
 import crow.ui.Box
 import crow.ui.CupertinoSlideTransition
 import crow.ui.GestureZone
@@ -76,12 +80,16 @@ import crow.ui.PagerState
 import crow.ui.SettlePolicy
 import crow.ui.SpatialNavTransition
 import crow.ui.SystemBars
+import crow.ui.activityResult
+import crow.ui.appContext
 import crow.ui.fillMaxSize
 import crow.ui.focusController
 import crow.ui.interactiveNavGesture
 import crow.ui.spatialTransition
 import crow.ui.systemDarkTheme
 import crow.ui.wallpaperColor
+import java.io.File
+import java.util.UUID
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -115,6 +123,9 @@ public sealed interface ChatRoute {
     /** A generated image full screen (from a chat or the Media page). */
     public data class Viewer(val mediaId: String) : ChatRoute
 
+    /** A photo the person sent, full screen: [path] is its file. */
+    public data class Photo(val path: String) : ChatRoute
+
     /** "Who can do what": per-raven capability switches, optionally focused on [ravenId]. */
     public data class Permissions(val ravenId: String? = null) : ChatRoute
 
@@ -130,6 +141,10 @@ public sealed interface ChatRoute {
     /** Settings → Safety → Notification access allow-list and retention controls (`RAVEN-R8.md` §3). */
     public data object NotificationAccess : ChatRoute
 }
+
+/** A picture full screen: it flies open from its thumbnail and back ([ViewerTransition]). */
+private val ChatRoute?.isPicture: Boolean
+    get() = this is ChatRoute.Viewer || this is ChatRoute.Photo
 
 /**
  * The image viewer's transition, Photos-style: the image flies between its thumbnail and the screen
@@ -196,11 +211,14 @@ public fun RavenRoot(
     var scopeGuardJob: Job? = null
     var shareSeq = 0L
     var shareStageJob: Job? = null
+    val context = appContext()
+    val preparingPhotos = signal(0)
 
     fun clearAndDeleteAttachedShare() {
         shareSeq++
         shareStageJob?.cancel()
         shareStageJob = null
+        preparingPhotos.value = 0
         val previous = attachedShare.peek()
         attachedShare.value = null
         if (previous != null) {
@@ -221,6 +239,50 @@ public fun RavenRoot(
         }
         attachedShare.value = current.withoutImage(workspaceRelativePath)
     }
+
+    // The raven whose composer asked for photos. Saved, so photos picked while Android closed the app
+    // behind the picker still reach it.
+    val photosFor = savedState("raven.photosFor", "")
+
+    /** Adds the pictures picked for [photosFor] to what's already waiting above its composer. */
+    fun addPickedPhotos(uris: List<Uri>) {
+        val ravenId = photosFor.peek()
+        if (uris.isEmpty() || ravens.list.peek().none { it.id == ravenId }) return
+        val conversationId = Ravens.conversationId(ravenId)
+        if (attachedShare.peek()?.conversationId != conversationId) clearAndDeleteAttachedShare()
+        val room = ShareAttachments.MAX_IMAGES - attachedShare.peek()?.images.orEmpty().size
+        val picked = uris.take(room)
+        if (picked.isEmpty()) return
+        // Whether the raven's model can see them is in this list.
+        graph.models.refreshIfStale()
+        val seq = shareSeq
+        preparingPhotos.value = picked.size
+        shareStageJob =
+            scope.launch {
+                val staged =
+                    ShareAttachments.stagePicked(context.contentResolver, picked, ravens.directory.home(ravenId))
+                if (seq != shareSeq || ravens.list.peek().none { it.id == ravenId }) {
+                    ShareAttachments.deleteStagedFiles(staged)
+                    return@launch
+                }
+                preparingPhotos.value = 0
+                if (staged.isEmpty()) return@launch
+                val waiting = attachedShare.peek()
+                attachedShare.value =
+                    waiting?.copy(images = waiting.images + staged)
+                        ?: AttachedShareContext(
+                            shareId = UUID.randomUUID().toString(),
+                            conversationId = conversationId,
+                            images = staged,
+                        )
+            }
+    }
+    val pickPhotos =
+        activityResult(
+            "raven.photos",
+            ActivityContracts.PickImages(ShareAttachments.MAX_IMAGES),
+            onResult = ::addPickedPhotos,
+        )
 
     fun handleIncomingShare(share: IncomingShare) {
         val targetRavenId =
@@ -540,7 +602,7 @@ public fun RavenRoot(
                     stack = stack,
                     transition = navTransition,
                     transitionFor = { from, to ->
-                        if (from is ChatRoute.Viewer || to is ChatRoute.Viewer) ViewerTransition
+                        if (from.isPicture || to.isPicture) ViewerTransition
                         else null
                     },
                 ) { route ->
@@ -557,6 +619,15 @@ public fun RavenRoot(
                                 onDismissShareText = ::dismissShareText,
                                 onDismissShareImage = ::dismissShareImage,
                                 onConsumeShareAttachment = { attachedShare.value = null },
+                                onAddPhotos = {
+                                    val open = conversation.activeConversationId.peek()?.let(Ravens::ravenIdOf)
+                                    if (open != null) {
+                                        photosFor.value = open
+                                        pickPhotos(Unit)
+                                    }
+                                },
+                                preparingPhotos = preparingPhotos,
+                                onOpenPhoto = { file -> stack.push(ChatRoute.Photo(file.path)) },
                                 onOpenSettings = { stack.push(ChatRoute.Settings) },
                                 onOpenSettingsPage = { page -> stack.push(ChatRoute.SettingsSection(page)) },
                                 onOpenImage = { item -> stack.push(ChatRoute.Viewer(item.id)) },
@@ -715,28 +786,34 @@ public fun RavenRoot(
                                     appDefault = settings.modelId,
                                 )
                             }
+                        is ChatRoute.Photo ->
+                            Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
+                                // On black whatever the app's theme, so its buttons are dark glass.
+                                RavenTheme(settings, dark = true, wallpaper.value, firstColor.value) {
+                                    PhotoViewer(file = File(route.path), onClose = { stack.pop() })
+                                }
+                            }
                         is ChatRoute.Viewer ->
                             Box(Modifier.fillMaxSize().interactiveNavGesture(ViewerTransition)) {
-                                ImageViewer(
-                                    item =
-                                        graph.images.media.items.peek().firstOrNull {
-                                            it.id == route.mediaId
+                                RavenTheme(settings, dark = true, wallpaper.value, firstColor.value) {
+                                    ImageViewer(
+                                        item =
+                                            graph.images.media.items.peek().firstOrNull {
+                                                it.id == route.mediaId
+                                            },
+                                        onClose = { stack.pop() },
+                                        onOpenThread = { item ->
+                                            // Show the chat under the viewer first and close it once the
+                                            // chat has laid the image out: it flies into its bubble.
+                                            conversation.open(item.threadId)
+                                            pager.scrollToPage(HomePage.CHAT)
+                                            scope.launch {
+                                                delay(OPEN_THREAD_SETTLE_MS)
+                                                stack.pop()
+                                            }
                                         },
-                                    onClose = { stack.pop() },
-                                    onOpenThread = { item ->
-                                        // Show the thread under the viewer first, then close it
-                                        // once
-                                        // the
-                                        // chat has laid the image out, so the image flies into its
-                                        // bubble.
-                                        conversation.open(item.threadId)
-                                        pager.scrollToPage(HomePage.CHAT)
-                                        scope.launch {
-                                            delay(OPEN_THREAD_SETTLE_MS)
-                                            stack.pop()
-                                        }
-                                    },
-                                )
+                                    )
+                                }
                             }
                     }
                 }
@@ -788,6 +865,9 @@ internal fun HomePager(
     @Once onDismissShareText: () -> Unit = {},
     @Once onDismissShareImage: (String) -> Unit = {},
     @Once onConsumeShareAttachment: () -> Unit = {},
+    @Once onAddPhotos: (() -> Unit)? = null,
+    @Once preparingPhotos: Read<Int>? = null,
+    @Once onOpenPhoto: (File) -> Unit = {},
     @Once onOpenSettings: () -> Unit,
     @Once onOpenSettingsPage: (SettingsPage) -> Unit = {},
     @Once onOpenImage: (MediaItem) -> Unit,
@@ -842,6 +922,10 @@ internal fun HomePager(
                 onDismissShareText = onDismissShareText,
                 onDismissShareImage = onDismissShareImage,
                 onConsumeShareAttachment = onConsumeShareAttachment,
+                onAddPhotos = onAddPhotos,
+                preparingPhotos = preparingPhotos,
+                models = graph.models,
+                onOpenPhoto = onOpenPhoto,
                 onOpenRavens = { pager.animateScrollToPage(HomePage.RAVENS) },
                 onOpenMedia = { pager.animateScrollToPage(HomePage.MEDIA) },
                 onOpenSettings = onOpenSettingsPage,

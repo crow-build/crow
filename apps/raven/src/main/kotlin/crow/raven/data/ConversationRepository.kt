@@ -167,7 +167,7 @@ internal object ConversationCodec : StoreCodec<Conversation> {
  * 15 holds the durable `runId` for raven runs; 16 holds the timer label when a timer woke the reply;
  * 17 holds the sender raven's name when another raven woke the reply (`RAVEN-R8.md` §7); 18 is `1`
  * when the reply was written after reading outside content and 19 lists where it came from, one per
- * line (`RAVEN-R10.md` §6). A record from before 18 existed that holds a `crow-ui` card decodes as
+ * line (`RAVEN-R10.md` §6); 20 lists the workspace paths of the pictures sent with it. A record from before 18 existed that holds a `crow-ui` card decodes as
  * tainted: nothing recorded where its card came from, so it confirms like an outside one.
  */
 internal object MessageCodec : StoreCodec<ChatMessage> {
@@ -194,6 +194,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
                 value.senderLabel.orEmpty(),
                 if (value.tainted) "1" else "0",
                 value.taintSources.joinToString("\n") { it.replace('\n', ' ') },
+                value.photos.joinToString("\n"),
             )
         )
 
@@ -223,6 +224,7 @@ internal object MessageCodec : StoreCodec<ChatMessage> {
             senderLabel = f.getOrNull(17)?.ifEmpty { null },
             tainted = f.getOrNull(18)?.let { it == "1" } ?: hasCard(f.getOrElse(3) { "" }),
             taintSources = f.getOrNull(19).orEmpty().lines().filter { it.isNotEmpty() },
+            photos = f.getOrNull(20).orEmpty().lines().filter { it.isNotEmpty() },
         )
     }
 

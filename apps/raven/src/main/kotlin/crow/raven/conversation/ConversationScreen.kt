@@ -22,6 +22,8 @@ import crow.raven.data.BackendMode
 import crow.raven.data.ChatKeys
 import crow.raven.data.ChatSettings
 import crow.raven.data.MediaItem
+import crow.raven.models.ModelCatalog
+import crow.raven.models.ModelPicker
 import crow.raven.notify.ApprovalFocusRequest
 import crow.raven.ravens.RavenPortrait
 import crow.raven.ravens.Ravens
@@ -124,6 +126,13 @@ internal fun ConversationScreen(
     @Once onDismissShareImage: (workspaceRelativePath: String) -> Unit = {},
     /** Clears the share chip after a successful send without deleting staged workspace files. */
     @Once onConsumeShareAttachment: () -> Unit = {},
+    /** Opens the photo picker for the open raven; `null` leaves the photo button out. */
+    @Once onAddPhotos: (() -> Unit)? = null,
+    /** How many picked photos are still being prepared for this raven. */
+    @Once preparingPhotos: Read<Int>? = null,
+    /** The model list, to say when a raven's model can't see the photos attached. */
+    @Once models: ModelCatalog? = null,
+    @Once onOpenPhoto: (File) -> Unit = {},
     @Once onOpenRavens: () -> Unit,
     @Once onOpenMedia: () -> Unit,
     @Once onOpenSettings: (SettingsPage) -> Unit,
@@ -287,7 +296,17 @@ internal fun ConversationScreen(
         attached.takeIf { it.conversationId == state.activeConversationId.value && it.hasContent }
     }
 
+    val photoWarning = derived {
+        val open = raven.value ?: return@derived null
+        val model = open.model ?: settings.modelId.value
+        if (models == null || models.seesPictures(model)) return@derived null
+        "${ModelPicker.name(model, models.models.value)} can't see photos. Pick another model for " +
+            "${open.identity.name} to use them."
+    }
+
     fun submitComposer() {
+        // A photo still being prepared would miss the message it was picked for.
+        if ((preparingPhotos?.peek() ?: 0) > 0) return
         val text = composer.text.trim()
         val openConvId = state.activeConversationId.peek()
         val attachedShare =
@@ -351,6 +370,12 @@ internal fun ConversationScreen(
                             state.openSecuritySettings()
                         },
                         cards = { tainted -> state.cardsFor(msg, tainted) },
+                        photoFile = { path ->
+                            Ravens.ravenIdOf(msg.conversationId)?.let { id ->
+                                File(ravens.directory.home(id).workspace, path)
+                            }
+                        },
+                        onOpenPhoto = onOpenPhoto,
                     )
                     if (msg.freshAfter.value) FreshDivider()
                 }
@@ -420,6 +445,13 @@ internal fun ConversationScreen(
                         haptics.perform(HapticType.Selection)
                         onDismissShareImage(relPath)
                     },
+                    canAddPhotos = onAddPhotos != null && raven.value != null,
+                    onAddPhotos = {
+                        haptics.perform(HapticType.Light)
+                        onAddPhotos?.invoke()
+                    },
+                    preparingPhotos = preparingPhotos?.value ?: 0,
+                    photoWarning = photoWarning.value,
                     composerFocusRequester = composerFocusRequester,
                     onComposerPlaced = ::tryFocusComposer,
                     dictation = dictation,

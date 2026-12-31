@@ -10,6 +10,7 @@ import crow.runtime.Ui
 import crow.signals.derived
 import crow.style.style
 import crow.symbols.Symbols
+import crow.symbols.rounded.AddPhotoAlternate
 import crow.symbols.rounded.ArrowUpward
 import crow.symbols.rounded.Close
 import crow.symbols.rounded.Mic
@@ -62,6 +63,14 @@ internal fun ChatComposerBar(
     shareAttachment: AttachedShareContext? = null,
     @Once onDismissShareText: () -> Unit = {},
     @Once onDismissShareImage: (workspaceRelativePath: String) -> Unit = {},
+    /** Whether there's a photo button: not in a chat from before ravens. */
+    canAddPhotos: Boolean = false,
+    /** Opens the photo picker. */
+    @Once onAddPhotos: () -> Unit = {},
+    /** How many picked photos are still being prepared: each holds its place with a spinner. */
+    preparingPhotos: Int = 0,
+    /** Why the attached photos won't be seen ("Llama 4 can't see photos."), or `null`. */
+    photoWarning: String? = null,
     @Once composerFocusRequester: FocusRequester? = null,
     @Once onComposerPlaced: () -> Unit = {},
     /** The mic's dictation, or `null` for no mic button. */
@@ -78,7 +87,7 @@ internal fun ChatComposerBar(
         composer.text.trim().isNotEmpty() || (shareAttachment?.hasContent == true)
     }
     val hasAttachments = derived {
-        screenAttachmentLabel != null || (shareAttachment?.hasContent == true)
+        screenAttachmentLabel != null || (shareAttachment?.hasContent == true) || preparingPhotos > 0
     }
     val shareTextLabel = derived { shareAttachment?.textChipLabel }
     val shareImages = derived { shareAttachment?.images.orEmpty() }
@@ -113,7 +122,16 @@ internal fun ChatComposerBar(
                         onDismiss = { onDismissShareImage(image.workspaceRelativePath) },
                     )
                 }
+                For(List(preparingPhotos) { it }) { PreparingPhotoTile() }
             }
+        }
+        if (photoWarning != null && shareImages.value.isNotEmpty()) {
+            Text(
+                text = photoWarning.orEmpty(),
+                modifier = Modifier.padding(horizontal = 8.dp),
+                style = Lens.typography.footnote,
+                color = Lens.colors.mutedForeground,
+            )
         }
         val problem = derived { dictation?.problem?.value }
         if (dictation != null && problem.value != null) {
@@ -129,10 +147,32 @@ internal fun ChatComposerBar(
                     style = { Lens.glass.chrome },
                     shape = ComposerGlassShape,
                 )
-                .padding(start = 16.dp, top = 8.dp, end = 8.dp, bottom = 8.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.Bottom,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (canAddPhotos) {
+                ButtonBase(
+                    onClick = onAddPhotos,
+                    modifier = Modifier.size(40.dp).minimumTouchTarget().contentDescription("Add photos"),
+                    style =
+                        style {
+                            shape(CircleShape)
+                            pressed { background { Lens.colors.tertiaryFill } }
+                            disabled { alpha(0.38f) }
+                        },
+                    enabled = shareImages.value.size + preparingPhotos < ShareAttachments.MAX_IMAGES,
+                ) {
+                    Icon(
+                        symbol = Symbols.Rounded.AddPhotoAlternate,
+                        size = 22.dp,
+                        tint = Lens.colors.mutedForeground,
+                        contentDescription = null,
+                    )
+                }
+            } else {
+                Box(Modifier.size(width = 0.dp, height = 40.dp))
+            }
             VerticalScroll(
                 Modifier.weight(1f).heightIn(min = 36.dp, max = 120.dp).padding(vertical = 6.dp)
             ) {

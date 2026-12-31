@@ -230,6 +230,11 @@ public data class ChatMessage(
      */
     public val senderLabel: String? = null,
     /**
+     * Pictures the person sent with this message, as paths in the raven's workspace
+     * (`"shared/photo.jpg"`), so they still resolve after a move to a new phone.
+     */
+    public val photos: List<String> = emptyList(),
+    /**
      * The raven wrote this reply after reading outside content (`RAVEN-R7.md` §4), so a card in it
      * is marked with where it came from and confirms what it sends (`RAVEN-R10.md` §5).
      */

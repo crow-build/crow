@@ -35,6 +35,7 @@ import crow.ui.minimumTouchTarget
 import crow.ui.padding
 import crow.ui.scrollEdgeEffect
 import crow.ui.windowInsets
+import java.io.File
 
 internal val GlassPillShape = RoundedCornerShape(LensRadius.md)
 internal val ComposerGlassShape = RoundedCornerShape(LensRadius.xl)
@@ -180,6 +181,9 @@ internal fun GlassLook.lens(): LensGlassAppearance = LensGlassAppearance.valueOf
  * mounted in the pager; the transition picks the copy that is on screen.
  */
 internal fun imageKey(item: MediaItem): String = "image-${item.id}"
+
+/** [imageKey] for a photo the person sent: its file name is unique. */
+internal fun photoKey(file: File): String = "photo-${file.name}"
 
 /**
  * The accent to theme with: the picked color, the open [raven]'s own for [ChatAccent.Raven], or for

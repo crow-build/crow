@@ -22,7 +22,9 @@ import crow.schema.JsonValue
 import crow.schema.ParseResult
 import crow.signals.Read
 import crow.signals.derived
+import crow.signals.getValue
 import crow.signals.onCleanup
+import crow.signals.setValue
 import crow.signals.signal
 import crow.symbols.Symbols
 import crow.symbols.rounded.Check
@@ -43,6 +45,7 @@ import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SheetState
 import crow.ui.Text
+import crow.ui.TextOverflow
 import crow.ui.UiThread
 import crow.ui.appContext
 import crow.ui.background
@@ -96,6 +99,10 @@ internal data class ReceiptSummary(
         return parts.joinToString(" · ")
     }
 }
+
+/** A longer message shows its first [COLLAPSED_LINES] lines until it's opened. */
+private const val COLLAPSED_LINES = 6
+private const val COLLAPSED_CHARS = 360
 
 /** One readable message or image-prompt card parsed from a [PrivacyReceipt] wire body. */
 internal data class ReceiptMessageItem(
@@ -184,8 +191,8 @@ internal object ReceiptFormatter {
             val heading =
                 when {
                     r.provider == "fal" -> "Image request · fal"
-                    r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${r.provider}"
-                    else -> "Request ${idx + 1} · ${r.provider}"
+                    r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${providerName(r.provider)}"
+                    else -> "Request ${idx + 1} · ${providerName(r.provider)}"
                 }
             val host = extractHost(r.destination)
             val sub =
@@ -203,6 +210,37 @@ internal object ReceiptFormatter {
                 messages = parseMessages(r, sectionIndex = idx),
             )
         }
+
+    /** What people call [provider]. */
+    private fun providerName(provider: String): String =
+        when (provider) {
+            "openrouter" -> "OpenRouter"
+            "fake" -> "Offline demo"
+            else -> provider
+        }
+
+    /** A message's `content`: text, or text and pictures as parts. */
+    private fun contentOf(value: JsonValue?): String =
+        when (value) {
+            is JsonValue.Str -> value.value
+            is JsonValue.Arr ->
+                value.elements.filterIsInstance<JsonValue.Obj>().joinToString("\n\n") { part ->
+                    when ((part["type"] as? JsonValue.Str)?.value) {
+                        "image_url" -> pictureOf(part)
+                        else -> (part["text"] as? JsonValue.Str)?.value.orEmpty()
+                    }
+                }
+            else -> ""
+        }
+
+    /** `Photo · 480.0 KB`, from the size a receipt keeps in place of a picture's bytes. */
+    private fun pictureOf(part: JsonValue.Obj): String {
+        val url = ((part["image_url"] as? JsonValue.Obj)?.get("url") as? JsonValue.Str)?.value.orEmpty()
+        val bytes = PICTURE_BYTES.find(url)?.groupValues?.get(1)?.toIntOrNull()
+        return if (bytes == null) "Photo" else "Photo · ${formatBytes(bytes)}"
+    }
+
+    private val PICTURE_BYTES = Regex("""\[(\d+) bytes, not repeated here]""")
 
     fun parseMessages(receipt: PrivacyReceipt, sectionIndex: Int = 0): List<ReceiptMessageItem> {
         val parsed =
@@ -226,13 +264,13 @@ internal object ReceiptFormatter {
                 val rawRole = (obj["role"] as? JsonValue.Str)?.value.orEmpty()
                 val roleLabel =
                     when (rawRole.lowercase(Locale.ROOT)) {
-                        "system" -> "System"
+                        "system" -> "Instructions"
                         "user" -> "User"
                         "assistant" -> "Assistant"
                         "tool" -> "Tool"
                         else -> rawRole.ifBlank { "Message" }
                     }
-                val content = (obj["content"] as? JsonValue.Str)?.value.orEmpty()
+                val content = contentOf(obj["content"])
                 val toolCalls = (obj["tool_calls"] as? JsonValue.Arr)?.elements.orEmpty()
                 val body =
                     buildString {
@@ -352,7 +390,7 @@ internal fun PrivacyReceiptSheet(
         Column(Modifier.fillMaxSize()) {
             // Sheet header.
             Row(
-                Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 6.dp, bottom = 10.dp),
+                Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 10.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -372,11 +410,16 @@ internal fun PrivacyReceiptSheet(
                 }
                 Button(
                     onClick = onDismiss,
-                    variant = ButtonVariant.Ghost,
+                    variant = ButtonVariant.Secondary,
                     size = ButtonSize.IconSm,
                     modifier = Modifier.contentDescription("Close"),
                 ) {
-                    Icon(symbol = Symbols.Rounded.Close, size = 18.dp, contentDescription = null)
+                    Icon(
+                        symbol = Symbols.Rounded.Close,
+                        size = 18.dp,
+                        tint = Lens.colors.mutedForeground,
+                        contentDescription = null,
+                    )
                 }
             }
 
@@ -404,24 +447,11 @@ internal fun PrivacyReceiptSheet(
                         Modifier.fillMaxWidth().padding(horizontal = 16.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
-                        if (summary.value.providers.isNotEmpty()) {
-                            Text(
-                                text =
-                                    buildString {
-                                        append(summary.value.providers.joinToString(", "))
-                                        if (summary.value.models.isNotEmpty()) {
-                                            append(" · ")
-                                            append(summary.value.models.joinToString(", "))
-                                        }
-                                        if (summary.value.hosts.isNotEmpty()) {
-                                            append(" · ")
-                                            append(summary.value.hosts.joinToString(", "))
-                                        }
-                                    },
-                                style = Lens.typography.footnote,
-                                color = Lens.colors.mutedForeground,
-                            )
-                        }
+                        Text(
+                            text = "Everything this reply sent off your phone, word for word.",
+                            style = Lens.typography.footnote,
+                            color = Lens.colors.mutedForeground,
+                        )
                         FlowRow(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -516,6 +546,10 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
             }
         }
         For(section.messages, key = { it.key }) { msg ->
+            // Long ones (the instructions every request starts with) open on a tap, so the
+            // conversation isn't pages down.
+            val long = msg.body.length > COLLAPSED_CHARS || msg.body.count { it == '\n' } >= COLLAPSED_LINES
+            var open by signal(!long)
             Column(
                 Modifier.fillMaxWidth()
                     .background(Lens.colors.card, ReceiptCardShape)
@@ -545,7 +579,18 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
                     text = msg.body,
                     style = Lens.typography.footnote,
                     color = Lens.colors.foreground,
+                    maxLines = if (open) Int.MAX_VALUE else COLLAPSED_LINES,
+                    overflow = TextOverflow.Ellipsis,
                 )
+                if (long) {
+                    Button(
+                        onClick = { open = !open },
+                        variant = ButtonVariant.Outline,
+                        size = ButtonSize.Sm,
+                    ) {
+                        Text(if (open) "Show less" else "Show all")
+                    }
+                }
             }
         }
     }

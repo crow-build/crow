@@ -53,6 +53,7 @@ import crow.agent.android.AgentRuntimeFactory
 import crow.agent.android.AgentToolCallState
 import crow.agent.android.AgentToolCallStatus
 import crow.agent.android.BiometricApprovalGate
+import crow.agent.readImage
 import crow.genui.GenUiPromptBuilder
 import crow.genui.GenUiStandard
 import crow.raven.backend.BackendModelProvider
@@ -65,6 +66,7 @@ import crow.raven.conversation.AttachedScreenContext
 import crow.raven.conversation.AttachedShareContext
 import crow.raven.conversation.LiveMessage
 import crow.raven.conversation.ReplyApproval
+import crow.raven.conversation.ShareAttachments
 import crow.raven.conversation.Turns
 import crow.raven.conversation.events
 import crow.raven.data.BackendMode
@@ -188,6 +190,8 @@ public class RavenReplies(
     private val calendar: CalendarBackend? = null,
     /** Reads and replies to allow-listed phone notifications (`RAVEN-R8.md` §3); `null` offers none. */
     private val notificationBackend: NotificationBackend? = null,
+    /** Whether a model takes pictures; one that doesn't is told a picture was there instead. */
+    private val seesPictures: (modelId: String) -> Boolean = { true },
 ) : AutoCloseable {
 
     private val effectivePhonePool: () -> PhonePoolState =
@@ -1244,6 +1248,7 @@ public class RavenReplies(
             scopeStore = EnsuringScopeStore(scopeStore, profile),
             phonePool = effectivePhonePool,
             timeZone = ZoneId::systemDefault,
+            readImage = if (seesPictures(model)) home::readImage else null,
         )
     }
 
@@ -1672,7 +1677,12 @@ public class RavenReplies(
                 if (screenEvent != null) batch += screenEvent
                 if (shareEvent != null) batch += shareEvent
             }
-            if (!isLatest || includeLatestUserMessage) {
+            if (msg.photos.isNotEmpty() && (!isLatest || shareEvent == null)) {
+                batch += ShareAttachments.photoEvent(msg.id, msg.photos, msg.createdAtMs)
+            }
+            // A picture sent without a word has no words to send.
+            val saidSomething = msg.text.peek().isNotEmpty()
+            if (saidSomething && (!isLatest || includeLatestUserMessage)) {
                 batch +=
                     InboxEvent.UserMessage(
                         id = msg.id,

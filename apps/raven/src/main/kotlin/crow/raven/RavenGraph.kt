@@ -301,6 +301,7 @@ public fun ravenReplies(
     keys: ChatKeys,
     backends: ChatBackends,
     images: ImageStore,
+    models: ModelCatalog,
 ): RavenReplies {
     val androidContext = runCatching { process.androidContext }.getOrNull()
     return RavenReplies(
@@ -327,6 +328,7 @@ public fun ravenReplies(
         contacts = androidContext?.let { context -> AndroidContactsBackend(context) },
         calendar = androidContext?.let { context -> AndroidCalendarBackend(context) },
         notificationBackend = notificationAccess.backend,
+        seesPictures = models::seesPictures,
     )
 }
 

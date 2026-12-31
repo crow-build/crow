@@ -62,6 +62,7 @@ import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.weight
+import java.io.File
 
 /**
  * Markdown component policy for Raven replies: remote images render as a tap-to-load placeholder
@@ -97,6 +98,9 @@ internal fun MessageRow(
      * card fences as code.
      */
     @Once cards: ((tainted: Boolean) -> LensGenUiCards)? = null,
+    /** The file behind one of the message's [LiveMessage.photos], or `null` outside a raven's chat. */
+    @Once photoFile: (path: String) -> File? = { null },
+    @Once onOpenPhoto: (File) -> Unit = {},
 ) {
     if (message.role == MessageRole.User) {
         val userStatus by {
@@ -107,6 +111,13 @@ internal fun MessageRow(
             status = userStatus,
             onCopy = onCopy,
             showUserActionsOnTap = true,
+            attachments =
+                if (message.photos.isNotEmpty()) {
+                    { SentPhotos(message.photos.mapNotNull(photoFile), onOpenPhoto) }
+                } else {
+                    null
+                },
+            showUserBubble = message.text.value.isNotEmpty(),
             statusSlot = { s -> MessageStatusIndicator(status = s) },
         ) {
             Text(

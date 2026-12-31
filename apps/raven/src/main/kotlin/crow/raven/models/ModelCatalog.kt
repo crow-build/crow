@@ -73,6 +73,12 @@ public class ModelCatalog(
         OpenRouterModels.decode(cached.value).filter { it.tools }
     }
 
+    /**
+     * Whether model [id] takes pictures. `true` when the list doesn't say: most models do, and
+     * telling someone a model is blind when it isn't is the worse mistake. Tracked.
+     */
+    public fun seesPictures(id: String): Boolean = models.value.firstOrNull { it.id == id }?.images ?: true
+
     /** The last refresh's state. Tracked. */
     public val status: Read<CatalogStatus>
         get() = state
