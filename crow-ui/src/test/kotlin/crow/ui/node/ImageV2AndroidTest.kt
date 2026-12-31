@@ -8,6 +8,7 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.media.MediaDataSource
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import crow.image.BlurTransformation
 import crow.image.ByteArrayImageSource
 import crow.image.CircleCropTransformation
@@ -42,6 +43,7 @@ import crow.ui.imageResource
 import crow.ui.size
 import crow.ui.test.headless
 import java.io.ByteArrayOutputStream
+import java.util.concurrent.CompletableFuture
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
@@ -296,6 +298,22 @@ class ImageV2AndroidTest {
         assertEquals(Color.BLUE, bmp.getPixel(10, 10), "Top-left <path> should be blue")
         assertEquals(Color.YELLOW, bmp.getPixel(90, 90), "Bottom-right <polygon> should be yellow")
         assertEquals(Color.GREEN, bmp.getPixel(90, 10), "Background <rect> should be green")
+    }
+
+    @Test
+    fun anAssetUriLoadsTheFilePackedInTheApk() {
+        val app = RuntimeEnvironment.getApplication()
+        val loader =
+            ImageLoader.Builder(app).diskCache(null).components { add(SvgDecoder.Factory()) }.build()
+        val request = ImageRequest(Uri.parse("file:///android_asset/images/square.svg"))
+        // Off the main thread, whose looper the loader needs while this waits.
+        val loading = CompletableFuture.supplyAsync { runBlocking { loader.execute(request, 8, 8) } }
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (!loading.isDone && System.currentTimeMillis() < deadline) {
+            Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(5)
+        }
+        assertEquals(Color.RED, loading.getNow(null)?.getPixel(4, 4))
     }
 
     @Test

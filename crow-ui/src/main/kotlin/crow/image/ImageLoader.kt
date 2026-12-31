@@ -621,8 +621,16 @@ private constructor(
         val scheme = data.scheme?.lowercase()
         if (scheme != "content" && scheme != "file" && scheme != "android.resource") return null
         return Fetcher {
-            if (scheme == "file" && !data.path.isNullOrEmpty()) {
-                val path = data.path!!
+            val path = data.path
+            val asset = if (scheme == "file") path?.let(::assetPathOrNull) else null
+            if (asset != null) {
+                // Not a file on disk: Android's name for something packed in the APK's assets/.
+                SourceFetchResult(
+                    source = ByteArrayImageSource(app.assets.open(asset).use { it.readBytes() }),
+                    mimeType = guessMimeTypeFromPath(asset),
+                    dataSource = DataSource.Disk,
+                )
+            } else if (scheme == "file" && !path.isNullOrEmpty()) {
                 SourceFetchResult(
                     source = FileImageSource(path),
                     mimeType = guessMimeTypeFromPath(path),
@@ -642,6 +650,10 @@ private constructor(
             }
         }
     }
+
+    /** The asset `file:///android_asset/images/01.png` names, or null for a real file's path. */
+    private fun assetPathOrNull(path: String): String? =
+        path.removePrefix("/android_asset/").takeIf { it != path && it.isNotEmpty() }
 
     private fun createPlatformBitmapDecoder(
         result: SourceFetchResult,
