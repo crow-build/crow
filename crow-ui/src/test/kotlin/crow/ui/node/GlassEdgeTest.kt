@@ -107,6 +107,46 @@ class GlassEdgeTest {
         assertEquals(231f, out.hairlineAt(270).toFloat(), 6f)
     }
 
+    /**
+     * How much darkness the line adds up to across its width, averaged near [degrees]: everything
+     * within one dp (3 px) of its darkest point.
+     */
+    private fun Bitmap.lineAt(degrees: Int): Float {
+        var sum = 0f
+        for (d in degrees - 4..degrees + 4) {
+            val t = d * PI / 180
+            val across = List(36) { i -> between(60 + i * 0.25, cos(t), sin(t)) }
+            val darkest = across.indices.minBy { across[it] }
+            for (i in maxOf(0, darkest - 12)..minOf(35, darkest + 12)) sum += 255 - across[i]
+        }
+        return sum
+    }
+
+    /** The gray [r] px from the button's middle, between the four pixels around that point. */
+    private fun Bitmap.between(r: Double, dx: Double, dy: Double): Float {
+        val x = 70 + r * dx - 0.5
+        val y = 70 + r * dy - 0.5
+        val l = x.toInt()
+        val t = y.toInt()
+        val u = (x - l).toFloat()
+        val v = (y - t).toFloat()
+        return (gray(l, t) * (1 - u) + gray(l + 1, t) * u) * (1 - v) +
+            (gray(l, t + 1) * (1 - u) + gray(l + 1, t + 1) * u) * v
+    }
+
+    @Test
+    fun theHairlineFadesAroundTheCornerAsOnIos() {
+        val out = button(gray = 255)
+        val side = out.lineAt(5)
+        // iOS 27's toolbar button, measured the same way, as parts of the line at its side.
+        for ((degrees, part) in listOf(25 to 0.82f, 45 to 0.61f, 65 to 0.38f)) assertEquals(
+            part,
+            out.lineAt(degrees) / side,
+            0.09f,
+            "at $degrees degrees",
+        )
+    }
+
     @Test
     fun theHairlineIsHalfADpWide() {
         val out = button(gray = 255)

@@ -2616,8 +2616,7 @@ half3 edgeOn(half3 c, half3 backdrop, float2 n, float deep, float below) {
     float rim = clamp(1.0 - deep / rimWidth, 0.0, 1.0);
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(n, light, backdrop);
     // On top of the light, which would hide it: beside the hairline the rim is a line of its own.
-    float upright = n.x * n.x;
-    float line = clamp(hairline - deep + 0.5, 0.0, 1.0) * mix(0.3, 1.0, upright * upright);
+    float line = clamp(hairline - deep + 0.5, 0.0, 1.0) * mix(0.27, 1.0, n.x * n.x);
     return mix(min(c, half3(1.0)), outline.rgb, outline.a * half(line));
 }
 """
