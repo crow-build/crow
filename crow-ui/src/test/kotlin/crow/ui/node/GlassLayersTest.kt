@@ -110,6 +110,31 @@ class GlassLayersTest {
         }
     }
 
+    /** A sheet at half height: a tall node whose shape the app draws shorter, its top in place. */
+    @Test
+    fun theLayersEndWhereAShortenedShapeDoes() {
+        val style = GlassStyle(blur = 12.dp, refractionAmount = 28.dp)
+        headless(widthDp = 300, heightDp = 1100, density = 1f) {
+                crow.ui.Box(Modifier.size(200.dp, 1000.dp).glass(style, RoundedCornerShape(25.dp)))
+            }
+            .use { app ->
+                val s = app.preparedSurface()
+                fun drawnAt(height: Float): Int {
+                    s.morphTo(1f, height / 1000f, dy = (height - 1000f) / 2f)
+                    s.prepare(1f / 60f, 0f)
+                    s.recordLensLayer()
+                    return s.lensLayerHeight
+                }
+                val full = drawnAt(1000f)
+                assertTrue(full in 1002..1040, "whole at full height: $full")
+                assertEquals(512, drawnAt(400f), "400 px and its padding, in steps of 256")
+                val blur = s.blurLayer as RenderNode
+                assertTrue(blur.height < 512, "the blur is cut with it: ${blur.height}")
+                assertEquals(512, drawnAt(450f), "a small move keeps the layers it has")
+                assertEquals(full, drawnAt(1000f), "and it is whole again")
+            }
+    }
+
     @Test
     fun theLensSeesItsShapesInItsOwnLayersCoordinates() {
         glassApp(GlassStyle(blur = 12.dp, refractionAmount = 28.dp)).use { app ->

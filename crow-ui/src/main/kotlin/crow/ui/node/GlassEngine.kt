@@ -537,6 +537,10 @@ internal class GlassSurface(
     private var moved = false
     private var ownChanged = false
 
+    /** Whether the last rendered frame moved the shapes (the tone is read once they rest). */
+    internal var shapesMovedLast = false
+        private set
+
     /**
      * The second pass: records the backdrop only when the tree's content changed since the last one
      * ([generation]) or the surface's size did (never for the light or a highlight alone), then the
@@ -549,6 +553,7 @@ internal class GlassSurface(
         if (!active) return false
         val shapesMoved = moved
         moved = false
+        shapesMovedLast = shapesMoved
         if (frostOnly) return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
         val w = node.measuredWidth
         val h = node.measuredHeight
@@ -864,7 +869,9 @@ internal class GlassSurface(
         val lm = lensMargin
         val shift = m - lm
         val cw = w + 2 * lm
-        val ch = h + 2 * lm
+        val ch = drawnHeight(h + 2 * lm, shift)
+        // The blur reads as far below the lens as it does on the other sides.
+        val sh = min(bh, ch + 2 * shift)
         val blurMissing = scale > 0f && (blurred as RenderNode?)?.hasDisplayList() != true
         val hazeMissing = scatters && (haze as RenderNode?)?.hasDisplayList() != true
         if (
@@ -889,7 +896,7 @@ internal class GlassSurface(
                 // wrapper costs a render pass and saves nothing (docs/benchmarks/GLASS.md).
                 val small =
                     (blurred as RenderNode?) ?: RenderNode("crow-glass-blur").also { blurred = it }
-                small.setPosition(0, 0, ceil(bw * scale).toInt(), ceil(bh * scale).toInt())
+                small.setPosition(0, 0, ceil(bw * scale).toInt(), ceil(sh * scale).toInt())
                 small.setRenderEffect(GlassEffects.blur(style, density, scale))
                 val sr = small.beginRecording()
                 sr.scale(scale, scale)
@@ -903,7 +910,7 @@ internal class GlassSurface(
             }
             rec.restoreToCount(base)
             if (scatters) {
-                val scattered = recordHaze(bd, bw, bh)
+                val scattered = recordHaze(bd, bw, sh)
                 rec.scale(1f / HAZE_SCALE, 1f / HAZE_SCALE)
                 rec.drawRenderNode(scattered)
             } else {
@@ -913,6 +920,22 @@ internal class GlassSurface(
             effectDirty = true
             node.invalidateDraw() // the node's recording places the content by its margin
         }
+    }
+
+    /**
+     * How tall the lens layer has to be of its [full] height: down to the lowest shape as it is
+     * drawn now. A sheet at half height is a tall node whose shape the app draws shorter
+     * ([morphTo]); without this every frame of its drag would blur and bend the part below the
+     * window too. In steps, because each new size allocates the layers again.
+     */
+    private fun drawnHeight(full: Int, shift: Int): Int {
+        if (edge != EDGE_NONE) return full
+        var bottom = 0f
+        for (i in shapes.indices) {
+            val r = swelled(shapes[i])
+            bottom = max(bottom, r[1] + r[3])
+        }
+        return layerHeight(bottom - shift + lensMargin, full)
     }
 
     /**
@@ -1500,6 +1523,11 @@ internal class GlassSurface(
 
         private const val HAZE_SCALE = 0.125f
         private const val MORPH_STEP = 6f
+        private const val LAYER_STEP = 256
+
+        /** [needed] px rounded up to a whole step, and never more than the [full] layer. */
+        internal fun layerHeight(needed: Float, full: Int): Int =
+            min(full, max(1, ceil(needed / LAYER_STEP).toInt()) * LAYER_STEP)
 
         /** Continuous corners need a little more radius to look as round as circular ones. */
         private const val CONTINUOUS_RADIUS = 1.18f
@@ -1955,7 +1983,7 @@ internal class GlassRegistry(private val host: CrowView) {
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
         if (changed && surfaces.any { it.wantsTone() }) {
             val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }
-            s?.frameChanged(surfaces)
+            s?.frameChanged(surfaces, surfaces.any { it.isActive && it.shapesMovedLast })
         }
     }
 
@@ -2457,10 +2485,54 @@ half4 main(float2 coord) {
 }
 
 /**
+ * When the tone may be read. The copy waits for the GPU on the render thread (about 10 ms on a
+ * Snapdragon 695), so it costs a moving screen a frame: it is made once the screen has been still
+ * for a moment. While content keeps scrolling under glass at rest it is made four times a second,
+ * the first time a quarter second in. While the glass itself moves (a menu opening, a sheet under
+ * the finger) it waits for the glass to rest, a second at most.
+ */
+internal class TonePacer {
+    private var lastSample = NEVER
+    private var lastChange = NEVER
+    private var changingSince = NEVER
+    private var lastMove = NEVER
+    private var movingSince = NEVER
+
+    /** A frame changed what's beneath some glass; [moving]: some glass moved in it. */
+    fun changed(now: Long, moving: Boolean) {
+        if (now - lastChange > STILL) changingSince = now
+        lastChange = now
+        if (moving) {
+            if (now - lastMove > STILL) movingSince = now
+            lastMove = now
+        }
+    }
+
+    /** When the next copy may be made, as things stand at [now]. */
+    fun due(now: Long): Long {
+        val still = lastChange + STILL
+        val latest = if (now - lastMove <= STILL) movingSince + MOVING_MAX else changingSince + INTERVAL
+        return maxOf(minOf(still, latest), lastSample + INTERVAL)
+    }
+
+    fun sampled(now: Long) {
+        lastSample = now
+    }
+
+    companion object {
+        /** Far enough back to be over, near enough not to overflow. */
+        private const val NEVER = Long.MIN_VALUE / 2
+        const val INTERVAL = 250_000_000L
+        const val STILL = 50_000_000L
+        const val MOVING_MAX = 1_000_000_000L
+    }
+}
+
+/**
  * One luminance sampler per window (LENS.md §10 decision 4, §13 decision 3): how light the content
  * around each glass surface that asked for its tone is, from an asynchronous `PixelCopy` of the
- * frame the window last presented, scaled down to an eighth, read on a background thread, at most
- * four times a second and only after a frame changed what's beneath some glass. It shares nothing
+ * frame the window last presented, scaled down to an eighth, read on a background thread, when
+ * [TonePacer] says so and only after a frame changed what's beneath some glass. It shares nothing
  * with the window's renderer (no second renderer drawing live RenderNodes, no sync on the UI
  * thread). It measures a ring just outside each glass, never the glass itself, so a label changing
  * color on it can't feed back; the glass's tint is mixed in after.
@@ -2476,7 +2548,7 @@ internal class GlassToneSampler(
     private val inFlight = java.util.concurrent.atomic.AtomicBoolean(false)
     @Volatile private var destroyed = false
     private var bitmap: android.graphics.Bitmap? = null
-    private var lastNanos = 0L
+    private val pacer = TonePacer()
     private var trailing = false
     private var lastSurfaces: List<GlassSurface> = emptyList()
     private val loc = IntArray(2)
@@ -2496,22 +2568,30 @@ internal class GlassToneSampler(
         val tint: Int,
     )
 
-    // Samples what the last changed frame left, once the interval has passed (no redraw needed).
+    // Samples what the last changed frame left, once the pacer allows (no redraw needed).
     private val trailingSample = Runnable {
         trailing = false
-        sample(lastSurfaces)
+        sampleWhenDue()
     }
 
-    /**
-     * Called after a glass frame that changed what's beneath: samples now, or once the interval has
-     * passed.
-     */
-    fun frameChanged(surfaces: List<GlassSurface>) {
+    /** Called after a glass frame that changed what's beneath; [moving]: the glass itself moved. */
+    fun frameChanged(surfaces: List<GlassSurface>, moving: Boolean) {
         lastSurfaces = surfaces
-        if (trailing) return
-        // Always after this frame has been presented (PixelCopy copies what's on screen, and this
-        // runs before the frame draws): at least two frames later, and a quarter second apart.
-        val wait = maxOf(INTERVAL_NANOS - (System.nanoTime() - lastNanos), AFTER_FRAME_NANOS)
+        pacer.changed(System.nanoTime(), moving)
+        // Never from inside the frame: the copy would go ahead of the frame on the render thread.
+        if (!trailing) {
+            val now = System.nanoTime()
+            sampleAfter(maxOf(pacer.due(now) - now, 0L))
+        }
+    }
+
+    private fun sampleWhenDue() {
+        val now = System.nanoTime()
+        val wait = pacer.due(now) - now
+        if (wait <= 0) sample(lastSurfaces) else sampleAfter(wait)
+    }
+
+    private fun sampleAfter(wait: Long) {
         trailing = true
         main.postDelayed(trailingSample, wait / 1_000_000 + 1)
     }
@@ -2521,7 +2601,7 @@ internal class GlassToneSampler(
         if (inFlight.get()) {
             if (!trailing) {
                 trailing = true
-                main.postDelayed(trailingSample, INTERVAL_NANOS / 1_000_000)
+                main.postDelayed(trailingSample, TonePacer.INTERVAL / 1_000_000)
             }
             return
         }
@@ -2564,7 +2644,7 @@ internal class GlassToneSampler(
                 )
         }
         if (requests.isEmpty()) return
-        lastNanos = System.nanoTime()
+        pacer.sampled(System.nanoTime())
         inFlight.set(true)
         try {
             android.view.PixelCopy.request(
@@ -2631,8 +2711,6 @@ internal class GlassToneSampler(
     private companion object {
         const val SCALE = 8
         const val RING_DP = 12f
-        const val INTERVAL_NANOS = 250_000_000L
-        const val AFTER_FRAME_NANOS = 34_000_000L
 
         /** The window hosting [view], when its context is an activity's. */
         fun windowOf(view: android.view.View): android.view.Window? {

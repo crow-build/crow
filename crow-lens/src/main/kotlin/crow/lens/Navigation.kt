@@ -158,6 +158,12 @@ private val SheetMaxWidth = 640.dp
 private val SheetInset = 8.dp
 
 /**
+ * How solid the sheet's card is at [expansion]: opaque a little before the top, because glass that
+ * covers the whole screen is what the GPU can least afford and the eye can least see.
+ */
+internal fun solid(expansion: Float): Float = (expansion / 0.6f).coerceIn(0f, 1f)
+
+/**
  * Tactile Lens bottom sheet: a floating frosted Liquid Glass card inset from the window's edges, a
  * whole one with all four corners (concentric with the display's) at every detent, with a centered
  * grabber. It turns smoothly into a solid surface at full expansion. Built strictly on core's
@@ -203,8 +209,8 @@ public fun Sheet(
         ) {
             val height = signal(0)
             // Liquid Glass at partial detents (sibling outside the content clip so its drop shadow
-            // isn't clipped); fades to 0 alpha at full expansion so GlassSurface shuts off behind
-            // the solid card.
+            // isn't clipped). The card turns solid over it; once it has, the glass shuts off. It
+            // doesn't fade itself: the page would show sharp through two half-clear layers.
             Box(
                 Modifier.fillMaxSize()
                     .onSizeChanged { _, h -> height.value = h }
@@ -222,7 +228,7 @@ public fun Sheet(
                             cornerRadius = radius.value
                         },
                     )
-                    .graphicsLayer { alpha = 1f - state.expansion }
+                    .graphicsLayer { alpha = if (solid(state.expansion) < 1f) 1f else 0f }
             )
             // Clipped to its shape (content scrolls under the rounded edges, not past them).
             Box(
@@ -235,7 +241,7 @@ public fun Sheet(
                 Box(
                     Modifier.fillMaxSize()
                         .background(Lens.colors.secondaryGroupedBackground)
-                        .graphicsLayer { alpha = state.expansion }
+                        .graphicsLayer { alpha = solid(state.expansion) }
                 )
                 Column(Modifier.fillMaxSize()) {
                     if (showGrabber) {
