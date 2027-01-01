@@ -520,8 +520,9 @@ public fun ListTextField(
  * text.
  *
  * When [expandFrom] is non-null, the field starts collapsed as a 44 dp circular glass search button
- * carrying [expandFrom] as its glass morph `id`. Place it inside a `GlassGroup` so tapping the
- * button morphs it smoothly into the capsule field on a spring, focused with the keyboard up, and
+ * carrying [expandFrom] as its glass morph `id`. Place it inside a
+ * `GlassGroup(style = { Lens.glass.chrome })` so tapping the button morphs it smoothly into the
+ * capsule field on a spring, focused with the keyboard up, and
  * tapping [cancelLabel] clears the query, calls [onCancel], and collapses it back. Pass [expanded]
  * to observe or control the expanded state from outside.
  */

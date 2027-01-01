@@ -25,6 +25,7 @@ import crow.ui.Symbol
 import crow.ui.Text
 import crow.ui.TextOverflow
 import crow.ui.WindowInsetsType
+import crow.ui.animateText
 import crow.ui.clickable
 import crow.ui.contentDescription
 import crow.ui.dp
@@ -40,7 +41,10 @@ import java.io.File
 internal val GlassPillShape = RoundedCornerShape(LensRadius.md)
 internal val ComposerGlassShape = RoundedCornerShape(LensRadius.xl)
 
-/** Floating rounded glass title pill for top chrome (text inside, so Lens token corners, not a capsule). */
+/**
+ * Floating rounded glass title pill for top chrome (text inside, so Lens token corners, not a
+ * capsule).
+ */
 @Ui
 internal fun FloatingGlassTitlePill(
     title: String,
@@ -107,6 +111,7 @@ internal fun GlassActionPill(
             color = Lens.colors.foreground,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.animateText(),
         )
     }
 }
@@ -132,9 +137,9 @@ internal fun GlassIconButton(
 }
 
 /**
- * Content scrolls under the status bar and the floating buttons on every page: near the top it blurs
- * and dissolves into [page], the page's own color, so the clock and the titles stay legible and no
- * edge shows. Place it in a `Box` above the content and below the buttons.
+ * Content scrolls under the status bar and the floating buttons on every page: near the top it
+ * blurs and dissolves into [page], the page's own color, so the clock and the titles stay legible
+ * and no edge shows. Place it in a `Box` above the content and below the buttons.
  */
 @Ui
 internal fun TopEdge(
