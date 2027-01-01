@@ -1,5 +1,6 @@
 package crow.ui.node
 
+import android.graphics.RectF
 import android.graphics.RenderNode
 import crow.ui.GlassStyle
 import crow.ui.Modifier
@@ -9,6 +10,12 @@ import crow.ui.glass
 import crow.ui.size
 import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
+import kotlin.math.abs
+import kotlin.math.hypot
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 import org.junit.Test
@@ -152,9 +159,50 @@ class GlassLayersTest {
     @Test
     fun theShadowIsDrawnFromACachedLayer() {
         assertTrue(
-            GlassEffects.newShadowNode().useCompositingLayer,
+            GlassEffects.newShadowNode(isKept = true).useCompositingLayer,
             "the shader runs when the shadow changes, not every frame",
         )
+    }
+
+    @Test
+    fun theShadowIsLeftOutOnlyWhereThereIsNone() {
+        val random = Random(7)
+        var holes = 0
+        repeat(60) {
+            val w = random.nextInt(4, 290)
+            val h = random.nextInt(4, 190)
+            val corner = random.nextInt(0, 120)
+            headless(widthDp = 300, heightDp = 200, density = 1f) {
+                    crow.ui.Box(
+                        Modifier.size(w.dp, h.dp)
+                            .glass(GlassStyle.Regular, RoundedCornerShape(corner.dp))
+                    )
+                }
+                .use { app ->
+                    val s = app.preparedSurface()
+                    val hole = RectF()
+                    val l = -20.25f
+                    val t = -11.5f
+                    if (!s.findShadowHole(l, t, hole)) return@use
+                    holes++
+                    val r = s.swelled(s.shapes.single()).copyOf()
+                    val radius = s.drawnRadii(s.shapes.single(), r[2], r[3]).max()
+                    val where = "$w x $h, corner $corner: $hole in ${r.toList()}"
+                    // The distance to a rounded rectangle, at the hole's corners: none is closer.
+                    for (x in listOf(hole.left, hole.right)) for (y in
+                        listOf(hole.top, hole.bottom)) {
+                        val dx = abs(x - r[0] - r[2] / 2f) - r[2] / 2f + radius
+                        val dy = abs(y - r[1] - r[3] / 2f) - r[3] / 2f + radius
+                        val out = hypot(max(dx, 0f), max(dy, 0f)) + min(max(dx, dy), 0f) - radius
+                        assertTrue(out <= -1f, "$where: $out px from the edge")
+                    }
+                    for (d in
+                        listOf(hole.left - l, hole.top - t, hole.right - l, hole.bottom - t)) {
+                        assertEquals(d.roundToInt().toFloat(), d, 0.001f, "$where: on whole pixels")
+                    }
+                }
+        }
+        assertTrue(holes > 30, "only $holes shapes had any")
     }
 
     @Test

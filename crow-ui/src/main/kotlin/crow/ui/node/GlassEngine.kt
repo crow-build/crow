@@ -693,6 +693,10 @@ internal class GlassSurface(
         ) {
             shadowsDirty = true
         }
+        // While the shadow changes on every frame a layer for it is only a detour, and a new one
+        // for each size it goes through.
+        keepShadow(!(shadowsDirty && wereShadowsDirty))
+        wereShadowsDirty = shadowsDirty
         if (shadowsDirty) {
             shadowsDirty = false
             updateShadows()
@@ -1291,7 +1295,8 @@ internal class GlassSurface(
             // Its own node, re-recorded alone (a paint shader's uniforms are captured when it's
             // recorded): a moving shape doesn't re-record the glass node, nor its backdrop.
             val sn =
-                (shadowNode as RenderNode?) ?: GlassEffects.newShadowNode().also { shadowNode = it }
+                (shadowNode as RenderNode?)
+                    ?: GlassEffects.newShadowNode(isShadowKept).also { shadowNode = it }
             // Exactly as big as the shadow: the renderer's damage tracking follows a node's bounds.
             val l = floor(shadowBounds.left)
             val t = floor(shadowBounds.top)
@@ -1307,7 +1312,7 @@ internal class GlassSurface(
             if (hasShadow) {
                 rec.translate(-l, -t)
                 shadowPaint.shader = rs
-                rec.drawRect(shadowBounds, shadowPaint)
+                drawAround(rec, l, t)
                 shadowPaint.shader = null
             }
             sn.endRecording()
@@ -1347,12 +1352,61 @@ internal class GlassSurface(
         sh.endRecording()
     }
 
+    /** Whether the shadow has a layer of its own: drawn once, it costs nothing until it changes. */
+    internal var isShadowKept = true
+        private set
+
+    private var wereShadowsDirty = false
+
+    @TargetApi(31)
+    private fun keepShadow(keep: Boolean) {
+        if (isShadowKept == keep) return
+        isShadowKept = keep
+        (shadowNode as RenderNode?)?.setUseCompositingLayer(keep, null)
+    }
+
+    /**
+     * Draws the shadow in [shadowBounds] ([l], [t] is their corner, in whole pixels), without the
+     * middle of a single shape: there is none under the glass, and most of a sheet's is there.
+     */
+    private fun drawAround(canvas: Canvas, l: Float, t: Float) {
+        val b = shadowBounds
+        val hole = shadowHole
+        if (!findShadowHole(l, t, hole)) {
+            canvas.drawRect(b, shadowPaint)
+            return
+        }
+        canvas.drawRect(b.left, b.top, b.right, hole.top, shadowPaint)
+        canvas.drawRect(b.left, hole.top, hole.left, hole.bottom, shadowPaint)
+        canvas.drawRect(hole.right, hole.top, b.right, hole.bottom, shadowPaint)
+        canvas.drawRect(b.left, hole.bottom, b.right, b.bottom, shadowPaint)
+    }
+
+    /**
+     * The part of a single shape where the shadow is surely nothing, whole pixels away from [l] and
+     * [t] so that the pieces around it meet; false if there is none.
+     */
+    internal fun findShadowHole(l: Float, t: Float, out: android.graphics.RectF): Boolean {
+        val s = shapes.singleOrNull()
+        if (s == null || hasArrow) return false
+        val r = swelled(s)
+        // A round corner leaves out 0.293 of its radius on the diagonal, and any other corner less.
+        // The shader shades the shape's last pixel, too.
+        val inset = drawnRadii(s, r[2], r[3]).max() * 0.3f + 2f
+        out.left = ceil(r[0] + inset - l) + l
+        out.top = ceil(r[1] + inset - t) + t
+        out.right = floor(r[0] + r[2] - inset - l) + l
+        out.bottom = floor(r[1] + r[3] - inset - t) + t
+        return out.right > out.left && out.bottom > out.top
+    }
+
     private var lipShader: Any? = null // RuntimeShader for outward glass (Android 13+)
     private var shadowShader: Any? = null // RuntimeShader for the shadow (Android 13+)
     private var shadowNode: Any? = null // RenderNode drawing it, in padded coordinates
     private var hasShadow = false
     private val shadowBounds = android.graphics.RectF()
-    private val shadowPaint = Paint()
+    private val shadowHole = android.graphics.RectF()
+    private val shadowPaint = Paint().apply { isAntiAlias = false } // no seams in [drawAround]
 
     /** The shape as drawn: swollen when pressed and pulled toward a dragging finger. */
     fun swelled(s: GlassShape): FloatArray {
@@ -1864,12 +1918,12 @@ internal object GlassEffects {
     /**
      * The node the Android 13+ shadow is drawn in, with its own layer: the shader runs only when
      * the shadow is re-recorded (the shapes moved), and every other frame (content scrolling
-     * beneath) composites the cached texture. Run on each frame it cost ~1.25 ms of GPU time on a
-     * Snapdragon 695 (docs/benchmarks/GLASS.md).
+     * beneath) composites the cached texture ([GlassSurface.isShadowKept]). Run on each frame it
+     * cost ~1.25 ms of GPU time on a Snapdragon 695 (docs/benchmarks/GLASS.md).
      */
     @TargetApi(29)
-    fun newShadowNode(): RenderNode =
-        RenderNode("crow-glass-shadow").apply { setUseCompositingLayer(true, null) }
+    fun newShadowNode(isKept: Boolean): RenderNode =
+        RenderNode("crow-glass-shadow").apply { setUseCompositingLayer(isKept, null) }
 
     /** The shape rectangles last written by [fillShapes] (x, y, w, h each). */
     internal val rects = FloatArray(GlassSurface.MAX_SHAPES * 4)

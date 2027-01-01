@@ -318,6 +318,27 @@ class GlassChangesTest {
             }
     }
 
+    @Test
+    fun aShadowThatKeepsChangingHasNoLayerUntilItRests() {
+        var width by signal(100f)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.size({ width.dp }, { 50.dp }).glass(style, shape))
+            }
+            .use { app ->
+                app.drawSettled()
+                val glass = app.root.glassIn()!!
+                app.draw()
+                assertTrue(glass.isShadowKept, "at rest it's drawn once")
+                repeat(3) {
+                    width += 10f
+                    app.drawHardware()
+                }
+                assertFalse(glass.isShadowKept, "a layer would be made anew for each size")
+                app.draw()
+                assertTrue(glass.isShadowKept, "at rest again")
+            }
+    }
+
     private fun LNode.glassIn(): GlassSurface? =
         glassSurface ?: children?.firstNotNullOfOrNull { it.glassIn() }
 
