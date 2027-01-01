@@ -612,7 +612,15 @@ private fun LNode.drawLayerEdgeShadow(canvas: Canvas, ox: Float, oy: Float, e: N
     val endColor = if (rtl) 0x00000000 else edgeColor
     layerEdgeShadowPaint.shader =
         LinearGradient(x0, oy, x1, oy, startColor, endColor, Shader.TileMode.CLAMP)
-    canvas.drawRect(x0, oy, x1, oy + measuredHeight, layerEdgeShadowPaint)
+    // On under the layer, where its rounded corners leave something to see.
+    val under = maxOf(e.layerCornerTopStart, e.layerCornerBottomStart)
+    canvas.drawRect(
+        if (rtl) x0 - under else x0,
+        oy,
+        if (rtl) x1 else x1 + under,
+        oy + measuredHeight,
+        layerEdgeShadowPaint,
+    )
     layerEdgeShadowPaint.shader = null
 }
 
