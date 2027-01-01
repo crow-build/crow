@@ -14,6 +14,7 @@ import crow.runtime.AppHost
 import crow.runtime.SystemBarStyle
 import crow.signals.detachedRoot
 import crow.signals.renderEffect
+import crow.ui.node.CORNERS
 import crow.ui.node.CrowView
 import crow.ui.node.InternalUiTestApi
 import crow.ui.node.LNode
@@ -166,13 +167,13 @@ internal class SplashOverlayController(
     internal val startCircle: FloatArray
         get() = startCircleRect.copyOf()
 
-    private val startRadii = FloatArray(8)
+    private val startRadii = FloatArray(CORNERS)
     private val endRect = FloatArray(4)
     private val endInsets = FloatArray(2)
-    private val endRadii = FloatArray(8)
+    private val endRadii = FloatArray(CORNERS)
     private val lastValidEndRect = FloatArray(4)
     private val currentRect = FloatArray(4)
-    private val currentRadii = FloatArray(8)
+    private val currentRadii = FloatArray(CORNERS)
     private val posScratch = IntArray(2)
     private val onFrameCallback: (Long) -> Unit = ::onAnimationFrame
 

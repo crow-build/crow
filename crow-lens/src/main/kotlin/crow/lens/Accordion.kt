@@ -15,13 +15,13 @@ import crow.symbols.rounded.KeyboardArrowDown
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.DisclosureBase
 import crow.ui.DisclosureState
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.VisibilityTransition
@@ -72,7 +72,7 @@ public fun Accordion(
     content: @Ui () -> Unit,
 ) {
     val coordinator = AccordionCoordinator(single = single)
-    val shape = RoundedCornerShape(LensRadius.lg)
+    val shape = ContinuousCornerShape(LensRadius.lg)
     LocalAccordionCoordinator(coordinator) {
         Column(
             modifier

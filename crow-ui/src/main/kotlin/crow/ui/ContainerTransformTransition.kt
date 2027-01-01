@@ -11,10 +11,13 @@ import crow.runtime.ScreenChange
 import crow.runtime.UiRegion
 import crow.signals.detachedRoot
 import crow.signals.renderEffect
+import crow.ui.node.CORNERS
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.hostInvalidateLayers
 import crow.ui.node.hostOverlays
+import crow.ui.node.setSmoothness
+import crow.ui.node.smoothness
 import crow.ui.node.squared
 import kotlin.math.exp
 import kotlin.math.hypot
@@ -29,7 +32,7 @@ internal class ContainerFrameState {
     val containerRect: FloatArray = FloatArray(4)
 
     /** Morphing container corner radii `[tlX, tlY, trX, trY, brX, brY, blX, blY]` in pixels. */
-    val containerRadii: FloatArray = FloatArray(8)
+    val containerRadii: FloatArray = FloatArray(CORNERS)
 
     /** Scrim alpha in `0..255` (`p * baseScrimAlpha`). */
     var scrimAlpha: Int = 0
@@ -155,10 +158,10 @@ internal interface GestureNavTransition {
  * it with a finger.
  *
  * Mark the card with [sharedElement] or [sharedContainer] on the first screen, and, if the second
- * one shows the same thing (an album's cover, large), mark it there with the same key. The page then
- * grows around that element, which stays one picture from the grid to its place on the page, and
- * lands exactly on the card on the way back, wherever the grid has been scrolled to meanwhile. A
- * page without it grows out of the card as a whole.
+ * one shows the same thing (an album's cover, large), mark it there with the same key. The page
+ * then grows around that element, which stays one picture from the grid to its place on the page,
+ * and lands exactly on the card on the way back, wherever the grid has been scrolled to meanwhile.
+ * A page without it grows out of the card as a whole.
  *
  * ```kotlin
  * val zoom = ZoomTransition(containerColor = theme.background)
@@ -178,8 +181,8 @@ internal interface GestureNavTransition {
  *   that paint their own.
  * @param scrimColor drawn over the covered screen.
  * @param coveredScale the size of the covered screen, as a part of its own.
- * @param gesture the drag that pulls the page off, for [interactiveNavGesture];
- *   [NavGesture.None] to leave only system back.
+ * @param gesture the drag that pulls the page off, for [interactiveNavGesture]; [NavGesture.None]
+ *   to leave only system back.
  * @param settle when letting go closes the page.
  */
 public fun ZoomTransition(
@@ -267,6 +270,7 @@ internal fun computeContainerFrame(
         out.containerRect[2] = fw + (tw - fw) * p
         out.containerRect[3] = fh + (th - fh) * p
         for (i in 0 until 8) out.containerRadii[i] = targetRadii[i].coerceAtLeast(0f)
+        out.containerRadii.setSmoothness(targetRadii.smoothness)
         out.sourceScale = 1f
         out.arrivingScale = out.containerRect[2] / tw
         out.containerFillAlpha = arrivingAlpha
@@ -368,9 +372,9 @@ internal constructor(
         private val posScratch = IntArray(2)
         private val sourceRect = FloatArray(4)
         private val sourceInsets = FloatArray(2)
-        private val sourceRadii = FloatArray(8)
+        private val sourceRadii = FloatArray(CORNERS)
         private val targetRect = FloatArray(4)
-        private val targetRadii = FloatArray(8)
+        private val targetRadii = FloatArray(CORNERS)
         private val clipPath = Path()
         private val frameState = ContainerFrameState()
         private val scrimPaint = Paint().apply { style = Paint.Style.FILL }
@@ -393,7 +397,7 @@ internal constructor(
         private var heroNode: LNode? = null
         private val heroRect = FloatArray(4)
         private val heroInsets = FloatArray(2)
-        private val heroRadii = FloatArray(8)
+        private val heroRadii = FloatArray(CORNERS)
         private val belowRoots = ArrayList<LNode>(4)
         private var coveredBy = Float.NaN
 
@@ -549,7 +553,8 @@ internal constructor(
 
         /** How large the covered screen is now. */
         private fun coveredScale(): Float =
-            if (zoom == null) 1f else 1f - (1f - zoom.coveredScale) * progress.peek().coerceIn(0f, 1f)
+            if (zoom == null) 1f
+            else 1f - (1f - zoom.coveredScale) * progress.peek().coerceIn(0f, 1f)
 
         /** Scales the covered screen around the middle of the window. */
         private fun standBack(p: Float) {

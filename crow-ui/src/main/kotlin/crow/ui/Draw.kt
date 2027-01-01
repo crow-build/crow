@@ -8,6 +8,7 @@ import crow.ui.node.DrawReach
 import crow.ui.node.GlassSurface
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
+import crow.ui.node.addContinuousRect
 import crow.ui.node.anchorSurface
 import crow.ui.node.platformDrawContentAndChildren
 import crow.ui.node.setDraw
@@ -129,7 +130,8 @@ public open class DrawScope internal constructor() {
     }
 
     /**
-     * Draws a rounded rectangle with uniform [cornerRadius] (px), filled or stroked with [color].
+     * Draws a rounded rectangle with uniform [cornerRadius] (px), filled or stroked with [color];
+     * [continuous] gives it the corners of a [ContinuousCornerShape].
      */
     public fun drawRoundRect(
         color: Int,
@@ -139,8 +141,13 @@ public open class DrawScope internal constructor() {
         right: Float = width,
         bottom: Float = height,
         style: DrawStyle = Fill,
+        continuous: Boolean = false,
     ) {
-        platformDrawRoundRect(color, cornerRadius, left, top, right, bottom, style)
+        if (continuous) {
+            val path = scratchPath()
+            path.addContinuousRect(left, top, right, bottom, cornerRadius)
+            platformDrawPlatformPath(path, color, style)
+        } else platformDrawRoundRect(color, cornerRadius, left, top, right, bottom, style)
     }
 
     /** Draws a rounded rectangle filled or stroked with [brush] (cached per node). */
@@ -152,8 +159,13 @@ public open class DrawScope internal constructor() {
         right: Float = width,
         bottom: Float = height,
         style: DrawStyle = Fill,
+        continuous: Boolean = false,
     ) {
-        platformDrawRoundRect(brush, cornerRadius, left, top, right, bottom, style)
+        if (continuous) {
+            val path = scratchPath()
+            path.addContinuousRect(left, top, right, bottom, cornerRadius)
+            platformDrawPlatformPath(path, brush, style)
+        } else platformDrawRoundRect(brush, cornerRadius, left, top, right, bottom, style)
     }
 
     /** A circle; by default the largest one centered in the area. */
@@ -356,7 +368,10 @@ public open class DrawScope internal constructor() {
         }
     }
 
-    private var clipPath: PlatformPath? = null
+    private var scratch: PlatformPath? = null
+
+    private fun scratchPath(): PlatformPath =
+        scratch?.also { it.rewind() } ?: PlatformPath().also { scratch = it }
 
     @PublishedApi
     internal fun clipToRoundRect(
@@ -367,8 +382,7 @@ public open class DrawScope internal constructor() {
         bottom: Float,
         outside: Boolean,
     ) {
-        val path = clipPath?.also { it.rewind() } ?: PlatformPath().also { clipPath = it }
-        platformClipToRoundRect(path, radius, left, top, right, bottom, outside)
+        platformClipToRoundRect(scratchPath(), radius, left, top, right, bottom, outside)
     }
 
     /** Draws [block] clipped to (left, top, right, bottom). */

@@ -11,11 +11,11 @@ import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Collapsible
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScaffoldBase
 import crow.ui.ScrollBehavior
@@ -185,7 +185,7 @@ public fun Sheet(
     @Once edgeToEdge: Boolean = false,
     @Once content: @Ui () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.sheet)
+    val shape = ContinuousCornerShape(LensRadius.sheet)
     val density = displayDensity()
     val corners = LocalAppHost.current?.config?.displayCorners
     // Concentric with the display where that has rounder corners than the sheet's own.

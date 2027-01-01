@@ -32,11 +32,11 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Symbol
 import crow.ui.Text
@@ -47,27 +47,27 @@ import crow.ui.fillMaxWidth
 import crow.ui.padding
 import crow.ui.weight
 
-private val ApprovalCardShape = RoundedCornerShape(LensRadius.lg)
-private val UntrustedBadgeShape = RoundedCornerShape(LensRadius.xs)
+private val ApprovalCardShape = ContinuousCornerShape(LensRadius.lg)
+private val UntrustedBadgeShape = ContinuousCornerShape(LensRadius.xs)
 
 /**
  * Lens-styled deferred approval card built on core's [ApprovalCardBase] (`RAVEN.md` §§2, 4, 5;
  * `RAVEN-R7.md` §§2, 5).
  *
- * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted]
- * and [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
+ * Renders a restrained hairline-bordered Zinc card. When [provenance] is [Provenance.Untrusted] and
+ * [decision] is [ApprovalDecision.Pending], the card highlights its border, leading
  * [Symbols.Rounded.GppMaybe] shield, and `"Outside content"` badge in warning orange. When
  * [alwaysAskCategory] is set, displays its badge (`Money`, `Acts as you`, `Can't be undone`,
  * `Credentials`).
  *
  * For a clean ([Provenance.Trusted]) [ApprovalKind.ScopeGrant] confirmed with
- * [ApprovalConfirmation.Tap] and non-empty [grantDurations], renders duration choices (`Once`,
- * `For this task`, `Always`) alongside Deny; every other [kind], tainted request, or non-tap
+ * [ApprovalConfirmation.Tap] and non-empty [grantDurations], renders duration choices (`Once`, `For
+ * this task`, `Always`) alongside Deny; every other [kind], tainted request, or non-tap
  * [confirmation] hides duration choices. Under [ApprovalConfirmation.Biometrics] or
  * [ApprovalConfirmation.ScreenLock], the approve control carries a biometric/lock icon and labels
  * the prompt it opens; under [ApprovalConfirmation.NoScreenLock], approving is hidden and the card
- * explains that a screen lock must be set in Android Settings (offering [onSetScreenLock] and
- * Deny, never downgrading to a plain tap). Once resolved ([ApprovalDecision.Approved] or
+ * explains that a screen lock must be set in Android Settings (offering [onSetScreenLock] and Deny,
+ * never downgrading to a plain tap). Once resolved ([ApprovalDecision.Approved] or
  * [ApprovalDecision.Denied]), the border returns to the neutral hairline, badges switch to subtle
  * outlines for auditability, and action buttons are replaced by a locked resolved status row.
  */
@@ -115,8 +115,7 @@ public fun ApprovalCard(
                 width = 1.dp,
                 color =
                     if (
-                        decision == ApprovalDecision.Pending &&
-                            provenance == Provenance.Untrusted
+                        decision == ApprovalDecision.Pending && provenance == Provenance.Untrusted
                     ) {
                         Lens.colors.orange
                     } else {
@@ -163,7 +162,8 @@ public fun ApprovalCard(
                         tint =
                             when {
                                 (prov == Provenance.Untrusted ||
-                                    (!useOsGrant && confirmation == ApprovalConfirmation.NoScreenLock)) &&
+                                    (!useOsGrant &&
+                                        confirmation == ApprovalConfirmation.NoScreenLock)) &&
                                     dec == ApprovalDecision.Pending -> Lens.colors.orange
                                 dec == ApprovalDecision.Approved -> Lens.colors.green
                                 dec == ApprovalDecision.Denied -> Lens.colors.mutedForeground

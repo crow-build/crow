@@ -23,7 +23,7 @@ private val layerEdgeShadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = 
 private val scratchOutline = Outline().apply { alpha = 1f }
 private val scratchPath = Path()
 private val scratchClipRect = Rect()
-private val scratchRadii = FloatArray(8)
+private val scratchRadii = FloatArray(CORNERS)
 private val scratchLayerRadii = FloatArray(8)
 private val zeroRadii = FloatArray(8)
 private val overscrollOrigin = IntArray(2)
@@ -306,13 +306,16 @@ private fun LNode.applyStaticElevationOutline(l: RenderNode, e: NodeExt) {
     when (backgroundShape) {
         LNode.SHAPE_CIRCLE -> outline.setOval(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
         LNode.SHAPE_ROUNDED -> {
-            if (e.cornerRadii == null && e.uniformCornerRadius > 0f) {
+            // A soft shadow can't tell a continuous corner from an arc (they differ by about one
+            // percent of the radius), and Android casts a round rectangle's much faster.
+            val even = e.evenCornerRadius
+            if (even > 0f) {
                 outline.setRoundRect(
                     ml.toInt(),
                     mt.toInt(),
                     mr.toInt(),
                     mb.toInt(),
-                    e.uniformCornerRadius,
+                    even,
                 )
             } else {
                 @Suppress("DEPRECATION")
@@ -694,11 +697,12 @@ private fun LNode.roundedPath(
             dst[5] = radii[7]
             dst[6] = radii[4]
             dst[7] = radii[5]
+            dst.setSmoothness(radii.smoothness)
             dst
         } else {
             radii
         }
-    path.addRoundRect(l, t, r, b, resolved, Path.Direction.CW)
+    path.addCorners(l, t, r, b, resolved)
     return path
 }
 
@@ -1479,7 +1483,8 @@ private fun LNode.strokeShape(
             }
             val path = scratchPath
             path.reset()
-            path.addRoundRect(l, t, r, b, dst, Path.Direction.CW)
+            dst.setSmoothness(src?.smoothness ?: 0f)
+            path.addCorners(l, t, r, b, dst)
             canvas.drawPath(path, paint)
         }
         else -> canvas.drawRect(l, t, r, b, paint)

@@ -14,6 +14,7 @@ import crow.ui.AnchorRef
 import crow.ui.Box
 import crow.ui.ButtonBase
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.FontWeight
 import crow.ui.Icon
@@ -22,7 +23,6 @@ import crow.ui.LazyListScope
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Stroke
 import crow.ui.SwitchBase
@@ -58,7 +58,7 @@ public fun ListGroup(
     @Once footer: String? = null,
     content: @Ui () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.lg)
+    val shape = ContinuousCornerShape(LensRadius.lg)
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
         if (header != null) GroupHeader(header)
         Column(
@@ -144,6 +144,7 @@ private fun Modifier.groupedRow(first: () -> Boolean, last: () -> Boolean): Modi
                 right = width - line / 2,
                 bottom = bottom - line / 2,
                 style = Stroke(line),
+                continuous = true,
             )
         }
     }
@@ -386,7 +387,7 @@ private fun RowDivider(@Once inset: Boolean) {
 public fun IconTile(@Once icon: Symbol, color: Int) {
     Box(
         Modifier.size(LeadingWidth)
-            .background(color, RoundedCornerShape(LensRadius.concentric(LensRadius.sm, 0.dp))),
+            .background(color, ContinuousCornerShape(LensRadius.concentric(LensRadius.sm, 0.dp))),
         contentAlignment = Alignment.Center,
     ) {
         Icon(icon, size = 20.dp, tint = 0xFFFFFFFF.toInt(), style = SymbolStyle.Medium)
@@ -399,7 +400,7 @@ public fun IconTile(@Once icon: Symbol, color: Int) {
  */
 @Ui
 public fun Card(@Once modifier: Modifier = Modifier, content: @Ui () -> Unit) {
-    val shape = RoundedCornerShape(LensRadius.lg)
+    val shape = ContinuousCornerShape(LensRadius.lg)
     Column(
         modifier
             .fillMaxWidth()
@@ -465,4 +466,4 @@ public fun Badge(
 }
 
 /** [Badge]'s corners: shadcn's `rounded-md`. */
-internal val BadgeShape = RoundedCornerShape(LensRadius.xs)
+internal val BadgeShape = ContinuousCornerShape(LensRadius.xs)

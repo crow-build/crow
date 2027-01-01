@@ -40,14 +40,17 @@ public class DrawPath {
         platform.arcTo(left, top, right, bottom, startAngleDegrees, sweepAngleDegrees, forceMoveTo)
     }
 
+    /** Adds a rounded rectangle; [continuous] as in [ContinuousCornerShape]. */
     public fun addRoundRect(
         left: Float,
         top: Float,
         right: Float,
         bottom: Float,
         radius: Float,
+        continuous: Boolean = false,
     ) {
-        platform.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW)
+        if (continuous) platform.addContinuousRect(left, top, right, bottom, radius)
+        else platform.addRoundRect(left, top, right, bottom, radius, radius, Path.Direction.CW)
     }
 
     public fun addRoundRect(

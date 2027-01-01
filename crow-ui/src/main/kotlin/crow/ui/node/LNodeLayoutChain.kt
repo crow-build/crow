@@ -484,8 +484,9 @@ internal fun LNode.fillSurfaceBoundsInRoot(
 
 /**
  * Writes this node's physical corner radii (`[tlX, tlY, trX, trY, brX, brY, blX, blY]` in px,
- * matching `Path.addRoundRect`) into [outRadii]. Uses [explicitRadiusPx] when finite, else the
- * node's own clip shape/radii, else its background shape/radii, else `0f`. Allocation-free.
+ * matching `Path.addRoundRect`, and how smooth they are, see [cornersOf]) into [outRadii]. Uses
+ * [explicitRadiusPx] when finite, else the node's own clip shape/radii, else its background
+ * shape/radii, else `0f`. Allocation-free.
  */
 internal fun LNode.fillVisualCornerRadiiPx(
     explicitRadiusPx: Float,
@@ -493,6 +494,7 @@ internal fun LNode.fillVisualCornerRadiiPx(
     surfaceH: Float,
     outRadii: FloatArray,
 ) {
+    outRadii.setSmoothness(0f)
     if (!explicitRadiusPx.isNaN()) {
         val r = if (explicitRadiusPx > 0f) explicitRadiusPx else 0f
         for (i in 0 until 8) outRadii[i] = r
@@ -538,6 +540,7 @@ internal fun LNode.fillVisualCornerRadiiPx(
 }
 
 private fun LNode.copyResolvedRadii(src: FloatArray, rtl: Boolean, outRadii: FloatArray) {
+    outRadii.setSmoothness(src.smoothness)
     if (!rtl) {
         for (i in 0 until 8) outRadii[i] = src[i]
     } else {

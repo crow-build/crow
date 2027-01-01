@@ -19,11 +19,11 @@ import crow.style.style
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.Row
@@ -143,7 +143,7 @@ public fun TabList(
     val density = displayDensity()
     val dir = layoutDirection()
     var rowWidthPx by signal(0)
-    val trackShape = RoundedCornerShape(LensRadius.md)
+    val trackShape = ContinuousCornerShape(LensRadius.md)
     val pillShape = TabPillShape
 
     val activeRect = derived {
@@ -312,4 +312,4 @@ public fun TabContent(
 }
 
 /** The selected tab's pill: concentric with the [LensRadius.md] track it sits 4 dp inside. */
-private val TabPillShape = RoundedCornerShape(LensRadius.concentric(LensRadius.md, 4.dp))
+private val TabPillShape = ContinuousCornerShape(LensRadius.concentric(LensRadius.md, 4.dp))

@@ -1259,13 +1259,12 @@ internal class GlassSurface(
             val outline = Outline()
             path.reset()
             val r = swelled(s)
-            path.addRoundRect(
+            path.addCorners(
                 r[0],
                 r[1],
                 r[0] + r[2],
                 r[1] + r[3],
-                cornerArray(drawnRadii(s, r[2], r[3])),
-                Path.Direction.CW,
+                cornerArray(drawnRadii(s, r[2], r[3]), min(r[2], r[3]) / 2f),
             )
             outline.setPath(path)
             cn.setOutline(outline)
@@ -1680,13 +1679,12 @@ internal class GlassSurface(
             val t = oy + r[1] - margin
             DrawReach.current?.add(canvas, l, t, l + r[2], t + r[3])
             path.reset()
-            path.addRoundRect(
+            path.addCorners(
                 l,
                 t,
                 l + r[2],
                 t + r[3],
-                cornerArray(drawnRadii(s, r[2], r[3])),
-                Path.Direction.CW,
+                cornerArray(drawnRadii(s, r[2], r[3]), min(r[2], r[3]) / 2f),
             )
             canvas.drawPath(path, paint)
         }
@@ -1703,7 +1701,7 @@ internal class GlassSurface(
     ) {
         DrawReach.current?.add(canvas, ox, oy, ox + w, oy + h)
         path.reset()
-        path.addRoundRect(ox, oy, ox + w, oy + h, cornerArray(r), Path.Direction.CW)
+        path.addCorners(ox, oy, ox + w, oy + h, cornerArray(r, min(w, h) / 2f))
         val fill = if (opaqueTint) style.fallback else style.tint
         if (fill ushr 24 != 0) {
             paint.style = Paint.Style.FILL
@@ -1714,13 +1712,12 @@ internal class GlassSurface(
             val sw = style.rimWidth.value * density
             val half = sw / 2f
             path.reset()
-            path.addRoundRect(
+            path.addCorners(
                 ox + half,
                 oy + half,
                 ox + w - half,
                 oy + h - half,
-                cornerArray(r, -half),
-                Path.Direction.CW,
+                cornerArray(r, min(w, h) / 2f, -half),
             )
             val rim = fallbackRim ?: FallbackRim().also { fallbackRim = it }
             canvas.drawPath(path, rim.stroke(ox, w, h, sw, style.rim))
@@ -1766,14 +1763,19 @@ internal class GlassSurface(
         }
     }
 
-    private val corners = FloatArray(8)
+    private val corners = FloatArray(CORNERS)
 
-    private fun cornerArray(r: FloatArray, inset: Float = 0f): FloatArray {
+    /** [r], the shaders' radii, for a path: [full] is the radius that makes a shape round. */
+    private fun cornerArray(r: FloatArray, full: Float, inset: Float = 0f): FloatArray {
+        var continuous = false
         for (i in 0 until 4) {
-            val v = max(0f, r[i] + inset)
+            val own = style.continuousCorners && r[i] < full - 0.5f
+            if (own) continuous = true
+            val v = max(0f, (if (own) r[i] / CONTINUOUS_RADIUS else r[i]) + inset)
             corners[i * 2] = v
             corners[i * 2 + 1] = v
         }
+        corners.setSmoothness(if (continuous) 1f else 0f)
         return corners
     }
 
@@ -1850,8 +1852,12 @@ internal class GlassSurface(
         internal fun layerHeight(needed: Float, full: Int): Int =
             min(full, max(1, ceil(needed / LAYER_STEP).toInt()) * LAYER_STEP)
 
-        /** Continuous corners need a little more radius to look as round as circular ones. */
-        private const val CONTINUOUS_RADIUS = 1.18f
+        /**
+         * A continuous corner reaches further along its edges than an arc, so the shaders' curve
+         * gets more radius. With an exponent of 2.5 this is the curve iOS draws
+         * ([ContinuousCorners]) to within half a percent of the radius.
+         */
+        const val CONTINUOUS_RADIUS = 1.205f
 
         const val EDGE_NONE = 0
         const val EDGE_TOP = 1
@@ -1964,7 +1970,7 @@ internal object GlassEffects {
         rs.setFloatUniform("radii", radii)
         rs.setFloatUniform("count", n.toFloat())
         rs.setFloatUniform("smoothing", max(0.001f, surface.spacing))
-        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        rs.setFloatUniform("corner", if (style.continuousCorners) 2.5f else 2.0f)
         val m = surface.margin.toFloat() - shift
         val a = surface.arrow
         if (surface.hasArrow) {
@@ -2082,7 +2088,7 @@ internal object GlassEffects {
             rs.setFloatUniform("rect", 0f, 0f, 0f, 0f)
             rs.setFloatUniform("radii", 0f, 0f, 0f, 0f)
         }
-        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        rs.setFloatUniform("corner", if (style.continuousCorners) 2.5f else 2.0f)
         rs.setFloatUniform("refractionHeight", max(1f, style.refractionHeight.value * density))
         rs.setFloatUniform(
             "refractionAmount",
@@ -2138,7 +2144,7 @@ internal object GlassEffects {
         fillShapes(surface, surface.lensShift.toFloat()) // zeroes when there's no shape to draw
         rs.setFloatUniform("rect", rects[0], rects[1], rects[2], rects[3])
         rs.setFloatUniform("radii", radii[0], radii[1], radii[2], radii[3])
-        rs.setFloatUniform("corner", if (style.continuousCorners) 3.0f else 2.0f)
+        rs.setFloatUniform("corner", if (style.continuousCorners) 2.5f else 2.0f)
         rs.setFloatUniform("band", max(1f, style.refractionHeight.value * density))
         rs.setFloatUniform("amount", style.refractionAmount.value * density)
         rs.setFloatUniform("dispersion", style.dispersion)
@@ -2464,7 +2470,7 @@ internal object GlassShaders {
         (readyShadows.poll() as RuntimeShader?) ?: RuntimeShader(Shadow)
 
     /** The shapes and their union (shared by the lens and the shadow): uniforms and functions. */
-    private const val Field: String =
+    const val Field: String =
         """
 uniform float4 rects[8];
 uniform float4 radii[8];
@@ -2496,9 +2502,9 @@ float3 sdgShape(float2 p, float4 rect, float4 r) {
             float len = length(m);
             return float3(sg * m / max(len, 1e-4), len - rad);
         }
-        // p = 3, the only other corner: no pow of 0 along the straight edges, where m has a 0.
-        float2 mp = m * m;
-        float len = pow(max(dot(mp, m), 1e-12), 1.0 / 3.0);
+        // p = 2.5, the only other corner: no pow of 0 along the straight edges, where m has a 0.
+        float2 mp = m * sqrt(m);
+        float len = pow(max(dot(mp, m), 1e-12), 0.4);
         return float3(sg * mp / max(length(mp), 1e-6), len - rad);
     }
     // Inside the straight part: the nearest edge.
@@ -2694,7 +2700,7 @@ half4 main(float2 coord) {
 """
 
     /** One shape's signed distance (z) and gradient (xy), as in [Field]. */
-    private const val SingleShape: String =
+    const val SingleShape: String =
         """
 float radiusAt(float2 p, float4 r) {
     if (p.x >= 0.0) return p.y <= 0.0 ? r.y : r.z;
@@ -2714,8 +2720,8 @@ float3 sdgShape(float2 p, float4 rect, float4 r, float corner) {
             float len = length(m);
             return float3(sg * m / max(len, 1e-4), len - rad);
         }
-        float2 mp = m * m;
-        float len = pow(max(dot(mp, m), 1e-12), 1.0 / 3.0);
+        float2 mp = m * sqrt(m);
+        float len = pow(max(dot(mp, m), 1e-12), 0.4);
         return float3(sg * mp / max(length(mp), 1e-6), len - rad);
     }
     return q.x > q.y ? float3(sg.x, 0.0, q.x - rad) : float3(0.0, sg.y, q.y - rad);

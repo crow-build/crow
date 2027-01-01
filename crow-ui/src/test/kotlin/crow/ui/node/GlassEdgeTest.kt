@@ -5,6 +5,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import kotlin.math.PI
@@ -150,6 +151,44 @@ class GlassEdgeTest {
         for (y in 0 until 140) for (x in 0 until 140) {
             val off = abs(one.gray(x, y) - many.gray(x, y))
             assertTrue(off <= 1, "off by $off at $x, $y")
+        }
+    }
+
+    /**
+     * Glass draws its corners in a shader, everything else with a path: they have to look alike.
+     */
+    @Test
+    fun aGlassCardHasTheCornersOfAContinuousShape() {
+        for (source in listOf(GlassShaders.SingleShape, GlassShaders.Field)) {
+            val call =
+                if (source === GlassShaders.Field) "sdgShape(p, r, k)" else "sdgShape(p, r, k, 2.5)"
+            val shader =
+                RuntimeShader(
+                    source +
+                        """
+                        half4 main(float2 p) {
+                            float4 r = float4(0.0, 0.0, 300.0, 200.0);
+                            float4 k = float4(60.0 * ${GlassSurface.CONTINUOUS_RADIUS});
+                            return half4(half3(half(clamp(0.5 - $call.z, 0.0, 1.0))), 1.0);
+                        }
+                        """
+                )
+            if (source === GlassShaders.Field) shader.setFloatUniform("corner", 2.5f)
+            val glass = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
+            object : Canvas(glass) {
+                    override fun isHardwareAccelerated(): Boolean = true
+                }
+                .drawPaint(Paint().apply { this.shader = shader })
+            val card = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
+            val path = Path().apply { addContinuousRect(0f, 0f, 300f, 200f, 60f) }
+            Canvas(card).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            // Along each row, how far apart the two edges are.
+            for (y in 0 until 60) {
+                val a = (0 until 100).sumOf { 255 - glass.gray(it, y) } / 255f
+                val b = (0 until 100).sumOf { 255 - card.gray(it, y) } / 255f
+                val allowed = if (y < 4) 4f else 0.8f // the first rows run along the edge
+                assertEquals(b, a, allowed, "row $y")
+            }
         }
     }
 }

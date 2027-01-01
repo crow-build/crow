@@ -1206,6 +1206,13 @@ internal class NodeExt {
             return v.cornerRadii != null || v.uniformCornerRadius > 0f
         }
 
+    /** The radius all four corners share, whichever way they turn, or 0. */
+    val evenCornerRadius: Float
+        get() {
+            val r = cornerRadii ?: return uniformCornerRadius
+            return if (r[0] == r[2] && r[2] == r[4] && r[4] == r[6]) r[0] else 0f
+        }
+
     var elevation: Float
         get() = visual?.elevation ?: 0f
         set(value) {

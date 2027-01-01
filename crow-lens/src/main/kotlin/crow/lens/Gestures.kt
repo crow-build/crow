@@ -13,6 +13,7 @@ import crow.symbols.rounded.Delete
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Canvas
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.HapticType
 import crow.ui.Icon
@@ -20,7 +21,6 @@ import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.PullToRefreshBase
 import crow.ui.PullToRefreshState
-import crow.ui.RoundedCornerShape
 import crow.ui.SwipeToDismissBase
 import crow.ui.SwipeToDismissState
 import crow.ui.SwipeToDismissValue
@@ -57,7 +57,7 @@ public fun SwipeToDismissRow(
     content: @Ui () -> Unit,
 ) {
     // A row that can go on its own is a card: the tray shows from under one.
-    val trayShape = RoundedCornerShape(LensRadius.lg)
+    val trayShape = ContinuousCornerShape(LensRadius.lg)
     val layoutDir = layoutDirection()
     val haptics = hapticFeedback()
     renderEffect({ state.targetValue }) { _, previous ->

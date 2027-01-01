@@ -75,6 +75,28 @@ Because `disabled` is last, a disabled control never renders as pressed or hover
 Do not put both `Modifier.style(...)` (when it sets `scale`, `alpha`, `offset`, or `elevation`) and `Modifier.graphicsLayer { ... }` on the same node—both write to the node's layer properties and overwrite each other. Wrap the styled node in an outer `Box` when combining them.
 </Callout>
 
+## Continuous corners
+
+`RoundedCornerShape` meets a straight edge with a circle's arc. `ContinuousCornerShape` starts to bend earlier, about one and a half radii before the corner, so the edge flows into the curve. It is the curve iOS draws, and the difference shows most on large surfaces such as cards and sheets. Create one with `ContinuousCornerShape(radius)`, or set each corner with `ContinuousCornerShape(topStart, topEnd, bottomEnd, bottomStart)`.
+
+It works wherever a shape goes: background, border, clip, shadow, press effects, and shared elements. A shared element blends from one kind of corner to the other. Lens components use it already. Material 3 components use `RoundedCornerShape`, as Material asks.
+
+```kotlin title="Card.kt"
+import crow.runtime.Ui // hide
+import crow.ui.* // hide
+
+@Ui
+fun Card() {
+    Box(
+        Modifier
+            .size(200.dp, 120.dp)
+            .background(0xFF2F6FED.toInt(), ContinuousCornerShape(28.dp))
+    ) {}
+}
+```
+
+In custom drawing, use `drawRoundRect(color, cornerRadius, continuous = true)`.
+
 ## Share an `Interaction` bitmask
 
 [`Interaction`](/api/crow-ui/crow.style/-interaction/index.html) packs all eight flags (`PRESSED`, `FOCUSED`, `FOCUS_VISIBLE`, `HOVERED`, `DRAGGED`, `SELECTED`, `DISABLED`, `ERROR`) into one `Lane.Immediate` signal. Attach [`Modifier.interaction(interaction)`](/api/crow-ui/crow.ui/interaction.html) to feed touch, hover, and focus events into it; it suppresses `PRESSED` and `HOVERED` while `DISABLED` and syncs `DISABLED` to TalkBack and focusability.

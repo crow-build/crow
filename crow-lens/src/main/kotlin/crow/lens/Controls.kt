@@ -16,13 +16,13 @@ import crow.signals.untrack
 import crow.style.Interaction
 import crow.ui.Alignment
 import crow.ui.Box
+import crow.ui.ContinuousCornerShape
 import crow.ui.DraggableState
 import crow.ui.FontWeight
 import crow.ui.HapticType
 import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Orientation
-import crow.ui.RoundedCornerShape
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.Row
@@ -332,11 +332,11 @@ public fun SegmentedControl(
 }
 
 /** The 36 dp track's corners, under half its height. */
-internal val SegmentedTrackShape = RoundedCornerShape(LensRadius.md)
+internal val SegmentedTrackShape = ContinuousCornerShape(LensRadius.md)
 
 /** The selected pill, inset 2 dp: concentric with the track. */
 /** The card under the selected one of a row of choices: [SegmentedControl], [TabList]. */
 internal val LensColors.selectionPill: Int
     get() = if (dark) 0xFF636366.toInt() else card
 
-internal val SegmentedPillShape = RoundedCornerShape(LensRadius.concentric(LensRadius.md, 2.dp))
+internal val SegmentedPillShape = ContinuousCornerShape(LensRadius.concentric(LensRadius.md, 2.dp))
