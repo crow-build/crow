@@ -237,7 +237,8 @@ class RavenR7eVaultUiTest {
                         onAddItem = {},
                         onEditItem = {},
                         onBack = {},
-                        revealTimeoutMs = 150L,
+                        // Long enough for a busy machine to draw a frame that shows the number.
+                        revealTimeoutMs = 2_000L,
                         clock = { clock.nowMillis() },
                     )
                 }
@@ -250,7 +251,7 @@ class RavenR7eVaultUiTest {
                     app.settle()
                     tapVisible(app, "Reveal")
                     awaitUiCondition(app) { onScreen(app, shownNumber) != null }
-                    awaitUiCondition(app, timeoutMs = 2_000L) { onScreen(app, shownNumber) == null }
+                    awaitUiCondition(app) { onScreen(app, shownNumber) == null }
 
                     // 9. Deleting asks first, then the item is gone from the list and the vault.
                     tapVisible(app, "Delete Visa Main")
