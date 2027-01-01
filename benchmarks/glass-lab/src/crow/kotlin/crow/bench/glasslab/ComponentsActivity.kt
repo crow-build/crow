@@ -164,8 +164,10 @@ class ComponentsActivity : Activity() {
         }
         host.setContent {
             LensTheme(dark = dark, accent = if (dark) 0xFF0091FF.toInt() else 0xFF0088FF.toInt()) {
+                // The page color of `plain`, "#F2F2F2" for example.
+                val over = intent.getStringExtra("over")?.let(android.graphics.Color::parseColor)
                 Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
-                    LocalContentColor(derived { Lens.colors.label }) { Page(page) }
+                    LocalContentColor(derived { Lens.colors.label }) { Page(page, over) }
                 }
             }
         }
@@ -173,12 +175,13 @@ class ComponentsActivity : Activity() {
 }
 
 @Ui
-private fun Page(@Once page: String) {
+private fun Page(@Once page: String, @Once over: Int?) {
     when (page) {
         "buttons" -> Buttons()
         "controls" -> Controls()
         "list" -> Lists()
         "glass" -> Glass()
+        "plain" -> Plain(over ?: Lens.colors.groupedBackground)
         "sheet" -> Sheets()
         "fields" -> Fields()
         "motion" -> MotionPage()
@@ -400,6 +403,48 @@ private fun Glass() {
             ) {
                 Icon(Symbols.Rounded.Add, size = 24.dp, tint = Lens.colors.accent)
             }
+        }
+    }
+}
+
+/** Glass over nothing at all: all there is to see are its own edges. */
+@Ui
+private fun Plain(@Once over: Int) {
+    var tab by signal(0)
+    LensScaffold(
+        topBar = {
+            NavigationBar(
+                "",
+                trailing = {
+                    ToolbarButton(onClick = {}) { Icon(Symbols.Rounded.Add, size = 26.dp) }
+                    ToolbarButton(onClick = {}) { Icon(Symbols.Rounded.MoreHoriz, size = 26.dp) }
+                },
+            )
+        },
+        bottomBar = {
+            TabBar(
+                listOf(
+                    TabItem("Home", Symbols.Rounded.Home),
+                    TabItem("Library", Symbols.Rounded.MusicNote),
+                    TabItem("Profile", Symbols.Rounded.Person),
+                ),
+                tab,
+                onSelect = { tab = it },
+                action = { Icon(Symbols.Rounded.Search, size = 28.dp) },
+            )
+        },
+    ) {
+        Column(
+            Modifier.fillMaxSize().background(over),
+            verticalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val chrome = Lens.glass.chrome
+            Pill("Regular", chrome)
+            Pill("Clear", GlassStyle.Clear)
+            Box(Modifier.size(280.dp, 160.dp).glass(chrome, RoundedCornerShape(32.dp)))
+            val panel = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
+            Box(Modifier.size(280.dp, 120.dp).glass(panel, RoundedCornerShape(32.dp)))
         }
     }
 }

@@ -2053,18 +2053,13 @@ internal object GlassEffects {
         rs.setFloatUniform("depth", style.depth)
         rs.setFloatUniform("dispersion", style.dispersion)
         rs.setFloatUniform("saturation", style.saturation)
-        rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
-        rs.setColorUniform("rimColor", style.rim)
-        rs.setColorUniform("outline", style.outline)
         // What shows where nothing was drawn beneath: the style's frost, translucent.
         rs.setColorUniform(
             "frost",
             (GlassSurface.frostColor(style) and 0x00FFFFFF) or (0x8C shl 24),
         )
-        rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
-        val a = Math.toRadians(lightAngle.toDouble())
-        rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
+        setEdgeUniforms(rs, style, density, lightAngle)
         rs.setFloatUniform("touch", touchX - shift, touchY - shift, highlight)
         rs.setFloatUniform("touchRadius", 56f * density)
     }
@@ -2095,18 +2090,41 @@ internal object GlassEffects {
         )
         rs.setFloatUniform("depth", style.depth)
         rs.setFloatUniform("saturation", style.saturation)
-        rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
-        rs.setColorUniform("rimColor", style.rim)
-        rs.setColorUniform("outline", style.outline)
         rs.setColorUniform(
             "frost",
             (GlassSurface.frostColor(style) and 0x00FFFFFF) or (0x8C shl 24),
         )
-        rs.setFloatUniform("rimWidth", max(0.01f, style.rimWidth.value * density))
+        setEdgeUniforms(rs, style, density, lightAngle)
+    }
+
+    /** The uniforms of `GlassShaders.Edge`. */
+    @TargetApi(33)
+    private fun setEdgeUniforms(
+        rs: RuntimeShader,
+        style: GlassStyle,
+        density: Float,
+        lightAngle: Float,
+    ) {
+        val rimWidth = max(0.01f, style.rimWidth.value * density)
+        val innerReach = max(1f, (style.innerShadow?.elevation?.value ?: 0f) * density)
+        rs.setFloatUniform("fresnel", style.fresnel)
+        rs.setColorUniform("rimColor", style.rim)
+        rs.setColorUniform("outline", style.outline)
+        rs.setColorUniform("innerShade", style.innerShadow?.color ?: 0)
+        rs.setFloatUniform("innerReach", innerReach)
+        rs.setFloatUniform("rimWidth", rimWidth)
+        rs.setFloatUniform("hairline", max(1f, HAIRLINE_DP * density))
+        rs.setFloatUniform(
+            "flatDepth",
+            maxOf(style.refractionHeight.value * density, rimWidth * 6f, innerReach * 1.6f),
+        )
         val a = Math.toRadians(lightAngle.toDouble())
         rs.setFloatUniform("light", cos(a).toFloat(), sin(a).toFloat())
     }
+
+    /** As wide as iOS's. */
+    private const val HAIRLINE_DP = 0.5f
 
     /** The uniforms of [GlassShaders.Lip]. */
     @TargetApi(33)
@@ -2555,9 +2573,52 @@ half3 rimLight(float2 n, float2 direction, half3 backdrop) {
 }
 """
 
+    /**
+     * What is drawn at the edge of inward glass, from the inside out: the soft shade of its own
+     * thickness, a faint reflection, the rim's light, and the hairline. Measured on iOS 27 over
+     * plain white, where nothing else shows that there is glass: the hairline goes all the way
+     * round at 0.3 of its strength and rises to all of it only where the edge turns upright.
+     */
+    private const val Edge: String =
+        Rim +
+            """
+uniform float fresnel;
+layout(color) uniform half4 rimColor;
+layout(color) uniform half4 outline;
+layout(color) uniform half4 innerShade;
+uniform float innerReach;
+uniform float rimWidth;
+uniform float hairline;
+uniform float flatDepth; // nothing of the edge reaches further in
+uniform float2 light;
+
+// How far down the shape lies that the shade is cast in: the light comes from above.
+float2 shadeDrop() { return float2(0.0, innerReach * 0.6); }
+
+// `deep` is how far in from the edge, `below` how far in from the edge of the dropped shape.
+half3 edgeOn(half3 c, half3 backdrop, float2 n, float deep, float below) {
+    float facing = rimFacing(n);
+    if (innerShade.a > 0.0) {
+        // Right under the lit rim there is none yet.
+        float open = 1.0 - facing * (1.0 - smoothstep(0.0, innerReach * 0.5, deep));
+        float shade = open * (1.0 - smoothstep(innerReach * 0.3, innerReach, below));
+        c = mix(c, innerShade.rgb, innerShade.a * half(shade));
+    }
+    // Fresnel: a thin band at the very edge, mixed toward the light (glass over white stays clear).
+    float edge = clamp(1.0 - deep / (rimWidth * 6.0), 0.0, 1.0);
+    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * facing));
+    float rim = clamp(1.0 - deep / rimWidth, 0.0, 1.0);
+    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(n, light, backdrop);
+    // On top of the light, which would hide it: beside the hairline the rim is a line of its own.
+    float upright = n.x * n.x;
+    float line = clamp(hairline - deep + 0.5, 0.0, 1.0) * mix(0.3, 1.0, upright * upright);
+    return mix(min(c, half3(1.0)), outline.rgb, outline.a * half(line));
+}
+"""
+
     const val Liquid: String =
         Field +
-            Rim +
+            Edge +
             """
 uniform shader content;
 
@@ -2566,13 +2627,8 @@ uniform float refractionAmount;
 uniform float depth;
 uniform float dispersion;
 uniform float saturation;
-uniform float fresnel;
 layout(color) uniform half4 tint;
-layout(color) uniform half4 rimColor;
 layout(color) uniform half4 frost;
-layout(color) uniform half4 outline;
-uniform float rimWidth;
-uniform float2 light;
 uniform float3 touch;
 uniform float touchRadius;
 
@@ -2585,7 +2641,7 @@ half4 main(float2 coord) {
 
     // Fast path for flat interior pixels away from the refraction band, rim, and touch glow:
     // mathematically identical to the full path (pull = 0, edge = 0, rim = 0, glow = 0, coverage = 1).
-    if (-sd > refractionHeight && -sd > rimWidth * 6.0 && touch.z <= 0.001) {
+    if (-sd > flatDepth && touch.z <= 0.001) {
         half4 s = content.eval(coord);
         half a = s.a + frost.a * (1.0 - s.a);
         half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
@@ -2623,18 +2679,14 @@ half4 main(float2 coord) {
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
     c = mix(half3(lum), c, half(saturation));
     c = mix(c, tint.rgb, tint.a);
-    // Fresnel: a thin band at the very edge, mixed toward the light (glass over white stays clear).
-    float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
-    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(normal)));
     // The finger's highlight: a soft glow inside, brightest near the touch, stronger at the rim.
     float2 dt = coord - touch.xy;
     float glow = touch.z * exp(-dot(dt, dt) / (touchRadius * touchRadius));
+    float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
     c = c + half3(glow * (0.14 + 0.45 * edge));
-    // Keep the vertical ends dark, including the wider reflection under the fine line.
-    float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
-    // The hairline shows at the ends, where the rim's light doesn't.
-    c = mix(c, outline.rgb, outline.a * half(rim * (1.0 - 0.8 * rimFacing(normal))));
-    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
+    float below = -sd;
+    if (innerShade.a > 0.0) below = -field(coord - shadeDrop(), center).z;
+    c = edgeOn(c, backdrop, normal, -sd, below);
     // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);
@@ -2756,7 +2808,7 @@ half4 main(float2 coord) {
      * register pressure and higher occupancy on mobile tiled GPUs).
      */
     const val LiquidSingle: String =
-        Rim +
+        Edge +
             SingleShape +
             """
 uniform float4 rect;
@@ -2768,13 +2820,8 @@ uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depth;
 uniform float saturation;
-uniform float fresnel;
 layout(color) uniform half4 tint;
-layout(color) uniform half4 rimColor;
 layout(color) uniform half4 frost;
-layout(color) uniform half4 outline;
-uniform float rimWidth;
-uniform float2 light;
 
 half4 main(float2 coord) {
     float3 f = sdgShape(coord, rect, radii, corner);
@@ -2782,7 +2829,7 @@ half4 main(float2 coord) {
     float coverage = clamp(0.5 - sd, 0.0, 1.0);
     if (coverage <= 0.0) return half4(0.0);
 
-    if (-sd > refractionHeight && -sd > rimWidth * 6.0) {
+    if (-sd > flatDepth) {
         half4 s = content.eval(coord);
         half a = s.a + frost.a * (1.0 - s.a);
         half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
@@ -2813,12 +2860,9 @@ half4 main(float2 coord) {
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
     c = mix(half3(lum), c, half(saturation));
     c = mix(c, tint.rgb, tint.a);
-    float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
-    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(normal)));
-    float rim = clamp(1.0 + sd / rimWidth, 0.0, 1.0);
-    // The hairline shows at the ends, where the rim's light doesn't.
-    c = mix(c, outline.rgb, outline.a * half(rim * (1.0 - 0.8 * rimFacing(normal))));
-    c += rimColor.rgb * half(rimColor.a * rim) * rimLight(normal, light, backdrop);
+    float below = -sd;
+    if (innerShade.a > 0.0) below = -sdgShape(coord - shadeDrop(), rect, radii, corner).z;
+    c = edgeOn(c, backdrop, normal, -sd, below);
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);
 }

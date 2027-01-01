@@ -207,16 +207,19 @@ public object LensGlass {
             refractionHeight = 20.dp,
             refractionAmount = 32.dp,
             saturation = 1.5f,
-            tint = 0x88F4F4F4.toInt(),
+            // Over a light page the glass is a touch lighter than the page, never a gray patch.
+            tint = 0x88FBFBFB.toInt(),
             rim = 0x66FFFFFF,
             fresnel = 0.12f,
-            outline = 0x40000000,
+            outline = 0x4F000000,
+            innerShadow = GlassShadow(elevation = 14.dp, color = 0x04000000),
             shadow = GlassShadow(color = 0x0D000000),
             interactive = true,
         )
 
     /** [Chrome] for dark themes: smoked instead of milky, so white labels stay legible on it. */
-    public val ChromeDark: GlassStyle = Chrome.copy(tint = 0x6B696969, outline = 0)
+    public val ChromeDark: GlassStyle =
+        Chrome.copy(tint = 0x6B696969, outline = 0, innerShadow = null)
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle = Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
@@ -239,7 +242,8 @@ public object LensGlass {
             saturation = 1.9f,
             tint = 0xC4FFFFFF.toInt(),
             rim = 0x80FFFFFF.toInt(),
-            outline = 0x38000000,
+            outline = 0x4F000000,
+            innerShadow = Chrome.innerShadow,
             shadow = PanelShadow,
         )
 
@@ -250,6 +254,7 @@ public object LensGlass {
             tint = 0xC71E1E20.toInt(),
             rim = 0x40FFFFFF,
             outline = 0x1FFFFFFF,
+            innerShadow = null,
             fallback = 0xEB1E1E20.toInt(),
         )
 
@@ -261,12 +266,13 @@ public object LensGlass {
         Control.copy(
             tint = (accent and 0x00FFFFFF) or 0xEB000000.toInt(),
             outline = 0,
+            innerShadow = null,
             fallback = (accent and 0x00FFFFFF) or 0xEB000000.toInt(),
         )
 }
 
 /** Panels float higher than controls: their shadow spreads further and is fainter for it. */
-private val PanelShadow = GlassShadow(elevation = 30.dp, color = 0x5C000000)
+private val PanelShadow = GlassShadow(elevation = 30.dp, color = 0x4A000000)
 
 /** Adapts software-rendering / pre-Android-12 frost [GlassStyle.fallback] to match dark mode. */
 internal fun GlassStyle.forTheme(dark: Boolean): GlassStyle =
