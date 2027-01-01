@@ -76,8 +76,9 @@ public fun ListGroup(
 /**
  * A [ListGroup] for a list too long to build at once: the same card, [header] and [footer] around
  * one row for each of [items], of which a [LazyColumn] builds those on screen. The rows are a
- * [ListRow], a [SwitchRow] and so on, as in any group; the last one's divider falls under the card's
- * edge. [key] identifies an item within the whole list, so rows keep their state when it changes.
+ * [ListRow], a [SwitchRow] and so on, as in any group; the last one's divider falls under the
+ * card's edge. [key] identifies an item within the whole list, so rows keep their state when it
+ * changes.
  *
  * ```kotlin
  * LazyColumn(Modifier.fillMaxSize()) {
@@ -235,7 +236,9 @@ public fun SwitchRow(
             interaction = interaction,
         ) {
             RowContent(title, subtitle, leading) {
-                Box(Modifier.padding(start = 12.dp)) { SwitchLook(checked, onCheckedChange, interaction) }
+                Box(Modifier.padding(start = 12.dp)) {
+                    SwitchLook(checked, onCheckedChange, interaction)
+                }
             }
         }
         if (divider) RowDivider(inset = leading != null)
@@ -336,12 +339,15 @@ private fun RowContent(
             override val start = 0.dp
             override val end = 0.dp
             override val top: Dp
-                get() = if (subtitle == null) 12.dp else 9.dp
+                get() = if (subtitle == null) 14.dp else 9.dp
 
             override val bottom: Dp
                 get() = top
         }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(
+        Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
         if (leading != null) {
             // At least an IconTile wide, so the text of a row with a small icon lines up with its
             // neighbours' and with the divider.
@@ -364,12 +370,12 @@ private fun RowContent(
     }
 }
 
-/** The hairline under a row, starting where its text does. */
+/** The hairline under a row, from where its text starts to the same inset at the other end. */
 @Ui
 private fun RowDivider(@Once inset: Boolean) {
     Box(
         Modifier.fillMaxWidth()
-            .padding(start = if (inset) 16.dp + LeadingWidth + 12.dp else 16.dp)
+            .padding(start = if (inset) 16.dp + LeadingWidth + 12.dp else 16.dp, end = 16.dp)
             .height(0.5f.dp)
             .background(Lens.colors.separator)
     )

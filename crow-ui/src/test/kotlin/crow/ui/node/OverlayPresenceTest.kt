@@ -199,7 +199,7 @@ class OverlayPresenceTest {
                 app.settle()
                 val p = checkNotNull(placed)
                 assertEquals(20, p.y, "from the anchor's top edge, over it, with no gap")
-                assertEquals(320 - 12 - 200, p.x, "kept off the window's edge")
+                assertEquals(320 - 8 - 200, p.x, "no further off the window's edge than the anchor")
                 assertEquals(listOf(40, 40), listOf(p.anchorWidth, p.anchorHeight))
                 assertEquals(20f, p.anchorRadius, "a circle")
                 assertTrue(trigger.isConcealed, "the overlay stands in for it")
@@ -224,8 +224,7 @@ class OverlayPresenceTest {
                 DialogBase(
                     show,
                     onDismissRequest = { show = false },
-                    properties =
-                        OverlayProperties(enter = Spring(300.milliseconds, bounce = 0.4f)),
+                    properties = OverlayProperties(enter = Spring(300.milliseconds, bounce = 0.4f)),
                     transition = { overlay ->
                         renderEffect({ overlay.progress.value }) { p, _ -> most = maxOf(most, p) }
                         Modifier

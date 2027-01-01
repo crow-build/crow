@@ -33,20 +33,20 @@ import crow.ui.node.addSemanticsActions
 import crow.ui.node.drawnCornerRadius
 import crow.ui.node.expanded
 import crow.ui.node.hasPopup
-import crow.ui.node.opensMenu
 import crow.ui.node.hostAccessibilityFocusedNode
 import crow.ui.node.hostBeforeDraw
 import crow.ui.node.hostCancelTouches
-import crow.ui.node.hostIsHolding
 import crow.ui.node.hostEscapeHandler
 import crow.ui.node.hostFocus
 import crow.ui.node.hostHasAccessibilityProvider
+import crow.ui.node.hostIsHolding
 import crow.ui.node.hostOnOverlayClosed
 import crow.ui.node.hostOnOverlayOpened
 import crow.ui.node.hostOverlayLayerRoot
 import crow.ui.node.hostRequestAccessibilityFocus
 import crow.ui.node.hostTouchDownListener
 import crow.ui.node.isConcealed
+import crow.ui.node.opensMenu
 import crow.ui.node.setClickHandler
 import crow.ui.node.visibleBoundsInRoot
 
@@ -259,12 +259,12 @@ public sealed class OverlayPlacement {
      * @param dismissWhenAnchorHidden Whether to invoke `onDismissRequest` when the anchor is
      *   scrolled out of view or hidden.
      * @param margin Distance in dp the overlay keeps from the edges of the safe area.
-     * @param coversAnchor Whether the overlay takes the anchor's place instead of sitting beside it,
-     *   as a menu that grows out of its button does: it covers the anchor, growing toward [side]
-     *   from the anchor's far edge ([gap] is ignored), and the anchor isn't drawn while the overlay
-     *   is mounted. The anchor's own drawing (its icon or label, not its glass) lies over the
-     *   overlay instead, fading out as [OverlayScope.progress] leaves 0 and back in as it returns.
-     *   Start the content from the anchor's rectangle in [ResolvedPlacement].
+     * @param coversAnchor Whether the overlay takes the anchor's place instead of sitting beside
+     *   it, as a menu that grows out of its button does: it covers the anchor, growing toward
+     *   [side] from the anchor's far edge ([gap] is ignored), and the anchor isn't drawn while the
+     *   overlay is mounted. The anchor's own drawing (its icon or label, not its glass) lies over
+     *   the overlay instead, fading out as [OverlayScope.progress] leaves 0 and back in as it
+     *   returns. Start the content from the anchor's rectangle in [ResolvedPlacement].
      */
     public class Anchored(
         public val anchor: AnchorRef,
@@ -506,8 +506,8 @@ public fun DialogBase(
  *
  * [transition] animates [content] in and out from the [OverlayScope]'s `progress` and `placement`
  * (a design system's scale from the anchor); by default it fades and slides 6 dp out of the anchor,
- * like [BalloonBase]. [margin] keeps it off the edges of the safe area, and [coversAnchor] puts it in
- * the anchor's place instead of beside it ([OverlayPlacement.Anchored]).
+ * like [BalloonBase]. [margin] keeps it off the edges of the safe area, and [coversAnchor] puts it
+ * in the anchor's place instead of beside it ([OverlayPlacement.Anchored]).
  */
 @Ui
 public fun PopupBase(
@@ -789,7 +789,12 @@ internal class OverlayEntry(
     /** Whether it makes what is below inert now. */
     val isBlocking: Boolean
         get() =
-            isMounted && !closing && !releasing && properties.modal && !effectivelyHidden && !siteInert
+            isMounted &&
+                !closing &&
+                !releasing &&
+                properties.modal &&
+                !effectivelyHidden &&
+                !siteInert
 
     /** Asked to close because the anchor is hidden; asked again only after it was visible again. */
     private var dismissRequested = false
@@ -1037,6 +1042,12 @@ internal class OverlayEntry(
                 vertical -> -anchorH
                 else -> -anchorW
             }
+        // In the anchor's place it may be as close to an edge as the anchor is: kept further off,
+        // it
+        // would slip off the anchor's line and show a sliver of what stands beside it.
+        val covered = if (anchored.coversAnchor) anchorBounds else null
+        fun near(edge: Int, side: Int) = covered?.let { minOf(edge, it[side]) } ?: edge
+        fun far(edge: Int, side: Int) = covered?.let { maxOf(edge, it[side]) } ?: edge
         val placed =
             placePopup(
                 anchorBounds[0],
@@ -1045,10 +1056,10 @@ internal class OverlayEntry(
                 anchorBounds[3],
                 content.measuredWidth,
                 content.measuredHeight,
-                untrack { insets.left(safe) } + margin,
-                untrack { insets.top(safe) } + margin,
-                windowW - untrack { insets.right(safe) } - margin,
-                windowH - untrack { insets.bottom(safe) } - margin,
+                near(untrack { insets.left(safe) } + margin, 0),
+                near(untrack { insets.top(safe) } + margin, 1),
+                far(windowW - untrack { insets.right(safe) } - margin, 2),
+                far(windowH - untrack { insets.bottom(safe) } - margin, 3),
                 anchored.side,
                 anchored.alignment,
                 gap,

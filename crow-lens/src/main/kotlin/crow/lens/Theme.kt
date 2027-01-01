@@ -122,7 +122,7 @@ internal constructor(private val darkRead: Read<Boolean>, private val accentRead
 
     // Semantic status accents (Tailwind 700 in light mode for >= 4.5:1 on all text surfaces).
     public val red: Int
-        get() = if (dark) 0xFFEF4444.toInt() else 0xFFB91C1C.toInt()
+        get() = if (dark) 0xFFEF4444.toInt() else 0xFFC81E1E.toInt()
 
     public val green: Int
         get() = if (dark) 0xFF22C55E.toInt() else 0xFF15803D.toInt()
@@ -256,8 +256,8 @@ private fun type(
  * Lens's corner radii (dp), the only corners Lens components use. A text control's corner is about
  * a third of its height ([ButtonSize.Sm] 32 dp → [sm], [ButtonSize.Md] 44 dp → [md],
  * [ButtonSize.Lg] 52 dp → [lg]): soft, yet short of half, so text never sits between semicircle
- * ends. Icon-only controls are circles, and bars, fields and tracks are [LensShape.Capsule].
- * Nested surfaces stay concentric: an inner radius is the outer minus the inset ([concentric]).
+ * ends. Icon-only controls are circles, and bars, fields and tracks are [LensShape.Capsule]. Nested
+ * surfaces stay concentric: an inner radius is the outer minus the inset ([concentric]).
  */
 public object LensRadius {
     /** Small badges and chips. */
@@ -279,9 +279,7 @@ public object LensRadius {
         crow.ui.Dp(maxOf(0f, outer.value - inset.value))
 }
 
-/**
- * Lens's named shapes, for surfaces whose ends should be fully round at any length.
- */
+/** Lens's named shapes, for surfaces whose ends should be fully round at any length. */
 public object LensShape {
     /**
      * Fully round ends (a radius of half the shorter side). Only for bars, fields, tracks, switches

@@ -124,7 +124,19 @@ public object ButtonDefaults {
                     }
                 }
             }
-            disabled { alpha(0.38f) }
+            disabled {
+                when (variant) {
+                    // Faded, a filled button's label sinks into its own colour; a grey one reads
+                    // as off and its label stays legible.
+                    ButtonVariant.Default,
+                    ButtonVariant.Secondary,
+                    ButtonVariant.Destructive -> {
+                        background { Lens.colors.tertiaryFill }
+                        contentColor { Lens.colors.tertiaryLabel }
+                    }
+                    else -> alpha(0.38f)
+                }
+            }
         }
     }
 
@@ -207,12 +219,12 @@ public object LensGlass {
     public val ChromeDark: GlassStyle = Chrome.copy(tint = 0x6B696969, outline = 0)
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
-    public val Control: GlassStyle =
-        Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
+    public val Control: GlassStyle = Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
 
     /**
-     * Light-mode frosted overlays (menus, popovers, dialogs, toasts): close to white with the colors
-     * beneath glowing through, a hairline edge and a wide, faint shadow, after iOS 27's menus.
+     * Light-mode frosted overlays (menus, popovers, dialogs, toasts): close to white with the
+     * colors beneath glowing through, a hairline edge and a wide, faint shadow, after iOS 27's
+     * menus.
      */
     public val Panel: GlassStyle =
         GlassStyle.Frosted.copy(
