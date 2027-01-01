@@ -164,8 +164,8 @@ class ZoomTransitionTest {
             app.frame(16L)
             val off = checkNotNull(app.redInFlight())
             assertTrue(abs(off[0] - held[0]) < 40, "from the finger: ${held[0]} to ${off[0]}")
-            val grown = (off[2] - off[0]) - (held[2] - held[0])
-            assertTrue(grown <= 2, "at the size it had, not $grown px larger")
+            val grown = (off[3] - off[1]) - (held[3] - held[1])
+            assertTrue(grown <= 2, "at the size it had, not $grown px taller")
 
             var end = off
             repeat(200) {
