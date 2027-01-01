@@ -223,7 +223,7 @@ internal constructor(
     @PublishedApi
     internal fun saveAndClipShape(scope: DrawScope): Int {
         val n = node ?: return -1
-        val canvas = scope.canvas
+        val canvas = scope.recorder
         val count = canvas.save()
         n.platformClipCanvasToShape(canvas, scope.width, scope.height)
         return count
@@ -231,7 +231,7 @@ internal constructor(
 
     @PublishedApi
     internal fun restoreShapeClip(scope: DrawScope, count: Int) {
-        if (count >= 0) scope.canvas.restoreToCount(count)
+        if (count >= 0) scope.recorder.restoreToCount(count)
     }
 
     /** Records pointer coordinates for the press about to be set on [interaction]. */

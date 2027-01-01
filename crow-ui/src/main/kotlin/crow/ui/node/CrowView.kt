@@ -354,6 +354,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        viewTreeObserver.addOnPreDrawListener(beforeWindowDraws)
         if (Reactivity.scheduler === Scheduler.Manual) AndroidScheduler.install()
         glassRegistry?.windowStateChanged()
         ChoreographerFrameClock.install(
@@ -374,6 +375,12 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDetachedFromWindow() {
+        viewTreeObserver.removeOnPreDrawListener(beforeWindowDraws)
+        removeCallbacks(nextFrame)
+        removeCallbacks(laterFrame)
+        redrawNext.clear()
+        redrawLater.clear()
+        isOnlyRootDrawn = false
         glassRegistry?.windowStateChanged()
         pressed = null // cancels a pending press and releases a shown one
         removeCallbacks(longPress)
@@ -762,11 +769,135 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
     }
 
-    /** Any other redraw request (scrolling, a spinner, the platform) re-records the tree. */
+    /**
+     * Requests a frame after [node]'s layer changed (its recording or its place). A blur or a
+     * shader effect around it carries the change further than its own bounds: all of that is
+     * repainted too.
+     */
+    internal fun invalidateLayersOf(node: LNode) {
+        val overlay = overlayLayerRoot
+        var fromOverlay = false
+        var n: LNode? = node
+        while (n != null) {
+            if (n === overlay) fromOverlay = true
+            val e = n.extOrNull
+            if (
+                n !== node &&
+                    e != null &&
+                    (e.layerBlurRadiusPx > 0f || e.layerRenderEffect != null) &&
+                    android.os.Build.VERSION.SDK_INT >= 29
+            )
+                e.layer?.let { touchLayer(it) }
+            n = n.parent
+        }
+        invalidateLayers(fromOverlay)
+    }
+
+    /** Any other redraw request (scrolling, the platform) re-records the tree. */
     override fun invalidate() {
         drawRequested = true
         if (!layersOnly) rootDirty = true
+        if (!viewDirty && canRepaintPart()) {
+            partRequested = true
+            // A frame, without this view marked as changed: that would repaint the whole window.
+            // What did change says so itself (RenderNodes), and only their bounds are repainted.
+            parent.onDescendantInvalidated(this, this)
+        } else {
+            invalidateView()
+        }
+    }
+
+    /** Requests a frame that draws this view again, so repaints all of it ([onDraw]). */
+    private fun invalidateView() {
+        viewDirty = true
         super.invalidate()
+    }
+
+    private var viewDirty = false
+    private var partRequested = false
+    private var framePrepared = false
+    private var frameFinished = false
+
+    /**
+     * Whether everything on screen is in [rootLayer], as last drawn: then a frame needs no
+     * [onDraw]. Shared elements in flight, a splash and embedded views are drawn beside it.
+     */
+    private fun canRepaintPart(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29) return false
+        val rl = rootLayer ?: return false // also while the superclass constructor runs
+        return isOnlyRootDrawn &&
+            childCount == 0 &&
+            overlays.isEmpty() &&
+            splashController == null &&
+            rl.hasDisplayList() &&
+            rl.width == width &&
+            rl.height == height &&
+            isHardwareAccelerated &&
+            layerType != LAYER_TYPE_SOFTWARE &&
+            isShown
+    }
+
+    /** Whether the last [onDraw] drew nothing but [rootLayer]. */
+    private var isOnlyRootDrawn = false
+
+    /** Does the work of a frame that [onDraw] has no part in, just before the window draws. */
+    private val beforeWindowDraws =
+        android.view.ViewTreeObserver.OnPreDrawListener {
+            framePrepared = false
+            frameFinished = false
+            // First: what this frame's work asks for is the next frame's.
+            val part = partRequested && !viewDirty
+            partRequested = false
+            if (part && android.os.Build.VERSION.SDK_INT >= 29) {
+                prepareFrame(hw = true)
+                framePrepared = true
+                if (canRepaintPart()) {
+                    recordRoot()
+                    finishFrame()
+                    frameFinished = true
+                } else {
+                    invalidateView() // the work added something only onDraw draws: in this frame
+                }
+            }
+            true
+        }
+
+    private val redrawNext = ArrayList<LNode>()
+    private val redrawLater = ArrayList<LNode>()
+    private val nextFrame = Runnable {
+        redrawAll(redrawNext)
+        invalidateEffects()
+    }
+    private val laterFrame = Runnable { redrawAll(redrawLater) }
+    private var laterAt = 0L
+
+    private fun redrawAll(nodes: ArrayList<LNode>) {
+        for (i in nodes.indices) nodes[i].invalidateDraw()
+        nodes.clear()
+    }
+
+    /** Requests a frame at the next refresh for effects that keep moving (glass). */
+    internal fun requestEffectsFrame() {
+        animationInvalidated = true
+        removeCallbacks(nextFrame)
+        postOnAnimation(nextFrame)
+    }
+
+    /** Draws [node], and nothing else, again at the next refresh: what a spinner asks for. */
+    internal fun redrawNextFrame(node: LNode) {
+        if (node !in redrawNext) redrawNext.add(node)
+        requestEffectsFrame()
+    }
+
+    /** Draws [node], and nothing else, again in [delayMillis] or a little sooner (a caret). */
+    internal fun redrawLater(node: LNode, delayMillis: Long) {
+        val at = android.os.SystemClock.uptimeMillis() + delayMillis
+        val isSooner = redrawLater.isEmpty() || at < laterAt
+        if (node !in redrawLater) redrawLater.add(node)
+        if (!isSooner) return
+        laterAt = at
+        removeCallbacks(laterFrame)
+        postDelayed(laterFrame, delayMillis)
     }
 
     override fun postInvalidateOnAnimation() {
@@ -998,6 +1129,33 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             RenderWarmup.appIsDrawing = true
         }
         val hw = canvas.isHardwareAccelerated
+        viewDirty = false
+        if (!hw || !framePrepared) prepareFrame(hw)
+        val overlayCount = overlays.size
+        isOnlyRootDrawn = false
+        if (android.os.Build.VERSION.SDK_INT >= 29 && hw && childCount == 0) {
+            canvas.drawRenderNode(recordRoot())
+            isOnlyRootDrawn = overlayCount == 0 && splashController == null
+        } else {
+            root?.draw(canvas, 0f, 0f)
+        }
+        if (overlayCount > 0) {
+            if (overlaySnapshot.size < overlayCount) overlaySnapshot = arrayOfNulls(overlayCount)
+            for (i in 0 until overlayCount) overlaySnapshot[i] = overlays[i]
+            for (i in 0 until overlayCount) {
+                val overlay = overlaySnapshot[i]
+                overlaySnapshot[i] = null
+                overlay?.invoke(canvas)
+            }
+        }
+        splashController?.draw(canvas)
+        if (!hw || !frameFinished) finishFrame()
+        framePrepared = false
+        frameFinished = false
+    }
+
+    /** Brings layers and glass up to date for this frame. */
+    private fun prepareFrame(hw: Boolean) {
         // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
         if (hw) recordDirtyLayers()
         val hookCount = beforeDraw.size
@@ -1012,42 +1170,43 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         }
         drawRequested = false
         animationInvalidated = false
-        if (hw) recordDirtyLayers()
-        val node = root
-        if (
-            android.os.Build.VERSION.SDK_INT >= 29 &&
-                canvas.isHardwareAccelerated &&
-                childCount == 0
-        ) {
-            val rl = rootLayer ?: android.graphics.RenderNode("crow-root").also { rootLayer = it }
-            if (rootDirty || !rl.hasDisplayList() || rl.width != width || rl.height != height) {
-                rootDirty =
-                    false // before recording: a node asking for another frame meanwhile sets it
-                // again
-                activeMountProbe?.onRootLayerRecorded()
-                rl.setPosition(0, 0, width, height)
-                val recording = rl.beginRecording()
-                try {
-                    node?.draw(recording, 0f, 0f)
-                } finally {
-                    rl.endRecording()
-                }
-            }
-            canvas.drawRenderNode(rl)
-        } else {
-            node?.draw(canvas, 0f, 0f)
+        if (!hw) return
+        recordDirtyLayers()
+        // A layer that grew may need a larger one around it, and that one another. Only for those:
+        // a drawing that dirties itself each time waits for the next frame.
+        var passes = 0
+        while (isRoomNeeded && passes++ < MOST_ROOM_PASSES) {
+            isRoomNeeded = false
+            recordDirtyLayers()
         }
-        val overlayCount = overlays.size
-        if (overlayCount > 0) {
-            if (overlaySnapshot.size < overlayCount) overlaySnapshot = arrayOfNulls(overlayCount)
-            for (i in 0 until overlayCount) overlaySnapshot[i] = overlays[i]
-            for (i in 0 until overlayCount) {
-                val overlay = overlaySnapshot[i]
-                overlaySnapshot[i] = null
-                overlay?.invoke(canvas)
+    }
+
+    /** A queued layer is there only to get larger bounds (see [DrawReach]). */
+    internal var isRoomNeeded = false
+
+    /** The tree's own recording, made again if something it draws directly changed. */
+    @android.annotation.TargetApi(29)
+    private fun recordRoot(): android.graphics.RenderNode {
+        val rl = rootLayer ?: android.graphics.RenderNode("crow-root").also { rootLayer = it }
+        if (rootDirty || !rl.hasDisplayList() || rl.width != width || rl.height != height) {
+            // Before recording: a node asking for another frame meanwhile sets it again.
+            rootDirty = false
+            activeMountProbe?.onRootLayerRecorded()
+            rl.setPosition(0, 0, width, height)
+            val recording = rl.beginRecording()
+            val outer = DrawReach.current
+            val reach = DrawReach.begin(null, 0f, 0f, 0f, 0f) // the window bounds it
+            try {
+                root?.draw(recording, 0f, 0f)
+            } finally {
+                DrawReach.end(reach, outer)
+                rl.endRecording()
             }
         }
-        splashController?.draw(canvas)
+        return rl
+    }
+
+    private fun finishFrame() {
         semanticWindowInstance?.onPostDrawFrame()
         runAfterDrawHooks()
     }
@@ -3606,3 +3765,6 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         return if (next == android.icu.text.BreakIterator.DONE) text.length else next
     }
 }
+
+/** How many layers around one that grew get their room in the same frame. */
+private const val MOST_ROOM_PASSES = 4

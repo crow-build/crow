@@ -1,6 +1,8 @@
 package crow.ui
 
 import android.graphics.Paint
+import android.graphics.RectF
+import crow.ui.node.DrawReach
 
 private val StrokeCap.platform: Paint.Cap
     get() =
@@ -47,7 +49,7 @@ private inline fun DrawScope.withBrushPaint(brush: Brush, style: DrawStyle, draw
         } else {
             drawFillPaint
         }
-    applyBrushToPaint(node, p, brush, width, height, canvas.isHardwareAccelerated)
+    applyBrushToPaint(node, p, brush, width, height, recorder.isHardwareAccelerated)
     try {
         draw(p)
     } finally {
@@ -66,12 +68,53 @@ private inline fun DrawScope.withStrokeBrushPaint(
     p.strokeWidth = strokeWidth
     p.strokeCap = cap
     p.strokeJoin = join
-    applyBrushToPaint(node, p, brush, width, height, canvas.isHardwareAccelerated)
+    applyBrushToPaint(node, p, brush, width, height, recorder.isHardwareAccelerated)
     try {
         draw(p)
     } finally {
         p.shader = null
     }
+}
+
+private val pathBounds = RectF()
+
+/**
+ * Notes what is about to be drawn within (left, top, right, bottom), its stroke included: a pointed
+ * join ([isPath]) reaches four times as far as the stroke is wide, a corner or a square cap less.
+ */
+private fun DrawScope.reaches(
+    left: Float,
+    top: Float,
+    right: Float,
+    bottom: Float,
+    strokeWidth: Float,
+    isPath: Boolean = false,
+) {
+    val reach = DrawReach.current ?: return
+    if (!reach.isCounting) return
+    val past = strokeWidth * 0.5f * (if (isPath) 4f else 1.42f) + 1f
+    reach.addLocal(
+        recorder,
+        minOf(left, right) - past,
+        minOf(top, bottom) - past,
+        maxOf(left, right) + past,
+        maxOf(top, bottom) + past,
+    )
+}
+
+private val DrawStyle.strokeWidth: Float
+    get() = if (this is Stroke) width else 0f
+
+private fun DrawScope.reaches(path: PlatformPath, style: DrawStyle) {
+    if (DrawReach.current?.isCounting != true) return
+    if (path.isInverseFillType) {
+        DrawReach.current?.unknown()
+        return
+    }
+    @Suppress("DEPRECATION") path.computeBounds(pathBounds, true)
+    val b = pathBounds
+    val mitred = style is Stroke && style.join == StrokeJoin.Miter
+    reaches(b.left, b.top, b.right, b.bottom, style.strokeWidth, isPath = mitred)
 }
 
 internal fun DrawScope.platformDrawRect(
@@ -82,7 +125,8 @@ internal fun DrawScope.platformDrawRect(
     bottom: Float,
     style: DrawStyle,
 ) {
-    canvas.drawRect(left, top, right, bottom, paint(color, style))
+    reaches(left, top, right, bottom, style.strokeWidth)
+    recorder.drawRect(left, top, right, bottom, paint(color, style))
 }
 
 internal fun DrawScope.platformDrawRect(
@@ -93,7 +137,8 @@ internal fun DrawScope.platformDrawRect(
     bottom: Float,
     style: DrawStyle,
 ) {
-    withBrushPaint(brush, style) { canvas.drawRect(left, top, right, bottom, it) }
+    reaches(left, top, right, bottom, style.strokeWidth)
+    withBrushPaint(brush, style) { recorder.drawRect(left, top, right, bottom, it) }
 }
 
 internal fun DrawScope.platformStrokeRect(
@@ -104,7 +149,8 @@ internal fun DrawScope.platformStrokeRect(
     right: Float,
     bottom: Float,
 ) {
-    canvas.drawRect(
+    reaches(left, top, right, bottom, strokeWidth)
+    recorder.drawRect(
         left,
         top,
         right,
@@ -121,8 +167,9 @@ internal fun DrawScope.platformStrokeRect(
     right: Float,
     bottom: Float,
 ) {
+    reaches(left, top, right, bottom, strokeWidth)
     withStrokeBrushPaint(brush, strokeWidth, Paint.Cap.BUTT, Paint.Join.MITER) {
-        canvas.drawRect(left, top, right, bottom, it)
+        recorder.drawRect(left, top, right, bottom, it)
     }
 }
 
@@ -135,7 +182,16 @@ internal fun DrawScope.platformDrawRoundRect(
     bottom: Float,
     style: DrawStyle,
 ) {
-    canvas.drawRoundRect(left, top, right, bottom, cornerRadius, cornerRadius, paint(color, style))
+    reaches(left, top, right, bottom, style.strokeWidth)
+    recorder.drawRoundRect(
+        left,
+        top,
+        right,
+        bottom,
+        cornerRadius,
+        cornerRadius,
+        paint(color, style),
+    )
 }
 
 internal fun DrawScope.platformDrawRoundRect(
@@ -147,8 +203,9 @@ internal fun DrawScope.platformDrawRoundRect(
     bottom: Float,
     style: DrawStyle,
 ) {
+    reaches(left, top, right, bottom, style.strokeWidth)
     withBrushPaint(brush, style) {
-        canvas.drawRoundRect(left, top, right, bottom, cornerRadius, cornerRadius, it)
+        recorder.drawRoundRect(left, top, right, bottom, cornerRadius, cornerRadius, it)
     }
 }
 
@@ -159,7 +216,14 @@ internal fun DrawScope.platformDrawCircle(
     centerY: Float,
     style: DrawStyle,
 ) {
-    canvas.drawCircle(centerX, centerY, radius, paint(color, style))
+    reaches(
+        centerX - radius,
+        centerY - radius,
+        centerX + radius,
+        centerY + radius,
+        style.strokeWidth,
+    )
+    recorder.drawCircle(centerX, centerY, radius, paint(color, style))
 }
 
 internal fun DrawScope.platformDrawCircle(
@@ -169,7 +233,14 @@ internal fun DrawScope.platformDrawCircle(
     centerY: Float,
     style: DrawStyle,
 ) {
-    withBrushPaint(brush, style) { canvas.drawCircle(centerX, centerY, radius, it) }
+    reaches(
+        centerX - radius,
+        centerY - radius,
+        centerX + radius,
+        centerY + radius,
+        style.strokeWidth,
+    )
+    withBrushPaint(brush, style) { recorder.drawCircle(centerX, centerY, radius, it) }
 }
 
 internal fun DrawScope.platformDrawOval(
@@ -180,7 +251,8 @@ internal fun DrawScope.platformDrawOval(
     bottom: Float,
     style: DrawStyle,
 ) {
-    canvas.drawOval(left, top, right, bottom, paint(color, style))
+    reaches(left, top, right, bottom, style.strokeWidth)
+    recorder.drawOval(left, top, right, bottom, paint(color, style))
 }
 
 internal fun DrawScope.platformDrawOval(
@@ -191,7 +263,8 @@ internal fun DrawScope.platformDrawOval(
     bottom: Float,
     style: DrawStyle,
 ) {
-    withBrushPaint(brush, style) { canvas.drawOval(left, top, right, bottom, it) }
+    reaches(left, top, right, bottom, style.strokeWidth)
+    withBrushPaint(brush, style) { recorder.drawOval(left, top, right, bottom, it) }
 }
 
 internal fun DrawScope.platformDrawLine(
@@ -203,7 +276,8 @@ internal fun DrawScope.platformDrawLine(
     strokeWidth: Float,
     cap: StrokeCap,
 ) {
-    canvas.drawLine(
+    reaches(startX, startY, endX, endY, strokeWidth)
+    recorder.drawLine(
         startX,
         startY,
         endX,
@@ -221,8 +295,9 @@ internal fun DrawScope.platformDrawLine(
     strokeWidth: Float,
     cap: StrokeCap,
 ) {
+    reaches(startX, startY, endX, endY, strokeWidth)
     withStrokeBrushPaint(brush, strokeWidth, cap.platform, Paint.Join.MITER) {
-        canvas.drawLine(startX, startY, endX, endY, it)
+        recorder.drawLine(startX, startY, endX, endY, it)
     }
 }
 
@@ -237,7 +312,17 @@ internal fun DrawScope.platformDrawArc(
     bottom: Float,
     style: DrawStyle,
 ) {
-    canvas.drawArc(left, top, right, bottom, startAngle, sweepAngle, useCenter, paint(color, style))
+    reaches(left, top, right, bottom, style.strokeWidth)
+    recorder.drawArc(
+        left,
+        top,
+        right,
+        bottom,
+        startAngle,
+        sweepAngle,
+        useCenter,
+        paint(color, style),
+    )
 }
 
 internal fun DrawScope.platformDrawArc(
@@ -251,13 +336,15 @@ internal fun DrawScope.platformDrawArc(
     bottom: Float,
     style: DrawStyle,
 ) {
+    reaches(left, top, right, bottom, style.strokeWidth)
     withBrushPaint(brush, style) {
-        canvas.drawArc(left, top, right, bottom, startAngle, sweepAngle, useCenter, it)
+        recorder.drawArc(left, top, right, bottom, startAngle, sweepAngle, useCenter, it)
     }
 }
 
 internal fun DrawScope.platformDrawPlatformPath(path: PlatformPath, color: Int, style: DrawStyle) {
-    canvas.drawPath(path, paint(color, style))
+    reaches(path, style)
+    recorder.drawPath(path, paint(color, style))
 }
 
 internal fun DrawScope.platformDrawPlatformPath(
@@ -265,15 +352,18 @@ internal fun DrawScope.platformDrawPlatformPath(
     brush: Brush,
     style: DrawStyle,
 ) {
-    withBrushPaint(brush, style) { canvas.drawPath(path, it) }
+    reaches(path, style)
+    withBrushPaint(brush, style) { recorder.drawPath(path, it) }
 }
 
 internal fun DrawScope.platformDrawPortablePath(path: DrawPath, color: Int, style: DrawStyle) {
-    canvas.drawPath(path.platform, paint(color, style))
+    reaches(path.platform, style)
+    recorder.drawPath(path.platform, paint(color, style))
 }
 
 internal fun DrawScope.platformDrawPortablePath(path: DrawPath, brush: Brush, style: DrawStyle) {
-    withBrushPaint(brush, style) { canvas.drawPath(path.platform, it) }
+    reaches(path.platform, style)
+    withBrushPaint(brush, style) { recorder.drawPath(path.platform, it) }
 }
 
 internal fun DrawScope.platformClipToRoundRect(
@@ -286,7 +376,7 @@ internal fun DrawScope.platformClipToRoundRect(
     outside: Boolean,
 ) {
     path.addRoundRect(left, top, right, bottom, radius, radius, android.graphics.Path.Direction.CW)
-    if (outside) canvas.clipOutPath(path) else canvas.clipPath(path)
+    if (outside) recorder.clipOutPath(path) else recorder.clipPath(path)
 }
 
 internal inline fun DrawScope.platformDrawAsLight(backdrop: Float, content: () -> Unit) {
@@ -297,12 +387,12 @@ internal inline fun DrawScope.platformDrawAsLight(backdrop: Float, content: () -
         val shade = android.graphics.Paint()
         val matrix = android.graphics.ColorMatrix(FloatArray(20).also { it[18] = dim })
         shade.colorFilter = android.graphics.ColorMatrixColorFilter(matrix)
-        val count = canvas.saveLayer(0f, 0f, width, height, shade)
+        val count = recorder.saveLayer(0f, 0f, width, height, shade)
         content()
-        canvas.restoreToCount(count)
+        recorder.restoreToCount(count)
     }
     val add = android.graphics.Paint().apply { blendMode = android.graphics.BlendMode.PLUS }
-    val count = canvas.saveLayer(0f, 0f, width, height, add)
+    val count = recorder.saveLayer(0f, 0f, width, height, add)
     content()
-    canvas.restoreToCount(count)
+    recorder.restoreToCount(count)
 }

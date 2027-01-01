@@ -171,6 +171,7 @@ internal class NativeViewNode(val view: View) : LNode(BOX) {
             }
             view.layout(left, top, left + w, top + h)
         }
+        DrawReach.current?.unknown() // its shadow and its own children, wherever they are
         host.drawNativeChildInTree(view, canvas, left.toFloat(), top.toFloat())
     }
 

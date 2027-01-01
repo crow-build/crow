@@ -234,6 +234,20 @@ internal class TextChange(
         NodeAnimations.remove(this)
     }
 
+    /** Notes how far [draw] with the same arguments reaches (see [DrawReach]). */
+    fun reaches(canvas: Canvas, x: Float, baseline: Float, paint: Paint) {
+        val reach = DrawReach.current ?: return
+        if (!reach.isCounting) return
+        val em = paint.textSize
+        for (i in 0 until glyphs.size) {
+            val g = glyphs[i]
+            val gx = x + g.x.value
+            // A glyph travels, blurs and hangs out less than an em each.
+            val w = em * (g.end - g.start) * 1.25f
+            reach.add(canvas, gx - em, baseline - 3f * em, gx + w + em, baseline + 2f * em)
+        }
+    }
+
     /** Draws the line with its left edge at [x]; [paint] has the node's fill. */
     fun draw(canvas: Canvas, x: Float, baseline: Float, paint: Paint) {
         val alpha = paint.alpha

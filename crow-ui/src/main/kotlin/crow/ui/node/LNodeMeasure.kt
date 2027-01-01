@@ -113,8 +113,7 @@ internal fun LNode.measure(maxWidth: Int, maxHeight: Int, exactWidth: Boolean = 
         if (
             ownLayer != null &&
                 (measuredWidth != prevWidth || measuredHeight != prevHeight) &&
-                (!layerMatchesSize(ownLayer, measuredWidth, measuredHeight) ||
-                    !layerHasDisplayList(ownLayer))
+                (!layerMatchesSize(ownLayer, this) || !layerHasDisplayList(ownLayer))
         ) {
             markLayerDirty(this)?.hostInvalidateOnce()
         }

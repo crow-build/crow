@@ -588,6 +588,7 @@ internal class GlassSurface(
             contentChanged = true
         }
         updateContent(w, h)
+        if (contentChanged) repaintWhole()
         if (effectDirty) {
             effectDirty = false
             applyEffect()
@@ -803,6 +804,8 @@ internal class GlassSurface(
             gx = sx + c.x + c.offsetX + c.layerTranslationX
             gy = sy + c.y + c.offsetY + c.layerTranslationY
         }
+        val outerReach = DrawReach.current
+        DrawReach.current = null // what's beneath isn't this recording's drawing
         val bd = backdropNode()
         val width = w + 2 * m
         val height = h + 2 * m
@@ -842,6 +845,7 @@ internal class GlassSurface(
         } finally {
             replayingBackdrop = false
             replayingLive = false
+            DrawReach.current = outerReach
             bd.endRecording()
             chain.clear()
         }
@@ -1092,6 +1096,8 @@ internal class GlassSurface(
                 shadowPaint.shader = null
             }
             sn.endRecording()
+            // It moved out of what the node's recording has room for.
+            if (hasShadow && !notedShadow.contains(shadowBounds)) node.invalidateDraw()
             return
         }
         val spec = style.shadow ?: return
@@ -1262,6 +1268,7 @@ internal class GlassSurface(
     private fun drawHardware(canvas: Canvas, ox: Float, oy: Float, w: Int, h: Int) {
         val cn = content as RenderNode? ?: return // the first frame's hook hasn't run yet
         val sn = shadowNode as RenderNode?
+        noteReach(canvas, ox, oy)
         if (sn != null && shadowShader != null) {
             canvas.save()
             canvas.translate(ox - margin, oy - margin)
@@ -1296,6 +1303,42 @@ internal class GlassSurface(
     }
 
     /**
+     * Notes how far the glass and its shadow reach, with room for the shadow to move: it does so in
+     * its own layer, without this node being recorded again.
+     */
+    private fun noteReach(canvas: Canvas, ox: Float, oy: Float) {
+        val reach = DrawReach.current ?: return
+        val l = ox - lensMargin
+        val t = oy - lensMargin
+        reach.add(canvas, l, t, l + contentW, t + contentH)
+        if (shadows.isNotEmpty()) reach.unknown() // the platform's shadow (Android 12)
+        notedShadow.set(shadowBounds)
+        if (!hasShadow) return
+        notedShadow.inset(-SHADOW_ROOM * density, -SHADOW_ROOM * density)
+        val x = ox - margin
+        val y = oy - margin
+        reach.add(
+            canvas,
+            x + notedShadow.left,
+            y + notedShadow.top,
+            x + notedShadow.right,
+            y + notedShadow.bottom,
+        )
+    }
+
+    /** The shadow's bounds (padded coordinates) the node's recording was told of. */
+    private val notedShadow = android.graphics.RectF()
+
+    /**
+     * What's beneath changed, in layers this glass draws by reference. The renderer repaints only
+     * where those are, but a blur carries them further and a lens elsewhere: repaint all of it.
+     */
+    @TargetApi(31)
+    private fun repaintWhole() {
+        touchLayer(content as RenderNode? ?: return)
+    }
+
+    /**
      * The scroll edge effect: the blurred backdrop over the sharp content already on screen, opaque
      * at the edge and fading out across the node (a progressive blur from two levels, never a
      * variable blur), then [edgeColor] fading the same way. Content scrolling under a bar softens
@@ -1304,6 +1347,7 @@ internal class GlassSurface(
     @TargetApi(31)
     private fun drawEdge(canvas: Canvas, ox: Float, oy: Float, w: Int, h: Int) {
         val cn = content as RenderNode? ?: return
+        DrawReach.current?.add(canvas, ox, oy, ox + w, oy + h)
         canvas.save()
         canvas.clipRect(ox, oy, ox + w, oy + h)
         canvas.translate(ox - margin, oy - margin)
@@ -1365,6 +1409,7 @@ internal class GlassSurface(
             if (r[2] < 1f || r[3] < 1f) continue
             val l = ox + r[0] - margin
             val t = oy + r[1] - margin
+            DrawReach.current?.add(canvas, l, t, l + r[2], t + r[3])
             path.reset()
             path.addRoundRect(
                 l,
@@ -1387,6 +1432,7 @@ internal class GlassSurface(
         r: FloatArray,
         opaqueTint: Boolean,
     ) {
+        DrawReach.current?.add(canvas, ox, oy, ox + w, oy + h)
         path.reset()
         path.addRoundRect(ox, oy, ox + w, oy + h, cornerArray(r), Path.Direction.CW)
         val fill = if (opaqueTint) style.fallback else style.tint
@@ -1520,6 +1566,9 @@ internal class GlassSurface(
 
         /** Shapes one surface draws at most (the shader's uniform arrays). */
         const val MAX_SHAPES = 8
+
+        /** Room (dp) for a shadow to follow its shape before the node is recorded again. */
+        private const val SHADOW_ROOM = 12f
 
         private const val HAZE_SCALE = 0.125f
         private const val MORPH_STEP = 6f
@@ -1979,7 +2028,7 @@ internal class GlassRegistry(private val host: CrowView) {
             val structGen = if (inOverlay) allStruct else mainStruct
             if (s.render(gen, structGen)) changed = true
         }
-        if (moving) host.postInvalidateOnAnimation() else lastNanos = 0L
+        if (moving) host.requestEffectsFrame() else lastNanos = 0L
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
         if (changed && surfaces.any { it.wantsTone() }) {
             val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }
