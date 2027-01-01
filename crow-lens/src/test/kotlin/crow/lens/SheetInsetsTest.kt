@@ -57,4 +57,12 @@ class SheetInsetsTest {
                 assertEquals(600f, (content.left + content.right) / 2, 1f)
             }
     }
+
+    @Test
+    fun theCardIsSolidBeforeTheSheetReachesTheTop() {
+        assertEquals(0f, solid(0f), "glass at its lowest detent")
+        assertEquals(0.5f, solid(0.3f), 0.001f)
+        assertEquals(1f, solid(0.6f), "opaque from here up, with no glass behind it to draw")
+        assertEquals(1f, solid(1f))
+    }
 }
