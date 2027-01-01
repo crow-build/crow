@@ -6,7 +6,6 @@ import crow.runtime.BackDispatcher
 import crow.runtime.BackEdge
 import crow.runtime.BackEvent
 import crow.runtime.DisplayCorners
-import crow.runtime.LocalAppHost
 import crow.runtime.LocalBack
 import crow.runtime.NavTransition
 import crow.runtime.ScreenChange
@@ -199,7 +198,7 @@ internal constructor(
     public val spring: Spring,
     public val gesture: NavGesture,
     public val settle: SettlePolicy,
-    private val displayCornersProvider: () -> DisplayCorners,
+    private val displayCornersProvider: (() -> DisplayCorners)?,
     private val pose: LayerScope.(TransitionPose) -> Unit,
     private val sharedFollowsDrag: Boolean = false,
 ) : NavTransition, GestureNavTransition {
@@ -315,7 +314,11 @@ internal constructor(
                     .toFloat()
                     .coerceAtLeast(1f)
             pc.density = region.env.density
-            pc.displayCorners = untrack { displayCornersProvider() }
+            // Poses run while animating, outside any owner, where `LocalAppHost` has no value: the
+            // window's own host is the one to ask.
+            pc.displayCorners =
+                if (displayCornersProvider != null) untrack { displayCornersProvider.invoke() }
+                else region.env.appHost?.config?.displayCorners?.peek() ?: DisplayCorners.Zero
             pc.gestureEvent = lastEvent
 
             ls.pose(pc)
@@ -1027,8 +1030,8 @@ private fun LayerScope.interpolateCorners(from: DisplayCorners, radius: Float, t
  * @param gesture Interactive pointer drag configuration (paired with
  *   [Modifier.interactiveNavGesture]).
  * @param settle Velocity-projected commit/cancel thresholds and settle springs.
- * @param displayCorners Optional provider for physical display corner radii (defaults to
- *   `LocalAppHost.current?.config?.displayCorners?.value ?: DisplayCorners.Zero`).
+ * @param displayCorners Optional provider for physical display corner radii (defaults to what the
+ *   window reports, `AppHost.config.displayCorners`).
  * @param sharedFollowsDrag When `true`, a drag moves the leaving screen's shared elements with the
  *   finger, shrinking them as the drag goes on, instead of flying them toward their place on the
  *   screen below; on release they fly there from wherever the finger left them, or spring back when
@@ -1044,17 +1047,12 @@ public fun spatialTransition(
     sharedFollowsDrag: Boolean = false,
     pose: LayerScope.(TransitionPose) -> Unit,
 ): SpatialNavTransition {
-    val cornersProvider =
-        displayCorners
-            ?: {
-                LocalAppHost.current?.config?.displayCorners?.value ?: DisplayCorners.Zero
-            }
     return SpatialNavTransition(
         visibleDepth = visibleDepth,
         spring = spring,
         gesture = gesture,
         settle = settle,
-        displayCornersProvider = cornersProvider,
+        displayCornersProvider = displayCorners,
         pose = pose,
         sharedFollowsDrag = sharedFollowsDrag,
     )
@@ -1065,7 +1063,8 @@ public fun spatialTransition(
 /**
  * iOS `UINavigationController` / Appyx `BackStackParallax`-inspired slide transition:
  * - The active/entering screen slides full width (`0..width`), casting a soft 24 dp leading-edge
- *   shadow (`edgeShadowAlpha`) that tapers cleanly as it exits.
+ *   shadow (`edgeShadowAlpha`) that tapers cleanly as it exits. While it moves it has the display's
+ *   own rounded corners ([displayCorners]), so it leaves as a whole page.
  * - The covered screen drifts back by [parallax] (default 30%, RTL-mirrored) behind an
  *   opaque-preserving black [coveredScrim] (default 18%) — never washing out content via alpha.
  * - Supports start-edge interactive swipe-back with velocity-projected commit/cancel.
@@ -1077,6 +1076,7 @@ public fun CupertinoSlideTransition(
     spring: Spring = Spring(360.milliseconds),
     settle: SettlePolicy = SettlePolicy(),
     gesture: NavGesture = NavGesture.Drag(Orientation.Horizontal, zone = GestureZone.Edge(28.dp)),
+    displayCorners: (() -> DisplayCorners)? = null,
 ): SpatialNavTransition {
     require(parallax in 0f..1f) { "parallax must be in 0..1, was $parallax" }
     require(coveredScrim in 0f..1f) { "coveredScrim must be in 0..1, was $coveredScrim" }
@@ -1086,6 +1086,7 @@ public fun CupertinoSlideTransition(
         spring = spring,
         gesture = gesture,
         settle = settle,
+        displayCorners = displayCorners,
     ) { p ->
         val dir = if (p.isRtl) -1f else 1f
         if (p.depth <= 0f) {
@@ -1095,6 +1096,7 @@ public fun CupertinoSlideTransition(
             // and turn it off completely at rest (depth == 0) to keep retained GPU layers active.
             edgeShadowAlpha = if (t > 0.001f) edgeShadow * (1f - t * t).coerceIn(0f, 1f) else 0f
             zIndex = if (t > 0.001f) 2f else 0f
+            if (t > 0.001f) interpolateCorners(p.displayCorners, 0f, 0f)
         } else {
             val d = p.depth.coerceIn(0f, 1f)
             translationX = -d * p.widthPx * parallax * dir

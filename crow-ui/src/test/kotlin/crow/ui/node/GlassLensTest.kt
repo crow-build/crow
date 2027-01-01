@@ -235,6 +235,7 @@ class GlassLensTest {
     private fun lip(
         dispersion: Float,
         innerShade: Float = 0f,
+        fresnel: Float = 0f,
         content: (Int, Int) -> Int,
     ): Bitmap {
         val source = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
@@ -252,6 +253,7 @@ class GlassLensTest {
         shader.setFloatUniform("amount", 12f)
         shader.setFloatUniform("dispersion", dispersion)
         shader.setFloatUniform("saturation", 1f)
+        shader.setFloatUniform("fresnel", fresnel)
         for (color in listOf("tint", "rimColor", "outline"))
             shader.setFloatUniform(color, 0f, 0f, 0f, 0f)
         shader.setFloatUniform("innerShade", 0f, 0f, 0f, innerShade)
@@ -303,6 +305,16 @@ class GlassLensTest {
         assertEquals(Color.WHITE, out.getPixel(50, 45))
         assertTrue(Color.red(out.getPixel(50, 57)) > 240, "the bottom edge is lit")
         assertEquals(Color.WHITE, lip(0f) { _, _ -> Color.WHITE }.getPixel(50, 22))
+    }
+
+    @Test
+    fun theLipsEdgeIsLitAboveAndBelowButNotAtItsSides() {
+        val out = lip(dispersion = 0f, fresnel = 0.5f) { _, _ -> Color.BLACK }
+        val top = Color.red(out.getPixel(50, 20))
+        assertTrue(top > 60, "the top edge: $top")
+        assertTrue(Color.red(out.getPixel(50, 59)) > 60, "the bottom edge")
+        assertEquals(0, Color.red(out.getPixel(21, 40)), "the side")
+        assertEquals(0, Color.red(out.getPixel(50, 40)), "the middle")
     }
 
     @Test

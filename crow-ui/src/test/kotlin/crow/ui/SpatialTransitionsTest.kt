@@ -10,6 +10,7 @@ import crow.runtime.BackEvent
 import crow.runtime.BackStack
 import crow.runtime.DisplayCorners
 import crow.runtime.LocalBack
+import crow.runtime.LocalNavTransition
 import crow.runtime.NavHost
 import crow.runtime.ScreenChange
 import crow.runtime.invokeUi
@@ -32,6 +33,7 @@ import crow.ui.node.layerZIndex
 import crow.ui.node.measure
 import crow.ui.node.nestedScrollConnections
 import crow.ui.node.place
+import crow.ui.test.headless
 import kotlin.math.abs
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -260,6 +262,55 @@ class SpatialTransitionsTest {
     }
 
     // --- CupertinoSlideTransition (BackStackParallax perfected) ---------------------------------
+
+    @Test
+    fun transitionsRoundTheirPagesByWhatTheWindowReports() {
+        for (transition in
+            listOf(CupertinoSlideTransition(), StackedCardsTransition(cardCornerDp = 0f))) {
+            val stack = BackStack("list")
+            headless(widthDp = 360, heightDp = 640, density = 1f) {
+                    LocalNavTransition(transition) {
+                        NavHost(stack) { Box(Modifier.fillMaxSize()) {} }
+                    }
+                }
+                .use { app ->
+                    app.settle()
+                    app.appHost.setDisplayCorners(DisplayCorners.uniform(48f))
+                    stack.push("detail")
+                    app.settle()
+                    val back = checkNotNull(app.host.backDispatcher)
+                    assertTrue(back.startGesture(BackEvent(0f, edge = BackEdge.Start)))
+                    back.gestureProgress(BackEvent(0.3f, edge = BackEdge.Start))
+                    app.settle()
+                    fun largest(n: LNode): Float =
+                        maxOf(
+                            n.layerCornerTopLeft,
+                            n.children?.maxOfOrNull { largest(it) } ?: 0f,
+                        )
+                    val root = checkNotNull(app.host.root)
+                    assertTrue(largest(root) > 10f, "${transition.visibleDepth} deep: square pages")
+                    back.cancelGesture()
+                }
+        }
+    }
+
+    @Test
+    fun aSlidingPageHasTheDisplaysCornersOnlyWhileItMoves() {
+        val transition = CupertinoSlideTransition(displayCorners = { DisplayCorners.uniform(32f) })
+        val env = testEnv(widthPx = 400, density = 2f)
+        val (top, topNode) = makeRegion(env)
+        val (behind, behindNode) = makeRegion(env)
+        fun seek(progress: Float) {
+            val event = BackEvent(progress, edge = BackEdge.Start)
+            transition.seek(top, ScreenChange.Exit, modal = false, event = event)
+            transition.seek(behind, ScreenChange.Reveal, modal = false, event = event)
+        }
+        seek(0.5f)
+        assertApprox(32f, topNode.layerCornerTopLeft, msg = "the page that moves")
+        assertApprox(0f, behindNode.layerCornerTopLeft, msg = "the one behind fills the display")
+        seek(0f)
+        assertApprox(0f, topNode.layerCornerTopLeft, msg = "nothing to clip at rest")
+    }
 
     @Test
     fun cupertinoSlideUsesScrimAndLeadingEdgeShadowWithoutAlphaWashAndMirrorsRtl() {

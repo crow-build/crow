@@ -3252,8 +3252,8 @@ public final class crow/ui/SpatialNavTransition : crow/runtime/NavTransition, cr
 public final class crow/ui/SpatialTransitionsKt {
 	public static final fun Cube3DTransition (FFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;)Lcrow/ui/SpatialNavTransition;
 	public static synthetic fun Cube3DTransition$default (FFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;ILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
-	public static final fun CupertinoSlideTransition (FFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;)Lcrow/ui/SpatialNavTransition;
-	public static synthetic fun CupertinoSlideTransition$default (FFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;ILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
+	public static final fun CupertinoSlideTransition (FFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;Lkotlin/jvm/functions/Function0;)Lcrow/ui/SpatialNavTransition;
+	public static synthetic fun CupertinoSlideTransition$default (FFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;Lkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
 	public static final fun DepthZoomTransition (IFFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;)Lcrow/ui/SpatialNavTransition;
 	public static synthetic fun DepthZoomTransition$default (IFFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;ILjava/lang/Object;)Lcrow/ui/SpatialNavTransition;
 	public static final fun MaterialPredictiveTransition (FFFLcrow/motion/Spring;Lcrow/ui/SettlePolicy;Lcrow/ui/NavGesture;Lkotlin/jvm/functions/Function0;)Lcrow/ui/SpatialNavTransition;
