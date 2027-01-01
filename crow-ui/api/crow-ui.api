@@ -2491,11 +2491,13 @@ public final class crow/ui/ScrollCoordinator : crow/ui/NestedScrollConnection {
 	public final fun getScrollDirection ()Lcrow/ui/ScrollDirection;
 	public final fun getTopOffset ()F
 	public final fun isAtStart ()Z
+	public final fun isReading ()Z
 	public final fun isScrolling ()Z
 	public fun onPostFling--siusjs (JJ)J
 	public fun onPostScroll-Kl1e7fA (JJLcrow/ui/NestedScrollSource;)J
 	public fun onPreFling-6x3BfOE (J)J
 	public fun onPreScroll-GL828Ss (JLcrow/ui/NestedScrollSource;)J
+	public final fun showBars ()V
 }
 
 public final class crow/ui/ScrollDirection : java/lang/Enum {
@@ -3093,6 +3095,7 @@ public final class crow/ui/SheetState {
 	public final fun getDismissible ()Z
 	public final fun getExpansion ()F
 	public final fun getOpenness ()F
+	public final fun getOverhang ()F
 	public final fun hide ()V
 	public final fun isExpanded ()Z
 	public final fun isVisible ()Z

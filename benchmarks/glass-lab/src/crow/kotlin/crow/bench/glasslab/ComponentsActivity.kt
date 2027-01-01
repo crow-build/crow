@@ -101,8 +101,8 @@ import crow.ui.verticalScroll
 import crow.ui.weight
 
 /**
- * Lens's components on the pages of the iOS reference app they are compared with (LENS.md §17):
- * the same controls, content and test pattern, so two screenshots or recordings lie side by side.
+ * Lens's components on the pages of the iOS reference app they are compared with (LENS.md §17): the
+ * same controls, content and test pattern, so two screenshots or recordings lie side by side.
  */
 class ComponentsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -144,7 +144,12 @@ private fun hue(i: Int, s: Float, v: Float) =
 
 @Ui
 private fun Tracks(@Once padding: PaddingValues) {
-    LazyColumn((0 until 40).toList(), key = { it }, Modifier.fillMaxSize(), contentPadding = padding) { i ->
+    LazyColumn(
+        (0 until 40).toList(),
+        key = { it },
+        Modifier.fillMaxSize(),
+        contentPadding = padding,
+    ) { i ->
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -194,6 +199,8 @@ private fun Tabs() {
                 ),
                 tab,
                 onSelect = { tab = it },
+                action = { Icon(Symbols.Rounded.Search, size = 28.dp) },
+                minimizeOnScroll = true,
             )
         },
     ) { padding ->
@@ -204,7 +211,12 @@ private fun Tabs() {
         MenuItem("Rename", onClick = { open = false }, icon = Symbols.Rounded.Edit)
         MenuItem("Duplicate", onClick = { open = false }, icon = Symbols.Rounded.ContentCopy)
         MenuDivider()
-        MenuItem("Delete", onClick = { open = false }, icon = Symbols.Rounded.Delete, destructive = true)
+        MenuItem(
+            "Delete",
+            onClick = { open = false },
+            icon = Symbols.Rounded.Delete,
+            destructive = true,
+        )
     }
 }
 
@@ -290,11 +302,27 @@ private fun Stripes() {
         Modifier.fillMaxSize().drawBehind {
             val d = density
             drawRect(0xFFFFFFFF.toInt())
-            for (i in 0..(width / (20 * d)).toInt())
-                drawRect(0xFF000000.toInt(), i * 20 * d, 0f, (i * 20 + 10) * d, height)
-            val bars = intArrayOf(0xFFFF383C.toInt(), 0xFF34C759.toInt(), 0xFF0088FF.toInt(), 0xFFFFCC00.toInt())
-            for (i in 0..(height / (24 * d)).toInt())
-                drawRect(bars[i % 4], 0f, i * 24 * d, width / 2, (i * 24 + 4) * d)
+            for (i in 0..(width / (20 * d)).toInt()) drawRect(
+                0xFF000000.toInt(),
+                i * 20 * d,
+                0f,
+                (i * 20 + 10) * d,
+                height,
+            )
+            val bars =
+                intArrayOf(
+                    0xFFFF383C.toInt(),
+                    0xFF34C759.toInt(),
+                    0xFF0088FF.toInt(),
+                    0xFFFFCC00.toInt(),
+                )
+            for (i in 0..(height / (24 * d)).toInt()) drawRect(
+                bars[i % 4],
+                0f,
+                i * 24 * d,
+                width / 2,
+                (i * 24 + 4) * d,
+            )
         }
     )
 }
@@ -314,7 +342,10 @@ private fun Glass() {
             Pill("Tint", LensGlass.prominent(Lens.colors.accent))
             Box(Modifier.size(300.dp, 140.dp).glass(chrome, RoundedCornerShape(34.dp)))
             Box(Modifier.size(300.dp, 100.dp).glass(GlassStyle.Clear, RoundedCornerShape(34.dp)))
-            Box(Modifier.size(56.dp).glass(chrome, CircleShape), contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(56.dp).glass(chrome, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) {
                 Icon(Symbols.Rounded.Add, size = 24.dp, tint = Lens.colors.accent)
             }
         }
@@ -323,7 +354,10 @@ private fun Glass() {
 
 @Ui
 private fun Pill(@Once text: String, @Once style: GlassStyle) {
-    Box(Modifier.glass(style, RoundedCornerShape(27.dp)).padding(horizontal = 30.dp, vertical = 16.dp)) {
+    Box(
+        Modifier.glass(style, RoundedCornerShape(27.dp))
+            .padding(horizontal = 30.dp, vertical = 16.dp)
+    ) {
         Text(text, style = Lens.typography.body)
     }
 }
@@ -342,7 +376,9 @@ private fun Sheets() {
         ) {
             Button({ sheet.show() }, variant = ButtonVariant.GlassProminent) { Text("Sheet") }
             Button({ alert = true }, variant = ButtonVariant.GlassProminent) { Text("Alert") }
-            Button({ pop = true }, Modifier.anchor(anchor), ButtonVariant.GlassProminent) { Text("Popover") }
+            Button({ pop = true }, Modifier.anchor(anchor), ButtonVariant.GlassProminent) {
+                Text("Popover")
+            }
         }
     }
     Sheet(sheet) {
@@ -430,7 +466,12 @@ private fun MorphPage() {
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
                 ) {
-                    Box(Modifier.sharedBounds("art").fillMaxWidth().height(320.dp).background(art, RoundedCornerShape(24.dp))) {}
+                    Box(
+                        Modifier.sharedBounds("art")
+                            .fillMaxWidth()
+                            .height(320.dp)
+                            .background(art, RoundedCornerShape(24.dp))
+                    ) {}
                     Text("Track number 4", style = Lens.typography.title1)
                     Text("Artist 2", color = Lens.colors.secondaryLabel)
                 }
@@ -444,7 +485,11 @@ private fun MorphPage() {
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Box(Modifier.sharedBounds("art").size(48.dp).background(art, RoundedCornerShape(20.dp))) {}
+                    Box(
+                        Modifier.sharedBounds("art")
+                            .size(48.dp)
+                            .background(art, RoundedCornerShape(20.dp))
+                    ) {}
                     Text("Track number 4", style = Lens.typography.headline)
                 }
             }
@@ -473,7 +518,9 @@ private fun ZoomPage() {
                     Cover(
                         i,
                         24.dp,
-                        Modifier.clickable { stack.push(i) }.sharedElement("album-$i").height(190.dp),
+                        Modifier.clickable { stack.push(i) }
+                            .sharedElement("album-$i")
+                            .height(190.dp),
                     )
                 }
             } else {
@@ -484,8 +531,17 @@ private fun ZoomPage() {
                         .padding(top = 90.dp)
                 ) {
                     Cover(album, 24.dp, Modifier.sharedElement("album-$album").height(400.dp))
-                    Text("Album $album", modifier = Modifier.padding(16.dp), style = Lens.typography.largeTitle)
-                    repeat(30) { Text("Details about it, line $it", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+                    Text(
+                        "Album $album",
+                        modifier = Modifier.padding(16.dp),
+                        style = Lens.typography.largeTitle,
+                    )
+                    repeat(30) {
+                        Text(
+                            "Details about it, line $it",
+                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
                 }
             }
         }
@@ -497,7 +553,10 @@ private fun Cover(@Once i: Int, @Once corner: Dp, @Once modifier: Modifier) {
     Box(
         modifier
             .fillMaxWidth()
-            .background(Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))), RoundedCornerShape(corner)),
+            .background(
+                Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))),
+                RoundedCornerShape(corner),
+            ),
         contentAlignment = Alignment.Center,
     ) {
         Text("Album $i", color = 0xFFFFFFFF.toInt(), style = Lens.typography.headline)
