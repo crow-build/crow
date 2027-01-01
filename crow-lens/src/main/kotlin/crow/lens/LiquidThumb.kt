@@ -56,7 +56,9 @@ internal class Stretch(density: Float, moving: () -> Float) {
  * The sizes, and what [Stretch] does to them, are those of iOS 27's controls, measured.
  */
 internal class LiquidThumb(density: Float, held: () -> Boolean, at: () -> Float) {
-    /** Follows the thumb closely, to know its speed whatever moves it: a finger, a spring, the app. */
+    /**
+     * Follows the thumb closely, to know its speed whatever moves it: a finger, a spring, the app.
+     */
     private val trail = Animatable(Float.NaN, threshold = 0.1f).bindToOwner()
 
     private val stretch =

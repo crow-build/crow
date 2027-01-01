@@ -221,6 +221,10 @@ public object LensGlass {
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle = Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
 
+    /** [Control] for dark themes, smoked like [ChromeDark]. */
+    public val ControlDark: GlassStyle =
+        ChromeDark.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
+
     /**
      * Light-mode frosted overlays (menus, popovers, dialogs, toasts): close to white with the
      * colors beneath glowing through, a hairline edge and a wide, faint shadow, after iOS 27's

@@ -26,6 +26,7 @@ import crow.ui.CheckboxBase
 import crow.ui.CircleShape
 import crow.ui.Column
 import crow.ui.Dp
+import crow.ui.DrawScope
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RadioButtonBase
@@ -49,7 +50,6 @@ import crow.ui.drawBehind
 import crow.ui.drawWithContent
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.glass
 import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
@@ -58,9 +58,7 @@ import crow.ui.minimumTouchTarget
 import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.rangeSemantics
-import crow.ui.requiredSize
 import crow.ui.semantics
-import crow.ui.shadow
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
@@ -250,9 +248,9 @@ private fun LensSliderThumb(
 
 /**
  * Lens range slider over core's [RangeSliderBase]: a 6 dp capsule track highlighted with
- * [LensColors.accent] between two thumbs on [LensColors.fill], each lifting into a clear Liquid Glass
- * lens while it's dragged, as a [Slider]'s does, optional tick marks along the track when [steps] > 0, keyboard focus rings, and optional
- * [leading] / [trailing] icon slots.
+ * [LensColors.accent] between two thumbs on [LensColors.fill], each lifting into a clear Liquid
+ * Glass lens while it's dragged, as a [Slider]'s does, optional tick marks along the track when
+ * [steps] > 0, keyboard focus rings, and optional [leading] / [trailing] icon slots.
  *
  * The active track highlight and tick marks draw in a tracked `drawBehind` block and both thumbs
  * move in the layer phase via [RangeSliderBase], so dragging triggers zero re-measures once
@@ -405,9 +403,9 @@ public fun RangeSlider(
 // --- Stepper --------------------------------------------------------------------------------
 
 /**
- * Lens `−` / `+` stepper: a 96 × 36 dp neutral capsule split by a hairline separator.
- * Tapping steps [value] by [step] within [range]; holding either half repeats after 400 ms and
- * every 80 ms thereafter until released, disabled, or [range]'s bound is reached.
+ * Lens `−` / `+` stepper: a 96 × 36 dp neutral capsule split by a hairline separator. Tapping steps
+ * [value] by [step] within [range]; holding either half repeats after 400 ms and every 80 ms
+ * thereafter until released, disabled, or [range]'s bound is reached.
  */
 @Ui
 public fun Stepper(
@@ -701,27 +699,37 @@ public fun ActivityIndicator(
                 rotation = (floor(phase.value * 8f).toInt() % 8) * 45f
             }
     ) {
-        val base = if (color == Unspecified) Lens.colors.secondaryLabel else color
-        val rOuter = minOf(width, height) * 0.44f
-        val rInner = rOuter * 0.48f
-        val strokeWidth = (minOf(width, height) * 0.11f).coerceAtLeast(1.5f)
-        for (i in 0 until 8) {
-            val angleRad = (-90.0 + i * 45.0) * (PI / 180.0)
-            val cosA = cos(angleRad).toFloat()
-            val sinA = sin(angleRad).toFloat()
-            // Spoke 0 is the head; the ones behind it (counter-clockwise) fade.
-            val alpha = 0.15f + 0.85f * (1f - ((8 - i) % 8) / 7f)
-            val a = ((base ushr 24) * alpha).toInt().coerceIn(0, 255)
-            drawLine(
-                color = (base and 0x00FFFFFF) or (a shl 24),
-                startX = centerX + cosA * rInner,
-                startY = centerY + sinA * rInner,
-                endX = centerX + cosA * rOuter,
-                endY = centerY + sinA * rOuter,
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round,
-            )
+        // Spoke 0 is the head; the ones behind it (counter-clockwise) fade.
+        drawSpokes(if (color == Unspecified) Lens.colors.secondaryLabel else color) { spoke ->
+            0.15f + 0.85f * (1f - ((SpinnerSpokes - spoke) % SpinnerSpokes) / 7f)
         }
+    }
+}
+
+internal const val SpinnerSpokes: Int = 8
+
+/**
+ * The ring of [ActivityIndicator], clockwise from the top, each spoke as strong as [alphaOf] it.
+ */
+internal inline fun DrawScope.drawSpokes(color: Int, alphaOf: (spoke: Int) -> Float) {
+    val rOuter = minOf(width, height) * 0.44f
+    val rInner = rOuter * 0.48f
+    val strokeWidth = (minOf(width, height) * 0.11f).coerceAtLeast(1.5f)
+    for (i in 0 until SpinnerSpokes) {
+        val a = ((color ushr 24) * alphaOf(i)).toInt().coerceIn(0, 255)
+        if (a == 0) continue
+        val angleRad = (-90.0 + i * 360.0 / SpinnerSpokes) * (PI / 180.0)
+        val cosA = cos(angleRad).toFloat()
+        val sinA = sin(angleRad).toFloat()
+        drawLine(
+            color = (color and 0x00FFFFFF) or (a shl 24),
+            startX = centerX + cosA * rInner,
+            startY = centerY + sinA * rInner,
+            endX = centerX + cosA * rOuter,
+            endY = centerY + sinA * rOuter,
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
     }
 }
 

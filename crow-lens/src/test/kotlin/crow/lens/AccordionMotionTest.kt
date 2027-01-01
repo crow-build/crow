@@ -35,7 +35,10 @@ class AccordionMotionTest {
                 LensTheme {
                     Column(Modifier.fillMaxWidth().padding(16.dp)) {
                         Accordion(
-                            modifier = Modifier.fillMaxWidth().onSizeChanged { _, h -> accordionHeight = h },
+                            modifier =
+                                Modifier.fillMaxWidth().onSizeChanged { _, h ->
+                                    accordionHeight = h
+                                }
                         ) {
                             AccordionItem("First section", state = firstState) {
                                 Box(Modifier.fillMaxWidth().height(96.dp)) {
@@ -72,13 +75,17 @@ class AccordionMotionTest {
                 assertTrue(openFooterTop > closedFooterTop + 80f)
                 assertNotNull(app.findOrNull("First section body"))
 
-                val intermediateExpand = expandHeights.filter { it in (closedHeight + 1) until openHeight }.distinct()
+                val intermediateExpand =
+                    expandHeights.filter { it in (closedHeight + 1) until openHeight }.distinct()
                 assertTrue(
                     intermediateExpand.size >= 4,
                     "Accordion expand should animate through >=4 intermediate heights, got $expandHeights",
                 )
                 for (i in 1 until expandHeights.size) {
-                    assertTrue(expandHeights[i] >= expandHeights[i - 1], "Non-monotonic expand: $expandHeights")
+                    assertTrue(
+                        expandHeights[i] >= expandHeights[i - 1],
+                        "Non-monotonic expand: $expandHeights",
+                    )
                     assertTrue(expandFooterTops[i] >= expandFooterTops[i - 1] - 0.01f)
                 }
 
@@ -96,13 +103,17 @@ class AccordionMotionTest {
                 assertEquals(closedFooterTop, app.find("Footer below").top, 0.5f)
                 assertNull(app.findOrNull("First section body"))
 
-                val intermediateCollapse = collapseHeights.filter { it in (closedHeight + 1) until openHeight }.distinct()
+                val intermediateCollapse =
+                    collapseHeights.filter { it in (closedHeight + 1) until openHeight }.distinct()
                 assertTrue(
                     intermediateCollapse.size >= 4,
                     "Accordion collapse should animate through >=4 intermediate heights, got $collapseHeights",
                 )
                 for (i in 1 until collapseHeights.size) {
-                    assertTrue(collapseHeights[i] <= collapseHeights[i - 1], "Non-monotonic collapse: $collapseHeights")
+                    assertTrue(
+                        collapseHeights[i] <= collapseHeights[i - 1],
+                        "Non-monotonic collapse: $collapseHeights",
+                    )
                     assertTrue(collapseFooterTops[i] <= collapseFooterTops[i - 1] + 0.01f)
                 }
 

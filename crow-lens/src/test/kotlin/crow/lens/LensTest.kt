@@ -174,7 +174,8 @@ class LensTest {
                 app.settle()
                 val found = ArrayList<LNode>()
                 app.findAll {
-                    if (it.measuredHeight == 62 && it.measuredWidth < 200 && it.childCount == 0) found += it
+                    if (it.measuredHeight == 62 && it.measuredWidth < 200 && it.childCount == 0)
+                        found += it
                     false
                 }
                 val lens = found.single()

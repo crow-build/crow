@@ -32,7 +32,8 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 
 /**
- * Headless host tests for Lens form fields: Input, TextArea, ListTextField, ListTextArea, SearchField, OtpInput.
+ * Headless host tests for Lens form fields: Input, TextArea, ListTextField, ListTextArea,
+ * SearchField, OtpInput.
  */
 @RunWith(RobolectricTestRunner::class)
 class FieldsTest {
@@ -139,12 +140,17 @@ class FieldsTest {
         val state = TextState("")
 
         headless(density = 1f) {
-            LensTheme {
-                ListGroup(header = "Notes") {
-                    ListTextArea(label = "What to remember", state = state, minLines = 2, maxLines = 4)
+                LensTheme {
+                    ListGroup(header = "Notes") {
+                        ListTextArea(
+                            label = "What to remember",
+                            state = state,
+                            minLines = 2,
+                            maxLines = 4,
+                        )
+                    }
                 }
             }
-        }
             .use { app ->
                 app.settle()
                 val scroll = checkNotNull(findFirstScroll(app.root))

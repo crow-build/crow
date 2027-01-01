@@ -37,7 +37,9 @@ class LensAgentBridgeB0Test {
 
     private fun SemanticNode.findFirst(predicate: (SemanticNode) -> Boolean): SemanticNode? {
         if (predicate(this)) return this
-        for (c in children) c.findFirst(predicate)?.let { return it }
+        for (c in children) c.findFirst(predicate)?.let {
+            return it
+        }
         return null
     }
 
@@ -90,46 +92,49 @@ class LensAgentBridgeB0Test {
                     ListTextField(label = "Notes", state = noteState)
                 }
             }
-        }.run {
-            // Trigger has hasPopup + expanded = false
-            val trigger = win.root().findFirst { it.text == "Actions" }!!
-            assertTrue(trigger.hasPopup)
-            assertEquals(false, trigger.expanded)
-
-            // Open menu -> PaneKind.Menu + expanded = true
-            menuOpen = true
-            flush()
-            frame()
-            assertNotNull(win.root().findFirst { it.paneKind == PaneKind.Menu })
-            assertEquals(true, win.root().findFirst { it.text == "Actions" }!!.expanded)
-            menuOpen = false
-            flush()
-            frame()
-
-            // Open AlertDialog -> PaneKind.Dialog + title
-            dialogOpen = true
-            flush()
-            frame()
-            val dlg = win.root().findFirst { it.paneKind == PaneKind.Dialog }
-            assertNotNull(dlg)
-            assertEquals("Confirm reset", dlg!!.paneTitle)
-            dialogOpen = false
-            flush()
-            frame()
-
-            // Tabs: TabList has Role.TabList + caller semantics, and onValueChange fires synchronously with Agent origin
-            val tabList = win.root().findFirst { it.role == Role.TabList }
-            assertNotNull(tabList)
-            assertEquals("Demo Tabs", tabList!!.contentDescription)
-            val secondTab = win.root().findFirst { it.role == Role.Tab && it.text == "Second" }!!
-            assertTrue(win.perform(secondTab.id, SemanticAction.Click))
-            assertEquals(listOf("second" to ChangeOrigin.Agent), tabOrigins)
-
-            // Input carries error; ListTextField carries label
-            val errored = win.root().findFirst { it.error == "Required" }
-            assertNotNull(errored)
-            val labeled = win.root().findFirst { it.fieldLabel == "Notes" }
-            assertNotNull(labeled)
         }
+            .run {
+                // Trigger has hasPopup + expanded = false
+                val trigger = win.root().findFirst { it.text == "Actions" }!!
+                assertTrue(trigger.hasPopup)
+                assertEquals(false, trigger.expanded)
+
+                // Open menu -> PaneKind.Menu + expanded = true
+                menuOpen = true
+                flush()
+                frame()
+                assertNotNull(win.root().findFirst { it.paneKind == PaneKind.Menu })
+                assertEquals(true, win.root().findFirst { it.text == "Actions" }!!.expanded)
+                menuOpen = false
+                flush()
+                frame()
+
+                // Open AlertDialog -> PaneKind.Dialog + title
+                dialogOpen = true
+                flush()
+                frame()
+                val dlg = win.root().findFirst { it.paneKind == PaneKind.Dialog }
+                assertNotNull(dlg)
+                assertEquals("Confirm reset", dlg!!.paneTitle)
+                dialogOpen = false
+                flush()
+                frame()
+
+                // Tabs: TabList has Role.TabList + caller semantics, and onValueChange fires
+                // synchronously with Agent origin
+                val tabList = win.root().findFirst { it.role == Role.TabList }
+                assertNotNull(tabList)
+                assertEquals("Demo Tabs", tabList!!.contentDescription)
+                val secondTab =
+                    win.root().findFirst { it.role == Role.Tab && it.text == "Second" }!!
+                assertTrue(win.perform(secondTab.id, SemanticAction.Click))
+                assertEquals(listOf("second" to ChangeOrigin.Agent), tabOrigins)
+
+                // Input carries error; ListTextField carries label
+                val errored = win.root().findFirst { it.error == "Required" }
+                assertNotNull(errored)
+                val labeled = win.root().findFirst { it.fieldLabel == "Notes" }
+                assertNotNull(labeled)
+            }
     }
 }

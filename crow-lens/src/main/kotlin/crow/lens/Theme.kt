@@ -336,7 +336,7 @@ internal constructor(private val appearanceRead: Read<LensGlassAppearance>) {
 
     /** Tactile controls: glass buttons, sliding indicators, steppers. */
     public val control: GlassStyle
-        get() = resolve(LensGlass.Control)
+        get() = resolve(if (Lens.colors.dark) LensGlass.ControlDark else LensGlass.Control)
 
     private fun resolve(liquid: GlassStyle): GlassStyle {
         val dark = Lens.colors.dark

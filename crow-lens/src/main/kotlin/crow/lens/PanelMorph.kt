@@ -214,10 +214,11 @@ internal class PanelMorph(
             .clipInsets(clip)
 
     /** On what's in that box: brings it into focus as the drop opens. */
-    fun focusing(): Modifier = Modifier.graphicsLayer(focus).blur {
-        val q = if (overlay == null) 1f else overlay.progress.value.coerceIn(0f, 1f)
-        if (q > 0.98f) 0.dp else ((1f - q) * CONTENT_BLUR).dp
-    }
+    fun focusing(): Modifier =
+        Modifier.graphicsLayer(focus).blur {
+            val q = if (overlay == null) 1f else overlay.progress.value.coerceIn(0f, 1f)
+            if (q > 0.98f) 0.dp else ((1f - q) * CONTENT_BLUR).dp
+        }
 
     private companion object {
         /** How much faster than its growth the drop travels at the start. */

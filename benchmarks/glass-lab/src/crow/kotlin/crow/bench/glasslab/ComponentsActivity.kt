@@ -1,37 +1,70 @@
 package crow.bench.glasslab
 
 import android.app.Activity
+import android.os.Build
 import android.os.Bundle
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+import crow.lens.Accordion
+import crow.lens.AccordionItem
+import crow.lens.ActivityIndicator
 import crow.lens.AlertDialog
+import crow.lens.Badge
+import crow.lens.BadgeVariant
 import crow.lens.Button
 import crow.lens.ButtonSize
 import crow.lens.ButtonVariant
+import crow.lens.Card
+import crow.lens.CardDescription
+import crow.lens.CardTitle
+import crow.lens.Checkbox
+import crow.lens.Empty
+import crow.lens.IconTile
+import crow.lens.Input
 import crow.lens.Lens
 import crow.lens.LensGlass
 import crow.lens.LensScaffold
 import crow.lens.LensTheme
 import crow.lens.ListGroup
 import crow.lens.ListRow
+import crow.lens.ListTextArea
+import crow.lens.ListTextField
 import crow.lens.Menu
 import crow.lens.MenuDivider
 import crow.lens.MenuItem
 import crow.lens.NavigationBar
+import crow.lens.OtpInput
 import crow.lens.Popover
 import crow.lens.ProgressBar
+import crow.lens.PullToRefreshBox
+import crow.lens.RadioGroup
+import crow.lens.RadioItem
+import crow.lens.RangeSlider
 import crow.lens.SearchField
 import crow.lens.SegmentedControl
+import crow.lens.SelectRow
 import crow.lens.Sheet
+import crow.lens.Skeleton
 import crow.lens.Slider
 import crow.lens.Stepper
+import crow.lens.SwipeToDismissRow
 import crow.lens.Switch
 import crow.lens.SwitchRow
 import crow.lens.TabBar
 import crow.lens.TabItem
+import crow.lens.TabList
+import crow.lens.TabTrigger
+import crow.lens.Tabs
+import crow.lens.TextArea
+import crow.lens.Toaster
+import crow.lens.ToasterState
 import crow.lens.ToolbarButton
 import crow.runtime.BackStack
 import crow.runtime.NavHost
 import crow.runtime.Once
+import crow.runtime.TextState
 import crow.runtime.Ui
+import crow.signals.currentCoroutineScope
 import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.setValue
@@ -99,6 +132,8 @@ import crow.ui.statusBarsPadding
 import crow.ui.using
 import crow.ui.verticalScroll
 import crow.ui.weight
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 /**
  * Lens's components on the pages of the iOS reference app they are compared with (LENS.md §17): the
@@ -113,6 +148,10 @@ class ComponentsActivity : Activity() {
         enableEdgeToEdge()
         val page = intent.getStringExtra("page") ?: "tabs"
         val dark = intent.getBooleanExtra("dark", false)
+        if (Build.VERSION.SDK_INT >= 30) {
+            val bars = APPEARANCE_LIGHT_STATUS_BARS or APPEARANCE_LIGHT_NAVIGATION_BARS
+            window.insetsController?.setSystemBarsAppearance(if (dark) 0 else bars, bars)
+        }
         host.setContent {
             LensTheme(dark = dark, accent = if (dark) 0xFF0091FF.toInt() else 0xFF0088FF.toInt()) {
                 Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
@@ -135,6 +174,9 @@ private fun Page(@Once page: String) {
         "motion" -> MotionPage()
         "morph" -> MorphPage()
         "zoom" -> ZoomPage()
+        "kit" -> Kit()
+        "pull" -> PullPage()
+        "kitfields" -> KitFields()
         else -> Tabs()
     }
 }
@@ -560,5 +602,150 @@ private fun Cover(@Once i: Int, @Once corner: Dp, @Once modifier: Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Text("Album $i", color = 0xFFFFFFFF.toInt(), style = Lens.typography.headline)
+    }
+}
+
+@Ui
+private fun Kit() {
+    var tab by signal("one")
+    var check by signal(true)
+    var radio by signal(0)
+    var range by signal(0.2f..0.7f)
+    var choice by signal(1)
+    val toasts = ToasterState()
+    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground)) {
+        Column(
+            Modifier.fillMaxSize().verticalScroll().statusBarsPadding().padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for (v in BadgeVariant.entries) Badge(v.name, v)
+            }
+            Tabs("one") {
+                TabList {
+                    TabTrigger("one", "Account")
+                    TabTrigger("two", "Password")
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                Checkbox(check, { check = it }, label = "Checked")
+                Checkbox(!check, { check = !it }, label = "Off")
+                Checkbox(true, {}, enabled = false, label = "Disabled")
+            }
+            RadioGroup {
+                RadioItem(
+                    radio == 0,
+                    { radio = 0 },
+                    "Daily",
+                    description = "Every morning at eight",
+                )
+                RadioItem(radio == 1, { radio = 1 }, "Weekly")
+            }
+            RangeSlider(range, { range = it })
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                ActivityIndicator()
+                Button({ toasts.success("Saved to your library") }, size = ButtonSize.Sm) {
+                    Text("Toast")
+                }
+                Button(
+                    { toasts.error("Couldn't save the picture") },
+                    size = ButtonSize.Sm,
+                    variant = ButtonVariant.Outline,
+                ) {
+                    Text("Error")
+                }
+            }
+            Card {
+                CardTitle("Card title")
+                CardDescription("A description that says what is in the card.")
+            }
+            ListGroup(header = "Group", footer = "What the group is for.") {
+                ListRow(
+                    "With a tile",
+                    leading = { IconTile(Symbols.Rounded.Share, Lens.colors.accent) },
+                    onClick = {},
+                )
+                SwitchRow("Switch row", check, { check = it }, subtitle = "With a subtitle")
+                SelectRow(
+                    "Select row",
+                    listOf("Low", "Medium", "High"),
+                    choice,
+                    { choice = it },
+                    divider = false,
+                )
+            }
+            Accordion {
+                AccordionItem("What is in it?") { Text("An answer.") }
+                AccordionItem("And here?", divider = false) { Text("Another.") }
+            }
+            Skeleton(Modifier.fillMaxWidth().height(20.dp))
+            Empty(Symbols.Rounded.Favorite, "Nothing saved", "What you like shows up here.")
+        }
+        Toaster(toasts)
+    }
+}
+
+@Ui
+private fun KitFields() {
+    val name = TextState("Maya")
+    val empty = TextState("")
+    val bad = TextState("maya")
+    val note = TextState("A note that is long enough to need a second line on a phone.")
+    Column(
+        Modifier.fillMaxSize()
+            .background(Lens.colors.groupedBackground)
+            .verticalScroll()
+            .statusBarsPadding()
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Input(name)
+        Input(empty, placeholder = "Email")
+        Input(bad, error = "That isn't an address")
+        Input(name, enabled = false)
+        TextArea(note)
+        OtpInput(TextState("123"), separatorAfter = 3)
+        SearchField(empty)
+        ListGroup(header = "In a list") {
+            ListTextField("Name", name)
+            ListTextField("Phone", empty, placeholder = "Optional")
+            ListTextArea("Note", note)
+        }
+    }
+}
+
+/** Pull down to refresh, swipe rows away. */
+@Ui
+private fun PullPage() {
+    var refreshing by signal(false)
+    val scope = currentCoroutineScope()
+    Box(Modifier.fillMaxSize().background(Lens.colors.groupedBackground).statusBarsPadding()) {
+        PullToRefreshBox(
+            refreshing,
+            onRefresh = {
+                refreshing = true
+                scope.launch {
+                    delay(1500)
+                    refreshing = false
+                }
+            },
+            Modifier.fillMaxSize(),
+        ) {
+            LazyColumn(
+                (0 until 30).toList(),
+                key = { it },
+                Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(16.dp),
+            ) { i ->
+                Box(Modifier.padding(vertical = 4.dp)) {
+                    SwipeToDismissRow {
+                        Card { Text("Swipe me away, $i") }
+                    }
+                }
+            }
+        }
     }
 }

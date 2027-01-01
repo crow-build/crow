@@ -62,8 +62,9 @@ internal val SegmentedLens =
     )
 
 /**
- * The selection of a glass control ([TabBar], [SegmentedControl]): a flat pill at rest that lifts into a clear lens
- * while the control is held, follows the finger, and settles into the pill of the item it stops on.
+ * The selection of a glass control ([TabBar], [SegmentedControl]): a flat pill at rest that lifts
+ * into a clear lens while the control is held, follows the finger, and settles into the pill of the
+ * item it stops on.
  *
  * Every value is in px and in reading order: x grows from the first item to the last, whichever way
  * the layout runs. The sizes and springs are those of iOS 27's controls, measured.
@@ -117,7 +118,8 @@ internal class GlidingLens(
     val isUp: Boolean by derived { SeesThrough && lift > 0.004f }
 
     /** How much larger the whole control is while held. */
-    val swell by animateFloat(SwellSpring, threshold = 0.0001f) { if (held) 1f + metrics.swell else 1f }
+    val swell by
+        animateFloat(SwellSpring, threshold = 0.0001f) { if (held) 1f + metrics.swell else 1f }
 
     init {
         renderEffect({
@@ -140,11 +142,14 @@ internal class GlidingLens(
 
     private data class Aim(val x: Float, val width: Int, val dragging: Boolean)
 
-    fun centerOf(index: Int): Float = (metrics.inset + metrics.overlap / 2f) * density + step * (index + 0.5f)
+    fun centerOf(index: Int): Float =
+        (metrics.inset + metrics.overlap / 2f) * density + step * (index + 0.5f)
 
     /** The item nearest [at]. */
     private fun itemAt(at: Float): Int =
-        ((at - (metrics.inset + metrics.overlap / 2f) * density) / step.coerceAtLeast(1f)).toInt().coerceIn(0, count - 1)
+        ((at - (metrics.inset + metrics.overlap / 2f) * density) / step.coerceAtLeast(1f))
+            .toInt()
+            .coerceIn(0, count - 1)
 
     /** The item the lens is over. */
     val nearest: Int by derived { itemAt(center) }

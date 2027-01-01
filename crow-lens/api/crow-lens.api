@@ -207,6 +207,7 @@ public final class crow/lens/LensGlass {
 	public final fun getChrome ()Lcrow/ui/GlassStyle;
 	public final fun getChromeDark ()Lcrow/ui/GlassStyle;
 	public final fun getControl ()Lcrow/ui/GlassStyle;
+	public final fun getControlDark ()Lcrow/ui/GlassStyle;
 	public final fun getLens ()Lcrow/ui/GlassStyle;
 	public final fun getPanel ()Lcrow/ui/GlassStyle;
 	public final fun getPanelDark ()Lcrow/ui/GlassStyle;
@@ -319,8 +320,8 @@ public final class crow/lens/TabItem {
 public final class crow/lens/TabsKt {
 	public static final fun TabContent (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun TabContent$default (Ljava/lang/String;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun TabList (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
-	public static synthetic fun TabList$default (Lcrow/ui/Modifier;ZLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun TabList (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
+	public static synthetic fun TabList$default (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun TabTrigger (Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static final fun TabTrigger (Ljava/lang/String;Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun TabTrigger$default (Ljava/lang/String;Lcrow/ui/Modifier;ZLcrow/style/Interaction;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V

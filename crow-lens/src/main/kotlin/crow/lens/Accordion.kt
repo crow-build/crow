@@ -154,7 +154,12 @@ public fun AccordionItem(
             },
         )
         if (divider) {
-            Box(Modifier.fillMaxWidth().height(1.dp).background(Lens.colors.border))
+            Box(
+                Modifier.fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(0.5f.dp)
+                    .background(Lens.colors.separator)
+            )
         }
     }
 }

@@ -23,9 +23,9 @@ import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Orientation
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
+import crow.ui.Row
 import crow.ui.SwitchBase
 import crow.ui.Text
 import crow.ui.ToggleBase
@@ -172,8 +172,7 @@ internal fun SwitchLook(
                     if (untrack { dragging }) {
                         val speed = if (dir.value == LayoutDirection.Rtl) -velocity else velocity
                         // A flick decides, wherever the thumb is.
-                        val on =
-                            if (abs(speed) > 300f * density) speed > 0f else raw > 0.5f
+                        val on = if (abs(speed) > 300f * density) speed > 0f else raw > 0.5f
                         dragging = false
                         if (on != untrack { checked }) onCheckedChange(on)
                     }
@@ -259,16 +258,12 @@ public fun SegmentedControl(
                     Offset(if (rtl()) -x else x, 0f)
                 }
                 .graphicsLayer {
-                    alpha =
-                        if (GlidingLens.SeesThrough) (1f - lens.lift).coerceIn(0f, 1f) else 1f
+                    alpha = if (GlidingLens.SeesThrough) (1f - lens.lift).coerceIn(0f, 1f) else 1f
                     scaleX = lens.shownWidth / lens.pillWidth.coerceAtLeast(1f)
                     scaleY = lens.shownHeight / (SegmentedLens.pillHeight * density)
                 }
                 .shadow(2.dp, SegmentedPillShape)
-                .background(
-                    if (Lens.colors.dark) 0xFF636366.toInt() else Lens.colors.card,
-                    SegmentedPillShape,
-                )
+                .background(Lens.colors.selectionPill, SegmentedPillShape)
         )
         Row(
             Modifier.fillMaxWidth()
@@ -340,4 +335,8 @@ public fun SegmentedControl(
 internal val SegmentedTrackShape = RoundedCornerShape(LensRadius.md)
 
 /** The selected pill, inset 2 dp: concentric with the track. */
+/** The card under the selected one of a row of choices: [SegmentedControl], [TabList]. */
+internal val LensColors.selectionPill: Int
+    get() = if (dark) 0xFF636366.toInt() else card
+
 internal val SegmentedPillShape = RoundedCornerShape(LensRadius.concentric(LensRadius.md, 2.dp))

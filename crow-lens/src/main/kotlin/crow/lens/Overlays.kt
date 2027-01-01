@@ -9,15 +9,14 @@ import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.renderEffect
 import crow.signals.setValue
-import crow.signals.signal
 import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.style
 import crow.symbols.Symbols
 import crow.symbols.rounded.Check
 import crow.ui.Alignment
-import crow.ui.Arrangement
 import crow.ui.AnchorRef
+import crow.ui.Arrangement
 import crow.ui.BalloonBase
 import crow.ui.BalloonState
 import crow.ui.Box
@@ -36,10 +35,10 @@ import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
-import crow.ui.ScrollState
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
+import crow.ui.Row
+import crow.ui.ScrollState
 import crow.ui.Symbol
 import crow.ui.Text
 import crow.ui.TypeaheadState
@@ -75,8 +74,8 @@ private val LocalLensMenuRoving: Context<RovingFocusState<Any>?> = contextOf(nul
  * scroll.
  *
  * The button [anchor] is on becomes the menu: its glass opens into the panel in its place, and the
- * panel closes back into it. Pass `coversAnchor = false` for a menu about something that should stay
- * in sight, such as the message it was opened on: it then opens beside [anchor].
+ * panel closes back into it. Pass `coversAnchor = false` for a menu about something that should
+ * stay in sight, such as the message it was opened on: it then opens beside [anchor].
  */
 @Ui
 public fun Menu(
@@ -184,11 +183,13 @@ public fun MenuItem(
     val menuRoving = LocalLensMenuRoving.current
     val itemModifier =
         if (menuRoving != null) {
-            modifier.fillMaxWidth().rovingItem(
-                state = menuRoving,
-                key = Any(),
-                label = { untrack { label } },
-            )
+            modifier
+                .fillMaxWidth()
+                .rovingItem(
+                    state = menuRoving,
+                    key = Any(),
+                    label = { untrack { label } },
+                )
         } else {
             modifier.fillMaxWidth()
         }
@@ -278,7 +279,11 @@ public fun AlertDialog(
                     Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
-                    Text(title, style = Lens.typography.headline, modifier = Modifier.semantics { heading() })
+                    Text(
+                        title,
+                        style = Lens.typography.headline,
+                        modifier = Modifier.semantics { heading() },
+                    )
                     LocalContentColor(derived { Lens.colors.secondaryLabel }) {
                         Text(message, style = Lens.typography.subheadline)
                     }

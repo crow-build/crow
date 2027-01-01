@@ -54,13 +54,17 @@ class LensAgentBridgeB1Test {
                         value = sliderVal,
                         onValueChange = { sliderVal = it },
                         valueRange = 0f..1f,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Crossfader" },
+                        modifier =
+                            Modifier.fillMaxWidth().semantics { contentDescription = "Crossfader" },
                     )
                     RangeSlider(
                         value = rangeVal,
                         onValueChange = { rangeVal = it },
                         valueRange = 0f..100f,
-                        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "Filter band" },
+                        modifier =
+                            Modifier.fillMaxWidth().semantics {
+                                contentDescription = "Filter band"
+                            },
                     )
                     ListTextField(label = "Notes", state = noteState)
                     Tabs(
@@ -102,31 +106,35 @@ class LensAgentBridgeB1Test {
                     )
                 }
             }
-        }.use { app ->
-            val agent = app.agent()
-            val res =
-                agent.act(
-                    AgentStep("Notifications", AgentAction.SetChecked(true)),
-                    AgentStep("Crossfader", AgentAction.SetNumber(0.75)),
-                    AgentStep("Filter band", AgentAction.SetRange(20.0, 80.0)),
-                    AgentStep("Notes", AgentAction.SetText("Warm set")),
-                    AgentStep("kind:tabList", AgentAction.Select("Deck B")),
-                    AgentStep("Actions", AgentAction.Press()),
-                    AgentStep("kind:menu", AgentAction.Select("Duplicate")),
-                    AgentStep("Reset deck", AgentAction.Press()),
-                    AgentStep("kind:dialog", AgentAction.Dismiss),
-                    AgentStep("Notes", AgentAction.Expect(AgentKey.Value, AgentValue.Text("Warm set"))),
-                )
-            assertTrue(res.error?.message ?: "act failed", res.ok)
-            assertTrue(switched)
-            assertEquals(0.75f, sliderVal, 0.01f)
-            assertEquals(20f, rangeVal.start, 0.01f)
-            assertEquals(80f, rangeVal.endInclusive, 0.01f)
-            assertEquals("Warm set", noteState.text)
-            assertEquals("second", selectedTab)
-            assertEquals("duplicate", menuPicked)
-            assertFalse(menuOpen)
-            assertFalse(dialogOpen)
         }
+            .use { app ->
+                val agent = app.agent()
+                val res =
+                    agent.act(
+                        AgentStep("Notifications", AgentAction.SetChecked(true)),
+                        AgentStep("Crossfader", AgentAction.SetNumber(0.75)),
+                        AgentStep("Filter band", AgentAction.SetRange(20.0, 80.0)),
+                        AgentStep("Notes", AgentAction.SetText("Warm set")),
+                        AgentStep("kind:tabList", AgentAction.Select("Deck B")),
+                        AgentStep("Actions", AgentAction.Press()),
+                        AgentStep("kind:menu", AgentAction.Select("Duplicate")),
+                        AgentStep("Reset deck", AgentAction.Press()),
+                        AgentStep("kind:dialog", AgentAction.Dismiss),
+                        AgentStep(
+                            "Notes",
+                            AgentAction.Expect(AgentKey.Value, AgentValue.Text("Warm set")),
+                        ),
+                    )
+                assertTrue(res.error?.message ?: "act failed", res.ok)
+                assertTrue(switched)
+                assertEquals(0.75f, sliderVal, 0.01f)
+                assertEquals(20f, rangeVal.start, 0.01f)
+                assertEquals(80f, rangeVal.endInclusive, 0.01f)
+                assertEquals("Warm set", noteState.text)
+                assertEquals("second", selectedTab)
+                assertEquals("duplicate", menuPicked)
+                assertFalse(menuOpen)
+                assertFalse(dialogOpen)
+            }
     }
 }
