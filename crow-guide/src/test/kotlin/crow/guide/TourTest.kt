@@ -2,6 +2,7 @@ package crow.guide
 
 import crow.signals.Reactivity
 import crow.signals.Scheduler
+import crow.signals.flush
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
@@ -245,11 +246,12 @@ class TourTest {
     @Test
     fun tourNeverStrandsOnMissingTargetAndPausesTimeoutWhileLoading() {
         var routeLoading by signal(true)
+        var polls = 0 // what the tour counts its time in, 5 ms each
         val skipped = ArrayList<Pair<Any, StepSkipReason>>()
         var finished = false
         val guide =
             tour("timeout-tour") {
-                step("missing", title = "Missing", targetTimeoutMs = 300L)
+                step("missing", title = "Missing", targetTimeoutMs = 30L)
                 step("present", title = "Present", body = "Reached safely")
             }
         // The polling loop resumes from `delay` on another thread. Crow's runtime is
@@ -258,7 +260,10 @@ class TourTest {
         val controller =
             TourController(
                 tour = guide,
-                isRouteLoading = { routeLoading },
+                isRouteLoading = {
+                    polls++
+                    routeLoading
+                },
                 dispatcher = loop,
                 pollIntervalMs = 5L,
                 onStepSkipped = { step, _, reason -> skipped += step.id to reason },
@@ -278,15 +283,17 @@ class TourTest {
                 controller.start()
                 // While loading is true, waiting longer than targetTimeoutMs must NOT skip the
                 // step.
-                loop.runFor(400)
+                loop.runUntil { polls > 20 }
                 app.settle()
                 assertEquals(0, controller.currentStepIndex)
                 assertTrue(skipped.isEmpty())
 
                 // Once loading settles, missing target times out and advances cleanly to "present".
                 routeLoading = false
-                // The time spent loading didn't count: the step's 300 ms start only now.
-                loop.runFor(10)
+                flush() // before the loop looks
+                // The time spent loading didn't count: the step's 30 ms start only now.
+                polls = 0
+                loop.runUntil { polls == 4 }
                 app.settle()
                 assertEquals(0, controller.currentStepIndex)
                 assertTrue(skipped.isEmpty())
@@ -358,18 +365,12 @@ private class TestThreadDispatcher : CoroutineDispatcher() {
         queue.add(block)
     }
 
-    fun runFor(millis: Long) {
-        val end = System.nanoTime() + millis * 1_000_000
-        while (true) {
-            while (true) (queue.poll() ?: break).run()
-            if (System.nanoTime() >= end) return
-            Thread.sleep(1)
-        }
-    }
-
     /** Until [done], or for so long that only a broken loop takes it: a busy machine is slow. */
     fun runUntil(done: () -> Boolean) {
         val end = System.nanoTime() + 20_000_000_000
-        while (!done() && System.nanoTime() < end) runFor(5)
+        while (!done() && System.nanoTime() < end) {
+            val block = queue.poll()
+            if (block != null) block.run() else Thread.sleep(1)
+        }
     }
 }
