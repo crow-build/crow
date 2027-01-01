@@ -2,6 +2,7 @@ package crow.ui.node
 
 import android.annotation.TargetApi
 import android.content.Context
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
@@ -27,6 +28,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -438,6 +440,7 @@ internal class GlassSurface(
     private var recordedStructGen = -1L
     private var recordedGx = Float.NaN
     private var recordedGy = Float.NaN
+    private var recordedUntil: LNode? = null // where the recorded picture ends
     private var backdropDrewInline = true
     private var recordedW = -1
     private var recordedH = -1
@@ -470,6 +473,7 @@ internal class GlassSurface(
             shadowsDirty = true
             blurred = null
             haze = null
+            kept = null
             shadowNode = null
             shadows.clear()
             node.invalidateDraw()
@@ -534,7 +538,85 @@ internal class GlassSurface(
         private set
 
     /** Whether this frame moved the shapes (what the tone sampler cares about). */
-    private var moved = false
+    internal var moved = false
+        private set
+
+    /** What the backdrop covers in the root (left, top, right, bottom). */
+    internal val backdropRegion = FloatArray(4)
+
+    /** Where a change of this glass or its shadow shows: what it covers and covered last frame. */
+    internal val changedRegion = FloatArray(4)
+    private val coveredRegion = FloatArray(4)
+    private var covers = false
+
+    /** What is beneath, as of this frame. */
+    internal val beneath = GlassBeneath()
+    private var veilTint = IntArray(2)
+    private var veilCount = 0
+
+    /** What a change has to overlap to show: the backdrop, and all of the picture kept of it. */
+    internal val watchedRegion = FloatArray(4)
+
+    /** Whether the glass itself shows something else than last frame, changes beneath it aside. */
+    internal var looksDifferent = false
+        private set
+
+    /**
+     * Updates the regions and [beneath], between a frame's [prepare] and [render]; false while it
+     * isn't drawn.
+     */
+    fun updateRegions(): Boolean {
+        areRegionsNew = true
+        val covered = covers
+        coveredRegion.copyInto(changedRegion)
+        covers = active && positionInRoot(rootScratch)
+        looksDifferent = covers != covered
+        if (!covers) return false
+        val r = backdropRegion
+        val x = rootScratch[0] - margin
+        val y = rootScratch[1] - margin
+        if (x != r[0] || y != r[1]) looksDifferent = true
+        r[0] = x
+        r[1] = y
+        r[2] = rootScratch[0] + node.measuredWidth + margin
+        r[3] = rootScratch[1] + node.measuredHeight + margin
+        val reach = shadowReach()
+        for (k in 0 until 4) {
+            coveredRegion[k] = if (k < 2) r[k] - reach else r[k] + reach
+            val now = coveredRegion[k]
+            val was = if (covered) changedRegion[k] else now
+            changedRegion[k] = if (k < 2) min(was, now) else max(was, now)
+            val kept = if (isWide) picture[k] else r[k]
+            watchedRegion[k] = if (k < 2) min(kept, r[k]) else max(kept, r[k])
+        }
+        beneath.find(node, canVeil = GlassEffects.blurScale(style, density) > 0f)
+        val veils = beneath.veils
+        if (veilTint.size < veils.size) veilTint = IntArray(veils.size)
+        if (veilCount != veils.size) areVeilsNew = true
+        veilCount = veils.size
+        for (i in veils.indices) {
+            val color = veils[i].veilColor()
+            if (veilTint[i] != color) areVeilsNew = true
+            veilTint[i] = color
+        }
+        if (areVeilsNew) looksDifferent = true
+        return true
+    }
+
+    private var areVeilsNew = false
+    private var areRegionsNew = false
+
+    /**
+     * How far the shadow reaches past the margin, at most (see [GlassEffects.setShadowUniforms]).
+     */
+    private fun shadowReach(): Float {
+        val spec = style.shadow ?: return 0f
+        // Android 12 has the platform's shadow, which falls by where the glass is in the window.
+        if (Build.VERSION.SDK_INT < 33) return Float.POSITIVE_INFINITY
+        return max(1f, spec.elevation.value * density * 1.4f) +
+            spec.elevation.value * density * 0.4f
+    }
+
     private var ownChanged = false
 
     /** Whether the last rendered frame moved the shapes (the tone is read once they rest). */
@@ -543,50 +625,62 @@ internal class GlassSurface(
 
     /**
      * The second pass: records the backdrop only when the tree's content changed since the last one
-     * ([generation]) or the surface's size did (never for the light or a highlight alone), then the
-     * effect and the shadow if they changed. When every sibling drawn into the backdrop is already
-     * a hardware layer and only layers updated ([structGen] unchanged and the surface did not
-     * move), HWUI picks up the updated layer display lists by reference without re-recording the
-     * backdrop. Returns whether what's beneath or the shapes changed.
+     * ([generation]), or the glass moved over it or changed its size (never for the light or a
+     * highlight alone), then the effect and the shadow if they changed. When every sibling drawn
+     * into the backdrop is already a hardware layer and only layers updated ([structGen] unchanged
+     * and the surface did not move), HWUI picks up the updated layer display lists by reference
+     * without re-recording the backdrop. None of that if nothing that changed [isSeen] through this
+     * glass. Returns whether what's beneath or the shapes changed.
      */
-    fun render(generation: Long, structGen: Long = generation): Boolean {
+    fun render(
+        generation: Long,
+        structGen: Long = generation,
+        isSeen: Boolean = true,
+    ): Boolean {
         if (!active) return false
         val shapesMoved = moved
         moved = false
         shapesMovedLast = shapesMoved
-        if (frostOnly) return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
+        if (frostOnly) {
+            recordedGeneration = -1L // whatever changes meanwhile isn't followed
+            return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
+        }
+        if (!isSeen && recordedGeneration >= 0L) {
+            recordedGeneration = generation
+        }
         val w = node.measuredWidth
         val h = node.measuredHeight
-        var contentChanged = false
+        if (!areRegionsNew) updateRegions() // rendered by itself, without the registry's passes
+        areRegionsNew = false
+        val isResized = w != recordedW || h != recordedH || margin != recordedMargin
+        if (isResized) shadowsDirty = true
         val bdMissing = (backdrop as RenderNode?)?.hasDisplayList() != true
-        if (
-            generation != recordedGeneration ||
-                w != recordedW ||
-                h != recordedH ||
-                margin != recordedMargin ||
-                bdMissing
-        ) {
-            if (w != recordedW || h != recordedH || margin != recordedMargin) shadowsDirty = true
-            val canSkipRecord =
-                !bdMissing &&
-                    !backdropDrewInline &&
-                    structGen == recordedStructGen &&
-                    w == recordedW &&
-                    h == recordedH &&
-                    margin == recordedMargin &&
-                    positionInRoot(rootScratch) &&
-                    rootScratch[0] == recordedGx &&
-                    rootScratch[1] == recordedGy
-            if (!canSkipRecord) {
-                recordBackdrop(w, h)
-                recordedStructGen = structGen
-                recordedW = w
-                recordedH = h
-                recordedMargin = margin
-            }
-            recordedGeneration = generation
-            contentChanged = true
+        val isCutElsewhere = recordedUntil !== (beneath.until ?: node)
+        val isChanged = generation != recordedGeneration || isCutElsewhere || bdMissing
+        val hasMoved =
+            !positionInRoot(rootScratch) ||
+                rootScratch[0] != recordedGx ||
+                rootScratch[1] != recordedGy
+        val wasWide = isWide
+        chooseWidth(isChanged, hasMoved)
+        val needsRecord =
+            isCutElsewhere ||
+                bdMissing ||
+                isWide != wasWide ||
+                (isChanged && (backdropDrewInline || structGen != recordedStructGen)) ||
+                (if (isWide) !holdsBackdrop() else isResized || hasMoved)
+        if (needsRecord) {
+            recordBackdrop(w, h)
+            recordedStructGen = structGen
         }
+        recordedW = w
+        recordedH = h
+        recordedMargin = margin
+        recordedGx = rootScratch[0]
+        recordedGy = rootScratch[1]
+        recordedGeneration = generation
+        isPictureNew = needsRecord || isChanged
+        val contentChanged = isPictureNew || hasMoved || areVeilsNew
         updateContent(w, h)
         if (contentChanged) repaintWhole()
         if (effectDirty) {
@@ -599,11 +693,78 @@ internal class GlassSurface(
         ) {
             shadowsDirty = true
         }
+        // While the shadow changes on every frame a layer for it is only a detour, and a new one
+        // for each size it goes through.
+        keepShadow(!(shadowsDirty && wereShadowsDirty))
+        wereShadowsDirty = shadowsDirty
         if (shadowsDirty) {
             shadowsDirty = false
             updateShadows()
         }
         return contentChanged || shapesMoved
+    }
+
+    /** Whether the last frame blurred the picture again, rather than keep or shift it. */
+    internal var isPictureNew = true
+        private set
+
+    /**
+     * Glass that moves over a still page (a sheet on its way up) shows the same picture, only
+     * another part of it: blurred once for as far as the glass can get, it just slides along after.
+     */
+    internal var isWide = false
+        private set
+
+    /** What the recorded picture covers in the root (left, top, right, bottom). */
+    internal val picture = FloatArray(4)
+    private var isWideAcross = false
+    private var isWideDown = false
+    private var stillFrames = 0
+    private var wideAfter = 1
+
+    private fun chooseWidth(isChanged: Boolean, hasMoved: Boolean) {
+        if (isChanged) {
+            // The page lives: each of its frames would blur the whole window for nothing.
+            if (isWide && stillFrames < WIDE_PATIENCE) {
+                isWide = false
+                wideAfter = WIDE_PATIENCE
+            }
+            stillFrames = 0
+            if (!isWide) return
+        } else stillFrames++
+        if (GlassEffects.blurScale(style, density) <= 0f) isWide = false
+        else if (!hasMoved) return
+        else if (!isWide) {
+            if (stillFrames < wideAfter) return
+            isWideAcross = false
+            isWideDown = false
+            isWide = true
+        }
+        if (!isWide) return
+        if (rootScratch[0] != recordedGx) isWideAcross = true
+        if (rootScratch[1] != recordedGy) isWideDown = true
+    }
+
+    /** Whether the wide picture has all that shows through the glass where it is now. */
+    private fun holdsBackdrop(): Boolean {
+        val n = needed
+        wideRegion(n)
+        for (k in 0 until 4) if (if (k < 2) picture[k] > n[k] else picture[k] < n[k]) return false
+        return true
+    }
+
+    private val needed = FloatArray(4)
+
+    /** The glass's backdrop, and the whole window the way it moves. */
+    private fun wideRegion(out: FloatArray) {
+        var root = node
+        while (true) root = root.parent ?: break
+        val m = margin
+        val r = backdropRegion
+        out[0] = if (isWideAcross) -m.toFloat() else floor(r[0])
+        out[1] = if (isWideDown) -m.toFloat() else floor(r[1])
+        out[2] = if (isWideAcross) (root.measuredWidth + m).toFloat() else ceil(r[2])
+        out[3] = if (isWideDown) (root.measuredHeight + m).toFloat() else ceil(r[3])
     }
 
     /**
@@ -621,6 +782,11 @@ internal class GlassSurface(
         }
         return false
     }
+
+    /** Whether something that changed before this frame shows through the glass. */
+    internal var isSeen = true
+
+    internal var isInOverlay = false
 
     /** Whether the surface took part in the last frame (visible, attached and inside its host). */
     internal val isActive: Boolean
@@ -782,49 +948,58 @@ internal class GlassSurface(
 
     @TargetApi(31)
     private fun recordBackdrop(w: Int, h: Int) {
+        val m = margin
+        val r = picture
+        if (isWide) wideRegion(r)
+        else {
+            r[0] = rootScratch[0] - m
+            r[1] = rootScratch[1] - m
+            r[2] = r[0] + w + 2 * m
+            r[3] = r[1] + h + 2 * m
+        }
+        val width = if (isWide) (r[2] - r[0]).toInt() else w + 2 * m
+        val height = if (isWide) (r[3] - r[1]).toInt() else h + 2 * m
+        val until = beneath.until ?: node
+        val outerReach = DrawReach.current
+        DrawReach.current = null // what's beneath isn't this recording's drawing
+        val bd = backdropNode()
+        bd.setPosition(0, 0, width, height)
+        val canvas = bd.beginRecording()
+        replayingBackdrop = true
+        replayingLive = seesGlass
+        try {
+            val base = canvas.save()
+            canvas.clipRect(0, 0, width, height)
+            canvas.translate(-r[0], -r[1])
+            backdropDrewInline = drawBefore(until, canvas, r)
+            canvas.restoreToCount(base)
+        } finally {
+            replayingBackdrop = false
+            replayingLive = false
+            DrawReach.current = outerReach
+            bd.endRecording()
+        }
+        recordedUntil = until
+    }
+
+    /**
+     * Draws all that is painted before [until], in root coordinates and as far as [region] shows
+     * it. Returns whether any of it was drawn inline rather than by reference to its layer.
+     */
+    internal fun drawBefore(until: LNode, canvas: Canvas, region: FloatArray): Boolean {
         val chain = pathScratch
         chain.clear()
-        var n: LNode? = node
+        var n: LNode? = until
         while (n != null) {
             chain.add(n)
             n = n.parent
         }
         val root = chain.last()
-        val m = margin
-        // Where the surface is drawn, in root coordinates, by the same rules the walk uses.
-        var gx = root.x.toFloat()
-        var gy = root.y.toFloat()
-        for (i in chain.size - 1 downTo 1) {
-            val p = chain[i]
-            val c = chain[i - 1]
-            var sx = gx
-            var sy = gy
-            if (p.offsetsChildrenX) sx -= p.childScrollOffsetX
-            if (p.offsetsChildrenY) sy -= p.scrollY
-            gx = sx + c.x + c.offsetX + c.layerTranslationX
-            gy = sy + c.y + c.offsetY + c.layerTranslationY
-        }
-        val outerReach = DrawReach.current
-        DrawReach.current = null // what's beneath isn't this recording's drawing
-        val bd = backdropNode()
-        val width = w + 2 * m
-        val height = h + 2 * m
-        val clipL = gx - m
-        val clipT = gy - m
-        val clipR = clipL + width
-        val clipB = clipT + height
-        bd.setPosition(0, 0, width, height)
-        val canvas = bd.beginRecording()
-        replayingBackdrop = true
-        replayingLive = seesGlass
+        var ox = root.x.toFloat()
+        var oy = root.y.toFloat()
         var drewInline = false
+        var ancestorHasLayer = false
         try {
-            val base = canvas.save()
-            canvas.clipRect(0, 0, width, height)
-            canvas.translate(m - gx, m - gy)
-            var ox = root.x.toFloat()
-            var oy = root.y.toFloat()
-            var ancestorHasLayer = false
             for (i in chain.size - 1 downTo 1) {
                 val p = chain[i]
                 val c = chain[i - 1]
@@ -832,26 +1007,19 @@ internal class GlassSurface(
                 // backdrop canvas; if that ancestor (or one above it) owns a hardware layer, its
                 // draw invalidations route through hostInvalidateLayers without bumping structGen.
                 if (p.extOrNull?.layer != null) ancestorHasLayer = true
+                val r = region
                 if (
-                    p.drawBeneathChild(canvas, ox, oy, c, at, clipL, clipT, clipR, clipB) ||
+                    p.drawBeneathChild(canvas, ox, oy, c, at, r[0], r[1], r[2], r[3]) ||
                         ancestorHasLayer
-                ) {
+                )
                     drewInline = true
-                }
                 ox = at[0] + c.offsetX + c.layerTranslationX
                 oy = at[1] + c.offsetY + c.layerTranslationY
             }
-            canvas.restoreToCount(base)
         } finally {
-            replayingBackdrop = false
-            replayingLive = false
-            DrawReach.current = outerReach
-            bd.endRecording()
             chain.clear()
         }
-        recordedGx = gx
-        recordedGy = gy
-        backdropDrewInline = drewInline
+        return drewInline
     }
 
     /**
@@ -878,52 +1046,104 @@ internal class GlassSurface(
         val sh = min(bh, ch + 2 * shift)
         val blurMissing = scale > 0f && (blurred as RenderNode?)?.hasDisplayList() != true
         val hazeMissing = scatters && (haze as RenderNode?)?.hasDisplayList() != true
-        if (
-            contentW != cw ||
-                contentH != ch ||
-                contentShift != shift ||
+        val pw = if (isWide) (picture[2] - picture[0]).toInt() else bw
+        val ph = if (isWide) (picture[3] - picture[1]).toInt() else sh
+        // Where the picture is in this layer: the glass slides over a wide one.
+        val px = if (isWide) picture[0] - (recordedGx - m) else 0f
+        val py = if (isWide) picture[1] - (recordedGy - m) else 0f
+        val isPlacedAnew =
+            contentW != cw || contentH != ch || contentShift != shift || !cn.hasDisplayList()
+        val isBlurredAnew =
+            contentW < 0 ||
                 contentScale != scale ||
-                !cn.hasDisplayList() ||
+                blurredW != pw ||
+                blurredH != ph ||
                 blurMissing ||
-                hazeMissing
-        ) {
-            contentW = cw
-            contentH = ch
-            contentShift = shift
-            contentScale = scale
-            cn.setPosition(0, 0, cw, ch)
-            val rec = cn.beginRecording()
-            rec.translate(-shift.toFloat(), -shift.toFloat())
-            val base = rec.save()
-            if (scale > 0f) {
-                // This node blurs the scaled-down backdrop at that size. No layer around it: a
-                // wrapper costs a render pass and saves nothing (docs/benchmarks/GLASS.md).
-                val small =
-                    (blurred as RenderNode?) ?: RenderNode("crow-glass-blur").also { blurred = it }
-                small.setPosition(0, 0, ceil(bw * scale).toInt(), ceil(sh * scale).toInt())
-                small.setRenderEffect(GlassEffects.blur(style, density, scale))
-                val sr = small.beginRecording()
-                sr.scale(scale, scale)
-                sr.drawRenderNode(bd)
-                small.endRecording()
-                rec.scale(1f / scale, 1f / scale)
-                rec.drawRenderNode(small)
-            } else {
-                blurred = null
-                rec.drawRenderNode(bd)
-            }
-            rec.restoreToCount(base)
-            if (scatters) {
-                val scattered = recordHaze(bd, bw, sh)
-                rec.scale(1f / HAZE_SCALE, 1f / HAZE_SCALE)
-                rec.drawRenderNode(scattered)
-            } else {
-                haze = null
-            }
-            cn.endRecording()
+                hazeMissing ||
+                isWide != (kept != null) ||
+                (kept as RenderNode?)?.hasDisplayList() == false
+        if (!isPlacedAnew && !isBlurredAnew && !areVeilsNew && contentX == px && contentY == py)
+            return
+        areVeilsNew = false
+        if (isBlurredAnew) {
+            if (scale > 0f) recordBlur(bd, pw, ph, scale) else blurred = null
+            if (scatters) recordHaze(bd, pw, ph) else haze = null
+            if (isWide) recordKept(scale) else kept = null
+        }
+        contentW = cw
+        contentH = ch
+        contentShift = shift
+        contentScale = scale
+        contentX = px
+        contentY = py
+        blurredW = pw
+        blurredH = ph
+        cn.setPosition(0, 0, cw, ch)
+        val rec = cn.beginRecording()
+        val base = rec.save()
+        rec.translate(px - shift, py - shift)
+        val small = (kept ?: blurred) as RenderNode?
+        if (small != null) {
+            val unscaled = rec.save()
+            rec.scale(1f / scale, 1f / scale)
+            rec.drawRenderNode(small)
+            rec.restoreToCount(unscaled)
+        } else rec.drawRenderNode(bd)
+        val scattered = haze as RenderNode?
+        if (scattered != null && kept == null) {
+            rec.scale(1f / HAZE_SCALE, 1f / HAZE_SCALE)
+            rec.drawRenderNode(scattered)
+        }
+        rec.restoreToCount(base)
+        // Where the picture is clear, so was the page under the veil: it stays clear.
+        for (i in veilCount - 1 downTo 0) rec.drawColor(veilTint[i], BlendMode.SRC_ATOP)
+        cn.endRecording()
+        if (isPlacedAnew) {
             effectDirty = true
             node.invalidateDraw() // the node's recording places the content by its margin
         }
+    }
+
+    /**
+     * The blur and the haze as one finished picture, for glass that slides over it. The renderer
+     * keeps the result of a blur only as long as the same part of it shows, so sliding would blur
+     * again on every frame; a plain layer it just draws from.
+     */
+    @TargetApi(31)
+    private fun recordKept(scale: Float) {
+        val small = blurred as RenderNode
+        val layer = (kept as RenderNode?) ?: RenderNode("crow-glass-kept").also { kept = it }
+        layer.setUseCompositingLayer(true, null)
+        layer.setPosition(0, 0, small.width, small.height)
+        val rec = layer.beginRecording()
+        rec.drawRenderNode(small)
+        (haze as RenderNode?)?.let {
+            rec.scale(scale / HAZE_SCALE, scale / HAZE_SCALE)
+            rec.drawRenderNode(it)
+        }
+        layer.endRecording()
+    }
+
+    private var kept: Any? = null // RenderNode, while the picture is wide
+
+    private var contentX = 0f
+    private var contentY = 0f
+    private var blurredW = -1
+    private var blurredH = -1
+
+    /**
+     * The backdrop [bd], drawn at [scale] and blurred at that size. No layer around it: a wrapper
+     * costs a render pass and saves nothing (docs/benchmarks/GLASS.md).
+     */
+    @TargetApi(31)
+    private fun recordBlur(bd: RenderNode, w: Int, h: Int, scale: Float) {
+        val small = (blurred as RenderNode?) ?: RenderNode("crow-glass-blur").also { blurred = it }
+        small.setPosition(0, 0, ceil(w * scale).toInt(), ceil(h * scale).toInt())
+        small.setRenderEffect(GlassEffects.blur(style, density, scale))
+        val sr = small.beginRecording()
+        sr.scale(scale, scale)
+        sr.drawRenderNode(bd)
+        small.endRecording()
     }
 
     /**
@@ -948,7 +1168,7 @@ internal class GlassSurface(
      * sharper picture, its opacity is how much of the light scatters.
      */
     @TargetApi(31)
-    private fun recordHaze(bd: RenderNode, w: Int, h: Int): RenderNode {
+    private fun recordHaze(bd: RenderNode, w: Int, h: Int) {
         val layer = (haze as RenderNode?) ?: RenderNode("crow-glass-haze").also { haze = it }
         val sw = ceil(w * HAZE_SCALE).toInt()
         val sh = ceil(h * HAZE_SCALE).toInt()
@@ -961,7 +1181,6 @@ internal class GlassSurface(
             drawRenderNode(bd)
         }
         layer.endRecording()
-        return layer
     }
 
     /**
@@ -1076,10 +1295,11 @@ internal class GlassSurface(
             // Its own node, re-recorded alone (a paint shader's uniforms are captured when it's
             // recorded): a moving shape doesn't re-record the glass node, nor its backdrop.
             val sn =
-                (shadowNode as RenderNode?) ?: GlassEffects.newShadowNode().also { shadowNode = it }
+                (shadowNode as RenderNode?)
+                    ?: GlassEffects.newShadowNode(isShadowKept).also { shadowNode = it }
             // Exactly as big as the shadow: the renderer's damage tracking follows a node's bounds.
-            val l = kotlin.math.floor(shadowBounds.left)
-            val t = kotlin.math.floor(shadowBounds.top)
+            val l = floor(shadowBounds.left)
+            val t = floor(shadowBounds.top)
             sn.setPosition(
                 0,
                 0,
@@ -1092,7 +1312,7 @@ internal class GlassSurface(
             if (hasShadow) {
                 rec.translate(-l, -t)
                 shadowPaint.shader = rs
-                rec.drawRect(shadowBounds, shadowPaint)
+                drawAround(rec, l, t)
                 shadowPaint.shader = null
             }
             sn.endRecording()
@@ -1132,12 +1352,61 @@ internal class GlassSurface(
         sh.endRecording()
     }
 
+    /** Whether the shadow has a layer of its own: drawn once, it costs nothing until it changes. */
+    internal var isShadowKept = true
+        private set
+
+    private var wereShadowsDirty = false
+
+    @TargetApi(31)
+    private fun keepShadow(keep: Boolean) {
+        if (isShadowKept == keep) return
+        isShadowKept = keep
+        (shadowNode as RenderNode?)?.setUseCompositingLayer(keep, null)
+    }
+
+    /**
+     * Draws the shadow in [shadowBounds] ([l], [t] is their corner, in whole pixels), without the
+     * middle of a single shape: there is none under the glass, and most of a sheet's is there.
+     */
+    private fun drawAround(canvas: Canvas, l: Float, t: Float) {
+        val b = shadowBounds
+        val hole = shadowHole
+        if (!findShadowHole(l, t, hole)) {
+            canvas.drawRect(b, shadowPaint)
+            return
+        }
+        canvas.drawRect(b.left, b.top, b.right, hole.top, shadowPaint)
+        canvas.drawRect(b.left, hole.top, hole.left, hole.bottom, shadowPaint)
+        canvas.drawRect(hole.right, hole.top, b.right, hole.bottom, shadowPaint)
+        canvas.drawRect(b.left, hole.bottom, b.right, b.bottom, shadowPaint)
+    }
+
+    /**
+     * The part of a single shape where the shadow is surely nothing, whole pixels away from [l] and
+     * [t] so that the pieces around it meet; false if there is none.
+     */
+    internal fun findShadowHole(l: Float, t: Float, out: android.graphics.RectF): Boolean {
+        val s = shapes.singleOrNull()
+        if (s == null || hasArrow) return false
+        val r = swelled(s)
+        // A round corner leaves out 0.293 of its radius on the diagonal, and any other corner less.
+        // The shader shades the shape's last pixel, too.
+        val inset = drawnRadii(s, r[2], r[3]).max() * 0.3f + 2f
+        out.left = ceil(r[0] + inset - l) + l
+        out.top = ceil(r[1] + inset - t) + t
+        out.right = floor(r[0] + r[2] - inset - l) + l
+        out.bottom = floor(r[1] + r[3] - inset - t) + t
+        return out.right > out.left && out.bottom > out.top
+    }
+
     private var lipShader: Any? = null // RuntimeShader for outward glass (Android 13+)
     private var shadowShader: Any? = null // RuntimeShader for the shadow (Android 13+)
     private var shadowNode: Any? = null // RenderNode drawing it, in padded coordinates
     private var hasShadow = false
     private val shadowBounds = android.graphics.RectF()
-    private val shadowPaint = Paint()
+    private val shadowHole = android.graphics.RectF()
+    private val shadowPaint = Paint().apply { isAntiAlias = false } // no seams in [drawAround]
 
     /** The shape as drawn: swollen when pressed and pulled toward a dragging finger. */
     fun swelled(s: GlassShape): FloatArray {
@@ -1571,6 +1840,9 @@ internal class GlassSurface(
         private const val SHADOW_ROOM = 12f
 
         private const val HAZE_SCALE = 0.125f
+
+        /** Frames without a change beneath that make a page still, once it turned out not to be. */
+        private const val WIDE_PATIENCE = 8
         private const val MORPH_STEP = 6f
         private const val LAYER_STEP = 256
 
@@ -1646,12 +1918,12 @@ internal object GlassEffects {
     /**
      * The node the Android 13+ shadow is drawn in, with its own layer: the shader runs only when
      * the shadow is re-recorded (the shapes moved), and every other frame (content scrolling
-     * beneath) composites the cached texture. Run on each frame it cost ~1.25 ms of GPU time on a
-     * Snapdragon 695 (docs/benchmarks/GLASS.md).
+     * beneath) composites the cached texture ([GlassSurface.isShadowKept]). Run on each frame it
+     * cost ~1.25 ms of GPU time on a Snapdragon 695 (docs/benchmarks/GLASS.md).
      */
     @TargetApi(29)
-    fun newShadowNode(): RenderNode =
-        RenderNode("crow-glass-shadow").apply { setUseCompositingLayer(true, null) }
+    fun newShadowNode(isKept: Boolean): RenderNode =
+        RenderNode("crow-glass-shadow").apply { setUseCompositingLayer(isKept, null) }
 
     /** The shape rectangles last written by [fillShapes] (x, y, w, h each). */
     internal val rects = FloatArray(GlassSurface.MAX_SHAPES * 4)
@@ -1955,6 +2227,10 @@ internal class GlassRegistry(private val host: CrowView) {
     private val light = GlassLight(host.context) { host.invalidateEffects() }
     private var sampler: GlassToneSampler? = null
 
+    private val changes = GlassChanges(host)
+    private var unplaced = -1L
+    private var mainUnplaced = -1L
+
     /** The surface taking the touch in progress, for its swell and highlight. */
     private var touched: GlassSurface? = null
     private val local = IntArray(2)
@@ -1969,6 +2245,7 @@ internal class GlassRegistry(private val host: CrowView) {
             hooked = true
             host.beforeDraw += ::frame
             host.glassTouches = this
+            host.glassChanges = changes
             windowStateChanged()
             if (Build.VERSION.SDK_INT >= 33) GlassShaders.prewarm()
         }
@@ -1982,6 +2259,7 @@ internal class GlassRegistry(private val host: CrowView) {
             hooked = false
             host.beforeDraw -= ::frame
             host.glassTouches = null
+            host.glassChanges = null
             windowStateChanged()
             sampler?.destroy()
             sampler = null
@@ -2020,19 +2298,58 @@ internal class GlassRegistry(private val host: CrowView) {
         val mainStruct = host.mainStructureGeneration
         val allStruct = host.structureGeneration
         GlassSurface.replayGeneration = allGen
+        findSeen()
         var changed = false
         for (i in surfaces.indices) {
             val s = surfaces[i]
-            val inOverlay = s.node.isInOverlayLayer(host)
-            val gen = if (inOverlay) allGen else mainGen
-            val structGen = if (inOverlay) allStruct else mainStruct
-            if (s.render(gen, structGen)) changed = true
+            val gen = if (s.isInOverlay) allGen else mainGen
+            val structGen = if (s.isInOverlay) allStruct else mainStruct
+            if (s.render(gen, structGen, s.isSeen)) changed = true
         }
         if (moving) host.requestEffectsFrame() else lastNanos = 0L
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
         if (changed && surfaces.any { it.wantsTone() }) {
             val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }
             s?.frameChanged(surfaces, surfaces.any { it.isActive && it.shapesMovedLast })
+        }
+    }
+
+    /** Works out through which glass something that changed shows ([GlassSurface.isSeen]). */
+    internal fun findSeen() {
+        changes.begin()
+        val isAnywhere = host.unplacedGeneration != unplaced
+        val isAnywhereInMain = host.mainUnplacedGeneration != mainUnplaced
+        unplaced = host.unplacedGeneration
+        mainUnplaced = host.mainUnplacedGeneration
+        for (i in surfaces.indices) {
+            val s = surfaces[i]
+            s.isInOverlay = s.node.isInOverlayLayer(host)
+            val isDrawn = s.updateRegions()
+            s.isSeen =
+                !isDrawn ||
+                    (if (s.isInOverlay) isAnywhere else isAnywhereInMain) ||
+                    changes.reach(s.beneath.until ?: s.node, s.watchedRegion)
+        }
+        changes.end()
+        // Glass over glass follows it, and what is over that follows both.
+        var isSettled = false
+        while (!isSettled) {
+            isSettled = true
+            for (lower in surfaces) {
+                if (!lower.isActive) continue
+                if (!(lower.isSeen || lower.moved || lower.looksDifferent)) continue
+                for (upper in surfaces) {
+                    if (
+                        upper.isSeen ||
+                            upper === lower ||
+                            !GlassChanges.overlap(lower.changedRegion, 0, upper.watchedRegion) ||
+                            !lower.node.isBeneath(upper.beneath.until ?: upper.node)
+                    )
+                        continue
+                    upper.isSeen = true
+                    isSettled = false
+                }
+            }
         }
     }
 

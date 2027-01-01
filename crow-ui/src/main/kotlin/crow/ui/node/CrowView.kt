@@ -707,25 +707,35 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     internal var mainStructureGeneration: Long = 0L
         private set
 
-    /** Requests layout at most once per pass, however many nodes change. */
-    internal fun requestLayoutOnce(fromOverlay: Boolean = false) {
+    /** Counts the changes that can be anywhere: all but those [glassChanges] has a node for. */
+    internal var unplacedGeneration: Long = 0L
+        private set
+
+    internal var mainUnplacedGeneration: Long = 0L
+        private set
+
+    /** The layers that changed, kept only while there is glass to care. */
+    internal var glassChanges: GlassChanges? = null
+
+    private fun structureChanged(fromOverlay: Boolean) {
         contentGeneration++
         structureGeneration++
-        if (!fromOverlay) {
-            mainContentGeneration++
-            mainStructureGeneration++
-        }
+        unplacedGeneration++
+        if (fromOverlay) return
+        mainContentGeneration++
+        mainStructureGeneration++
+        mainUnplacedGeneration++
+    }
+
+    /** Requests layout at most once per pass, however many nodes change. */
+    internal fun requestLayoutOnce(fromOverlay: Boolean = false) {
+        structureChanged(fromOverlay)
         if (!isLayoutRequested) requestLayout()
     }
 
     /** Requests a redraw at most once per frame, however many nodes change. */
     internal fun invalidateOnce(fromOverlay: Boolean = false) {
-        contentGeneration++
-        structureGeneration++
-        if (!fromOverlay) {
-            mainContentGeneration++
-            mainStructureGeneration++
-        }
+        structureChanged(fromOverlay)
         rootDirty = true
         if (drawRequested) return
         drawRequested = true
@@ -740,8 +750,17 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     private var rootDirty = true
     private var layersOnly = false
 
-    /** Requests a frame in which only node layers changed (their recordings or properties). */
+    /**
+     * Requests a frame in which only node layers changed (their recordings or properties), nobody
+     * says which; [invalidateLayersOf] does.
+     */
     internal fun invalidateLayers(fromOverlay: Boolean = false) {
+        unplacedGeneration++
+        if (!fromOverlay) mainUnplacedGeneration++
+        layersChanged(fromOverlay)
+    }
+
+    private fun layersChanged(fromOverlay: Boolean) {
         contentGeneration++
         if (!fromOverlay) mainContentGeneration++
         if (drawRequested) return
@@ -790,7 +809,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 e.layer?.let { touchLayer(it) }
             n = n.parent
         }
-        invalidateLayers(fromOverlay)
+        glassChanges?.add(node)
+        layersChanged(fromOverlay)
     }
 
     /** Any other redraw request (scrolling, the platform) re-records the tree. */

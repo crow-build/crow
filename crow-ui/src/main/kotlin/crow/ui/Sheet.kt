@@ -506,9 +506,6 @@ private fun topOf(state: SheetState, windowHeight: Float, topInset: Float, densi
  */
 @Ui
 public fun SheetScrim(@Once state: SheetState, color: Int = 0x52000000) {
-    Box(
-        Modifier.fillMaxSize()
-            .drawBehind { drawRect(color) }
-            .graphicsLayer { alpha = state.openness }
-    )
+    // A background, not a drawing: the sheet's glass knows it for a plain color (see GlassBeneath).
+    Box(Modifier.fillMaxSize().background(color).graphicsLayer { alpha = state.openness })
 }

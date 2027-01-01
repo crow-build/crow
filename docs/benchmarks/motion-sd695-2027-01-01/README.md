@@ -38,7 +38,7 @@ One round, 2 to 6 repeats each, so a guide and not a comparison.
 
 ## What is left
 
-- **The whole window is drawn again on every frame**, because Crow records its root view each time. Warm menus need 1–3 ms on the UI thread and 5–8 ms on the render thread of an 8.3 ms frame, so a slow GPU clock is enough to miss one. Since fixed for small animations ([what it saved](../repaint-sd695-2027-01-01/README.md)).
+- **The whole window is drawn again on every frame**, because Crow records its root view each time. Warm menus need 1–3 ms on the UI thread and 5–8 ms on the render thread of an 8.3 ms frame, so a slow GPU clock is enough to miss one. Since fixed for small animations ([what it saved](../repaint-sd695-2027-01-01/README.md)), then for tabs and sheets ([and there](../glass-frames-sd695-2027-01-01/README.md)).
 - **Shaders compile during first use.** In a traced run right after an install, four menus compiled 42 shader variants at about 12 ms each. After eight unrecorded openings and closings there were still 4.
 
 ## Not covered

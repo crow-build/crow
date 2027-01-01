@@ -149,6 +149,7 @@ class ComponentsActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        GpuLoad.start(intent.getIntExtra("load", 0))
         if (intent.getBooleanExtra("steps", false))
             steps = StepClock().also { Motion.clock = it } // before a host installs the display's
         AndroidScheduler.install()
