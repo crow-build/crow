@@ -492,6 +492,13 @@ internal class NodeExt {
             semantics().setFlag(SEM_HAS_POPUP, value)
         }
 
+    var opensMenu: Boolean
+        get() = semantics?.hasFlag(SEM_OPENS_MENU) ?: false
+        set(value) {
+            if (!value && semantics == null) return
+            semantics().setFlag(SEM_OPENS_MENU, value)
+        }
+
     var fieldLabel: String?
         get() = semantics?.extra?.fieldLabel
         set(value) {
@@ -1602,6 +1609,7 @@ internal class NodeExt {
         const val SEM_ERROR_ANCHOR_ACTIVE: Int = 1 shl 4
         const val SEM_AGENT_SECRET: Int = 1 shl 5
         const val SEM_AGENT_HIDDEN: Int = 1 shl 6
+        const val SEM_OPENS_MENU: Int = 1 shl 7
     }
 }
 

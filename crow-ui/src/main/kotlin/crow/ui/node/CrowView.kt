@@ -15,6 +15,9 @@ import crow.ui.ChangeOrigin
 import crow.ui.SemanticWindow
 import crow.ui.withChangeOrigin
 
+/** Longer than a tap, shorter than a long press: what waits behind it is only a menu. */
+private const val MENU_HOLD_MS = 220L
+
 /**
  * Android [ViewGroup] hosting a Crow UI render tree (RFC §8.1, §8.5, §8.6, §8.8, §10).
  *
@@ -1213,6 +1216,17 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             }
             return
         }
+        if (sliding) {
+            slideTo(ex, ey)
+            val item = pressed ?: return // let go beside the menu: it stays open
+            val at = nodeBoxOffset(item, ex, ey)
+            item.setLastPointerLocal(at.x, at.y)
+            item.onClick?.let {
+                withChangeOrigin(ChangeOrigin.Person) { item.invokeClickHandler(it) }
+            }
+            flush()
+            return
+        }
         // The long press already acted (node long-click or text selection menu).
         if (longPressFired) return
         val selecting = textSelectionTouchOrNull
@@ -1255,6 +1269,112 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         } else if (target == null && !handedOverWithoutDrag && focus.focused is TextFieldNode) {
             focus.clearFocus() // a tap on nothing interactive dismisses the keyboard
         }
+    }
+
+    /**
+     * Whether the finger picks from an open menu by sliding: what it is over is pressed, and
+     * letting go clicks it. Starts in a menu that has nothing to scroll, or from the press that
+     * opened the menu ([holdOpensMenu], a long press), so one touch opens it and picks.
+     */
+    private var sliding = false
+
+    /** Whether the touch in progress is a hold that has already done what it does. */
+    internal val isHolding: Boolean
+        get() = longPressFired && activePointerId != MotionEvent.INVALID_POINTER_ID
+
+    /** The open menu, if any: the topmost one that takes touches. */
+    private fun openMenu(): OverlayEntryNode? {
+        fun LNode.search(): OverlayEntryNode? {
+            if (isHidden || isInert || isDormant) return null
+            if (this is OverlayEntryNode) return takeIf { paneKind == crow.ui.PaneKind.Menu }
+            val list = children ?: return null
+            for (i in list.indices.reversed()) list[i].search()?.let { return it }
+            return null
+        }
+        return root?.search()
+    }
+
+    /** A drag on an overlay that has nothing to scroll doesn't scroll the screen beneath it. */
+    private fun keepDragsInOverlay(root: LNode, x: Int, y: Int) {
+        if (horizontalScrollTarget == null && verticalScrollTarget == null && drag2DTarget == null)
+            return
+        val hit = root.hitTest(x, y) ?: return
+        // Beside a popup the screen is free to scroll, unless what is open is modal.
+        if (hit is OverlayCatcherNode) return
+        val overlay = overlayOf(hit) ?: return
+        if (horizontalScrollTarget?.let(::overlayOf) !== overlay) horizontalScrollTarget = null
+        if (verticalScrollTarget?.let(::overlayOf) !== overlay) verticalScrollTarget = null
+        if (drag2DTarget?.let(::overlayOf) !== overlay) drag2DTarget = null
+    }
+
+    private fun overlayOf(node: LNode): OverlayEntryNode? {
+        var n: LNode? = node
+        while (n != null) {
+            if (n is OverlayEntryNode) return n
+            n = n.parent
+        }
+        return null
+    }
+
+    /** The item of [menu] at ([x], [y]), if it can be picked. */
+    private fun menuItemAt(menu: LNode, x: Float, y: Float): LNode? {
+        val hit = root?.hitTest(x.toInt(), y.toInt(), pressPoint) ?: return null
+        // What closes the menu from outside is a click target in it too, but nothing to press.
+        if (hit.onClick == null || !hit.isEnabled || hit is OverlayCatcherNode) return null
+        var n: LNode? = hit
+        while (n != null) {
+            if (n === menu) return hit
+            n = n.parent
+        }
+        return null
+    }
+
+    /** Called as a touch leaves its tap slop: whether it slides over a menu from here on. */
+    private fun startSliding(): Boolean {
+        val menu = openMenu() ?: return false
+        if (!longPressFired) {
+            menuItemAt(menu, downX, downY) ?: return false
+            val scroll = verticalScrollTarget
+            if (scroll != null && (scroll.canScroll(1) || scroll.canScroll(-1))) return false
+        }
+        sliding = true
+        horizontalScrollTarget = null
+        verticalScrollTarget = null
+        drag2DTarget = null
+        downField = null
+        longPressTarget = null
+        glassTouches?.touchEnd()
+        parent?.requestDisallowInterceptTouchEvent(true)
+        return true
+    }
+
+    private fun slideTo(x: Float, y: Float) {
+        val item = openMenu()?.let { menuItemAt(it, x, y) }
+        if (item === pressed) return
+        pressed = item
+        if (item == null) return
+        pressLocalX = pressPoint[0] + (x - x.toInt())
+        pressLocalY = pressPoint[1] + (y - y.toInt())
+        performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        showPressed(item)
+    }
+
+    /**
+     * A press held on a button that opens a menu opens it without waiting for the finger to lift.
+     * The release would click anyway, so a hold only makes it sooner; a button with a long click
+     * of its own keeps it.
+     */
+    private val holdOpensMenu = Runnable {
+        val target = pressed ?: return@Runnable
+        val click = target.onClick ?: return@Runnable
+        if (!target.isEnabled || dragging) return@Runnable
+        longPressFired = true
+        performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        pressed = null
+        val at = nodeBoxOffset(target, downX, downY)
+        target.setLastPointerLocal(at.x, at.y)
+        withChangeOrigin(ChangeOrigin.Person) { target.invokeClickHandler(click) }
+        flush()
     }
 
     private val nodeLongPress = Runnable {
@@ -1335,6 +1455,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         textSelectionTouchOrNull?.up()
         mainHandler.removeCallbacks(showPress)
         removeCallbacks(longPress)
+        mainHandler.removeCallbacks(holdOpensMenu)
+        sliding = false
         mainHandler.removeCallbacks(nodeLongPress)
         mainHandler.removeCallbacks(pendingSingleClick)
         pendingDoubleTapTarget = null
@@ -1531,6 +1653,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         ?: node.nestedScrollContainerAt(x, y, horizontal = false)
                 drag2DTarget = node.drag2DTargetAt(x, y)
                 activeDrag2DHandler = null
+                keepDragsInOverlay(node, x, y)
                 transformTarget = node.transformTargetAt(x, y)
                 transforming = false
                 transformedInGesture = false
@@ -1640,8 +1763,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     }
                 }
                 longPressFired = false
+                sliding = false
                 removeCallbacks(longPress)
                 mainHandler.removeCallbacks(nodeLongPress)
+                mainHandler.removeCallbacks(holdOpensMenu)
                 val selecting = textSelectionTouchOrNull?.takeIf { it.isSelecting }
                 if (
                     selecting != null &&
@@ -1667,6 +1792,17 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         nodeLongPress,
                         android.view.ViewConfiguration.getLongPressTimeout().toLong(),
                     )
+                }
+                val opener = pressed
+                if (
+                    opener != null &&
+                        opener.opensMenu &&
+                        opener.onDoubleClick == null &&
+                        (longPressTarget == null || longPressTarget?.textSelection != null)
+                ) {
+                    longPressTarget = null
+                    mainHandler.removeCallbacks(nodeLongPress)
+                    mainHandler.postDelayed(holdOpensMenu, MENU_HOLD_MS)
                 }
                 downX = ex
                 downY = ey
@@ -1907,6 +2043,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     selecting.move(ex, ey)
                     return true
                 }
+                if (sliding) {
+                    slideTo(ex, ey)
+                    return true
+                }
                 tracker.addMovement(event)
                 glassTouches?.touchMove(ex, ey)
                 if (!dragging) {
@@ -1916,7 +2056,12 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                         // Moving past touch slop always cancels pending long-press and double-tap.
                         removeCallbacks(longPress)
                         mainHandler.removeCallbacks(nodeLongPress)
+                        mainHandler.removeCallbacks(holdOpensMenu)
                         doubleTapCandidate = null
+                        if (startSliding()) {
+                            slideTo(ex, ey)
+                            return true
+                        }
                         if (
                             horizontalScrollTarget == null &&
                                 verticalScrollTarget == null &&
@@ -2176,6 +2321,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 tapDrag = null
                 longPressTarget = null
                 removeCallbacks(longPress)
+                mainHandler.removeCallbacks(holdOpensMenu)
+                sliding = false
                 mainHandler.removeCallbacks(nodeLongPress)
                 doubleTapCandidate = null
                 downField = null
@@ -2212,6 +2359,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 if (dragging) scrollTarget?.let { endGestureWithoutFling(it, 0f) }
                 endExternalNestedScroll()
                 removeCallbacks(longPress)
+                mainHandler.removeCallbacks(holdOpensMenu)
+                sliding = false
                 mainHandler.removeCallbacks(nodeLongPress)
                 doubleTapCandidate = null
                 downField = null

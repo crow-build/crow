@@ -217,6 +217,13 @@ internal var LNode.hasPopup: Boolean
         notifyAccessibilityChange()
     }
 
+/** Whether it anchors a menu: holding it opens the menu without waiting for the finger to lift. */
+internal var LNode.opensMenu: Boolean
+    get() = extOrNull?.opensMenu ?: false
+    set(value) {
+        if (value != opensMenu) ext().opensMenu = value
+    }
+
 /** Explicit field label attached via `SemanticsScope.label` (separate from placeholder). */
 internal var LNode.fieldLabel: String?
     get() = extOrNull?.fieldLabel

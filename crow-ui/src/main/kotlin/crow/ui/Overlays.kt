@@ -33,9 +33,11 @@ import crow.ui.node.addSemanticsActions
 import crow.ui.node.drawnCornerRadius
 import crow.ui.node.expanded
 import crow.ui.node.hasPopup
+import crow.ui.node.opensMenu
 import crow.ui.node.hostAccessibilityFocusedNode
 import crow.ui.node.hostBeforeDraw
 import crow.ui.node.hostCancelTouches
+import crow.ui.node.hostIsHolding
 import crow.ui.node.hostEscapeHandler
 import crow.ui.node.hostFocus
 import crow.ui.node.hostHasAccessibilityProvider
@@ -532,12 +534,14 @@ public fun PopupBase(
         val anchorNode = anchor.node
         if (attached && anchorNode != null) {
             anchorNode.hasPopup = true
+            anchorNode.opensMenu = resolvedProperties.paneKind == PaneKind.Menu
             anchorNode.expanded = if (isOpen) LNode.EXPANDED else LNode.COLLAPSED
         }
     }
     onCleanup {
         anchor.node?.let { anchorNode ->
             anchorNode.hasPopup = false
+            anchorNode.opensMenu = false
             anchorNode.expanded = LNode.NOT_EXPANDABLE
         }
     }
@@ -1139,8 +1143,9 @@ internal class OverlayHost(val view: PlatformHost, val root: LNode, val env: UiE
         if (entry.properties.modal && !entry.effectivelyHidden) {
             if (entry.properties.cancelTouchesOnOpen) {
                 // A touch in progress below must not stay pressed or keep scrolling under the
-                // finger.
-                view.hostCancelTouches()
+                // finger, except the hold that opened a menu: it goes on to pick from it.
+                val picks = entry.properties.paneKind == PaneKind.Menu && view.hostIsHolding
+                if (!picks) view.hostCancelTouches()
             }
             if (entry.properties.focusPolicy == FocusPolicy.Trap) {
                 val focused = view.hostFocus.focused

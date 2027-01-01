@@ -92,6 +92,9 @@ internal fun PlatformHost.hostCancelFling(node: LNode) {
     cancelFling(node)
 }
 
+internal val PlatformHost.hostIsHolding: Boolean
+    get() = isHolding
+
 internal fun PlatformHost.hostCancelTouches() {
     cancelTouches()
 }
