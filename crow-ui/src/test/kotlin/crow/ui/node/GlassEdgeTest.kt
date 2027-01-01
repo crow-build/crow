@@ -33,11 +33,7 @@ class GlassEdgeTest {
     private fun button(gray: Int, source: String = GlassShaders.LiquidSingle): Bitmap {
         val page = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         page.setPixel(0, 0, Color.rgb(gray, gray, gray))
-        // Robolectric's older Skia: no color qualifier (plain vectors do), sample() for eval().
-        val shader =
-            RuntimeShader(
-                source.replace("layout(color) ", "").replace("content.eval(", "sample(content, ")
-            )
+        val shader = glassShader(source)
         fun set(name: String, vararg v: Float) = shader.setFloatUniform(name, v)
         shader.setInputShader(
             "content",

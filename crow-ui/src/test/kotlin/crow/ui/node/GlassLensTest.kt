@@ -7,7 +7,6 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import crow.signals.getValue
 import crow.signals.setValue
@@ -240,8 +239,7 @@ class GlassLensTest {
     ): Bitmap {
         val source = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
         for (y in 0 until 80) for (x in 0 until 100) source.setPixel(x, y, content(x, y))
-        // Robolectric's older Skia: no color qualifier (plain vectors do), sample() for eval().
-        val shader = RuntimeShader(GlassShaders.Lip.replace("layout(color) ", "").replace("content.eval(", "sample(content, "))
+        val shader = glassShader(GlassShaders.Lip)
         shader.setInputShader(
             "content",
             BitmapShader(source, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP),

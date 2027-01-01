@@ -9,6 +9,7 @@ import crow.gradle.ValidateLocalStagingTask
 import crow.gradle.VerifySiteSnippetFixturesTask
 import crow.gradle.VerifySiteSnippetsTask
 import java.time.Duration
+import org.gradle.api.tasks.testing.logging.TestExceptionFormat
 import org.gradle.api.tasks.bundling.Jar
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.api.tasks.testing.Test
@@ -89,6 +90,8 @@ subprojects {
     // scripts/ci-hang-watchdog.sh to dump every JVM's stack trace before this timeout triggers.
     tasks.withType<Test>().configureEach {
         timeout.set(Duration.ofMinutes(15))
+        // CI keeps only the log: a failure has to say what it expected and what it got.
+        testLogging.exceptionFormat = TestExceptionFormat.FULL
     }
 }
 

@@ -5,7 +5,6 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.RuntimeShader
 import android.graphics.Shader
 import crow.ui.GlassStyle
 import kotlin.math.abs
@@ -42,11 +41,7 @@ class GlassLiftTest {
     private fun middle(source: String, page: Int, flat: Boolean): Int {
         val beneath = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         beneath.setPixel(0, 0, page or (0xFF shl 24))
-        // Robolectric's older Skia: no color qualifier (plain vectors do), sample() for eval().
-        val shader =
-            RuntimeShader(
-                source.replace("layout(color) ", "").replace("content.eval(", "sample(content, ")
-            )
+        val shader = glassShader(source)
         fun set(name: String, vararg v: Float) = shader.setFloatUniform(name, v)
         shader.setInputShader(
             "content",
