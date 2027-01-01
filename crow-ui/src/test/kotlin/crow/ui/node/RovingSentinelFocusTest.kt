@@ -27,6 +27,8 @@ class RovingSentinelFocusTest {
 
         override fun recoverFocusFrom(node: LNode, focusVisible: Boolean): Boolean = false
 
+        override fun focusEdge(first: Boolean, fromKeyboard: Boolean): Boolean = false
+
         override fun onSentinelFocused(fromKeyboard: Boolean): Boolean {
             entries++
             return takesOver

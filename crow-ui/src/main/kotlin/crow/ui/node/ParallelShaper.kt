@@ -25,9 +25,9 @@ import kotlin.concurrent.getOrSet
  * Parallelism only pays off when individual texts miss Minikin's word cache without lock
  * contention. On heterogeneous big.LITTLE Android SoCs, Minikin's global `LayoutCache` lock and
  * slow efficiency cores make parallel shaping slower than inline main-thread shaping, so [workers]
- * defaults to `0`. When [workers] is set above `0` for batches of at least 12 nodes on API 29+,
- * the main thread first times a 4-node probe inline and fans the remainder out to workers only if
- * the probe averaged more than 200 µs per text. Below API 29, shaping falls back to inline
+ * defaults to `0`. When [workers] is set above `0` for batches of at least 12 nodes on API 29+, the
+ * main thread first times a 4-node probe inline and fans the remainder out to workers only if the
+ * probe averaged more than 200 µs per text. Below API 29, shaping falls back to inline
  * `StaticLayout`.
  */
 public object ParallelShaper {

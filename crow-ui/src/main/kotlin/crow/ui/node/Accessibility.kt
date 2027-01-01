@@ -34,11 +34,14 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private val walkSnapshot = SemanticsTree.WalkSnapshot()
     private val entries: HashMap<Int, SemanticsTree.WalkEntry>
         get() = walkSnapshot.entries
+
     private val rootChildren: ArrayList<Int>
         get() = walkSnapshot.rootChildren
+
     /** Native child views stitched into the semantic tree, addressed by sentinel `-(index + 2)`. */
     private val nativeViews: ArrayList<android.view.View>
         get() = walkSnapshot.nativeViews
+
     private var snapshotDirty = true
 
     private var accessibilityFocusedId: Int = UNDEFINED_ID
@@ -192,18 +195,25 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
             AccessibilityNodeInfo.ACTION_COPY ->
                 (node as? TextFieldNode)
                     ?.takeIf { !it.isPassword }
-                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.copy, ChangeOrigin.Person) }
-                    ?: false
+                    ?.let {
+                        host.contextMenuActionWithOrigin(it, android.R.id.copy, ChangeOrigin.Person)
+                    } ?: false
             AccessibilityNodeInfo.ACTION_CUT ->
                 (node as? TextFieldNode)
                     ?.takeIf { !it.isPassword && it.isEnabled }
-                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.cut, ChangeOrigin.Person) }
-                    ?: false
+                    ?.let {
+                        host.contextMenuActionWithOrigin(it, android.R.id.cut, ChangeOrigin.Person)
+                    } ?: false
             AccessibilityNodeInfo.ACTION_PASTE ->
                 (node as? TextFieldNode)
                     ?.takeIf { it.isEnabled }
-                    ?.let { host.contextMenuActionWithOrigin(it, android.R.id.paste, ChangeOrigin.Person) }
-                    ?: false
+                    ?.let {
+                        host.contextMenuActionWithOrigin(
+                            it,
+                            android.R.id.paste,
+                            ChangeOrigin.Person,
+                        )
+                    } ?: false
             else -> {
                 val a = node.semanticsActions?.firstOrNull { it.id == action } ?: return false
                 if (!node.isEnabled || !a.isAvailable()) return false
@@ -1012,7 +1022,9 @@ internal class NodeAccessibilityProvider(private val host: CrowView) : Accessibi
     private fun entryContentDescription(entry: SemanticsTree.WalkEntry): String? {
         val node = entry.node
         if (node.contentDescription != null) return node.contentDescription
-        SemanticsTree.resolveFieldLabel(node)?.let { return it }
+        SemanticsTree.resolveFieldLabel(node)?.let {
+            return it
+        }
         // Only fall back to merged child image descriptions when there is no text, so TalkBack
         // doesn't suppress a button's text label in favor of an accompanying icon's description.
         if (entry.mergedText == null) return entry.mergedDescription

@@ -87,7 +87,9 @@ internal class NodeAnimator(private val node: LNode) : NodeMotion {
         }
         var started = alpha.headTo(targetAlpha, alphaSpring, threshold = 1f / 512)
         started = scale.headTo(targetScale, spatialSpring, threshold = 1f / 2048) or started
-        started = tx.headTo(x, spatialSpring, threshold = 0.25f) or started // px: a quarter pixel is invisible
+        started =
+            tx.headTo(x, spatialSpring, threshold = 0.25f) or
+                started // px: a quarter pixel is invisible
         started = ty.headTo(y, spatialSpring, threshold = 0.25f) or started
         if (started) NodeAnimations.add(this)
     }

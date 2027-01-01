@@ -26,6 +26,9 @@ internal interface RovingGroupDelegate {
      * target into view and focusing it once placed.
      */
     fun onSentinelFocused(fromKeyboard: Boolean): Boolean
+
+    /** Focuses the group's first or last enabled item; `false` when it has none. */
+    fun focusEdge(first: Boolean, fromKeyboard: Boolean): Boolean
 }
 
 /**

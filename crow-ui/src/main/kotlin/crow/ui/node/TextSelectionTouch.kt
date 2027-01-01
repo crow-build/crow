@@ -15,8 +15,8 @@ import android.view.Menu
 import android.view.MenuItem
 import android.view.View
 import android.widget.Magnifier
-import crow.ui.ChangeOrigin
 import crow.signals.flush
+import crow.ui.ChangeOrigin
 import crow.ui.withChangeOrigin
 import kotlin.math.hypot
 
@@ -207,7 +207,9 @@ internal class TextSelectionTouch(private val view: CrowView) {
         return true
     }
 
-    /** Selects all of [node]'s text and offers the menu: a long press without a finger (TalkBack). */
+    /**
+     * Selects all of [node]'s text and offers the menu: a long press without a finger (TalkBack).
+     */
     fun selectNode(selection: TextSelectionController, node: TextNode): Boolean {
         val from = TextSelectionController.End(node, 0)
         val to = TextSelectionController.End(node, node.text.length)
@@ -277,7 +279,11 @@ internal class TextSelectionTouch(private val view: CrowView) {
     }
 
     /** Shows the line being pointed at above the finger that covers it. */
-    private fun magnify(selection: TextSelectionController, at: TextSelectionController.End, x: Float) {
+    private fun magnify(
+        selection: TextSelectionController,
+        at: TextSelectionController.End,
+        x: Float,
+    ) {
         if (Build.VERSION.SDK_INT < 28 || !view.isHardwareAccelerated) return
         if (!selection.isActive) return
         val glass =
@@ -308,7 +314,9 @@ internal class TextSelectionTouch(private val view: CrowView) {
         return null
     }
 
-    /** How far to scroll this frame: faster the nearer the finger is to the edge, 0 away from it. */
+    /**
+     * How far to scroll this frame: faster the nearer the finger is to the edge, 0 away from it.
+     */
     private fun edgeScroll(): Int {
         val scroller = scroller() ?: return 0
         val pos = IntArray(2)
@@ -316,8 +324,7 @@ internal class TextSelectionTouch(private val view: CrowView) {
         val list = scroller as? LazyListNode
         // Content padding is where a list's bars are, which cover the text just as its edge does.
         val top = maxOf(pos[1], 0) + (list?.padTop ?: 0)
-        val bottom =
-            minOf(pos[1] + scroller.measuredHeight, view.height) - (list?.padBottom ?: 0)
+        val bottom = minOf(pos[1] + scroller.measuredHeight, view.height) - (list?.padBottom ?: 0)
         val zone = EDGE_DP * density
         val by =
             when {

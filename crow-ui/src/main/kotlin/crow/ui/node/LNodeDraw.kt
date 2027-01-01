@@ -930,7 +930,9 @@ internal fun LNode.drawBeneathChild(
                 if (c === stop) break
                 val cx = sx + c.x
                 val cy = sy + c.y
-                if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+                if (
+                    c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated
+                ) {
                     // Any glass-containing sibling (replayed or culled) depends on geometry and
                     // layer visibility, so layer-only updates must still re-record the backdrop.
                     drewInline = true
@@ -950,12 +952,11 @@ internal fun LNode.drawBeneathChild(
 }
 
 /**
- * Whether this node or any descendant can paint inside the backdrop rectangle
- * `[clipL, clipT, clipR, clipB]` (in root coordinates), given layout origin `([ox], [oy])`.
- * Conservative: returns `true` for any custom draw lambda, non-translation layer transform, or
- * shadow/blur/shader effect that may paint outside layout bounds. Lets [drawBeneathChild] skip
- * replaying disjoint glass-containing siblings (e.g. a top bar when recording a bottom bar's
- * backdrop).
+ * Whether this node or any descendant can paint inside the backdrop rectangle `[clipL, clipT,
+ * clipR, clipB]` (in root coordinates), given layout origin `([ox], [oy])`. Conservative: returns
+ * `true` for any custom draw lambda, non-translation layer transform, or shadow/blur/shader effect
+ * that may paint outside layout bounds. Lets [drawBeneathChild] skip replaying disjoint
+ * glass-containing siblings (e.g. a top bar when recording a bottom bar's backdrop).
  */
 private fun LNode.intersectsBackdrop(
     ox: Float,
@@ -1022,7 +1023,8 @@ private fun LNode.intersectsBackdrop(
 @TargetApi(29)
 private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
     if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
-    // Seen through clear glass the glass inside draws as it is: not the recording that frost shares.
+    // Seen through clear glass the glass inside draws as it is: not the recording that frost
+    // shares.
     if (GlassSurface.replayingLive) return draw(canvas, ox, oy)
     val e = ext()
     val r =
@@ -1067,7 +1069,13 @@ private fun LNode.drawEntry(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, en
 }
 
 /** Draws a background after the node's first one (see [StackedPaint]). */
-private fun LNode.fillStacked(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, fill: StackedPaint) {
+private fun LNode.fillStacked(
+    canvas: Canvas,
+    ox: Float,
+    oy: Float,
+    e: NodeExt,
+    fill: StackedPaint,
+) {
     val brush = fill.brush
     if (brush == null && fill.color == 0) return
     val paint = backgroundPaint
@@ -1075,7 +1083,8 @@ private fun LNode.fillStacked(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, 
     val top = oy + stageTop(e, fill.stage)
     val w = ox + stageRight(e, fill.stage) - left
     val h = oy + stageBottom(e, fill.stage) - top
-    if (brush != null) crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
+    if (brush != null)
+        crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
     else paint.color = fill.color
     // Local coordinates, as for the first background: a brush starts at the box's corner.
     val count = canvas.save()
@@ -1243,8 +1252,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                         val sx = ox - childScrollOffsetX
                         val sy = oy - (if (offsetsChildrenY) scrollY else 0)
                         scrollClipActive = true
-                        scrollClipTop =
-                            if (prevClipActive) max(prevClipTop, boxTop) else boxTop
+                        scrollClipTop = if (prevClipActive) max(prevClipTop, boxTop) else boxTop
                         scrollClipBottom =
                             if (prevClipActive) min(prevClipBottom, boxTop + boxH)
                             else boxTop + boxH

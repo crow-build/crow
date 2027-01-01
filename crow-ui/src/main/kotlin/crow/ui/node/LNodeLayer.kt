@@ -112,8 +112,8 @@ internal val LNode.isLayerInvisible: Boolean
 
 /**
  * Not drawn, though everything else about the node goes on as before: its place in the layout, its
- * focus and semantics. An overlay that takes its anchor's place ([crow.ui.OverlayPlacement]) sets it
- * on the anchor meanwhile; unlike a layer alpha of 0, it leaves the app's own alpha alone.
+ * focus and semantics. An overlay that takes its anchor's place ([crow.ui.OverlayPlacement]) sets
+ * it on the anchor meanwhile; unlike a layer alpha of 0, it leaves the app's own alpha alone.
  */
 internal var LNode.isConcealed: Boolean
     get() = extOrNull?.concealed ?: false
@@ -368,7 +368,9 @@ internal fun LNode.layerDrawTransform(out: FloatArray): Boolean {
     return e.layerRotationX != 0f || e.layerRotationY != 0f
 }
 
-/** Something drawn at its stage of the modifier chain, over the node's own background or under it. */
+/**
+ * Something drawn at its stage of the modifier chain, over the node's own background or under it.
+ */
 internal sealed class DrawEntry(
     @JvmField var stage: Int,
     @JvmField val belowBackground: Boolean,

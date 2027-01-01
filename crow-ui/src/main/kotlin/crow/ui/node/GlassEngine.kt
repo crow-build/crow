@@ -235,8 +235,8 @@ internal class GlassSurface(
      * The lens layer's own padding (Android 13+, not an edge): room for swelling, a lens reaching
      * past the far side and an arrow, never the blur's. The backdrop and the blur need [margin]
      * (they sample past the edge); the lens samples inward only, so its offscreen layer is the
-     * shapes plus this. A bar padded by its blur radius was ~1.6x the pixels, a small round
-     * button ~2.2x, filled every frame (docs/benchmarks/GLASS.md).
+     * shapes plus this. A bar padded by its blur radius was ~1.6x the pixels, a small round button
+     * ~2.2x, filled every frame (docs/benchmarks/GLASS.md).
      */
     private var lensMargin = 0
     private var contentShift = -1
@@ -454,10 +454,7 @@ internal class GlassSurface(
         val h = node.measuredHeight
         val wasActive = active
         active =
-            !drawnByGroup &&
-                w > 0 &&
-                h > 0 &&
-                node.visibleRoot(includeMargins = true)?.host != null
+            !drawnByGroup && w > 0 && h > 0 && node.visibleRoot(includeMargins = true)?.host != null
         if (!active) return false
         if (!wasActive) {
             // Waking from dormant/hidden: HWUI may have discarded offscreen RenderNode display
@@ -495,8 +492,7 @@ internal class GlassSurface(
         }
         margin = computeMargin(w, h) // after the arrow: it may reach out of the node
         lensMargin =
-            if (edge != EDGE_NONE || Build.VERSION.SDK_INT < 33) margin
-            else computeLensMargin(w, h)
+            if (edge != EDGE_NONE || Build.VERSION.SDK_INT < 33) margin else computeLensMargin(w, h)
         var shapeMoving = updateShapes(w, h, dt) or arrowChanged
         shapeMoving = press.step(dt) or shapeMoving
         shapeMoving = pullX.step(dt, 300f, 0.6f) or shapeMoving
@@ -545,9 +541,9 @@ internal class GlassSurface(
      * The second pass: records the backdrop only when the tree's content changed since the last one
      * ([generation]) or the surface's size did (never for the light or a highlight alone), then the
      * effect and the shadow if they changed. When every sibling drawn into the backdrop is already
-     * a hardware layer and only layers updated ([structGen] unchanged and the surface did not move),
-     * HWUI picks up the updated layer display lists by reference without re-recording the backdrop.
-     * Returns whether what's beneath or the shapes changed.
+     * a hardware layer and only layers updated ([structGen] unchanged and the surface did not
+     * move), HWUI picks up the updated layer display lists by reference without re-recording the
+     * backdrop. Returns whether what's beneath or the shapes changed.
      */
     fun render(generation: Long, structGen: Long = generation): Boolean {
         if (!active) return false
@@ -626,9 +622,11 @@ internal class GlassSurface(
 
     private fun computeMargin(w: Int, h: Int): Int {
         // The backdrop and the blur sample past the edge by the blur's radius.
-        // The scattered light comes from further out: a bright thing nearing the glass already glows
+        // The scattered light comes from further out: a bright thing nearing the glass already
+        // glows
         // in it. That room is only ever drawn at the haze's low resolution.
-        val wide = if (scatters) max(style.blur.value, style.diffusionRadius.value) else style.blur.value
+        val wide =
+            if (scatters) max(style.blur.value, style.diffusionRadius.value) else style.blur.value
         val blur = ceil(wide * density).toInt()
         return max(blur + arrowTip(w, h) + 1, computeLensMargin(w, h))
     }
@@ -867,12 +865,8 @@ internal class GlassSurface(
         val shift = m - lm
         val cw = w + 2 * lm
         val ch = h + 2 * lm
-        val blurMissing =
-            scale > 0f &&
-                (blurred as RenderNode?)?.hasDisplayList() != true
-        val hazeMissing =
-            scatters &&
-                (haze as RenderNode?)?.hasDisplayList() != true
+        val blurMissing = scale > 0f && (blurred as RenderNode?)?.hasDisplayList() != true
+        val hazeMissing = scatters && (haze as RenderNode?)?.hasDisplayList() != true
         if (
             contentW != cw ||
                 contentH != ch ||
@@ -894,8 +888,7 @@ internal class GlassSurface(
                 // This node blurs the scaled-down backdrop at that size. No layer around it: a
                 // wrapper costs a render pass and saves nothing (docs/benchmarks/GLASS.md).
                 val small =
-                    (blurred as RenderNode?)
-                        ?: RenderNode("crow-glass-blur").also { blurred = it }
+                    (blurred as RenderNode?) ?: RenderNode("crow-glass-blur").also { blurred = it }
                 small.setPosition(0, 0, ceil(bw * scale).toInt(), ceil(bh * scale).toInt())
                 small.setRenderEffect(GlassEffects.blur(style, density, scale))
                 val sr = small.beginRecording()
@@ -923,8 +916,8 @@ internal class GlassSurface(
     }
 
     /**
-     * The backdrop scattered wide ([GlassStyle.diffusion]), in its own small layer: an eighth of the
-     * resolution loses nothing under a blur this wide and costs next to nothing. Drawn over the
+     * The backdrop scattered wide ([GlassStyle.diffusion]), in its own small layer: an eighth of
+     * the resolution loses nothing under a blur this wide and costs next to nothing. Drawn over the
      * sharper picture, its opacity is how much of the light scatters.
      */
     @TargetApi(31)
@@ -1056,8 +1049,7 @@ internal class GlassSurface(
             // Its own node, re-recorded alone (a paint shader's uniforms are captured when it's
             // recorded): a moving shape doesn't re-record the glass node, nor its backdrop.
             val sn =
-                (shadowNode as RenderNode?)
-                    ?: GlassEffects.newShadowNode().also { shadowNode = it }
+                (shadowNode as RenderNode?) ?: GlassEffects.newShadowNode().also { shadowNode = it }
             // Exactly as big as the shadow: the renderer's damage tracking follows a node's bounds.
             val l = kotlin.math.floor(shadowBounds.left)
             val t = kotlin.math.floor(shadowBounds.top)
@@ -1187,7 +1179,10 @@ internal class GlassSurface(
                 Shape.Rectangle -> 0f
                 Shape.Circle -> half
                 is Shape.Rounded ->
-                    min(max(max(s.topStart, s.topEnd), max(s.bottomStart, s.bottomEnd)) * density, half)
+                    min(
+                        max(max(s.topStart, s.topEnd), max(s.bottomStart, s.bottomEnd)) * density,
+                        half,
+                    )
             }
         }
 
@@ -1399,10 +1394,11 @@ internal class GlassSurface(
     // Android 12 and software canvases have no lens shader. Overlay picks up the destination
     // color without a readback. Cache the gradient across backdrop-only changes.
     private class FallbackRim {
-        private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            xfermode = PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
-        }
+        private val paint =
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                xfermode = PorterDuffXfermode(PorterDuff.Mode.OVERLAY)
+            }
         private var left = 0f
         private var width = 0f
         private var height = 0f
@@ -1418,7 +1414,10 @@ internal class GlassSurface(
                 val clear = rim and 0x00FFFFFF
                 paint.shader =
                     LinearGradient(
-                        x, 0f, x + w, 0f,
+                        x,
+                        0f,
+                        x + w,
+                        0f,
                         intArrayOf(clear, clear, rim, rim, clear, clear),
                         floatArrayOf(0f, fade * 0.2f, fade, 1f - fade, 1f - fade * 0.2f, 1f),
                         Shader.TileMode.CLAMP,
@@ -1620,7 +1619,8 @@ internal object GlassEffects {
         val m = surface.margin.toFloat() - shift
         val a = surface.arrow
         if (surface.hasArrow) {
-            // Its sides go on into the body, as deep as the arrow is tall: ended on the body's edge,
+            // Its sides go on into the body, as deep as the arrow is tall: ended on the body's
+            // edge,
             // the base would be an edge of its own there, with a rim across the joint.
             rs.setFloatUniform(
                 "arrowA",
@@ -2038,7 +2038,9 @@ internal object GlassShaders {
     @TargetApi(33)
     fun obtain(): RuntimeShader = (ready.poll() as RuntimeShader?) ?: RuntimeShader(Liquid)
 
-    /** A compiled single-shape fast-path lens shader (no shape loop, arrow, dispersion, or touch). */
+    /**
+     * A compiled single-shape fast-path lens shader (no shape loop, arrow, dispersion, or touch).
+     */
     @TargetApi(33)
     fun obtainSingle(): RuntimeShader =
         (readySingle.poll() as RuntimeShader?) ?: RuntimeShader(LiquidSingle)
@@ -2159,7 +2161,8 @@ half3 rimLight(float2 n, float2 direction, half3 backdrop) {
 """
 
     const val Liquid: String =
-        Field + Rim +
+        Field +
+            Rim +
             """
 uniform shader content;
 
@@ -2273,12 +2276,12 @@ float3 sdgShape(float2 p, float4 rect, float4 r, float corner) {
 """
 
     /**
-     * Clear glass whose edge is a lip ([crow.ui.GlassRefraction.Outward]): within `band` of the edge
-     * it shows what lies further out. The reach rises from nothing at the edge to `amount` halfway
-     * and falls back to nothing where the flat middle begins, so an edge beneath it appears twice,
-     * folded, before the picture straightens. The light splits into a spectrum, red reaching least
-     * and blue most, and slides along the edge as it does: seven samples, three for each color, so
-     * the colors run into each other instead of doubling the picture.
+     * Clear glass whose edge is a lip ([crow.ui.GlassRefraction.Outward]): within `band` of the
+     * edge it shows what lies further out. The reach rises from nothing at the edge to `amount`
+     * halfway and falls back to nothing where the flat middle begins, so an edge beneath it appears
+     * twice, folded, before the picture straightens. The light splits into a spectrum, red reaching
+     * least and blue most, and slides along the edge as it does: seven samples, three for each
+     * color, so the colors run into each other instead of doubling the picture.
      */
     const val Lip: String =
         Rim +

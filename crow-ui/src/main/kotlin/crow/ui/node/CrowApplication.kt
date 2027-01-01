@@ -6,8 +6,8 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.os.Build
-import android.os.Looper
 import android.os.Bundle
+import android.os.Looper
 import crow.runtime.MemoryPressure
 import crow.runtime.ProcessHost
 import crow.runtime.ProcessKey

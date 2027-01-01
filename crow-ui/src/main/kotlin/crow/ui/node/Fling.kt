@@ -71,8 +71,8 @@ internal class Fling(context: Context) {
         val a = (low + high) / 2f
         position = (bezier(a, DISTANCE_1, DISTANCE_2) * distance).roundToInt()
         speed =
-            slope(a, DISTANCE_1, DISTANCE_2) / slope(a, TIME_1, TIME_2) * abs(distance) /
-                duration * 1000f
+            slope(a, DISTANCE_1, DISTANCE_2) / slope(a, TIME_1, TIME_2) * abs(distance) / duration *
+                1000f
         return true
     }
 

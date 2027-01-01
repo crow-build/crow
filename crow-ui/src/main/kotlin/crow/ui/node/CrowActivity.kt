@@ -242,8 +242,7 @@ public abstract class CrowActivity : Activity() {
         val tapToken =
             intent?.getStringExtra(EXTRA_NOTIFICATION_TAP_TOKEN)?.takeIf { it.isNotBlank() }
         val shortcutId = intent?.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
-        val fromHistory =
-            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         val shareToken = intent?.getStringExtra(EXTRA_SHARE_TOKEN)?.takeIf { it.isNotBlank() }
         if (shareToken != null && !fromHistory && savedInstanceState == null) {
             processHost?.deliverShareToken(shareToken)
@@ -423,8 +422,7 @@ public abstract class CrowActivity : Activity() {
     @Deprecated("Forwarding back to Crow on APIs without OnBackInvokedCallback")
     override fun onBackPressed() {
         if (
-            ::hostView.isInitialized &&
-                hostView.dispatchBackWithOrigin(crow.ui.ChangeOrigin.Person)
+            ::hostView.isInitialized && hostView.dispatchBackWithOrigin(crow.ui.ChangeOrigin.Person)
         )
             return
         @Suppress("DEPRECATION") super.onBackPressed()
@@ -819,7 +817,9 @@ public abstract class CrowActivity : Activity() {
         runCatching { reportFullyDrawn() }
     }
 
-    /** Reports right after the first frame that is drawn from now on and not hidden by the splash. */
+    /**
+     * Reports right after the first frame that is drawn from now on and not hidden by the splash.
+     */
     private fun reportFullyDrawnAfterNextFrame() {
         if (fullyDrawnReported || fullyDrawnListener != null || !::hostView.isInitialized) return
         var drawn = false
@@ -832,7 +832,8 @@ public abstract class CrowActivity : Activity() {
                     mainHandler.postAtFrontOfQueue {
                         removeFullyDrawnListener()
                         // The condition may have been withdrawn or turned false since.
-                        if (!isDestroyed && androidHost.window.isFullyDrawn.peek()) reportFullyDrawnOnce()
+                        if (!isDestroyed && androidHost.window.isFullyDrawn.peek())
+                            reportFullyDrawnOnce()
                     }
                 }
             }
@@ -1327,8 +1328,8 @@ internal class AndroidAppHost(
 
     /**
      * Holds [uri] for every handler that subscribes before the main looper's next turn, which
-     * covers the whole first mount: an app may register several handlers (a release one and a
-     * debug one, say), and each must see the launch link, not only the first.
+     * covers the whole first mount: an app may register several handlers (a release one and a debug
+     * one, say), and each must see the launch link, not only the first.
      */
     private fun bufferDeepLink(uri: String) {
         pendingColdDeepLink = uri

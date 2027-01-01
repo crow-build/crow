@@ -22,7 +22,6 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Framework
 
-- Opening a closed menu with the arrow keys on its trigger needs a core seam (ignored repro tests in `LensRovingFocusTest` and `Material3RovingFocusTest`).
 - `TextField`: check the input-method matrix on devices.
 - Splash: deep-link launches and API 26–30 recordings ([SPLASH.md](benchmarks/SPLASH.md)).
 - Headless: `delay()` on the virtual clock.

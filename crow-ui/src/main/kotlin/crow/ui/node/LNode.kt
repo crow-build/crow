@@ -1841,9 +1841,9 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     /**
      * Marks the chunk holding [child] dirty when its parent (whose ext is [pe]) draws its children
-     * in chunks. A parent can be both a layer and chunked: re-recording the
-     * layer replays every clean chunk as it was, so the child's own chunk must be marked too, or a
-     * child that moved or redrew stays where and as it was first recorded.
+     * in chunks. A parent can be both a layer and chunked: re-recording the layer replays every
+     * clean chunk as it was, so the child's own chunk must be marked too, or a child that moved or
+     * redrew stays where and as it was first recorded.
      */
     private fun markChunkDirty(pe: NodeExt, child: LNode) {
         val dirty = pe.chunkDirty ?: return

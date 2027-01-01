@@ -32,7 +32,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -498,14 +497,11 @@ class LensRovingFocusTest {
             }
     }
 
-    @Ignore(
-        "Core gap: AnchorRef has no trigger-side menu open seam (e.g. Modifier.menuTrigger) to " +
-            "intercept ArrowDown/ArrowUp on a closed trigger and open Menu at the first/last item."
-    )
     @Test
     fun lensMenuTriggerArrowDownOpensFirstAndArrowUpOpensLast() {
         var open by signal(false)
         val anchorRef = AnchorRef()
+        val firstInteraction = Interaction()
         val lastInteraction = Interaction()
         headless(widthDp = 360, heightDp = 300) {
                 LensTheme {
@@ -514,7 +510,11 @@ class LensRovingFocusTest {
                             Text("Actions")
                         }
                         Menu(open = open, anchor = anchorRef, onDismissRequest = { open = false }) {
-                            MenuItem(label = "First", onClick = {})
+                            MenuItem(
+                                label = "First",
+                                onClick = {},
+                                interaction = firstInteraction,
+                            )
                             MenuItem(
                                 label = "Last",
                                 onClick = {},
@@ -527,8 +527,15 @@ class LensRovingFocusTest {
             .use { app ->
                 app.key(KeyEvent.KEYCODE_TAB)
                 app.key(KeyEvent.KEYCODE_DPAD_UP)
+                app.settle()
                 assertTrue(open)
                 assertTrue(lastInteraction.has(Interaction.FOCUS_VISIBLE))
+                open = false
+                app.settle()
+                app.key(KeyEvent.KEYCODE_DPAD_DOWN)
+                app.settle()
+                assertTrue(open, "focus came back to the button")
+                assertTrue(firstInteraction.has(Interaction.FOCUS_VISIBLE))
             }
     }
 }

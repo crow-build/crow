@@ -65,8 +65,9 @@ internal class OverlayEntryNode : LNode(BOX) {
 }
 
 /**
- * Draws the anchor an overlay stands in for ([isConcealed]) over that overlay, so an icon fades into
- * the menu its button became. Its glass isn't drawn: the overlay's own glass starts in its shape.
+ * Draws the anchor an overlay stands in for ([isConcealed]) over that overlay, so an icon fades
+ * into the menu its button became. Its glass isn't drawn: the overlay's own glass starts in its
+ * shape.
  */
 internal class AnchorGhostNode(private val anchor: () -> LNode?) : LNode(BOX) {
     /** Takes the anchor's size, so its layer is no bigger than what it shows. */
@@ -97,7 +98,8 @@ internal fun LNode.drawnCornerRadius(): Float {
         val r = radiiScratch.max()
         if (r > 0f || n.background != 0) return r
         val only = n.singleShownChild() ?: return 0f
-        if (only.measuredWidth != n.measuredWidth || only.measuredHeight != n.measuredHeight) return 0f
+        if (only.measuredWidth != n.measuredWidth || only.measuredHeight != n.measuredHeight)
+            return 0f
         n = only
     }
 }

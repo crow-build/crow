@@ -22,7 +22,6 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -471,10 +470,6 @@ class Material3RovingFocusTest {
             }
     }
 
-    @Ignore(
-        "Core gap: AnchorRef has no trigger-side menu open seam (e.g. Modifier.menuTrigger) to " +
-            "intercept ArrowDown/ArrowUp on a closed trigger and open DropdownMenu at first/last item."
-    )
     @Test
     fun dropdownMenuTriggerArrowDownOpensFirstItem() {
         var expanded by signal(false)
@@ -483,7 +478,10 @@ class Material3RovingFocusTest {
         headless(widthDp = 360, heightDp = 300) {
                 MaterialTheme {
                     Column(Modifier.fillMaxSize().padding(16.dp)) {
-                        Button(onClick = { expanded = true }, modifier = Modifier.anchor(anchorRef)) {
+                        Button(
+                            onClick = { expanded = true },
+                            modifier = Modifier.anchor(anchorRef),
+                        ) {
                             Text("More")
                         }
                         DropdownMenu(

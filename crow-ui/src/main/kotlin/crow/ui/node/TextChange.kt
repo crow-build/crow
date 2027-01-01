@@ -116,7 +116,13 @@ internal class TextChange(
         var changes = 0
         for (i in to.indices) {
             val cell = to[i]
-            val source = pairs[i].takeIf { it >= 0 }?.let { taken[it] = true; live[it] }
+            val source =
+                pairs[i]
+                    .takeIf { it >= 0 }
+                    ?.let {
+                        taken[it] = true
+                        live[it]
+                    }
             val same = source != null && from[pairs[i]].text == cell.text
             if (source != null && (same || source.shown.value < READABLE || source.isFresh())) {
                 // Unchanged, or changed a moment ago: a value that changes every frame swaps its
@@ -146,7 +152,10 @@ internal class TextChange(
             if (taken[i]) continue
             // Nothing takes its place: it goes along with the neighbour that stays.
             var shift = 0f
-            for (j in to.indices) if (pairs[j] > i) { shift = moved[j]; break }
+            for (j in to.indices) if (pairs[j] > i) {
+                shift = moved[j]
+                break
+            }
             val delay = min(changes++ * STAGGER_NANOS, MAX_STAGGER_NANOS)
             leave(live[i], live[i].x.value + shift, up, delay)
         }
@@ -324,7 +333,8 @@ internal class TextChange(
         }
 
         private fun advance(paint: Paint, text: String, at: Int): Float =
-            if (at == 0) 0f else paint.getRunAdvance(text, 0, text.length, 0, text.length, false, at)
+            if (at == 0) 0f
+            else paint.getRunAdvance(text, 0, text.length, 0, text.length, false, at)
 
         /** One line that reads left to right throughout (numbers do, in every script). */
         private fun fits(text: String, rtl: Boolean): Boolean {
@@ -388,8 +398,8 @@ internal class TextChange(
         }
 
         /**
-         * For each character, its place in the number it belongs to: 0 for ones, 1 for tens, -1
-         * for tenths; a mark has the place of the digit on its left. [NO_PLACE] outside numbers.
+         * For each character, its place in the number it belongs to: 0 for ones, 1 for tens, -1 for
+         * tenths; a mark has the place of the digit on its left. [NO_PLACE] outside numbers.
          */
         internal fun places(text: String): IntArray {
             val out = IntArray(text.length) { NO_PLACE }
@@ -419,7 +429,8 @@ internal class TextChange(
         private fun cost(a: Cell, b: Cell): Int {
             if (a.place != b.place) return NEVER
             if (a.text == b.text) return 0
-            if (a.place == NO_PLACE) return if (a.text.isBlank() || b.text.isBlank()) NEVER else LETTER
+            if (a.place == NO_PLACE)
+                return if (a.text.isBlank() || b.text.isBlank()) NEVER else LETTER
             return if (a.text[0].isDigit() && b.text[0].isDigit()) DIGIT else NEVER
         }
 

@@ -1324,6 +1324,18 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         return root?.search()
     }
 
+    private fun openWithArrow(button: LNode, last: Boolean): Boolean {
+        val click = button.onClick ?: return false
+        if (!button.opensMenu || !button.isEnabled || button.expanded != LNode.COLLAPSED)
+            return false
+        withChangeOrigin(ChangeOrigin.Person) { button.invokeClickHandler(click) }
+        flush()
+        fun LNode.items(): RovingGroupDelegate? =
+            rovingContainer ?: children?.firstNotNullOfOrNull { it.items() }
+        openMenu()?.items()?.focusEdge(first = !last, fromKeyboard = true)
+        return true
+    }
+
     /** A drag on an overlay that has nothing to scroll doesn't scroll the screen beneath it. */
     private fun keepDragsInOverlay(root: LNode, x: Int, y: Int) {
         if (horizontalScrollTarget == null && verticalScrollTarget == null && drag2DTarget == null)
@@ -3288,6 +3300,15 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             return true
         }
         when (keyCode) {
+            // An arrow on a menu's button opens it, with the first or the last item focused.
+            KeyEvent.KEYCODE_DPAD_DOWN,
+            KeyEvent.KEYCODE_DPAD_UP ->
+                if (
+                    focused != null &&
+                        event.hasNoModifiers() &&
+                        openWithArrow(focused, last = keyCode == KeyEvent.KEYCODE_DPAD_UP)
+                )
+                    return true
             // Tab from anywhere (a text field handles its own in editKey).
             KeyEvent.KEYCODE_TAB ->
                 if (event.hasNoModifiers() || event.isShiftPressed) {
