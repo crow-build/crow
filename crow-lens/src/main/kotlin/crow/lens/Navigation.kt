@@ -1,5 +1,6 @@
 package crow.lens
 
+import crow.runtime.LocalAppHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
@@ -21,12 +22,12 @@ import crow.ui.ScrollBehavior
 import crow.ui.ScrollEdge
 import crow.ui.SheetBase
 import crow.ui.SheetDetent
+import crow.ui.SheetScrim
 import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.WindowInsetsType
 import crow.ui.align
 import crow.ui.background
-import crow.ui.clip
 import crow.ui.clipInsets
 import crow.ui.collapsible
 import crow.ui.displayDensity
@@ -153,11 +154,15 @@ public fun NavigationBar(
 
 private val SheetMaxWidth = 640.dp
 
+/** How far a sheet stays from the window's edges. */
+private val SheetInset = 8.dp
+
 /**
- * Tactile Lens bottom sheet: a floating frosted Liquid Glass panel inset from the window's edges
- * with a centered grabber that transitions smoothly to a solid Zinc surface at full expansion.
- * Built strictly on core's headless [SheetBase] (drag physics, detents, nested scroll handoff,
- * predictive back, and scrim dismissal).
+ * Tactile Lens bottom sheet: a floating frosted Liquid Glass card inset from the window's edges, a
+ * whole one with all four corners (concentric with the display's) at every detent, with a centered
+ * grabber. It turns smoothly into a solid surface at full expansion. Built strictly on core's
+ * headless [SheetBase] (drag physics, detents, nested scroll handoff, predictive back, and scrim
+ * dismissal).
  *
  * [content] stops above the navigation bar. With [edgeToEdge] it reaches the panel's bottom edge
  * instead, for a list that scrolls under the bar: give that list
@@ -175,29 +180,61 @@ public fun Sheet(
     @Once content: @Ui () -> Unit,
 ) {
     val shape = RoundedCornerShape(LensRadius.sheet)
+    val density = displayDensity()
+    val corners = LocalAppHost.current?.config?.displayCorners
+    // Concentric with the display where that has rounder corners than the sheet's own.
+    val radius = derived {
+        val display = corners?.value?.let { maxOf(it.bottomStart, it.bottomEnd) } ?: 0f
+        maxOf(
+            LensRadius.sheet.value,
+            LensRadius.concentric((display / density).dp, SheetInset).value,
+        ) * density
+    }
     SheetBase(
         state,
         onDismissRequest,
         Modifier.align(Alignment.TopCenter).widthIn(max = SheetMaxWidth),
+        // The glass already sets the sheet apart; on a dark page a light dim would not show.
+        scrim = { SheetScrim(state, if (Lens.colors.dark) 0x52000000 else 0x33000000) },
     ) {
-        Box(Modifier.fillMaxSize().padding(start = 8.dp, end = 8.dp, bottom = 8.dp)) {
+        Box(
+            Modifier.fillMaxSize()
+                .padding(start = SheetInset, end = SheetInset, bottom = SheetInset)
+        ) {
+            val height = signal(0)
             // Liquid Glass at partial detents (sibling outside the content clip so its drop shadow
             // isn't clipped); fades to 0 alpha at full expansion so GlassSurface shuts off behind
             // the solid card.
             Box(
                 Modifier.fillMaxSize()
+                    .onSizeChanged { _, h -> height.value = h }
                     .glass(
                         { if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel },
                         shape,
+                        morph = {
+                            // A whole card at any height, not one cut off by the window's edge.
+                            val full = height.value.toFloat()
+                            val cut = state.overhang
+                            if (full > cut) {
+                                scaleY = (full - cut) / full
+                                translationY = -cut / 2f
+                            }
+                            cornerRadius = radius.value
+                        },
                     )
                     .graphicsLayer { alpha = 1f - state.expansion }
             )
             // Clipped to its shape (content scrolls under the rounded edges, not past them).
-            Box(Modifier.fillMaxSize().clip(shape)) {
+            Box(
+                Modifier.fillMaxSize().clipInsets {
+                    bottom = state.overhang
+                    cornerRadius = radius.value
+                }
+            ) {
                 // Solid as it nears the top: glass at partial heights, a card when full.
                 Box(
                     Modifier.fillMaxSize()
-                        .background(Lens.colors.secondaryGroupedBackground, shape)
+                        .background(Lens.colors.secondaryGroupedBackground)
                         .graphicsLayer { alpha = state.expansion }
                 )
                 Column(Modifier.fillMaxSize()) {

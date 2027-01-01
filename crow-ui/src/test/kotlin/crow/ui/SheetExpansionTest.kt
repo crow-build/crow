@@ -2,6 +2,7 @@ package crow.ui
 
 import crow.ui.test.headless
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -39,5 +40,30 @@ class SheetExpansionTest {
         val both = listOf(SheetDetent.Medium, SheetDetent.Large)
         assertEquals(0f, expansionAtRest(both, SheetDetent.Medium))
         assertEquals(1f, expansionAtRest(both, SheetDetent.Large))
+    }
+
+    @Test
+    fun whatHangsBelowTheWindowIsTheWayToTheHighestDetent() {
+        val state = SheetState(listOf(SheetDetent.Medium, SheetDetent.Large))
+        headless(widthDp = 400, heightDp = 800, density = 1f) {
+                SheetBase(state, onDismissRequest = { state.hide() }) { Text("content") }
+            }
+            .use { app ->
+                state.show(SheetDetent.Large)
+                app.settle()
+                assertEquals(0f, state.overhang)
+                val top = state.drag.offset
+
+                state.show(SheetDetent.Medium)
+                app.settle()
+                val medium = state.drag.offset
+                assertEquals(medium - top, state.overhang, 0.5f)
+
+                // On its way out it leaves as it is, instead of shrinking to nothing.
+                state.hide()
+                repeat(6) { app.frame(16L) }
+                assertTrue(state.drag.offset > medium + 20f, "leaving")
+                assertEquals(medium - top, state.overhang, 0.5f)
+            }
     }
 }

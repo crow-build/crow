@@ -129,6 +129,21 @@ public class SheetState(
             return ((lo - o) / (lo - hi)).coerceIn(0f, 1f)
         }
 
+    /**
+     * How much of the panel (px) hangs below the window: none at the highest detent, the rest of it
+     * at a lower one (the panel is moved, never resized). A surface drawn shorter by this shows as
+     * a whole card, bottom corners included. Dragged below the lowest detent the panel leaves as it
+     * is, so this stays what it was there.
+     */
+    public val overhang: Float
+        get() {
+            val hi = detents.minOf { drag.anchors.positionOf(it).orZero() }
+            val lo = detents.maxOf { drag.anchors.positionOf(it).orZero() }
+            return (drag.offset.orZero().coerceAtMost(lo) - hi).coerceAtLeast(0f)
+        }
+
+    private fun Float.orZero(): Float = if (isNaN()) 0f else this
+
     private fun progressTo(detent: SheetDetent): Float {
         val hidden = drag.anchors.positionOf(SheetDetent.Hidden)
         val at = drag.anchors.positionOf(detent)
