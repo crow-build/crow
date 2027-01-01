@@ -1,7 +1,5 @@
 package crow.lens
 
-import android.graphics.Bitmap
-import android.graphics.Canvas
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityNodeProvider
@@ -80,12 +78,6 @@ class CoreGapsLaneBLensTest {
         val f = TextNode::class.java.getDeclaredField("contentColor")
         f.isAccessible = true
         return f.getInt(target)
-    }
-
-    private fun HeadlessApp.pixels(): Bitmap {
-        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
-        host.draw(Canvas(bitmap))
-        return bitmap
     }
 
     @Test

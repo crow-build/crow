@@ -89,6 +89,7 @@ public class SheetState(
             initialValue = SheetDetent.Hidden,
             positionalThreshold = { it * 0.5f },
             spring = SheetSpring,
+            elastic = true,
             confirmValueChange = { it != SheetDetent.Hidden || dismissible },
         )
 
@@ -128,6 +129,21 @@ public class SheetState(
             if (lo.isNaN() || hi.isNaN() || o.isNaN() || lo == hi) return 0f
             return ((lo - o) / (lo - hi)).coerceIn(0f, 1f)
         }
+
+    /**
+     * How much of the panel (px) hangs below the window: none at the highest detent, the rest of it
+     * at a lower one (the panel is moved, never resized). A surface drawn shorter by this shows as
+     * a whole card, bottom corners included. Dragged below the lowest detent the panel leaves as it
+     * is, so this stays what it was there.
+     */
+    public val overhang: Float
+        get() {
+            val hi = detents.minOf { drag.anchors.positionOf(it).orZero() }
+            val lo = detents.maxOf { drag.anchors.positionOf(it).orZero() }
+            return (drag.offset.orZero().coerceAtMost(lo) - hi).coerceAtLeast(0f)
+        }
+
+    private fun Float.orZero(): Float = if (isNaN()) 0f else this
 
     private fun progressTo(detent: SheetDetent): Float {
         val hidden = drag.anchors.positionOf(SheetDetent.Hidden)
@@ -200,6 +216,8 @@ public class SheetState(
             for (d in detents) d at d.top(height, topInset, density)
         }
         drag.updateAnchors(anchors)
+        // One that can't be dragged away gives below its lowest detent instead of following.
+        if (!dismissible) drag.elasticEnd = detents.maxOf { anchors.positionOf(it) }
         val waiting = pending
         if (waiting != null) {
             pending = null
@@ -454,7 +472,18 @@ public fun SheetBase(
                             state.drag.offset.let { if (it.isNaN()) windowHeight.toFloat() else it }
                         // A predictive back gesture sinks the sheet a little under the finger.
                         val back = (overlay?.backProgress?.value ?: 0f) * 64f * density
-                        Offset(0f, o + back)
+                        val top = state.drag.anchors.minAnchor()
+                        Offset(0f, (if (top.isNaN()) o else maxOf(o, top)) + back)
+                    }
+                    .graphicsLayer {
+                        // Pulled above its highest detent it stretches: moved, it would show the
+                        // screen under its lower edge.
+                        val over = state.drag.anchors.minAnchor() - state.drag.offset
+                        val tall = windowHeight - state.drag.anchors.minAnchor()
+                        if (over > 0f && tall > 0f) {
+                            scaleY = 1f + over / tall
+                            transformOriginY = 1f
+                        }
                     }
                     .anchoredDraggable(state.drag, Orientation.Vertical, applyTranslation = false)
                     .nestedScroll(state.nestedScroll)

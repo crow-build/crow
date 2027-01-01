@@ -142,7 +142,8 @@ public final class crow/runtime/BoundariesKt {
 public final class crow/runtime/ControlFlowKt {
 	public static final fun For (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
 	public static synthetic fun For$default (Ljava/util/List;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function3;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun keyedList (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function2;)V
+	public static final fun keyedList (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
+	public static synthetic fun keyedList$default (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;Lkotlin/jvm/functions/Function1;)V
 	public static final fun uiIf (Lcrow/runtime/UiScope;Lcrow/signals/BooleanProp;ZLkotlin/jvm/functions/Function1;)V
 	public static final fun uiSwitch (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lkotlin/jvm/functions/Function2;)V
@@ -777,6 +778,17 @@ public final class crow/runtime/SavedCodec {
 	public final fun encode (Ljava/lang/Object;)[B
 }
 
+public final class crow/runtime/SavedItems {
+	public final fun item (Ljava/lang/Object;Lkotlin/jvm/functions/Function0;)Ljava/lang/Object;
+	public final fun keep (Ljava/lang/Object;)V
+	public final fun prefixOf (Ljava/lang/Object;)Ljava/lang/String;
+	public final fun retain (Lkotlin/jvm/functions/Function1;)V
+}
+
+public final class crow/runtime/SavedItemsKt {
+	public static final fun savedItems ()Lcrow/runtime/SavedItems;
+}
+
 public final class crow/runtime/SavedStateKt {
 	public static final fun getLocalSavedKeyPrefix ()Lcrow/signals/Context;
 	public static final fun getLocalSavedState ()Lcrow/signals/Context;
@@ -1031,11 +1043,14 @@ public final class crow/runtime/UiScope$DefaultImpls {
 
 public abstract interface class crow/runtime/WindowController {
 	public fun enterPictureInPicture ()Z
+	public fun getHasFullyDrawnCondition ()Z
 	public fun getHasSplashHold ()Z
 	public fun getPipConfig ()Lcrow/signals/Read;
 	public abstract fun getState ()Lcrow/signals/Read;
+	public fun isFullyDrawn ()Lcrow/signals/Read;
 	public fun isInPictureInPicture ()Lcrow/signals/Read;
 	public fun isSplashHeld ()Lcrow/signals/Read;
+	public fun registerFullyDrawn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public abstract fun registerKeepScreenOn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public abstract fun registerOrientation (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public static synthetic fun registerOrientation$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
@@ -1050,10 +1065,13 @@ public abstract interface class crow/runtime/WindowController {
 
 public final class crow/runtime/WindowController$DefaultImpls {
 	public static fun enterPictureInPicture (Lcrow/runtime/WindowController;)Z
+	public static fun getHasFullyDrawnCondition (Lcrow/runtime/WindowController;)Z
 	public static fun getHasSplashHold (Lcrow/runtime/WindowController;)Z
 	public static fun getPipConfig (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
+	public static fun isFullyDrawn (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
 	public static fun isInPictureInPicture (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
 	public static fun isSplashHeld (Lcrow/runtime/WindowController;)Lcrow/signals/Read;
+	public static fun registerFullyDrawn (Lcrow/runtime/WindowController;Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public static synthetic fun registerOrientation$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lkotlin/jvm/functions/Function0;
 	public static fun registerPipConfig (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;
 	public static synthetic fun registerPipConfig$default (Lcrow/runtime/WindowController;Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;ILjava/lang/Object;)Lcrow/signals/Disposable;
@@ -1067,11 +1085,14 @@ public final class crow/runtime/WindowStateModel : crow/runtime/WindowController
 	public fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;)V
 	public synthetic fun <init> (Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun enterPictureInPicture ()Z
+	public fun getHasFullyDrawnCondition ()Z
 	public fun getHasSplashHold ()Z
 	public fun getPipConfig ()Lcrow/signals/Read;
 	public fun getState ()Lcrow/signals/Read;
+	public fun isFullyDrawn ()Lcrow/signals/Read;
 	public fun isInPictureInPicture ()Lcrow/signals/Read;
 	public fun isSplashHeld ()Lcrow/signals/Read;
+	public fun registerFullyDrawn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public fun registerKeepScreenOn (Lcrow/signals/Owner;Lkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public fun registerOrientation (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lkotlin/jvm/functions/Function0;
 	public fun registerPipConfig (Lcrow/signals/Owner;JLkotlin/jvm/functions/Function0;)Lcrow/signals/Disposable;

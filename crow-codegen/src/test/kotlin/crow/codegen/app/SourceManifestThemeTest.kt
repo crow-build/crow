@@ -63,6 +63,22 @@ class SourceManifestThemeTest {
     }
 
     @Test
+    fun withoutCrowJsoncTheErrorNamesTheBuildScriptOnly() {
+        val xml = manifest("""android:theme="@style/Mine"""")
+        val replaced =
+            assertFailsWith<CrowAppException> {
+                checkSourceManifestTheme(xml, CrowThemeResources.THEME, usesCrowJsonc = false)
+            }
+        assertTrue("crowApp { theme.set(\"@style/Mine\") }" in replaced.errors.single())
+        val different =
+            assertFailsWith<CrowAppException> {
+                checkSourceManifestTheme(xml, "@style/Other", usesCrowJsonc = false)
+            }
+        assertTrue("crowApp { theme } is \"@style/Other\"" in different.errors.single())
+        for (e in replaced.errors + different.errors) assertTrue("crow.jsonc" !in e, e)
+    }
+
+    @Test
     fun applicationThemeDisagreeingWithCustomConfiguredThemeFails() {
         val e =
             assertFailsWith<CrowAppException> {

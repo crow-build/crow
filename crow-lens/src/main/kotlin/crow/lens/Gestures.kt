@@ -1,17 +1,20 @@
 package crow.lens
 
+import crow.motion.animateFloat
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
+import crow.signals.renderEffect
+import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.Archive
 import crow.symbols.rounded.Delete
-import crow.symbols.rounded.Refresh
 import crow.ui.Alignment
 import crow.ui.Box
-import crow.ui.CircleShape
+import crow.ui.Canvas
 import crow.ui.Dp
+import crow.ui.HapticType
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
@@ -22,14 +25,13 @@ import crow.ui.SwipeToDismissBase
 import crow.ui.SwipeToDismissState
 import crow.ui.SwipeToDismissValue
 import crow.ui.background
-import crow.ui.border
 import crow.ui.clip
 import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.glass
 import crow.ui.graphicsLayer
+import crow.ui.hapticFeedback
 import crow.ui.layoutDirection
 import crow.ui.padding
 import crow.ui.size
@@ -54,8 +56,16 @@ public fun SwipeToDismissRow(
     @Once endBackground: (@Ui (SwipeToDismissState) -> Unit)? = null,
     content: @Ui () -> Unit,
 ) {
-    val trayShape = RoundedCornerShape(LensRadius.md)
+    // A row that can go on its own is a card: the tray shows from under one.
+    val trayShape = RoundedCornerShape(LensRadius.lg)
     val layoutDir = layoutDirection()
+    val haptics = hapticFeedback()
+    renderEffect({ state.targetValue }) { _, previous ->
+        // The finger feels where letting go starts, or stops, taking the row away.
+        if (previous != null && untrack { state.anchoredState.isDragging }) {
+            haptics.perform(HapticType.Selection)
+        }
+    }
     SwipeToDismissBase(
         state = state,
         modifier = modifier.fillMaxWidth(),
@@ -110,11 +120,15 @@ public fun SwipeToDismissRow(
 
 @Ui
 private fun SwipeTrayIcon(@Once state: SwipeToDismissState, @Once symbol: crow.ui.Symbol) {
+    // Grown: letting go now takes the row away.
+    val size =
+        animateFloat(LensMotion.bouncy) {
+            if (state.targetValue == SwipeToDismissValue.Settled) 0.8f else 1.15f
+        }
     Box(
         Modifier.graphicsLayer {
-            val p = state.progress.coerceIn(0f, 1f)
-            scale = 0.8f + 0.25f * p
-            alpha = (0.35f + 0.65f * p).coerceIn(0f, 1f)
+            scale = size.value
+            alpha = (state.progress * 5f).coerceIn(0f, 1f)
         }
     ) {
         LocalContentColor(derived { 0xFFFFFFFF.toInt() }) {
@@ -124,12 +138,12 @@ private fun SwipeTrayIcon(@Once state: SwipeToDismissState, @Once symbol: crow.u
 }
 
 /**
- * Tactile Liquid Glass pull-to-refresh container built strictly on core's headless
- * [PullToRefreshBase].
+ * Pull-to-refresh for any vertically scrollable child (`LazyColumn`, `VerticalScroll`), built on
+ * core's headless [PullToRefreshBase].
  *
- * Wraps any vertically scrollable child (`LazyColumn`, `VerticalScroll`) and slides a floating
- * circular Liquid Glass indicator pill strictly in the layer phase (`Modifier.graphicsLayer`),
- * transitioning seamlessly to [ActivityIndicator] while [isRefreshing] is `true`.
+ * The content moves down with the finger and a spinner fills in, spoke by spoke, in the gap. Once
+ * it is full the phone ticks: letting go now refreshes, and the content stays lower with the
+ * spinner turning until [isRefreshing] is false again.
  */
 @Ui
 public fun PullToRefreshBox(
@@ -149,37 +163,26 @@ public fun PullToRefreshBox(
         contentAlignment = Alignment.TopCenter,
         threshold = threshold,
         settleSpring = LensMotion.smooth,
+        pushesContent = true,
         indicator = { s ->
-            // Outer Box drives layer-only translation/scale/alpha; inner Box draws the glass pill.
+            val armed = derived { s.distanceFraction >= 1f }
+            val size = animateFloat(LensMotion.bouncy) { if (armed.value) 1f else 0.8f }
             Box(
-                Modifier.graphicsLayer {
+                Modifier.size(PullSpinnerSize).graphicsLayer {
+                    // In the middle of the gap the pull opens above the content.
                     val f = s.distanceFraction.coerceAtLeast(0f)
-                    val clamped = f.coerceAtMost(1.35f)
-                    translationY = (-48f + clamped * 64f) * density
-                    scale = if (isRefreshing) 1f else (0.72f + 0.28f * f.coerceIn(0f, 1f))
-                    alpha = if (isRefreshing) 1f else (f * 2.2f).coerceIn(0f, 1f)
-                },
-                contentAlignment = Alignment.Center,
+                    translationY = (f * threshold.value - PullSpinnerSize.value) / 2f * density
+                    scale = size.value
+                    alpha = (f * 4f - 1f).coerceIn(0f, 1f)
+                }
             ) {
-                Box(
-                    Modifier.size(40.dp)
-                        .glass({ Lens.glass.control }, CircleShape)
-                        .border(0.5f.dp, Lens.colors.border, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (isRefreshing) {
-                        ActivityIndicator(size = 20.dp, color = Lens.colors.foreground)
-                    } else {
-                        Box(
-                            Modifier.graphicsLayer {
-                                rotation = (s.distanceFraction.coerceIn(0f, 1.5f) * 240f)
-                            }
-                        ) {
-                            Icon(
-                                Symbols.Rounded.Refresh,
-                                size = 20.dp,
-                                tint = Lens.colors.foreground,
-                            )
+                if (isRefreshing) {
+                    ActivityIndicator(size = PullSpinnerSize)
+                } else {
+                    Canvas(Modifier.size(PullSpinnerSize)) {
+                        val filled = s.distanceFraction * SpinnerSpokes
+                        drawSpokes(Lens.colors.secondaryLabel) { spoke ->
+                            (filled - spoke).coerceIn(0f, 1f)
                         }
                     }
                 }
@@ -188,3 +191,5 @@ public fun PullToRefreshBox(
         content = content,
     )
 }
+
+private val PullSpinnerSize = 28.dp

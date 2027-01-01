@@ -49,6 +49,7 @@ public class SavedStateRegistry(
     private val live = LinkedHashMap<String, Entry<*>>()
     private val priority = HashSet<String>(restoredPriority)
     private val clearListeners = ArrayList<() -> Unit>(1)
+    private val containers = ArrayList<SavedItems>(2)
 
     /**
      * Keys a host should keep in its fastest, most reliable store when state is large (Android's
@@ -76,7 +77,9 @@ public class SavedStateRegistry(
 
     /** Keys restored from a previous process that nothing has claimed yet. */
     public val unclaimedKeys: Set<String>
-        get() = waiting.keys
+        get() =
+            if (containers.all { it.kept.isEmpty() }) waiting.keys
+            else containers.flatMapTo(HashSet(waiting.keys)) { it.kept.keys }
 
     /** Keys currently registered by live code. */
     public val liveKeys: Set<String>
@@ -87,7 +90,7 @@ public class SavedStateRegistry(
      * none. Each restored value is claimed at most once.
      */
     internal fun <T> claim(key: String, saver: Saver<T>?): Restored<T>? {
-        val bytes = waiting.remove(key) ?: return null
+        val bytes = waiting.remove(key) ?: claimKept(key) ?: return null
         // One value that no longer decodes (its type changed in an update) falls back to its
         // initial value instead of failing the whole restore.
         return try {
@@ -99,6 +102,72 @@ public class SavedStateRegistry(
         }
     }
 
+    private fun claimKept(key: String): ByteArray? {
+        for (i in containers.indices) {
+            val c = containers[i]
+            if (c.kept.isNotEmpty() && key.startsWith(c.prefix)) c.kept.remove(key)?.let { return it }
+        }
+        return null
+    }
+
+    /** Registers a container under [parent]'s prefix, taking over the values restored for it. */
+    internal fun openItems(parent: String): SavedItems {
+        val base = if (parent.isEmpty()) "@" else "$parent/@"
+        var n = 0
+        while (containers.any { it.prefix == base + n }) n++
+        val items = SavedItems(this, base + n)
+        moveTo(items.kept, items.prefix + "/")
+        containers += items
+        return items
+    }
+
+    internal fun closeItems(items: SavedItems) {
+        containers.remove(items)
+    }
+
+    /** Moves the values waiting under [prefix], here or in an outer container, to [target]. */
+    private fun moveTo(target: HashMap<String, ByteArray>, prefix: String) {
+        fun take(from: HashMap<String, ByteArray>) {
+            if (from.isEmpty()) return
+            val iterator = from.entries.iterator()
+            while (iterator.hasNext()) {
+                val (key, bytes) = iterator.next()
+                if (!key.startsWith(prefix)) continue
+                target[key] = bytes
+                iterator.remove()
+            }
+        }
+        take(waiting)
+        for (c in containers) take(c.kept)
+    }
+
+    /**
+     * Copies the values under [prefix], those of mounted code and those containers inside it keep, to
+     * [target]. Returns whether there were any.
+     */
+    internal fun copyTo(
+        target: HashMap<String, ByteArray>,
+        prefix: String,
+        except: SavedItems? = null,
+    ): Boolean {
+        var any = false
+        for (c in containers) {
+            if (c === except || c.kept.isEmpty()) continue
+            for ((key, bytes) in c.kept) {
+                if (!key.startsWith(prefix)) continue
+                target[key] = bytes
+                any = true
+            }
+        }
+        if (live.isEmpty()) return any
+        for ((key, entry) in live) {
+            if (!key.startsWith(prefix)) continue
+            target[key] = untrack { entry.encode() }
+            any = true
+        }
+        return any
+    }
+
     /**
      * Keeps the live values under [prefix] as if restored from a previous process, for UI being
      * unmounted while its entry stays (a screen deeper than `keepAlive`, an evicted tab): its next
@@ -106,14 +175,13 @@ public class SavedStateRegistry(
      * before disposing that UI's owner.
      */
     internal fun park(prefix: String) {
-        for ((key, entry) in live) {
-            if (key.startsWith(prefix)) waiting[key] = untrack { entry.encode() }
-        }
+        copyTo(waiting, prefix)
     }
 
     /** Drops restored values under [prefix] that nobody claimed (their screen left the stack). */
     internal fun dropUnclaimed(prefix: String) {
         waiting.keys.removeAll { it.startsWith(prefix) }
+        for (c in containers) c.kept.keys.removeAll { it.startsWith(prefix) }
     }
 
     /**
@@ -122,6 +190,7 @@ public class SavedStateRegistry(
      */
     public fun clear() {
         waiting.clear()
+        for (c in containers) c.kept.clear()
         live.clear()
         priority.clear()
         for (l in clearListeners.toTypedArray()) l()
@@ -142,7 +211,7 @@ public class SavedStateRegistry(
 
     internal fun unregister(key: String) {
         live.remove(key)
-        if (key !in waiting) priority.remove(key)
+        if (key !in waiting && containers.none { key in it.kept }) priority.remove(key)
     }
 
     /**
@@ -152,6 +221,7 @@ public class SavedStateRegistry(
     public fun save(): Map<String, ByteArray> {
         val out = HashMap<String, ByteArray>(waiting.size + live.size)
         out.putAll(waiting)
+        for (c in containers) out.putAll(c.kept)
         for ((key, entry) in live) out[key] = untrack { entry.encode() }
         return out
     }
@@ -184,7 +254,10 @@ public inline fun <reified E : Enum<E>> enumSaver(): Saver<E> =
 /** The host's saved-state registry; null where nothing saves (tests, previews). */
 public val LocalSavedState: Context<SavedStateRegistry?> = contextOf(null)
 
-/** The structural key prefix of the code below (nav entries, list items, [savedKey] blocks). */
+/**
+ * The structural key prefix of the code below: its nav entry, its row in a `For`, lazy list or pager
+ * ([SavedItems]), and [savedKey] blocks.
+ */
 public val LocalSavedKeyPrefix: Context<String> = contextOf("")
 
 /**

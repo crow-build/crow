@@ -98,6 +98,8 @@ class LensAuditFixesTest {
         return x
     }
 
+    private fun screenTopPx(node: LNode): Int = generateSequence(node) { it.parent }.sumOf { it.y }
+
     private fun isDescendantOf(node: LNode, ancestor: LNode): Boolean {
         var cur = node.parent
         while (cur != null) {
@@ -228,15 +230,14 @@ class LensAuditFixesTest {
     }
 
     @Test
-    fun b04_stepperAndPopover_doNotClipGlassNode() {
-        var count by signal(2)
+    fun b04_glassButtonAndPopover_doNotClipGlassNode() {
         val anchorRef = AnchorRef()
         var open by signal(true)
         headless(widthDp = 360, heightDp = 480, density = 1f) {
                 LensTheme {
                     Box(Modifier.fillMaxSize()) {
                         Column(Modifier.padding(16.dp)) {
-                            Stepper(value = count, onValueChange = { count = it }, range = 0..5)
+                            Button(onClick = {}, variant = ButtonVariant.Glass) { Text("Glass") }
                             Box(Modifier.size(40.dp).anchor(anchorRef))
                         }
                         Popover(
@@ -255,7 +256,7 @@ class LensAuditFixesTest {
                 val glassNodes = collectNodes(app) { glassStyleOf(it) != null }
                 assertTrue(
                     glassNodes.size >= 2,
-                    "Expected glass nodes for Stepper and Popover, found ${glassNodes.size}",
+                    "Expected glass nodes for the button and the popover, found ${glassNodes.size}",
                 )
                 for (node in glassNodes) {
                     assertFalse(
@@ -276,7 +277,6 @@ class LensAuditFixesTest {
                         Button(onClick = {}, variant = ButtonVariant.Glass, enabled = false) {
                             Text("Disabled Glass")
                         }
-                        Stepper(value = 2, onValueChange = {}, range = 0..5, enabled = false)
                         SearchField(
                             state = search,
                             enabled = false,
@@ -289,7 +289,7 @@ class LensAuditFixesTest {
             .use { app ->
                 app.settle()
                 val glassNodes = collectNodes(app) { glassStyleOf(it) != null }
-                assertEquals(3, glassNodes.size, "Expected 3 disabled glass controls")
+                assertEquals(2, glassNodes.size, "Expected 2 disabled glass controls")
                 for (node in glassNodes) {
                     val style = glassStyleOf(node)!!
                     assertFalse(
@@ -392,7 +392,7 @@ class LensAuditFixesTest {
     }
 
     @Test
-    fun b07_tabListIndicator_alignsWithSecondTab_nonInteractiveGlass_andFiresFromEmpty() {
+    fun b07_tabListIndicator_alignsWithSecondTab_standsOutFromItsTrack_andFiresFromEmpty() {
         val state =
             SelectionGroupState<String>(
                 initialSelection = emptySet(),
@@ -412,13 +412,6 @@ class LensAuditFixesTest {
             }
             .use { app ->
                 app.settle()
-                // Glass indicator must be non-interactive.
-                val indicatorGlass = collectNodes(app) { glassStyleOf(it) != null }.single()
-                assertFalse(
-                    glassStyleOf(indicatorGlass)!!.interactive,
-                    "TabList selection indicator pill must have interactive=false",
-                )
-
                 // Selecting from empty initial state must invoke onValueChange.
                 app.tap("Second")
                 app.settle()
@@ -432,10 +425,22 @@ class LensAuditFixesTest {
                 // left!).
                 val secondTab = collectNodes(app) { it.role == LNode.ROLE_TAB }[1]
                 val tabLeft = screenLeftPx(secondTab)
-                val indicatorLeft = screenLeftPx(indicatorGlass)
+                // The card lies under the row of tabs, so it comes before it.
+                val card = collectNodes(app) { it.height == 34 }.first()
+                val indicatorLeft = screenLeftPx(card)
                 assertTrue(
                     abs(tabLeft - indicatorLeft) <= 1,
                     "TabList indicator must align with Second tab (tabLeft=$tabLeft, indicatorLeft=$indicatorLeft)",
+                )
+
+                // Glass over a plain track is the track's own colour: nothing looked selected.
+                val image = app.pixels()
+                val y = screenTopPx(card) + card.height / 2
+                val selected = luminance(image.getPixel(indicatorLeft + 12, y))
+                val track = luminance(image.getPixel(12, y))
+                assertTrue(
+                    selected - track > 0.1f,
+                    "the selected tab must stand out from the track ($selected on $track)",
                 )
             }
     }
@@ -783,8 +788,8 @@ class LensAuditFixesTest {
                 )
                 val glassNodes = collectNodes(app) { glassStyleOf(it) != null }
                 assertTrue(
-                    glassNodes.size >= 4,
-                    "Expected >= 4 glass nodes, got ${glassNodes.size}",
+                    glassNodes.size >= 3,
+                    "Expected >= 3 glass nodes, got ${glassNodes.size}",
                 )
                 for (node in glassNodes) {
                     val fb = glassStyleOf(node)!!.fallback

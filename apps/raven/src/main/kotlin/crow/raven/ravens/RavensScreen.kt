@@ -77,8 +77,8 @@ import kotlinx.coroutines.Dispatchers
 /**
  * Page 0 (`RAVEN.md` §3): the person's ravens, the primary first, each with its last message, when
  * that was, and whether it's working or waiting for them; tap one to open its conversation, its
- * pencil to edit it. While there's only the primary, a few ready-made ravens show what else they can
- * do. Below: About you (`USER.md`) and the chats from before ravens, which can still be read,
+ * pencil to edit it. While there's only the primary, a few ready-made ravens show what else they
+ * can do. Below: About you (`USER.md`) and the chats from before ravens, which can still be read,
  * continued and deleted. The button at the bottom makes a new raven.
  */
 @Ui
@@ -121,72 +121,79 @@ internal fun RavensScreen(
                 onOpenHit = onOpenHit,
                 work = searchWork,
             )
-        } else LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
-            items(ravens.list.value, key = { it.id }) { raven ->
-                val conversationId = Ravens.conversationId(raven.id)
-                val conversation by {
-                    state.conversations.value.firstOrNull { it.id == conversationId }
-                }
-                RavenRow(
-                    raven = raven,
-                    showPrimary = ravens.list.value.size > 1,
-                    preview = conversation?.lastPreview.orEmpty(),
-                    moment =
-                        conversation
-                            ?.takeIf { it.lastPreview.isNotEmpty() }
-                            ?.let {
-                                messageMoment(it.updatedAtMs, System.currentTimeMillis(), use24Hour)
-                            }
-                            .orEmpty(),
-                    activity = ravenActivity(replies, conversationId),
-                    onClick = { onOpenRaven(raven.id) },
-                    onEdit = { onEditRaven(raven.id) },
-                )
-            }
-            if (ravens.list.value.size == 1) {
-                item(key = "starters") { StarterSection(onPick = onNewRaven) }
-            }
-            item(key = "about-you") {
-                ListGroup(Modifier.padding(top = 12.dp)) {
-                    ListRow(
-                        title = "About you",
-                        subtitle = "What every raven knows about you",
-                        leading = {
-                            Icon(
-                                symbol = Symbols.Rounded.Person,
-                                size = 22.dp,
-                                tint = Lens.colors.secondaryLabel,
-                                contentDescription = null,
-                            )
-                        },
-                        onClick = onAboutYou,
-                        divider = false,
+        } else
+            LazyColumn(modifier = Modifier.fillMaxSize(), contentPadding = listPadding) {
+                items(ravens.list.value, key = { it.id }) { raven ->
+                    val conversationId = Ravens.conversationId(raven.id)
+                    val conversation by {
+                        state.conversations.value.firstOrNull { it.id == conversationId }
+                    }
+                    RavenRow(
+                        raven = raven,
+                        showPrimary = ravens.list.value.size > 1,
+                        preview = conversation?.lastPreview.orEmpty(),
+                        moment =
+                            conversation
+                                ?.takeIf { it.lastPreview.isNotEmpty() }
+                                ?.let {
+                                    messageMoment(
+                                        it.updatedAtMs,
+                                        System.currentTimeMillis(),
+                                        use24Hour,
+                                    )
+                                }
+                                .orEmpty(),
+                        activity = ravenActivity(replies, conversationId),
+                        onClick = { onOpenRaven(raven.id) },
+                        onEdit = { onEditRaven(raven.id) },
                     )
                 }
-            }
-            val earlier = state.conversations.value.filter { Ravens.ravenIdOf(it.id) == null }
-            if (earlier.isNotEmpty()) {
-                item(key = "earlier-header") { SectionTitle("Earlier chats") }
-                items(earlier, key = { it.id }) { conversation ->
-                    ConversationListItem(
-                        conversation = conversation,
-                        onClick = { onOpenConversation(conversation.id) },
-                        onDeleteImmediate = { state.delete(conversation.id) },
-                        onLongPressDelete = { pendingDelete.value = conversation },
-                    )
+                if (ravens.list.value.size == 1) {
+                    item(key = "starters") { StarterSection(onPick = onNewRaven) }
+                }
+                item(key = "about-you") {
+                    ListGroup(Modifier.padding(top = 12.dp)) {
+                        ListRow(
+                            title = "About you",
+                            subtitle = "What every raven knows about you",
+                            leading = {
+                                Icon(
+                                    symbol = Symbols.Rounded.Person,
+                                    size = 22.dp,
+                                    tint = Lens.colors.secondaryLabel,
+                                    contentDescription = null,
+                                )
+                            },
+                            onClick = onAboutYou,
+                            divider = false,
+                        )
+                    }
+                }
+                val earlier = state.conversations.value.filter { Ravens.ravenIdOf(it.id) == null }
+                if (earlier.isNotEmpty()) {
+                    item(key = "earlier-header") { SectionTitle("Earlier chats") }
+                    items(earlier, key = { it.id }) { conversation ->
+                        ConversationListItem(
+                            conversation = conversation,
+                            onClick = { onOpenConversation(conversation.id) },
+                            onDeleteImmediate = { state.delete(conversation.id) },
+                            onLongPressDelete = { pendingDelete.value = conversation },
+                        )
+                    }
                 }
             }
-        }
 
         BottomEdge(Modifier.align(Alignment.BottomCenter), height = { 24.dp })
         TopEdge(Modifier.align(Alignment.TopCenter))
 
         // The search button grows into the field, over the title and Settings.
         GlassGroup(
-            Modifier.fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            style = { Lens.glass.chrome },
+            modifier =
+                Modifier.fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
             spacing = 0.dp,
         ) {
             Row(
@@ -214,18 +221,19 @@ internal fun RavensScreen(
             }
         }
 
-        if (!searching.value) Button(
-            onClick = { onNewRaven(null) },
-            modifier =
-                Modifier.align(Alignment.BottomEnd)
-                    .navigationBarsPadding()
-                    .padding(20.dp)
-                    .contentDescription("New raven"),
-            variant = ButtonVariant.GlassProminent,
-            size = ButtonSize.IconLg,
-        ) {
-            Icon(symbol = Symbols.Rounded.Add, size = 28.dp, contentDescription = null)
-        }
+        if (!searching.value)
+            Button(
+                onClick = { onNewRaven(null) },
+                modifier =
+                    Modifier.align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(20.dp)
+                        .contentDescription("New raven"),
+                variant = ButtonVariant.GlassProminent,
+                size = ButtonSize.IconLg,
+            ) {
+                Icon(symbol = Symbols.Rounded.Add, size = 28.dp, contentDescription = null)
+            }
 
         AlertDialog(
             open = pendingDelete.value != null,

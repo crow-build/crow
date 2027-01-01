@@ -267,6 +267,32 @@ public class ScrollCoordinator : NestedScrollConnection {
     public val isScrolling: Boolean
         get() = scrolling.value
 
+    private val reading = signal(false)
+    private var travel = 0f
+
+    /**
+     * Whether the person is scrolling on through the content, as opposed to looking for the way
+     * back: what a bar that gets out of the way while reading follows. Unlike [scrollDirection] it
+     * is steady under a trembling finger: it takes some travel one way to change it. It is off at
+     * the content's start, and from [showBars] on until the next scroll onward.
+     */
+    public val isReading: Boolean
+        get() = reading.value
+
+    /** Brings back bars that follow [isReading], as a tap on a minimized one does. */
+    public fun showBars() {
+        travel = 0f
+        if (reading.peek()) reading.value = false
+    }
+
+    private fun travelled(dy: Float) {
+        if (travel != 0f && (dy < 0f) != (travel < 0f)) travel = 0f
+        travel += dy
+        val enough = READING_TRAVEL_DP * density
+        if (travel <= -enough && !reading.peek()) reading.value = true
+        else if (travel >= enough && reading.peek()) reading.value = false
+    }
+
     /** Px the top edge's parts hide right now, all together. */
     public val topOffset: Float
         get() = topHidden.value
@@ -358,6 +384,7 @@ public class ScrollCoordinator : NestedScrollConnection {
                 val next = (b.float.peek() - dy).coerceIn(0f, b.lastFloatRange)
                 if (next != b.float.peek()) b.float.snapTo(next)
             }
+            travelled(dy)
             val dir = if (dy < 0f) ScrollDirection.TowardEnd else ScrollDirection.TowardStart
             if (direction.peek() != dir) direction.value = dir
             if (!scrolling.peek()) scrolling.value = true
@@ -444,6 +471,11 @@ public class ScrollCoordinator : NestedScrollConnection {
         }
     }
 
+    private companion object {
+        /** More than a resting finger trembles, less than it takes to notice a delay. */
+        const val READING_TRAVEL_DP = 16f
+    }
+
     private val topScratch = ArrayList<ChoreographyPart>()
     private val bottomScratch = ArrayList<ChoreographyPart>()
 
@@ -480,6 +512,7 @@ public class ScrollCoordinator : NestedScrollConnection {
         val s = (src?.scrollOffsetFromStart() ?: 0).toFloat()
         val start = s <= 0.5f
         if (atStart.peek() != start) atStart.value = start
+        if (start && reading.peek()) showBars()
         // Top: the collapse budget is the scroll position, spent from the edge inward, then floats.
         val top = stack(Edge.Top)
         var budget = s

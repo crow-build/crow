@@ -331,6 +331,9 @@ public class RovingFocusState<K : Any>(
 
             override fun onSentinelFocused(fromKeyboard: Boolean): Boolean =
                 handleSentinelFocused(fromKeyboard)
+
+            override fun focusEdge(first: Boolean, fromKeyboard: Boolean): Boolean =
+                moveToEdge(first, fromKeyboard, RovingMoveReason.Programmatic)
         }
 
     internal fun attachContainer(

@@ -13,7 +13,9 @@ import android.graphics.Rect
 internal object SemanticsTree {
     internal const val ROOT_PARENT_ID: Int = -1
 
-    /** Single node collected during [walk], shared by accessibility and [crow.ui.SemanticWindow]. */
+    /**
+     * Single node collected during [walk], shared by accessibility and [crow.ui.SemanticWindow].
+     */
     internal class WalkEntry(
         val id: Int,
         val node: LNode,
@@ -126,7 +128,10 @@ internal object SemanticsTree {
             node !is TextFieldNode &&
             !isScrollableContainer(node)
 
-    /** Collects plain visible text inside [root] (used for placeholder hints and `labelFrom`/`errorFrom`). */
+    /**
+     * Collects plain visible text inside [root] (used for placeholder hints and
+     * `labelFrom`/`errorFrom`).
+     */
     fun collectPlainText(root: LNode): String? {
         val parts = ArrayList<String>(1)
         fun walkText(n: LNode) {
@@ -199,9 +204,10 @@ internal object SemanticsTree {
      * the nodes it watches.
      *
      * The ancestor chain is replayed with [collect]'s rules: pruning (hidden, dormant, unplaced,
-     * semantics-hidden, overlay catcher, an ancestor's `clearSemantics`, a merging ancestor, a
-     * lazy child that is no longer placed), inherited inert/secret/hidden/confirm flags, and the origin and clip that
-     * place [node]'s bounds in host coordinates. Lazy-grid row and column indices are not replayed.
+     * semantics-hidden, overlay catcher, an ancestor's `clearSemantics`, a merging ancestor, a lazy
+     * child that is no longer placed), inherited inert/secret/hidden/confirm flags, and the origin
+     * and clip that place [node]'s bounds in host coordinates. Lazy-grid row and column indices are
+     * not replayed.
      *
      * @return `false` (and [out] left empty) when [node] is detached from [root] or pruned on the
      *   way to it.
@@ -219,10 +225,14 @@ internal object SemanticsTree {
         var cur: LNode? = node
         while (cur != null && cur !== root) {
             val parent = cur.parent ?: return false
-            if (parent is LazyListNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+            if (
+                parent is LazyListNode && parent.layout.placed.none { parent.nodes[it.key] === cur }
+            ) {
                 return false
             }
-            if (parent is LazyGridNode && parent.layout.placed.none { parent.nodes[it.key] === cur }) {
+            if (
+                parent is LazyGridNode && parent.layout.placed.none { parent.nodes[it.key] === cur }
+            ) {
                 return false
             }
             chain += cur
@@ -331,7 +341,8 @@ internal object SemanticsTree {
         val isInert = inheritedInert || node.isInert
         if (!includeInert && isInert) return
 
-        val isSecret = inheritedSecret || node.isAgentSecret || (node is TextFieldNode && node.isPassword)
+        val isSecret =
+            inheritedSecret || node.isAgentSecret || (node is TextFieldNode && node.isPassword)
         val isAgentHidden = inheritedHidden || node.isAgentHidden
         val confirmReason = node.agentConfirmReason ?: inheritedConfirm
 
@@ -588,7 +599,9 @@ internal object SemanticsTree {
             val childInert = inheritedInert || child.isInert
             if (!includeInert && childInert) return@forEachVisualChild
             val childSecret =
-                inheritedSecret || child.isAgentSecret || (child is TextFieldNode && child.isPassword)
+                inheritedSecret ||
+                    child.isAgentSecret ||
+                    (child is TextFieldNode && child.isPassword)
             val childHidden = inheritedHidden || child.isAgentHidden
             val childConfirm = child.agentConfirmReason ?: inheritedConfirm
 
@@ -669,8 +682,8 @@ internal object SemanticsTree {
      * Rectangles follow where nodes are *drawn*, not where layout placed them: each layer's
      * translation, scale and rotation (a `graphicsLayer`, an enter animation, a pager slide) is
      * accumulated down the tree and a masked box is covered by its transformed bounding box. A
-     * layer rotating in 3D has no 2D bound, so a masked node under one covers its whole clip.
-     * Masks may over-cover, never under-cover.
+     * layer rotating in 3D has no 2D bound, so a masked node under one covers its whole clip. Masks
+     * may over-cover, never under-cover.
      */
     fun collectSecretAndHiddenRects(host: CrowView, root: LNode): List<IntArray> {
         val out = ArrayList<IntArray>()
@@ -751,7 +764,15 @@ internal object SemanticsTree {
             }
         }
 
-        visit(root, root.x, root.y, IDENTITY_AFFINE, rootClip, inheritedMask = false, under3d = false)
+        visit(
+            root,
+            root.x,
+            root.y,
+            IDENTITY_AFFINE,
+            rootClip,
+            inheritedMask = false,
+            under3d = false,
+        )
         return out
     }
 
@@ -764,7 +785,12 @@ internal object SemanticsTree {
      * the order `LNodeDraw` applies translate, scale and rotate in. Returns [parent] itself when
      * the layer is the identity.
      */
-    private fun withLayer(parent: FloatArray, layer: FloatArray, originX: Int, originY: Int): FloatArray {
+    private fun withLayer(
+        parent: FloatArray,
+        layer: FloatArray,
+        originX: Int,
+        originY: Int,
+    ): FloatArray {
         val tx = layer[0]
         val ty = layer[1]
         val scaleX = layer[2]

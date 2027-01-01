@@ -316,7 +316,6 @@ public fun Icon(
                                 runWithOwner(owner) {
                                     renderEffect({ a.value }) { p, pPrev ->
                                         node.replace = p
-                                        if (p >= 1f) node.previous = null
                                         if (pPrev != null && !node.neverMeasured) {
                                             node.invalidateDraw()
                                         }
@@ -325,7 +324,7 @@ public fun Icon(
                             }
                         }
                 anim.snapTo(0f)
-                anim.animateTo(1f, ReplaceSpring)
+                anim.animateTo(1f, ReplaceSpring) { finished -> if (finished) node.previous = null }
             }
             node.symbol = s as? VectorSymbol
             if (prev != null && !node.neverMeasured) node.invalidateDraw()

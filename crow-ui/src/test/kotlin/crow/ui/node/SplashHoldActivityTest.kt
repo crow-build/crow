@@ -11,6 +11,7 @@ import crow.signals.signal
 import crow.signals.subscriberCount
 import crow.ui.Box
 import crow.ui.Modifier
+import crow.ui.ReportFullyDrawn
 import crow.ui.SplashHold
 import crow.ui.dp
 import crow.ui.size
@@ -37,6 +38,7 @@ class SplashHoldActivityTest {
     private companion object {
         var nextReady = signal(false)
         var nextHoldEnabled = true
+        var nextDrawnConditions = emptyList<crow.signals.Signal<Boolean>>()
         var nextTimeout: Duration = 3.seconds
         var nextThrowOnFullyDrawn = false
         var nextUntilEvalCount = 0
@@ -46,6 +48,7 @@ class SplashHoldActivityTest {
     class TestSplashActivity : CrowActivity() {
         val ready = nextReady
         val holdEnabled = nextHoldEnabled
+        val drawnConditions = nextDrawnConditions
         val timeout = nextTimeout
         val throwOnFullyDrawn = nextThrowOnFullyDrawn
         val mountLateHold = signal(false)
@@ -85,6 +88,7 @@ class SplashHoldActivityTest {
                     timeout = timeout,
                 )
             }
+            for (condition in drawnConditions) ReportFullyDrawn(until = { condition.value })
             if (mountLateHold.value) {
                 SplashHold(until = { lateReady.value }, timeout = 3.seconds)
             }
@@ -97,6 +101,7 @@ class SplashHoldActivityTest {
         ShadowLog.clear()
         nextReady = signal(false)
         nextHoldEnabled = true
+        nextDrawnConditions = emptyList()
         nextTimeout = 3.seconds
         nextThrowOnFullyDrawn = false
         nextUntilEvalCount = 0
@@ -106,6 +111,61 @@ class SplashHoldActivityTest {
     @AfterTest
     fun idleLooper() {
         ShadowLooper.idleMainLooper()
+    }
+
+    @Test
+    fun reportFullyDrawnWaitsForEveryConditionAndHoldsNoFrame() {
+        nextHoldEnabled = false
+        val (a, b) = listOf(signal(false), signal(false)).also { nextDrawnConditions = it }
+        val controller =
+            Robolectric.buildActivity(TestSplashActivity::class.java).create().start().resume()
+        val activity = controller.get()
+        val vto = activity.viewForTest.viewTreeObserver
+        fun frame() {
+            flush()
+            assertFalse(vto.dispatchOnPreDraw(), "Nothing may be held")
+            vto.dispatchOnDraw()
+            ShadowLooper.idleMainLooper()
+        }
+        frame()
+        assertEquals(0, activity.fullyDrawnCalls)
+        a.value = true
+        frame()
+        assertEquals(0, activity.fullyDrawnCalls, "the other condition is still false")
+        b.value = true
+        flush()
+        assertEquals(0, activity.fullyDrawnCalls, "only after a frame shows it")
+        frame()
+        assertEquals(1, activity.fullyDrawnCalls)
+        a.value = false
+        frame()
+        a.value = true
+        frame()
+        assertEquals(1, activity.fullyDrawnCalls, "a launch is reported once")
+        controller.destroy()
+    }
+
+    @Test
+    fun aConditionOutlastsTheSplashHold() {
+        val images = signal(false)
+        nextDrawnConditions = listOf(images)
+        val controller =
+            Robolectric.buildActivity(TestSplashActivity::class.java).create().start().resume()
+        val activity = controller.get()
+        val vto = activity.viewForTest.viewTreeObserver
+        activity.ready.value = true
+        flush()
+        ShadowLooper.idleMainLooper()
+        vto.dispatchOnPreDraw()
+        vto.dispatchOnDraw()
+        ShadowLooper.idleMainLooper()
+        assertEquals(0, activity.fullyDrawnCalls, "the hold alone no longer reports")
+        images.value = true
+        flush()
+        vto.dispatchOnDraw()
+        ShadowLooper.idleMainLooper()
+        assertEquals(1, activity.fullyDrawnCalls)
+        controller.destroy()
     }
 
     @Test

@@ -6,12 +6,12 @@ import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
-import crow.ui.node.LNode
 import crow.ui.Box
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.Text
 import crow.ui.dp
+import crow.ui.node.LNode
 import crow.ui.size
 import crow.ui.test.HeadlessApp
 import crow.ui.test.headless
@@ -43,7 +43,9 @@ class ListRowsTest {
         fun walk(id: Int) {
             val info = provider.createAccessibilityNodeInfo(id) ?: return
             if (info.isClickable && label in "${info.contentDescription ?: info.text}") rows += info
-            for (i in 0 until info.childCount) walk(((childId.invoke(info, i) as Long) shr 32).toInt())
+            for (i in 0 until info.childCount) walk(
+                ((childId.invoke(info, i) as Long) shr 32).toInt()
+            )
         }
         walk(AccessibilityNodeProvider.HOST_VIEW_ID)
         return rows.single().stateDescription?.toString()
@@ -93,7 +95,7 @@ class ListRowsTest {
                 subtitle = null
                 app.settle()
                 assertNull(app.findOrNull("Opus"))
-                assertEquals(two + 3f, app.find("Model").top) // one line has more room around it
+                assertEquals(two + 5f, app.find("Model").top) // one line has more room around it
             }
     }
 
@@ -140,7 +142,12 @@ class ListRowsTest {
         headless(widthDp = 320, heightDp = 400, density = 1f) {
                 LensTheme {
                     ListGroup {
-                        SelectRow("Location", listOf("Allow", "Ask first", "Off"), picked, { picked = it })
+                        SelectRow(
+                            "Location",
+                            listOf("Allow", "Ask first", "Off"),
+                            picked,
+                            { picked = it },
+                        )
                     }
                 }
             }
@@ -218,7 +225,12 @@ class ListRowsTest {
         headless(widthDp = 320, heightDp = 200, density = 1f) {
                 LensTheme {
                     RadioGroup {
-                        RadioItem(picked == 0, { picked = 0 }, "On this phone", description = "Free")
+                        RadioItem(
+                            picked == 0,
+                            { picked = 0 },
+                            "On this phone",
+                            description = "Free",
+                        )
                         RadioItem(picked == 1, { picked = 1 }, "Whisper", description = "Uses fal")
                     }
                 }

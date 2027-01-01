@@ -23,6 +23,7 @@ import android.text.style.LineHeightSpan
 import android.text.style.MetricAffectingSpan
 import crow.signals.Bindable
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.min
 
 /**
@@ -167,11 +168,11 @@ private class CustomLineHeightSpan(private val targetHeight: Int) : LineHeightSp
  * Text leaf node (RFC §10).
  *
  * Non-editable single-line text without newlines on API 29+ that fits within the measured width
- * measures plain LTR text (zero letter spacing) directly through `Paint.getRunAdvance` (hitting
- * Minikin's `LayoutCache` without allocating a `CharArray` or native `MeasuredText`) and draws via
- * `Canvas.drawTextRun` on the `CharSequence`. Bidirectional text and non-zero `letterSpacing` shape
- * once into a [MeasuredText] (released after hardware recording to save memory). Multi-line text,
- * editable text, and API 26–28 use `BoringLayout` or `StaticLayout`.
+ * measures plain LTR text directly through `Paint.getRunAdvance` (hitting Minikin's `LayoutCache`
+ * without allocating a `CharArray` or native `MeasuredText`) and draws via `Canvas.drawTextRun` on
+ * the `CharSequence`. Bidirectional text shapes once into a [MeasuredText] (released after hardware
+ * recording to save memory). Multi-line text, editable text, and API 26–28 use `BoringLayout` or
+ * `StaticLayout`.
  *
  * Color changes ([setColor], [setContentColor], or a color-only [setStyle]) invalidate the draw
  * phase only; text or metric changes invalidate layout. Main-thread only.
@@ -212,8 +213,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = (textFlags and TF_OVERFLOW_MASK) ushr TF_OVERFLOW_SHIFT
         internal set(value) {
             textFlags =
-                (textFlags and TF_OVERFLOW_MASK.inv()) or
-                    ((value and 0x3) shl TF_OVERFLOW_SHIFT)
+                (textFlags and TF_OVERFLOW_MASK.inv()) or ((value and 0x3) shl TF_OVERFLOW_SHIFT)
         }
 
     private var colorOverride = COLOR_UNSPECIFIED
@@ -221,8 +221,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Incremental layout state backed by a platform [DynamicLayout] and its mutable
-     * [SpannableStringBuilder] base (API 28+). Allocated lazily in [TextExt] only after an
-     * eligible append, so static text nodes pay zero memory overhead.
+     * [SpannableStringBuilder] base (API 28+). Allocated lazily in [TextExt] only after an eligible
+     * append, so static text nodes pay zero memory overhead.
      */
     private class DynamicState(
         val base: SpannableStringBuilder,
@@ -274,6 +274,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         var lineLayoutStyle: TextNodeStyle? = null
         var cachedMaxWidthPx: Float = -1f
         var cachedMinWidthPx: Int = -1
+        var change: TextChange? = null
     }
 
     private var textExt: TextExt? = null
@@ -292,6 +293,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         set(value) = setTextFlag(TF_TAP_OPENS_LINK, value)
 
     private fun textExt(): TextExt = textExt ?: TextExt().also { textExt = it }
+
+    /** What animates this text from one value to the next ([crow.ui.animateText]), if anything. */
+    internal var textChange: TextChange?
+        get() = textExt?.change
+        set(value) {
+            if (value == null && textExt == null) return
+            textExt().change = value
+        }
+
+    /** Whether the box is as wide as the text, so a change of its width is a change of layout. */
+    internal val wrapsWidth: Boolean
+        get() = width == WRAP
 
     internal val shimmer: crow.ui.TextShimmerState?
         get() = textExt?.shimmer
@@ -420,6 +433,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun setText(value: CharSequence) {
         if (value == text) return
         val old = text
+        beginTextChange(old, value)
         text = value
         textOwnedSpannable = false
         val isPlainAppend =
@@ -440,6 +454,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // apply must not count as a change (layer promotion) or allocate the node's extension.
         if (neverMeasured) return
         invalidateLayout()
+    }
+
+    /** Starts the change animation, if this text has one and is a line it can animate. */
+    private fun beginTextChange(old: CharSequence, next: CharSequence) {
+        val change = textExt?.change ?: return
+        if (neverMeasured) return
+        if (old !is String || next !is String || !drawsShaped() || shimmer != null) {
+            change.stop()
+            return
+        }
+        val shown = if (change.isRunning) change.drawnWidth else contentWidth.toFloat()
+        change.begin(old, next, shown, effectiveRtl())
     }
 
     /**
@@ -504,6 +530,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 s.removeSpan(oldLhs)
             }
         }
+        textExt?.change?.stop() // its glyphs are placed for the old style
         clearDynamicLayout(resetAppend = true)
         measured = null
         clearLayout()
@@ -800,7 +827,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 clipToBox = false
                 setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutRtl = rtl
-                contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
+                val change = textExt?.change?.takeIf { it.isRunning }
+                val lineWidth = change?.widthToward(measuredTextWidth) ?: measuredTextWidth
+                contentWidth = min(ceil(lineWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
             }
@@ -811,6 +840,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val wasSingleLine = singleLine
         singleLine = false
+        textExt?.change?.stop() // it didn't fit on the line after all
         var current: Layout
         var activeDyn: DynamicState? = reusableDyn
         var reusedStatic = false
@@ -893,8 +923,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                         when (val t = text) {
                             is Spanned ->
                                 if (
-                                    !containsTabOrRtl(t, 0, t.length) &&
-                                        !hasMetricAffectingSpan(t)
+                                    !containsTabOrRtl(t, 0, t.length) && !hasMetricAffectingSpan(t)
                                 ) {
                                     t.toString()
                                 } else {
@@ -1022,8 +1051,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = needsShapingFor(INFINITE, effectiveRtl())
 
     /**
-     * True when the next measure at an upper bound of [availWidth] and layout direction [rtl]
-     * would enter the single-line `MeasuredText` fast path and shape this text.
+     * True when the next measure at an upper bound of [availWidth] and layout direction [rtl] would
+     * enter the single-line `MeasuredText` fast path and shape this text.
      */
     internal fun needsShapingFor(availWidth: Int, rtl: Boolean): Boolean =
         Build.VERSION.SDK_INT >= 29 &&
@@ -1197,8 +1226,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         get() = effectiveRtl() || paragraphRtl
 
     /**
-     * What maps characters to places for a selection. One shaped line has no platform [Layout], so it
-     * gets one of its own the first time it's selected, kept until the text or its style changes.
+     * What maps characters to places for a selection. One shaped line has no platform [Layout], so
+     * it gets one of its own the first time it's selected, kept until the text or its style
+     * changes.
      */
     private fun selectionLayout(): Layout? {
         editableLayout()?.let {
@@ -1240,8 +1270,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Where a selection's edge at [offset] is, in this node's coordinates: `out[0]` its x, `out[1]`
-     * and `out[2]` the top and bottom of its line. An [isEnd] edge at a line's wrap is at the end of
-     * that line, not at the start of the next.
+     * and `out[2]` the top and bottom of its line. An [isEnd] edge at a line's wrap is at the end
+     * of that line, not at the start of the next.
      */
     internal fun selectionEdge(offset: Int, isEnd: Boolean, out: FloatArray) {
         out.fill(0f)
@@ -1249,7 +1279,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (l.lineCount <= 0) return
         val at = offset.coerceIn(0, text.length)
         val visible = min(l.lineCount, maxLines) - 1
-        val line = l.getLineForOffset(if (isEnd && at > 0) at - 1 else at).coerceIn(0, maxOf(visible, 0))
+        val line =
+            l.getLineForOffset(if (isEnd && at > 0) at - 1 else at).coerceIn(0, maxOf(visible, 0))
         val wraps = isEnd && at >= l.getLineEnd(line) && line < l.lineCount - 1
         val x =
             when {
@@ -1313,8 +1344,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Shapes the text with [paint] (the style's paint, or a worker thread's copy of it) for layout
-     * direction [inRtlLayout]. Touches only this node's own fields, so distinct nodes can be
-     * shaped on different threads ([ParallelShaper]) while the main thread waits.
+     * direction [inRtlLayout]. Touches only this node's own fields, so distinct nodes can be shaped
+     * on different threads ([ParallelShaper]) while the main thread waits.
      */
     @TargetApi(29)
     internal fun shapeWith(paint: Paint, inRtlLayout: Boolean = effectiveRtl()) {
@@ -1332,20 +1363,16 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             }
             return
         }
-        // Plain LTR text with no RTL characters needs no CharArray, no ICU Bidi run, and (when
-        // letterSpacing == 0f) no MeasuredText: Paint.getRunAdvance hits Minikin's LayoutCache
-        // directly, returns the bit-exact same float advance as MeasuredText.getWidth, and warms
-        // the same cache entry that Canvas.drawTextRun(CharSequence) reads during record.
-        // Non-zero letterSpacing stays on MeasuredText because per-word float summation in
-        // getRunAdvance can differ by 1-2 ULPs from MeasuredText's per-character sum and flip
-        // ceil() at integer pixel boundaries.
+        // Plain LTR text with no RTL characters needs no CharArray, no ICU Bidi run, and no
+        // MeasuredText: Paint.getRunAdvance hits Minikin's LayoutCache directly, returns the
+        // bit-exact same float advance as MeasuredText.getWidth, and warms the same cache entry
+        // that Canvas.drawTextRun(CharSequence) reads during record.
         val hasRtl = containsRtlChars(text)
         var array: CharArray? = null
         val runs =
             if (
                 !hasRtl &&
-                    (!inRtlLayout ||
-                        !TextDirectionHeuristics.FIRSTSTRONG_RTL.isRtl(text, 0, n))
+                    (!inRtlLayout || !TextDirectionHeuristics.FIRSTSTRONG_RTL.isRtl(text, 0, n))
             ) {
                 paragraphRtl = false
                 null
@@ -1354,9 +1381,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 array = chars
                 visualBidiRuns(chars, inRtlLayout)
             }
-        if (runs == null && paint.letterSpacing == 0f) {
+        if (runs == null) {
             measured = null
-            measuredTextWidth = paint.getRunAdvance(text, 0, n, 0, n, false, n)
+            val advance = paint.getRunAdvance(text, 0, n, 0, n, false, n)
+            // With letter spacing the advance is summed word by word and can land a rounding error
+            // above the per-character sum: a hair over a whole pixel must not cost another one.
+            measuredTextWidth =
+                if (paint.letterSpacing == 0f) advance
+                else floor(advance).let { if (advance - it < ADVANCE_ROUNDING_PX) it else advance }
             textExt?.let {
                 it.bidiRuns = null
                 it.bidiRunWidths = null
@@ -1365,32 +1397,21 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val chars = array ?: CharArray(n).also { text.toString().toCharArray(it, 0, 0, n) }
         val builder = MeasuredText.Builder(chars)
-        if (runs == null) {
-            builder.appendStyleRun(paint, chars.size, false)
-        } else {
-            // MeasuredText takes style runs in logical order; each is shaped in its own direction,
-            // as StaticLayout shapes a bidi run.
-            var next = 0
-            while (next < chars.size) {
-                var i = 0
-                while (runs[i] != next) i += 3
-                builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
-                next = runs[i + 1]
-            }
+        // MeasuredText takes style runs in logical order; each is shaped in its own direction, as
+        // StaticLayout shapes a bidi run.
+        var next = 0
+        while (next < chars.size) {
+            var i = 0
+            while (runs[i] != next) i += 3
+            builder.appendStyleRun(paint, runs[i + 1] - next, runs[i + 2] != 0)
+            next = runs[i + 1]
         }
         val mt = builder.setComputeLayout(true).build()
         measured = mt
         measuredTextWidth = mt.getWidth(0, chars.size)
-        if (runs != null) {
-            val te = textExt()
-            te.bidiRuns = runs
-            te.bidiRunWidths = FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
-        } else {
-            textExt?.let {
-                it.bidiRuns = null
-                it.bidiRunWidths = null
-            }
-        }
+        val te = textExt()
+        te.bidiRuns = runs
+        te.bidiRunWidths = FloatArray(runs.size / 3) { mt.getWidth(runs[it * 3], runs[it * 3 + 1]) }
     }
 
     /**
@@ -1600,8 +1621,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      * - no line cap (`maxLines == Int.MAX_VALUE`) and no ellipsis (`overflow == OVERFLOW_CLIP`).
      *
      * Custom line height is supported via per-paragraph [CustomLineHeightSpan]s (so Android's
-     * `DynamicLayout.reflow` never expands a whole-text `WrapTogetherSpan` back to offset 0).
-     * RTL layouts and bidirectional/RTL content are supported identically to [StaticLayout]; if an
+     * `DynamicLayout.reflow` never expands a whole-text `WrapTogetherSpan` back to offset 0). RTL
+     * layouts and bidirectional/RTL content are supported identically to [StaticLayout]; if an
      * append in an RTL layout introduces the first strong LTR character and flips paragraph
      * alignment, [tryAppendDynamic] falls back to a clean rebuild.
      */
@@ -1655,9 +1676,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     }
 
     /**
-     * Measures only newly closed paragraph lines (folded once into [DynamicState.closedMaxLineWidth]
-     * and [DynamicState.closedRightAlignLines]) plus the open tail paragraph's lines. Returns
-     * `(maxWidthPx shl 32) or rightAlignLineCount`.
+     * Measures only newly closed paragraph lines (folded once into
+     * [DynamicState.closedMaxLineWidth] and [DynamicState.closedRightAlignLines]) plus the open
+     * tail paragraph's lines. Returns `(maxWidthPx shl 32) or rightAlignLineCount`.
      */
     private fun measureDynamicLines(dyn: DynamicState, visibleLines: Int): Long {
         val current = dyn.layout
@@ -1685,13 +1706,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             this,
             measuredLines + (visibleLines - dyn.closedLineCount),
         )
-        return (w.toLong() shl 32) or ((dyn.closedRightAlignLines + tailRight).toLong() and 0xFFFFFFFFL)
+        return (w.toLong() shl 32) or
+            ((dyn.closedRightAlignLines + tailRight).toLong() and 0xFFFFFFFFL)
     }
 
     /**
-     * Attaches one [CustomLineHeightSpan] per paragraph in `[from, to)` on [sp], returning the
-     * open tail paragraph's span (`SPAN_EXCLUSIVE_INCLUSIVE`) or `null` if `[from, to)` is empty
-     * or ends with `'\n'`.
+     * Attaches one [CustomLineHeightSpan] per paragraph in `[from, to)` on [sp], returning the open
+     * tail paragraph's span (`SPAN_EXCLUSIVE_INCLUSIVE`) or `null` if `[from, to)` is empty or ends
+     * with `'\n'`.
      */
     private fun applyParagraphLineHeightSpans(
         sp: Spannable,
@@ -1703,7 +1725,12 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         while (pStart < to) {
             val nl = TextUtils.indexOf(sp, '\n', pStart, to)
             if (nl >= 0) {
-                sp.setSpan(CustomLineHeightSpan(lh), pStart, nl + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sp.setSpan(
+                    CustomLineHeightSpan(lh),
+                    pStart,
+                    nl + 1,
+                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                )
                 pStart = nl + 1
             } else {
                 return CustomLineHeightSpan(lh).also {
@@ -1719,7 +1746,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val base = SpannableStringBuilder(text)
         val len = base.length
         val tailSpan =
-            if (style.lineHeightSpan != null) applyParagraphLineHeightSpans(base, 0, len, style.lineHeight)
+            if (style.lineHeightSpan != null)
+                applyParagraphLineHeightSpans(base, 0, len, style.lineHeight)
             else null
         val lastNl = TextUtils.lastIndexOf(base, '\n', 0, len - 1)
         val heuristic =
@@ -1755,7 +1783,10 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         if (old !is String && !isPrefixAppend(dyn.base, value)) return false
         val newLen = value.length
         if (layoutRtl && !dyn.prefixHasStrongChar) {
-            if (resolveAlignment(value, true, TextDirectionHeuristics.FIRSTSTRONG_RTL) != dyn.alignment) {
+            if (
+                resolveAlignment(value, true, TextDirectionHeuristics.FIRSTSTRONG_RTL) !=
+                    dyn.alignment
+            ) {
                 return false
             }
             if (hasStrongBidiChar(value, oldLen, newLen)) dyn.prefixHasStrongChar = true
@@ -1769,8 +1800,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 val firstNl = TextUtils.indexOf(value, '\n', oldLen, newLen)
                 if (firstNl >= 0) {
                     // CustomLineHeightSpan is not UpdateLayout, so splitting triggers no reflow.
-                    dyn.base.setSpan(existingTail, dyn.lastParaStart, firstNl + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    dyn.tailLineHeightSpan = applyParagraphLineHeightSpans(dyn.base, firstNl + 1, newLen, lh)
+                    dyn.base.setSpan(
+                        existingTail,
+                        dyn.lastParaStart,
+                        firstNl + 1,
+                        Spanned.SPAN_EXCLUSIVE_EXCLUSIVE,
+                    )
+                    dyn.tailLineHeightSpan =
+                        applyParagraphLineHeightSpans(dyn.base, firstNl + 1, newLen, lh)
                 }
             } else {
                 // Previous text ended with '\n': copy per-paragraph spans with the suffix so
@@ -1937,26 +1974,23 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /** Whether [drawContent] draws the shaped glyphs of one line, not a platform [Layout]. */
     private fun drawsShaped(): Boolean =
-        singleLine &&
-            !editable &&
-            !keepLayout &&
-            text !is Spanned &&
-            Build.VERSION.SDK_INT >= 29
+        singleLine && !editable && !keepLayout && text !is Spanned && Build.VERSION.SDK_INT >= 29
 
     /**
-     * How far one line moves right in a box [boxW] wide, per the logical alignment, as buildLayout's
-     * StaticLayout would. Start is the right edge in an RTL layout, and in an LTR layout for a
-     * right-to-left paragraph.
+     * How far one line moves right in a box [boxW] wide, per the logical alignment, as
+     * buildLayout's StaticLayout would. Start is the right edge in an RTL layout, and in an LTR
+     * layout for a right-to-left paragraph.
      */
     private fun singleLineShift(boxW: Int): Float {
         if (!singleLine || editable) return 0f
-        val free = boxW - contentWidth
+        val change = textExt?.change?.takeIf { it.isRunning }
+        val free = boxW - (change?.drawnWidth ?: contentWidth.toFloat())
         if (free <= 0) return 0f
         val startRight = effectiveRtl() || paragraphRtl
         return when (style.align) {
             TextNodeStyle.ALIGN_CENTER -> free / 2f
-            TextNodeStyle.ALIGN_END -> if (startRight) 0f else free.toFloat()
-            else -> if (startRight) free.toFloat() else 0f
+            TextNodeStyle.ALIGN_END -> if (startRight) 0f else free
+            else -> if (startRight) free else 0f
         }
     }
 
@@ -2227,6 +2261,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val n = text.length
         val paint = style.paint
         val te = textExt
+        val change = te?.change?.takeIf { it.isRunning }
         // Single-line shimmer fast path: translate the canvas by tx and draw glyphs at x - bx - tx
         // so the cached LinearGradient sweeps across the text without calling setLocalMatrix or
         // discarding its native SkShader (0 bytes allocated per frame).
@@ -2252,11 +2287,15 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             val saved = canvas.save()
             canvas.translate(bx, by)
             try {
-                if (n > 0) drawShapedRuns(canvas, mt, n, x - bx, style.baseline.toFloat(), paint)
+                if (change != null) change.draw(canvas, x - bx, style.baseline.toFloat(), paint)
+                else if (n > 0)
+                    drawShapedRuns(canvas, mt, n, x - bx, style.baseline.toFloat(), paint)
             } finally {
                 paint.shader = null
                 canvas.restoreToCount(saved)
             }
+        } else if (change != null) {
+            change.draw(canvas, x, by + style.baseline, paint)
         } else {
             if (n > 0) drawShapedRuns(canvas, mt, n, x, by + style.baseline, paint)
         }
@@ -2275,8 +2314,8 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
 
     /**
      * Draws the shaped line with its left edge at [x]: one LTR run, or each bidi run left to right
-     * in visual order (a run's `drawTextRun` x is its left edge in either direction). When [mt]
-     * was released after an earlier hardware recording, draws the same runs directly from [text]
+     * in visual order (a run's `drawTextRun` x is its left edge in either direction). When [mt] was
+     * released after an earlier hardware recording, draws the same runs directly from [text]
      * without re-allocating a native [MeasuredText].
      */
     @TargetApi(29)
@@ -2327,8 +2366,13 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         /** [TextNode.applyInt] slot: the minimum number of lines ([TextNode.setMinLines]). */
         public const val SLOT_MIN_LINES: Int = 12
 
-        /** Internal [TextNode.applyInt] slot: ambient content color ([TextNode.setContentColor]). */
+        /**
+         * Internal [TextNode.applyInt] slot: ambient content color ([TextNode.setContentColor]).
+         */
         internal const val SLOT_CONTENT_COLOR: Int = 13
+
+        /** Far below anything visible, far above a float's rounding error at text widths. */
+        private const val ADVANCE_ROUNDING_PX: Float = 1f / 256f
 
         private const val TF_SOFT_WRAP: Int = 1 shl 0
         private const val TF_PARAGRAPH_RTL: Int = 1 shl 1

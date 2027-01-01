@@ -149,8 +149,16 @@ public class SpringMotion {
     /**
      * Heads to [target] on [spring], starting from the current value and velocity; the first
      * [sample] fixes the start time. [threshold] is the smallest change anyone could see.
+     * [velocity] is for a motion picked up from something else, such as a finger; by default it
+     * goes on at its own.
      */
-    public fun start(target: Float, spring: Spring, threshold: Float = 0.001f) {
+    public fun start(
+        target: Float,
+        spring: Spring,
+        threshold: Float = 0.001f,
+        velocity: Float = this.velocity,
+    ) {
+        this.velocity = velocity
         this.target = target
         this.spring = spring
         this.threshold = threshold

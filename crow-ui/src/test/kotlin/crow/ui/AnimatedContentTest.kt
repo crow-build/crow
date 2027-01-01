@@ -640,4 +640,37 @@ class AnimatedContentTest {
                 assertEquals(1f, contentSlotsOf(container)[0].testAlpha, 0.005f)
             }
     }
+
+    @Test
+    fun blurReplaceTakesOneOutOfFocusAndBringsTheOtherIn() {
+        var state by signal(false)
+        headless(widthDp = 300, heightDp = 300, density = 2f) {
+                AnimatedContent(state, transitionSpec = { blurReplace(radius = 8.dp) }) { now ->
+                    Box(Modifier.size(if (now) 40.dp else 80.dp)) {}
+                }
+            }
+            .use { app ->
+                app.settle()
+                val container = containerOf(app)
+                fun blurs() = contentSlotsOf(container).map { it.extOrNull?.layerBlurRadiusPx ?: 0f }
+                assertEquals(listOf(0f), blurs())
+                state = true
+                repeat(4) { app.frame(dtMillis = 16L) }
+                val (out, into) = blurs()
+                assertTrue(out in 0.5f..15.5f, "leaving: $out of 16 px")
+                assertTrue(into in 0.5f..15.5f, "arriving: $into of 16 px")
+                val before = out
+                app.frame(dtMillis = 16L)
+                assertTrue(blurs()[0] > before && blurs()[1] < into)
+
+                // Turned around halfway, the first one comes back from where it is.
+                val halfway = blurs()[0]
+                state = false
+                app.frame(dtMillis = 16L)
+                assertTrue(blurs().any { abs(it - halfway) < 5f })
+                app.settle()
+                assertEquals(listOf(0f), blurs())
+                assertEquals(1, contentSlotsOf(container).size)
+            }
+    }
 }

@@ -277,6 +277,11 @@ public class CrowAppPlugin : Plugin<Project> {
                         androidDsl.getDefaultProguardFile("proguard-android-optimize.txt")
                     )
                 }
+            } else {
+                // AGP defaults to Java 11, and Crow's inline functions are Java 17 bytecode. The
+                // build script runs after this, so its own compileOptions still win.
+                androidDsl.compileOptions.sourceCompatibility = MIN_JAVA_VERSION
+                androidDsl.compileOptions.targetCompatibility = MIN_JAVA_VERSION
             }
 
             val components =
@@ -321,6 +326,20 @@ public class CrowAppPlugin : Plugin<Project> {
                 }
             }
 
+            // Only from here on does AGP let the final compileOptions be read. An app with a
+            // crow.jsonc has its own check below, which names that file.
+            components.beforeVariants {
+                if (manifestPlan != null) return@beforeVariants
+                val target = androidDsl.compileOptions.targetCompatibility
+                if (target < MIN_JAVA_VERSION) {
+                    throw GradleException(
+                        "Crow needs Java $MIN_JAVA_VERSION bytecode or newer, but " +
+                            "android.compileOptions in ${project.buildFile.name} targets Java " +
+                            "$target. Remove sourceCompatibility and targetCompatibility (Crow " +
+                            "sets $MIN_JAVA_VERSION), or raise both to $MIN_JAVA_VERSION."
+                    )
+                }
+            }
             components.finalizeDsl { dsl ->
                 if (manifestPlan != null) {
                     applyManifestToAndroidDsl(
@@ -550,6 +569,7 @@ public class CrowAppPlugin : Plugin<Project> {
                         systemSpecialUseReason.set(systemExtension.specialUseReason)
                         deepLinks.set(effectiveAndroid?.deepLinks.orEmpty())
                         hasShortcuts.set(variantHasShortcutsXml)
+                        usesCrowJsonc.set(manifestPlan != null)
                         sharesEnabled.set(variantShares != null)
                         sharesMimeTypes.set(variantShares?.mimeTypes.orEmpty())
                         sharesMultipleMimeTypes.set(variantShares?.multipleMimeTypes.orEmpty())
@@ -1750,6 +1770,9 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
 
     @get:Input public abstract val allowBackup: Property<Boolean>
 
+    /** Whether the project is configured by a `crow.jsonc`, which errors then point to. */
+    @get:Input @get:Optional public abstract val usesCrowJsonc: Property<Boolean>
+
     /** Whether `crow.jsonc` has `android.backup`, so the manifest points at the generated rules. */
     @get:Input public abstract val backupRules: Property<Boolean>
 
@@ -1873,10 +1896,10 @@ public abstract class GenerateCrowAppManifest : DefaultTask() {
                 presentLibraries = runtimeLibraries.get(),
                 shares = sharesConfig,
             )
-            checkSourceManifestTheme(manifestXml, theme.get())
+            checkSourceManifestTheme(manifestXml, theme.get(), usesCrowJsonc.getOrElse(true))
         } catch (e: CrowAppException) {
             throw GradleException(
-                "@CrowApp manifest validation failed:\n" + e.errors.joinToString("\n") { "  $it" }
+                "Crow manifest validation failed:\n" + e.errors.joinToString("\n") { "  $it" }
             )
         }
         if (plan == null) {
@@ -2247,3 +2270,6 @@ internal fun runtimeLibraryNames(root: ResolvedComponentResult): Set<String> {
     }
     return names
 }
+
+/** The bytecode level Crow's libraries are built for: their inline functions need it in the app. */
+private val MIN_JAVA_VERSION = JavaVersion.VERSION_17

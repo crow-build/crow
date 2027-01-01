@@ -45,6 +45,10 @@ class LensOverlayMotionTest {
         return floatArrayOf(1f, 0f, 0f, 1f, 1f, 0f)
     }
 
+    /** How opaque [node] is drawn, through every layer above it. */
+    private fun alphaOf(node: LNode): Float =
+        generateSequence(node) { it.parent }.fold(1f) { a, n -> a * n.layerProperties()[0] }
+
     @Test
     fun menuShrinksBackIntoItsAnchorAndFadesOnDismiss() {
         var open by signal(true)
@@ -69,13 +73,14 @@ class LensOverlayMotionTest {
                 )
 
                 open = false
-                repeat(4) { app.frame(dtMillis = 16L) }
+                repeat(7) { app.frame(dtMillis = 16L) }
                 val l = layerOf(item)
                 assertTrue(l[0] in 0.01f..0.95f, "Mid-exit menu must be fading, alpha was ${l[0]}")
                 assertTrue(
-                    l[3] in 0.85f..0.99f,
-                    "Mid-exit menu must shrink toward its anchor, scale was ${l[3]}",
+                    l[3] in 0.86f..0.99f,
+                    "Mid-exit, what's on the menu shrinks with it, scale was ${l[3]}",
                 )
+                assertTrue(l[1] < -1f, "and goes back to its button with the glass, by ${l[1]}")
 
                 app.settle()
                 assertNull(textNode(app.root, "Share"), "The menu leaves once its exit settles")
@@ -113,10 +118,13 @@ class LensOverlayMotionTest {
                 repeat(4) { app.frame(dtMillis = 16L) }
                 val exiting = layerOf(title)
                 assertTrue(
-                    exiting[0] in 0.01f..0.95f,
-                    "Mid-exit alert must be fading, alpha was ${exiting[0]}",
+                    alphaOf(title) in 0.01f..0.95f,
+                    "Mid-exit alert must be fading, alpha was ${alphaOf(title)}",
                 )
-                assertEquals(1f, exiting[3], "The alert only fades on dismiss, it doesn't grow")
+                assertTrue(
+                    exiting[3] in 1f..1.03f,
+                    "The alert fades on dismiss with only a hint of growing, by ${exiting[3]}",
+                )
 
                 app.settle()
                 assertNull(textNode(app.root, "Delete?"))

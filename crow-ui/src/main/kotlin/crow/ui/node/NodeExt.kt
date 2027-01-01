@@ -27,95 +27,108 @@ internal class NodeExt {
     private var expandedByte: Byte = LNode.NOT_EXPANDABLE.toByte()
 
     private fun layout(): NodeLayoutExt =
-        layout ?: NodeLayoutExt().also {
-            layout = it
-            activeMountProbe?.onNodeSubExtAllocated("Layout")
-        }
+        layout
+            ?: NodeLayoutExt().also {
+                layout = it
+                activeMountProbe?.onNodeSubExtAllocated("Layout")
+            }
 
     private fun layoutExtra(): NodeLayoutExtra {
         val l = layout()
-        return l.extra ?: NodeLayoutExtra().also {
-            l.extra = it
-            activeMountProbe?.onNodeSubExtAllocated("LayoutExtra")
-        }
+        return l.extra
+            ?: NodeLayoutExtra().also {
+                l.extra = it
+                activeMountProbe?.onNodeSubExtAllocated("LayoutExtra")
+            }
     }
 
     private fun visual(): NodeVisualExt =
-        visual ?: NodeVisualExt().also {
-            visual = it
-            activeMountProbe?.onNodeSubExtAllocated("Visual")
-        }
+        visual
+            ?: NodeVisualExt().also {
+                visual = it
+                activeMountProbe?.onNodeSubExtAllocated("Visual")
+            }
 
     private fun visualExtra(): NodeVisualExtra {
         val v = visual()
-        return v.extra ?: NodeVisualExtra().also {
-            v.extra = it
-            activeMountProbe?.onNodeSubExtAllocated("VisualExtra")
-        }
+        return v.extra
+            ?: NodeVisualExtra().also {
+                v.extra = it
+                activeMountProbe?.onNodeSubExtAllocated("VisualExtra")
+            }
     }
 
     private fun layerExt(): NodeLayerExt =
-        layerExt ?: NodeLayerExt().also {
-            layerExt = it
-            activeMountProbe?.onNodeSubExtAllocated("Layer")
-        }
+        layerExt
+            ?: NodeLayerExt().also {
+                layerExt = it
+                activeMountProbe?.onNodeSubExtAllocated("Layer")
+            }
 
     private fun layerExtra(): NodeLayerExtra {
         val le = layerExt()
-        return le.extra ?: NodeLayerExtra().also {
-            le.extra = it
-            activeMountProbe?.onNodeSubExtAllocated("LayerExtra")
-        }
+        return le.extra
+            ?: NodeLayerExtra().also {
+                le.extra = it
+                activeMountProbe?.onNodeSubExtAllocated("LayerExtra")
+            }
     }
 
     private fun input(): NodeInputExt =
-        input ?: NodeInputExt().also {
-            input = it
-            activeMountProbe?.onNodeSubExtAllocated("Input")
-        }
+        input
+            ?: NodeInputExt().also {
+                input = it
+                activeMountProbe?.onNodeSubExtAllocated("Input")
+            }
 
     private fun inputExtra(): NodeInputExtra {
         val i = input()
-        return i.extra ?: NodeInputExtra().also {
-            i.extra = it
-            activeMountProbe?.onNodeSubExtAllocated("InputExtra")
-        }
+        return i.extra
+            ?: NodeInputExtra().also {
+                i.extra = it
+                activeMountProbe?.onNodeSubExtAllocated("InputExtra")
+            }
     }
 
     private fun semantics(): NodeSemanticsExt =
-        semantics ?: NodeSemanticsExt().also {
-            semantics = it
-            activeMountProbe?.onNodeSubExtAllocated("Semantics")
-        }
+        semantics
+            ?: NodeSemanticsExt().also {
+                semantics = it
+                activeMountProbe?.onNodeSubExtAllocated("Semantics")
+            }
 
     private fun semanticsExtra(): NodeSemanticsExtra {
         val s = semantics()
-        return s.extra ?: NodeSemanticsExtra().also {
-            s.extra = it
-            activeMountProbe?.onNodeSubExtAllocated("SemanticsExtra")
-        }
+        return s.extra
+            ?: NodeSemanticsExtra().also {
+                s.extra = it
+                activeMountProbe?.onNodeSubExtAllocated("SemanticsExtra")
+            }
     }
 
     private fun misc(): NodeMiscExt =
-        misc ?: NodeMiscExt().also {
-            misc = it
-            activeMountProbe?.onNodeSubExtAllocated("Misc")
-        }
+        misc
+            ?: NodeMiscExt().also {
+                misc = it
+                activeMountProbe?.onNodeSubExtAllocated("Misc")
+            }
 
     private fun scroll(): NodeScrollExt {
         val m = misc()
-        return m.scroll ?: NodeScrollExt().also {
-            m.scroll = it
-            activeMountProbe?.onNodeSubExtAllocated("Scroll")
-        }
+        return m.scroll
+            ?: NodeScrollExt().also {
+                m.scroll = it
+                activeMountProbe?.onNodeSubExtAllocated("Scroll")
+            }
     }
 
     private fun callbacks(): NodeCallbacksExt {
         val m = misc()
-        return m.callbacks ?: NodeCallbacksExt().also {
-            m.callbacks = it
-            activeMountProbe?.onNodeSubExtAllocated("Callbacks")
-        }
+        return m.callbacks
+            ?: NodeCallbacksExt().also {
+                m.callbacks = it
+                activeMountProbe?.onNodeSubExtAllocated("Callbacks")
+            }
     }
 
     // --- Misc (host, owner) -----------------------------------------------------------------
@@ -490,6 +503,13 @@ internal class NodeExt {
         set(value) {
             if (!value && semantics == null) return
             semantics().setFlag(SEM_HAS_POPUP, value)
+        }
+
+    var opensMenu: Boolean
+        get() = semantics?.hasFlag(SEM_OPENS_MENU) ?: false
+        set(value) {
+            if (!value && semantics == null) return
+            semantics().setFlag(SEM_OPENS_MENU, value)
         }
 
     var fieldLabel: String?
@@ -951,6 +971,21 @@ internal class NodeExt {
         set(value) {
             if (value == 0 && layerExt?.extra == null) return
             layerExtra().layerClipBottom = value
+        }
+
+    var layerClipRadius: Float
+        get() = layerExt?.extra?.layerClipRadius ?: 0f
+        set(value) {
+            if (value == 0f && layerExt?.extra == null) return
+            layerExtra().layerClipRadius = value
+        }
+
+    /** See [LNode.isConcealed]. */
+    var concealed: Boolean
+        get() = layerExt?.extra?.concealed ?: false
+        set(value) {
+            if (!value && layerExt?.extra == null) return
+            layerExtra().concealed = value
         }
 
     // --- Layout (margins, arrangement, spacing, child align, layoutChain, intrinsics) -------
@@ -1587,6 +1622,7 @@ internal class NodeExt {
         const val SEM_ERROR_ANCHOR_ACTIVE: Int = 1 shl 4
         const val SEM_AGENT_SECRET: Int = 1 shl 5
         const val SEM_AGENT_HIDDEN: Int = 1 shl 6
+        const val SEM_OPENS_MENU: Int = 1 shl 7
     }
 }
 
@@ -1720,6 +1756,8 @@ internal class NodeLayerExtra {
     var layerClipTop: Int = 0
     var layerClipRight: Int = 0
     var layerClipBottom: Int = 0
+    var layerClipRadius: Float = 0f
+    var concealed: Boolean = false
 }
 
 internal class NodeInputExt {

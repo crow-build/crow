@@ -226,8 +226,8 @@ internal class TextSelectionController(
     }
 
     /**
-     * Whether the selection still fits its text: a text that streams or changes can shrink under
-     * it (it's shortened to fit) or go away (false: nothing left to select).
+     * Whether the selection still fits its text: a text that streams or changes can shrink under it
+     * (it's shortened to fit) or go away (false: nothing left to select).
      */
     fun revalidate(): Boolean {
         val from = start ?: return true
@@ -252,8 +252,8 @@ internal class TextSelectionController(
 
     /**
      * The selected text as it reads on screen: a line break between texts below each other, a blank
-     * line where there's a gap between them, a space between texts side by side (a list's number and
-     * its item). The rows of a list or a table stay together, whatever the gap between them.
+     * line where there's a gap between them, a space between texts side by side (a list's number
+     * and its item). The rows of a list or a table stay together, whatever the gap between them.
      */
     fun text(): String {
         val from = start ?: return ""
@@ -312,7 +312,12 @@ internal class TextSelectionController(
         val endX = pos[0] + edge[0]
         val bottom = pos[1] + edge[2]
         if (bottom <= firstBottom) {
-            out.set(min(startX, endX).toInt(), top.toInt(), max(startX, endX).toInt(), bottom.toInt())
+            out.set(
+                min(startX, endX).toInt(),
+                top.toInt(),
+                max(startX, endX).toInt(),
+                bottom.toInt(),
+            )
         } else {
             container.positionInRoot(pos)
             out.set(pos[0], top.toInt(), pos[0] + container.measuredWidth, bottom.toInt())

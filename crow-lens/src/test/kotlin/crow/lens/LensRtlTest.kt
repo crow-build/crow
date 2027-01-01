@@ -118,7 +118,7 @@ class LensRtlTest {
             .use { app ->
                 app.settle()
                 val switchNode = collectNodes(app.root) { it.role == LNode.ROLE_SWITCH }.single()
-                val thumb = switchNode.child(0)
+                val thumb = switchNode.child(0).child(0) // in the track
                 val trackCenter = absCenterX(switchNode)
                 val offCenter = absCenterX(thumb)
                 assertTrue(
@@ -415,7 +415,7 @@ class LensRtlTest {
                 LensTheme {
                     Box(Modifier.fillMaxSize().padding(16.dp)) {
                         Tabs(defaultValue = "first") {
-                            TabList(glassIndicator = false) {
+                            TabList {
                                 TabTrigger("first", "First")
                                 TabTrigger("second", "Second")
                                 TabTrigger("third", "Third")
@@ -586,7 +586,7 @@ class LensRtlTest {
                             )
                             Box(Modifier.height(14.dp))
                             Tabs(defaultValue = "one") {
-                                TabList(glassIndicator = false) {
+                                TabList {
                                     TabTrigger("one", "First")
                                     TabTrigger("two", "Second")
                                     TabTrigger("three", "Third")

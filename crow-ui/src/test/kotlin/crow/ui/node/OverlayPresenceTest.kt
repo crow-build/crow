@@ -1,23 +1,35 @@
 package crow.ui.node
 
+import crow.motion.Spring
 import crow.signals.getValue
+import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
+import crow.ui.Alignment
 import crow.ui.AnchorRef
 import crow.ui.Box
+import crow.ui.CircleShape
 import crow.ui.Column
 import crow.ui.DialogBase
 import crow.ui.Modifier
+import crow.ui.OverlayProperties
+import crow.ui.PopupAlignment
 import crow.ui.PopupBase
+import crow.ui.ResolvedPlacement
 import crow.ui.Text
 import crow.ui.anchor
+import crow.ui.background
 import crow.ui.dp
 import crow.ui.fillMaxSize
+import crow.ui.padding
 import crow.ui.size
 import crow.ui.test.headless
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -143,6 +155,88 @@ class OverlayPresenceTest {
                     textNode(app.root, "Popup"),
                     "The popup leaves the tree once its exit settles",
                 )
+            }
+    }
+
+    @Test
+    fun anOverlayInItsAnchorsPlaceHidesItUntilItHasLeft() {
+        var show by signal(false)
+        val anchor = AnchorRef()
+        var placed: ResolvedPlacement? = null
+        headless(widthDp = 320, heightDp = 480, density = 1f) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopEnd) {
+                    Box(
+                        Modifier.padding(top = 20.dp, end = 8.dp)
+                            .size(40.dp)
+                            .background(0xFF336699.toInt(), CircleShape)
+                            .anchor(anchor)
+                    ) {
+                        Text("…")
+                    }
+                }
+                PopupBase(
+                    show,
+                    anchor,
+                    onDismissRequest = { show = false },
+                    alignment = PopupAlignment.End,
+                    gap = 8.dp,
+                    margin = 12.dp,
+                    coversAnchor = true,
+                    transition = { overlay ->
+                        renderEffect({ overlay.placement.value }) { p, _ -> placed = p }
+                        Modifier
+                    },
+                ) {
+                    Box(Modifier.size(200.dp, 120.dp)) { Text("Panel") }
+                }
+            }
+            .use { app ->
+                app.settle()
+                val trigger = checkNotNull(anchor.node)
+                assertFalse(trigger.isConcealed)
+
+                show = true
+                app.settle()
+                val p = checkNotNull(placed)
+                assertEquals(20, p.y, "from the anchor's top edge, over it, with no gap")
+                assertEquals(320 - 8 - 200, p.x, "no further off the window's edge than the anchor")
+                assertEquals(listOf(40, 40), listOf(p.anchorWidth, p.anchorHeight))
+                assertEquals(20f, p.anchorRadius, "a circle")
+                assertTrue(trigger.isConcealed, "the overlay stands in for it")
+                assertTrue(app.findOrNull("Panel") != null)
+
+                show = false
+                app.frame(dtMillis = 16L)
+                app.frame(dtMillis = 16L)
+                assertTrue(trigger.isConcealed, "still, while the overlay is on its way back")
+                assertNotNull(textNode(app.root, "Panel"))
+                app.settle()
+                assertNull(textNode(app.root, "Panel"))
+                assertFalse(trigger.isConcealed)
+            }
+    }
+
+    @Test
+    fun aBouncyOverlayGoesPastItsPlaceAndBack() {
+        var show by signal(false)
+        var most = 0f
+        headless(widthDp = 320, heightDp = 480, density = 1f) {
+                DialogBase(
+                    show,
+                    onDismissRequest = { show = false },
+                    properties = OverlayProperties(enter = Spring(300.milliseconds, bounce = 0.4f)),
+                    transition = { overlay ->
+                        renderEffect({ overlay.progress.value }) { p, _ -> most = maxOf(most, p) }
+                        Modifier
+                    },
+                ) {
+                    Text("Body")
+                }
+            }
+            .use { app ->
+                show = true
+                app.settle()
+                assertTrue(most > 1.02f, "the spring asked for, not the default: $most")
             }
     }
 }

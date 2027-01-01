@@ -129,6 +129,7 @@ public abstract class CrowActivity : Activity() {
     private var splashPostDrawListener: ViewTreeObserver.OnDrawListener? = null
     private var splashPostDrawRunnable: Runnable? = null
     private var fullyDrawnReported: Boolean = false
+    private var fullyDrawnListener: ViewTreeObserver.OnDrawListener? = null
     private var splashOverlayHandlesHold: Boolean = false
     private var splashWindowBgSwapped: Boolean = false
     private var splashWindowBgSwapRunnable: Runnable? = null
@@ -241,8 +242,7 @@ public abstract class CrowActivity : Activity() {
         val tapToken =
             intent?.getStringExtra(EXTRA_NOTIFICATION_TAP_TOKEN)?.takeIf { it.isNotBlank() }
         val shortcutId = intent?.getStringExtra(EXTRA_SHORTCUT_ID)?.takeIf { it.isNotBlank() }
-        val fromHistory =
-            ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
+        val fromHistory = ((intent?.flags ?: 0) and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0
         val shareToken = intent?.getStringExtra(EXTRA_SHARE_TOKEN)?.takeIf { it.isNotBlank() }
         if (shareToken != null && !fromHistory && savedInstanceState == null) {
             processHost?.deliverShareToken(shareToken)
@@ -279,6 +279,9 @@ public abstract class CrowActivity : Activity() {
             }
             renderEffect({ androidHost.window.isSplashHeld.value }) { held, _ ->
                 onSplashHeldChanged(held)
+            }
+            renderEffect({ androidHost.window.isFullyDrawn.value }) { ready, _ ->
+                if (ready) reportFullyDrawnAfterNextFrame()
             }
             currentOwner()!!
         }
@@ -419,8 +422,7 @@ public abstract class CrowActivity : Activity() {
     @Deprecated("Forwarding back to Crow on APIs without OnBackInvokedCallback")
     override fun onBackPressed() {
         if (
-            ::hostView.isInitialized &&
-                hostView.dispatchBackWithOrigin(crow.ui.ChangeOrigin.Person)
+            ::hostView.isInitialized && hostView.dispatchBackWithOrigin(crow.ui.ChangeOrigin.Person)
         )
             return
         @Suppress("DEPRECATION") super.onBackPressed()
@@ -794,9 +796,10 @@ public abstract class CrowActivity : Activity() {
                         removeSplashPostDrawListener()
                         if (!isDestroyed && ::androidHost.isInitialized) {
                             androidHost.releaseSplash()
-                            if (androidHost.window.hasSplashHold && !fullyDrawnReported) {
-                                fullyDrawnReported = true
-                                runCatching { reportFullyDrawn() }
+                            val window = androidHost.window
+                            // A ReportFullyDrawn condition reports in its own time.
+                            if (window.hasSplashHold && !window.hasFullyDrawnCondition) {
+                                reportFullyDrawnOnce()
                             }
                         }
                     }
@@ -806,6 +809,46 @@ public abstract class CrowActivity : Activity() {
             }
         splashPostDrawListener = listener
         hostView.viewTreeObserver.addOnDrawListener(listener)
+    }
+
+    private fun reportFullyDrawnOnce() {
+        if (fullyDrawnReported) return
+        fullyDrawnReported = true
+        runCatching { reportFullyDrawn() }
+    }
+
+    /**
+     * Reports right after the first frame that is drawn from now on and not hidden by the splash.
+     */
+    private fun reportFullyDrawnAfterNextFrame() {
+        if (fullyDrawnReported || fullyDrawnListener != null || !::hostView.isInitialized) return
+        var drawn = false
+        val listener =
+            object : ViewTreeObserver.OnDrawListener {
+                override fun onDraw() {
+                    if (drawn || splashHeldCached) return
+                    drawn = true
+                    // An OnDrawListener can't be removed from inside onDraw.
+                    mainHandler.postAtFrontOfQueue {
+                        removeFullyDrawnListener()
+                        // The condition may have been withdrawn or turned false since.
+                        if (!isDestroyed && androidHost.window.isFullyDrawn.peek())
+                            reportFullyDrawnOnce()
+                    }
+                }
+            }
+        fullyDrawnListener = listener
+        hostView.viewTreeObserver.addOnDrawListener(listener)
+        hostView.invalidate()
+    }
+
+    private fun removeFullyDrawnListener() {
+        val listener = fullyDrawnListener ?: return
+        fullyDrawnListener = null
+        if (::hostView.isInitialized) {
+            val vto = hostView.viewTreeObserver
+            if (vto.isAlive) vto.removeOnDrawListener(listener)
+        }
     }
 
     private fun removeSplashPostDrawListener() {
@@ -818,6 +861,7 @@ public abstract class CrowActivity : Activity() {
     }
 
     private fun cleanupSplashListeners() {
+        removeFullyDrawnListener()
         finishPendingHandoverImmediately()
         finishActiveAvdSplashImmediately()
         splashWindowBgSwapRunnable?.let { runnable ->
@@ -1284,8 +1328,8 @@ internal class AndroidAppHost(
 
     /**
      * Holds [uri] for every handler that subscribes before the main looper's next turn, which
-     * covers the whole first mount: an app may register several handlers (a release one and a
-     * debug one, say), and each must see the launch link, not only the first.
+     * covers the whole first mount: an app may register several handlers (a release one and a debug
+     * one, say), and each must see the launch link, not only the first.
      */
     private fun bufferDeepLink(uri: String) {
         pendingColdDeepLink = uri

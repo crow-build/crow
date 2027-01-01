@@ -322,7 +322,7 @@ public object NotificationBannerDefaults {
     public val ActionButtonStyle: Style = style {
         shape(RoundedCornerShape(20.dp))
         padding(horizontal = 12.dp, vertical = 6.dp)
-        textStyle(crow.ui.TextStyle(fontSizeSp = 14f, fontWeight = crow.ui.FontWeight.Medium))
+        textStyle { MaterialTheme.typography.labelLarge }
         contentColor { MaterialTheme.colorScheme.primary }
         hovered { overlay { MaterialTheme.colorScheme.primary.withAlpha(0.08f) } }
         focused { overlay { MaterialTheme.colorScheme.primary.withAlpha(0.10f) } }

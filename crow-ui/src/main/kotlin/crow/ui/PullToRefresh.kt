@@ -63,9 +63,14 @@ public val DefaultPullToRefreshSpring: Spring = Spring(duration = 300.millisecon
  * Headless pull-to-refresh container wrapping any vertically scrollable child (`VerticalScroll` or
  * `LazyColumn`).
  *
- * Provides the nested-scroll pull gesture, resistance multiplier, catchable mid-flight settle
- * springs, and `isRefreshing` synchronization with zero opinionated visual chrome — design systems
- * render their own indicator in [indicator].
+ * The pull follows the finger at [dragMultiplier] until it is far enough to refresh, which the
+ * phone ticks for, and gives less and less past that. A pull can be pushed back before letting go,
+ * and a settling one caught. It draws nothing itself: design systems render their own indicator in
+ * [indicator].
+ *
+ * @param pushesContent Whether the content moves down with the pull and stays [threshold] lower
+ *   while refreshing, with the indicator in the gap this opens. Scrolling on meanwhile closes the
+ *   gap first, so nothing stays out of reach below. Otherwise the indicator moves over the content.
  */
 @Ui
 public fun PullToRefreshBase(
@@ -77,61 +82,75 @@ public fun PullToRefreshBase(
     @Once threshold: Dp = 80.dp,
     @Once dragMultiplier: Float = 0.5f,
     @Once settleSpring: Spring = DefaultPullToRefreshSpring,
+    @Once pushesContent: Boolean = false,
     indicator: @Ui (state: PullToRefreshState) -> Unit,
     content: @Ui () -> Unit,
 ) {
     val density = displayDensity()
+    val haptics = hapticFeedback()
     val thresholdPx = (threshold.value * density).coerceAtLeast(1f)
     val safeMultiplier = dragMultiplier.coerceIn(0.05f, 1f)
-    var distancePulled = 0f
+    // What the finger pulled, in px of the indicator's way; `state` shows it with the resistance.
+    var pulled = 0f
+
+    fun fractionOf(pull: Float): Float {
+        val fraction = pull / thresholdPx
+        return if (fraction <= 1f) fraction else 1f + stretch(fraction - 1f, give = 1f)
+    }
+
+    fun show(pull: Float) {
+        val armed = pulled >= thresholdPx
+        pulled = pull
+        state.snapTo(fractionOf(pull))
+        if (!armed && pull >= thresholdPx) haptics.perform(HapticType.Selection)
+    }
+
+    /** Takes up a pull that was on its way back, where it is. */
+    fun catchPull() {
+        if (pulled > 0f) return
+        val fraction = state.peekDistanceFraction()
+        if (fraction <= 0f) return
+        pulled =
+            thresholdPx * if (fraction <= 1f) fraction else 1f + unstretch(fraction - 1f, give = 1f)
+    }
 
     renderEffect({ isRefreshing }) { refreshing, previous ->
-        if (previous == null) {
-            if (refreshing) {
-                distancePulled = thresholdPx / safeMultiplier
-                state.snapTo(1f)
-            }
-        } else if (refreshing) {
-            distancePulled = thresholdPx / safeMultiplier
-            state.animateToThreshold(settleSpring)
-        } else {
-            distancePulled = 0f
-            state.animateToHidden(settleSpring)
+        pulled = 0f
+        when {
+            !refreshing -> if (previous != null) state.animateToHidden(settleSpring)
+            previous == null -> state.snapTo(1f)
+            else -> state.animateToThreshold(settleSpring)
         }
     }
     onCleanup { state.stop() }
 
-    fun settlePull(): Boolean {
-        val adjusted = distancePulled * safeMultiplier
-        val triggered = adjusted >= thresholdPx
-        if (triggered) {
-            onRefresh()
-            if (isRefreshing) {
-                distancePulled = thresholdPx / safeMultiplier
-                state.animateToThreshold(settleSpring)
-            } else {
-                distancePulled = 0f
-                state.animateToHidden(settleSpring)
-            }
-        } else {
-            distancePulled = 0f
-            state.animateToHidden(settleSpring)
-        }
-        return triggered
+    fun settlePull() {
+        val triggered = pulled >= thresholdPx
+        pulled = 0f
+        if (triggered) onRefresh()
+        if (triggered && isRefreshing) state.animateToThreshold(settleSpring)
+        else state.animateToHidden(settleSpring)
     }
 
     val connection =
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (source != NestedScrollSource.Drag || isRefreshing) return Offset.Zero
-                if (available.y < 0f && distancePulled > 0f) {
-                    val next = (distancePulled + available.y).coerceAtLeast(0f)
-                    val consumedY = next - distancePulled
-                    distancePulled = next
-                    state.snapTo(distancePulled * safeMultiplier / thresholdPx)
-                    return Offset(0f, consumedY)
+                if (available.y >= 0f) return Offset.Zero
+                if (isRefreshing) {
+                    if (!pushesContent) return Offset.Zero
+                    val gap = state.peekDistanceFraction() * thresholdPx
+                    if (gap <= 0f) return Offset.Zero
+                    val taken = maxOf(available.y, -gap)
+                    state.snapTo((gap + taken) / thresholdPx)
+                    return Offset(0f, taken)
                 }
-                return Offset.Zero
+                if (source != NestedScrollSource.Drag) return Offset.Zero
+                if (pushesContent) catchPull()
+                if (pulled <= 0f) return Offset.Zero
+                val next = (pulled + available.y * safeMultiplier).coerceAtLeast(0f)
+                val consumedY = (next - pulled) / safeMultiplier
+                show(next)
+                return Offset(0f, consumedY)
             }
 
             override fun onPostScroll(
@@ -139,30 +158,28 @@ public fun PullToRefreshBase(
                 available: Offset,
                 source: NestedScrollSource,
             ): Offset {
-                if (source != NestedScrollSource.Drag || isRefreshing) return Offset.Zero
-                if (available.y > 0f) {
-                    if (distancePulled == 0f) {
-                        val currentFraction = state.peekDistanceFraction()
-                        if (currentFraction > 0f) {
-                            distancePulled = currentFraction * thresholdPx / safeMultiplier
-                        }
-                    }
-                    distancePulled += available.y
-                    state.snapTo(distancePulled * safeMultiplier / thresholdPx)
-                    return Offset(0f, available.y)
+                if (source != NestedScrollSource.Drag || available.y <= 0f) return Offset.Zero
+                if (isRefreshing) {
+                    // Back at the top: the gap a scroll closed opens again.
+                    if (!pushesContent) return Offset.Zero
+                    val gap = state.peekDistanceFraction() * thresholdPx
+                    val taken = minOf(available.y, thresholdPx - gap)
+                    if (taken <= 0f) return Offset.Zero
+                    state.snapTo((gap + taken) / thresholdPx)
+                    return Offset(0f, taken)
                 }
-                return Offset.Zero
+                catchPull()
+                show(pulled + available.y * safeMultiplier)
+                return Offset(0f, available.y)
             }
 
             override fun onPreFling(available: Velocity): Velocity {
-                if (!isRefreshing && distancePulled > 0f && available.y < 0f) {
-                    settlePull()
-                }
+                if (!isRefreshing && pulled > 0f && available.y < 0f) settlePull()
                 return Velocity.Zero
             }
 
             override fun onPostFling(consumed: Velocity, available: Velocity): Velocity {
-                if (isRefreshing || distancePulled <= 0f) return Velocity.Zero
+                if (isRefreshing || pulled <= 0f) return Velocity.Zero
                 settlePull()
                 return if (available.y > 0f) Velocity(0f, available.y) else Velocity.Zero
             }
@@ -172,7 +189,13 @@ public fun PullToRefreshBase(
         modifier = modifier.clip(Shape.Rectangle).nestedScroll(connection),
         contentAlignment = contentAlignment,
     ) {
-        content()
+        if (pushesContent) {
+            Box(Modifier.graphicsLayer { translationY = state.distanceFraction * thresholdPx }) {
+                content()
+            }
+        } else {
+            content()
+        }
         indicator(state)
     }
 }

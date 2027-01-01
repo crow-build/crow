@@ -1,27 +1,31 @@
 package crow.lens
 
+import crow.motion.Animatable
+import crow.motion.Spring
 import crow.motion.animateFloat
+import crow.motion.bindToOwner
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
-import crow.signals.Read
 import crow.signals.derived
 import crow.signals.getValue
+import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
 import crow.style.Interaction
-import crow.style.style
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.DraggableState
+import crow.ui.FontWeight
+import crow.ui.HapticType
 import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Orientation
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
+import crow.ui.Row
 import crow.ui.SwitchBase
 import crow.ui.Text
 import crow.ui.ToggleBase
@@ -30,10 +34,10 @@ import crow.ui.background
 import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.draggable
-import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.glass
 import crow.ui.graphicsLayer
+import crow.ui.hapticFeedback
 import crow.ui.height
 import crow.ui.layoutDirection
 import crow.ui.minimumTouchTarget
@@ -47,8 +51,9 @@ import crow.ui.shadow
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
-import kotlin.math.roundToInt
+import kotlin.math.abs
 import kotlin.math.tanh
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Blends [from] into [to] by [t] (0..1), channel by channel. */
 internal fun lerpColor(from: Int, to: Int, t: Float): Int {
@@ -62,9 +67,9 @@ internal fun lerpColor(from: Int, to: Int, t: Float): Int {
 }
 
 /**
- * Tactile Lens switch: a 51 × 31 dp capsule that fills with [tint] ([LensColors.accent] by default)
- * as the thumb slides across on a snappy spring. While held, the thumb stretches into a clear
- * refractive Liquid Glass lens over the track. Built on core's headless [SwitchBase].
+ * Lens switch: a 63 × 28 dp track that fills with [tint] ([LensColors.accent] by default) under a
+ * white thumb. Held, the thumb lifts off the track as a clear Liquid Glass lens; it can be tapped
+ * over or dragged, and ticks as it crosses. Built on core's headless [SwitchBase].
  *
  * A switch beside a label in a list is a [SwitchRow].
  */
@@ -77,73 +82,128 @@ public fun Switch(
     tint: Int? = null,
     @Once interaction: Interaction = Interaction(),
 ) {
-    val on = animateFloat(LensMotion.snappy) { if (checked) 1f else 0f }
-    val track = style {
-        shape(LensShape.Capsule)
-        background { lerpColor(Lens.colors.fill, tint ?: Lens.colors.accent, on.value) }
-        disabled { alpha(0.4f) }
-    }
     SwitchBase(
         checked,
         onCheckedChange,
-        modifier.size(51.dp, 31.dp).minimumTouchTarget(),
-        track,
+        modifier.size(SwitchWidth.dp, SwitchHeight.dp).minimumTouchTarget(),
+        LensDisabledFadeStyle,
         enabled,
         interaction,
     ) {
-        SwitchThumb(on, interaction)
+        SwitchLook(checked, onCheckedChange, interaction, tint)
     }
 }
 
-/** The look of a [Switch] without its behavior, for a control that is a switch as a whole. */
-@Ui
-internal fun SwitchLook(checked: Boolean, @Once interaction: Interaction) {
-    val on = animateFloat(LensMotion.snappy) { if (checked) 1f else 0f }
-    Box(
-        Modifier.size(51.dp, 31.dp)
-            .background(lerpColor(Lens.colors.fill, Lens.colors.accent, on.value), LensShape.Capsule),
-        contentAlignment = Alignment.Center,
-    ) {
-        SwitchThumb(on, interaction)
-    }
-}
+private const val SwitchWidth = 63f
+private const val SwitchHeight = 28f
 
-/** The thumb of a switch whose track is centered on it; [on] runs from 0 to 1 as it slides. */
-@Ui
-private fun SwitchThumb(@Once on: Read<Float>, @Once interaction: Interaction) {
-    val dir = layoutDirection()
-    val density = displayDensity()
-    val held by
-        animateFloat(LensMotion.snappy) { if (interaction.has(Interaction.PRESSED)) 1f else 0f }
-    // Persistent thumb container: 27 dp at rest, stretching smoothly 8 dp wider while held so
-    // press/release never unmounts the thumb node or causes a 4 dp position jump.
-    val pillShape = LensShape.Capsule
-    Box(
-        Modifier.height(27.dp)
-            .width { (27f + 8f * held).dp }
-            .offset {
-                val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                val x = -10f + on.value * 20f + (0.5f - on.value) * 8f * held
-                Offset(x * density * sign, 0f)
-            }
-    ) {
-        Box(
-            Modifier.fillMaxSize()
-                .graphicsLayer { alpha = (1f - held).coerceIn(0f, 1f) }
-                .shadow(2.dp, pillShape)
-                .background(0xFFFFFFFF.toInt(), pillShape)
-        )
-        if (held > 0.01f) {
-            Box(Modifier.fillMaxSize().glass(LensGlass.Lens, pillShape))
-        }
-    }
-}
+/** How far a switch's thumb goes: the track less the thumb and 2 dp around it. */
+private const val SwitchTravel = SwitchWidth - LiquidThumb.Width - 4f
 
 /**
- * Tactile segmented toggle group: [items] arranged in a neutral track with a crisp elevated
- * indicator that slides on tap and lifts into a clear refractive Liquid Glass lens when dragged
- * horizontally across segments. Its segments hold text, so it follows Lens's shape rule: rounded
- * corners ([SegmentedTrackShape]), never semicircle ends.
+ * A [Switch] inside the control that is the switch: its look, and dragging its thumb. The control
+ * itself brings [interaction], taps and semantics.
+ */
+@Ui
+internal fun SwitchLook(
+    checked: Boolean,
+    @Once onCheckedChange: (Boolean) -> Unit,
+    @Once interaction: Interaction,
+    tint: Int? = null,
+) {
+    val dir = layoutDirection()
+    val density = displayDensity()
+    val haptics = hapticFeedback()
+    var dragging by signal(false)
+    // 0 for off to 1 for on: where the finger has the thumb.
+    var finger by signal(0f)
+    val travel = SwitchTravel * density
+    val at = Animatable(if (untrack { checked }) 1f else 0f).bindToOwner()
+    renderEffect({ if (dragging) finger else if (checked) 1f else 0f }) { to, last ->
+        when {
+            last == null -> at.snapTo(to)
+            dragging -> at.animateTo(to, SwitchFollow)
+            else -> at.animateTo(to, SwitchGlide)
+        }
+    }
+    // What it would be if the finger let go now: the track shows it before it happens.
+    val showsOn by derived { if (dragging) finger > 0.5f else checked }
+    val fill = animateFloat(LensMotion.smooth) { if (showsOn) 1f else 0f }
+    val thumb =
+        LiquidThumb(
+            density,
+            held = {
+                dragging ||
+                    interaction.has(Interaction.PRESSED) ||
+                    // On its way over after a tap, until it's nearly there.
+                    abs((if (checked) 1f else 0f) - at.value) > 0.12f
+            },
+            at = { at.value * travel },
+        )
+
+    fun give(raw: Float): Float =
+        when {
+            raw < 0f -> -SwitchGive * tanh(-raw / (SwitchGive * 5f))
+            raw > 1f -> 1f + SwitchGive * tanh((raw - 1f) / (SwitchGive * 5f))
+            else -> raw
+        }
+    var raw = 0f
+    val drag = DraggableState { delta ->
+        if (!untrack { dragging }) return@DraggableState
+        val was = raw > 0.5f
+        raw += (if (dir.value == LayoutDirection.Rtl) -delta else delta) / travel
+        finger = give(raw)
+        if (raw > 0.5f != was) haptics.perform(HapticType.Selection)
+    }
+    Box(
+        Modifier.size(SwitchWidth.dp, SwitchHeight.dp)
+            .minimumTouchTarget()
+            .draggable(
+                state = drag,
+                orientation = Orientation.Horizontal,
+                onDragStarted = {
+                    if (!interaction.has(Interaction.DISABLED)) {
+                        raw = at.peek()
+                        finger = raw
+                        dragging = true
+                    }
+                },
+                onDragStopped = { velocity ->
+                    if (untrack { dragging }) {
+                        val speed = if (dir.value == LayoutDirection.Rtl) -velocity else velocity
+                        // A flick decides, wherever the thumb is.
+                        val on = if (abs(speed) > 300f * density) speed > 0f else raw > 0.5f
+                        dragging = false
+                        if (on != untrack { checked }) onCheckedChange(on)
+                    }
+                },
+            )
+            .background(
+                lerpColor(Lens.colors.fill, tint ?: Lens.colors.accent, fill.value),
+                LensShape.Capsule,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        LiquidThumbLook(
+            thumb,
+            Modifier.offset {
+                val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
+                Offset((at.value - 0.5f) * travel * sign, 0f)
+            },
+        )
+    }
+}
+
+/** How far past its ends a switch's thumb can be pulled, of its travel. */
+private const val SwitchGive = 0.14f
+private val SwitchFollow = Spring(90.milliseconds)
+private val SwitchGlide = Spring(330.milliseconds, bounce = 0.18f)
+
+/**
+ * Lens segmented control: [items] in a neutral track with one selected, under a white pill. Touched
+ * or dragged, the pill lifts into a clear Liquid Glass lens a little larger than the track, glides
+ * under the finger and lands on the segment it's let go over. Its segments hold text, so it follows
+ * Lens's shape rule: rounded corners ([SegmentedTrackShape]), never semicircle ends.
  */
 @Ui
 public fun SegmentedControl(
@@ -152,35 +212,16 @@ public fun SegmentedControl(
     @Once onSelect: (Int) -> Unit,
     @Once modifier: Modifier = Modifier,
 ) {
-    var width by signal(0)
-    var dragging by signal(false)
-    var dragIndex by signal(0f)
-    var rawIndex = 0f
     val density = displayDensity()
     val dir = layoutDirection()
+    val haptics = hapticFeedback()
     val n = items.size.coerceAtLeast(1)
-    val maxIdx = (n - 1).toFloat()
-    val at by
-        animateFloat(LensMotion.snappy) {
-            if (dragging) dragIndex.coerceIn(0f, maxIdx) else selected.toFloat()
-        }
-    // The pill lifts into the lens while it's dragged, and lands as it's let go.
-    val lift by
-        animateFloat(GlidingLens.LiftSpring, threshold = 0.002f) {
-            if (dragging && GlidingLens.SeesThrough) 1f else 0f
-        }
-    val lensUp by derived { lift > 0.004f }
-    fun rubberBand(v: Float): Float =
-        when {
-            v < 0f -> -0.18f * tanh(-v * 2.5f)
-            v > maxIdx -> maxIdx + 0.18f * tanh((v - maxIdx) * 2.5f)
-            else -> v
-        }
-    val dragState = DraggableState { deltaPx ->
-        val segW = ((width - 4f * density) / n).coerceAtLeast(1f)
-        val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-        rawIndex += (deltaPx * sign) / segW
-        dragIndex = rubberBand(rawIndex)
+    val lens = GlidingLens(n, density, SegmentedLens) { selected.coerceIn(0, n - 1) }
+    val rtl = { dir.value == LayoutDirection.Rtl }
+    val dragState = DraggableState { delta -> lens.drag(if (rtl()) -delta else delta) }
+    // The segment the pill is over: the finger feels each one it passes.
+    renderEffect({ if (lens.dragging) lens.nearest else -1 }) { over, last ->
+        if (over >= 0 && last != null && last >= 0) haptics.perform(HapticType.Selection)
     }
     val roving =
         RovingFocusState<Int>(
@@ -195,54 +236,49 @@ public fun SegmentedControl(
         modifier
             .height(36.dp)
             .background(Lens.colors.tertiaryFill, SegmentedTrackShape)
-            .onSizeChanged { w, _ -> width = w }
+            .onSizeChanged { w, _ -> lens.width = w }
             .draggable(
                 state = dragState,
                 orientation = Orientation.Horizontal,
                 startDragImmediately = false,
-                onDragStarted = { started ->
-                    val segW = ((width - 4f * density) / n).coerceAtLeast(1f)
-                    val localX =
-                        if (dir.value == LayoutDirection.Rtl) {
-                            (width - 2f * density) - started.x
-                        } else {
-                            started.x - 2f * density
-                        }
-                    rawIndex = (localX / segW - 0.5f).coerceIn(0f, maxIdx)
-                    dragIndex = rawIndex
-                    dragging = true
-                },
-                onDragStopped = {
-                    val target = rawIndex.roundToInt().coerceIn(0, n - 1)
-                    dragging = false
+                onDragStarted = { at -> lens.startDrag(if (rtl()) lens.width - at.x else at.x) },
+                onDragStopped = { velocity ->
+                    val target = lens.endDrag(if (rtl()) -velocity else velocity)
                     if (target != untrack { selected }) onSelect(target)
                 },
             )
-            .padding(2.dp)
     ) {
-        // Resting pill: a crisp elevated card, no glass on a tap; fades as the drag lens lifts.
+        // The resting pill: a crisp card that fades as the lens lifts, in the lens's own shape.
         Box(
-            Modifier.height(32.dp)
-                .width { ((width / density - 4f) / n).coerceAtLeast(0f).dp }
+            Modifier.padding(vertical = 2.dp)
+                .height(SegmentedLens.pillHeight.dp)
+                .width { (lens.pillWidth / density).dp }
                 .offset {
-                    val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                    Offset(at * (width - 4f * density) / n * sign, 0f)
+                    val x = lens.center - lens.pillWidth / 2f
+                    Offset(if (rtl()) -x else x, 0f)
                 }
-                .graphicsLayer { alpha = 1f - lift.coerceIn(0f, 1f) }
+                .graphicsLayer {
+                    alpha = if (GlidingLens.SeesThrough) (1f - lens.lift).coerceIn(0f, 1f) else 1f
+                    scaleX = lens.shownWidth / lens.pillWidth.coerceAtLeast(1f)
+                    scaleY = lens.shownHeight / (SegmentedLens.pillHeight * density)
+                }
                 .shadow(2.dp, SegmentedPillShape)
-                .background(
-                    if (Lens.colors.dark) 0xFF636366.toInt() else Lens.colors.card,
-                    SegmentedPillShape,
-                )
+                .background(Lens.colors.selectionPill, SegmentedPillShape)
         )
         Row(
             Modifier.fillMaxWidth()
+                .padding(2.dp)
                 .height(32.dp)
                 .semanticsRole(crow.ui.Role.TabList)
                 .rovingFocus(roving),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             for ((i, item) in items.withIndex()) {
+                val interaction = Interaction()
+                renderEffect({ interaction.has(Interaction.PRESSED) }) { down, _ ->
+                    if (down) lens.pressed = i
+                    else if (untrack { lens.pressed } == i) lens.pressed = -1
+                }
                 ToggleBase(
                     checked = selected == i,
                     onCheckedChange = { onSelect(i) },
@@ -256,34 +292,38 @@ public fun SegmentedControl(
                                 label = { item },
                                 onActivate = { if (untrack { selected } != i) onSelect(i) },
                             ),
+                    interaction = interaction,
                     role = crow.ui.Role.Tab,
                 ) {
+                    val style = Lens.typography.subheadline
                     Text(
                         item,
                         style =
-                            Lens.typography.subheadline.copy(
-                                fontWeight = crow.ui.FontWeight.SemiBold
+                            style.copy(
+                                fontWeight =
+                                    if (lens.nearest == i) FontWeight.SemiBold
+                                    else FontWeight.Medium
                             ),
+                        maxLines = 1,
                     )
                 }
             }
         }
         // The clear lens over the labels, a little larger than the track while it's up.
-        if (lensUp) {
+        if (lens.isUp) {
             Box(
-                Modifier.height(32.dp)
-                    .width { ((width / density - 4f) / n).coerceAtLeast(0f).dp }
+                Modifier.height(36.dp)
+                    .width { (lens.lensWidth / density).dp }
                     .offset {
-                        val sign = if (dir.value == LayoutDirection.Rtl) -1f else 1f
-                        Offset(at * (width - 4f * density) / n * sign, 0f)
+                        val x = lens.center - lens.lensWidth / 2f
+                        Offset(if (rtl()) -x else x, 0f)
                     }
                     .glass(
-                        { clearLens(lift, lip = 7f) },
+                        lens::style,
                         SegmentedTrackShape,
                         morph = {
-                            val segment = ((width - 4f * density) / n).coerceAtLeast(1f)
-                            scaleX = 1f + 10f * density * lift / segment
-                            scaleY = 1f + 0.36f * lift
+                            scaleX = lens.shownWidth / lens.lensWidth.coerceAtLeast(1f)
+                            scaleY = lens.shownHeight / (36f * density)
                         },
                     )
             )
@@ -295,4 +335,8 @@ public fun SegmentedControl(
 internal val SegmentedTrackShape = RoundedCornerShape(LensRadius.md)
 
 /** The selected pill, inset 2 dp: concentric with the track. */
+/** The card under the selected one of a row of choices: [SegmentedControl], [TabList]. */
+internal val LensColors.selectionPill: Int
+    get() = if (dark) 0xFF636366.toInt() else card
+
 internal val SegmentedPillShape = RoundedCornerShape(LensRadius.concentric(LensRadius.md, 2.dp))

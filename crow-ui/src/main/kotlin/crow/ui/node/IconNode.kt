@@ -14,6 +14,14 @@ private val iconVectorPaint =
     }
 private val iconGlyphPaint = Paint(Paint.ANTI_ALIAS_FLAG)
 private val iconGlyphChars = CharArray(2)
+
+/** The blur the symbol being drawn has while it is replaced. Main thread, like the paints. */
+private var replaceBlurPx = 0f
+
+/** When the old symbol is gone and the new one starts, in the replacement's progress. */
+private const val REPLACE_OUT = 0.55f
+private const val REPLACE_IN = 0.3f
+private const val REPLACE_STEPS = 12
 private val ICON_OPTICAL_SIZES = intArrayOf(20, 24, 40, 48)
 
 /**
@@ -173,15 +181,30 @@ internal class IconNode(
         if (effScale != 1f) canvas.scale(effScale, effScale)
         val prev = ie?.previous
         val rep = ie?.replace ?: 1f
-        if (prev != null && rep < 1f) {
-            // The old symbol shrinks and fades as the new one grows in from smaller, like a blur
-            // swap.
-            drawSymbol(canvas, prev, box, 1f - 0.35f * rep, (1f - rep).coerceIn(0f, 1f))
-            drawSymbol(canvas, current, box, 0.65f + 0.35f * rep, rep.coerceIn(0f, 1f))
+        if (prev != null) {
+            // The old symbol is mostly gone before the new one shows: two outlines drawn over each
+            // other read as a third symbol. The blur hides where they meet.
+            val out = (rep / REPLACE_OUT).coerceIn(0f, 1f)
+            val into = ((rep - REPLACE_IN) / (1f - REPLACE_IN)).coerceAtLeast(0f)
+            drawReplaced(canvas, prev, box, out)
+            drawReplaced(canvas, current, box, 1f - into)
         } else {
             drawSymbol(canvas, current, box, 1f, 1f)
         }
         canvas.restoreToCount(count)
+    }
+
+    /** Draws [s] [away] from being there: 0 as it is, 1 gone (small, blurred and clear). */
+    private fun drawReplaced(canvas: Canvas, s: VectorSymbol, box: Float, away: Float) {
+        val gone = away.coerceIn(0f, 1f)
+        val step = Math.round(gone * REPLACE_STEPS) / REPLACE_STEPS.toFloat()
+        replaceBlurPx = box * 0.12f * step
+        try {
+            // Past its place on a bouncy spring ([away] below 0) it is a little larger.
+            drawSymbol(canvas, s, box, 1f - 0.5f * away, 1f - gone * gone)
+        } finally {
+            replaceBlurPx = 0f
+        }
     }
 
     private fun drawSymbol(
@@ -213,6 +236,8 @@ internal class IconNode(
             return
         }
         val k = box / maxOf(s.viewportWidth, s.viewportHeight) * scale
+        // A mask filter scales with the canvas.
+        iconVectorPaint.maskFilter = TextChange.blur(replaceBlurPx / k)
         val count = canvas.save()
         canvas.scale(if (mirror) -k else k, k)
         canvas.translate(-s.viewportWidth / 2f, -s.viewportHeight / 2f)
@@ -235,6 +260,7 @@ internal class IconNode(
             for (i in 0 until layers.size) drawLayer(canvas, s, layers[i], alpha)
         } finally {
             if (cornerEffect != null) paint.pathEffect = null
+            paint.maskFilter = null
             canvas.restoreToCount(count)
         }
     }
@@ -277,10 +303,12 @@ internal class IconNode(
         p.color = (tint and 0x00FFFFFF) or (a shl 24)
         p.pathEffect = if (ie.softness > 0f) CornerPathEffect(box * 0.03f) else null
         val n = Character.toChars(codepoint, iconGlyphChars, 0)
+        p.maskFilter = TextChange.blur(replaceBlurPx)
         try {
             canvas.drawText(iconGlyphChars, 0, n, -box / 2f, box / 2f, p)
         } finally {
             if (ie.softness > 0f) p.pathEffect = null
+            p.maskFilter = null
         }
     }
 

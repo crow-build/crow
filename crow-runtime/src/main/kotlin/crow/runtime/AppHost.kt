@@ -437,6 +437,29 @@ public interface WindowController {
         timeout: Duration = 3.seconds,
         until: () -> Boolean,
     ): () -> Unit = {}
+
+    /**
+     * `true` once every condition registered with [registerFullyDrawn] holds, and there is at least
+     * one: the host reports the launch as fully drawn after the next frame it draws.
+     */
+    public val isFullyDrawn: Read<Boolean>
+        get() = FalseSplashRead
+
+    /**
+     * Whether a [registerFullyDrawn] condition is registered. It then decides when the launch counts
+     * as fully drawn, instead of the end of a splash hold.
+     */
+    public val hasFullyDrawnCondition: Boolean
+        get() = false
+
+    /**
+     * Registers an owner-scoped condition for reporting the launch as fully drawn, without holding
+     * the splash or the first frame. Disposing [owner] withdraws it.
+     *
+     * @param until Signal-tracked predicate returning `true` once the content that matters is shown.
+     * @return An idempotent callback that withdraws the condition.
+     */
+    public fun registerFullyDrawn(owner: Owner?, until: () -> Boolean): () -> Unit = {}
 }
 
 /**
@@ -514,6 +537,33 @@ public class WindowStateModel(
     private val orientationEntries = ArrayList<OrientationEntry>()
     private val pipEntries = ArrayList<PipEntry>()
     private val splashHolds = ArrayList<SplashHoldEntry>()
+    private val fullyDrawnEntries = ArrayList<FlagEntry>()
+    private val fullyDrawnVersion = signal(0)
+
+    override val isFullyDrawn: Read<Boolean> = derived {
+        fullyDrawnVersion.value
+        // Every condition is read, so each one is tracked whatever the others say.
+        fullyDrawnEntries.isNotEmpty() && fullyDrawnEntries.count { it.enabled() } == fullyDrawnEntries.size
+    }
+
+    override val hasFullyDrawnCondition: Boolean
+        get() = fullyDrawnEntries.isNotEmpty()
+
+    override fun registerFullyDrawn(owner: Owner?, until: () -> Boolean): () -> Unit {
+        if (owner != null && owner.isDisposed) return {}
+        val entry = FlagEntry(owner, until)
+        fullyDrawnEntries += entry
+        bumpFullyDrawn()
+        val remove: () -> Unit = {
+            if (fullyDrawnEntries.remove(entry)) bumpFullyDrawn()
+        }
+        if (owner != null) runWithOwner(owner) { onCleanup(remove) }
+        return remove
+    }
+
+    private fun bumpFullyDrawn() {
+        untrack { fullyDrawnVersion.value = fullyDrawnVersion.peek() + 1 }
+    }
 
     override val isInPictureInPicture: Read<Boolean>
         get() = pipModeSignal

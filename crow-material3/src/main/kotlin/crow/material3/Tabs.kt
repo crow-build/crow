@@ -22,7 +22,6 @@ import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.Column
 import crow.ui.Dp
-import crow.ui.FontWeight
 import crow.ui.HorizontalScroll
 import crow.ui.Modifier
 import crow.ui.RectangleShape
@@ -33,7 +32,6 @@ import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.ScrollState
 import crow.ui.Shape
-import crow.ui.TextStyle
 import crow.ui.ToggleBase
 import crow.ui.TypeaheadState
 import crow.ui.Unspecified
@@ -123,7 +121,7 @@ public object TabRowDefaults {
      * typography (14 sp Medium).
      */
     public val PrimaryTab: Style = style {
-        textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium))
+        textStyle { MaterialTheme.typography.titleSmall }
         contentColor { MaterialTheme.colorScheme.onSurfaceVariant }
         selected { contentColor { MaterialTheme.colorScheme.primary } }
         hovered { overlay { MaterialTheme.colorScheme.primary.withAlpha(0.08f) } }
@@ -140,7 +138,7 @@ public object TabRowDefaults {
      * `labelLarge` typography (14 sp Medium).
      */
     public val SecondaryTab: Style = style {
-        textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium))
+        textStyle { MaterialTheme.typography.titleSmall }
         contentColor { MaterialTheme.colorScheme.onSurfaceVariant }
         selected { contentColor { MaterialTheme.colorScheme.onSurface } }
         hovered { overlay { MaterialTheme.colorScheme.onSurface.withAlpha(0.08f) } }

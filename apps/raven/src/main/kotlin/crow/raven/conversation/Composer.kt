@@ -30,6 +30,7 @@ import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
+import crow.ui.SymbolStyle
 import crow.ui.TextField
 import crow.ui.VerticalScroll
 import crow.ui.background
@@ -43,6 +44,7 @@ import crow.ui.heightIn
 import crow.ui.minimumTouchTarget
 import crow.ui.onPlaced
 import crow.ui.padding
+import crow.ui.semantics
 import crow.ui.size
 import crow.ui.weight
 
@@ -87,7 +89,9 @@ internal fun ChatComposerBar(
         composer.text.trim().isNotEmpty() || (shareAttachment?.hasContent == true)
     }
     val hasAttachments = derived {
-        screenAttachmentLabel != null || (shareAttachment?.hasContent == true) || preparingPhotos > 0
+        screenAttachmentLabel != null ||
+            (shareAttachment?.hasContent == true) ||
+            preparingPhotos > 0
     }
     val shareTextLabel = derived { shareAttachment?.textChipLabel }
     val shareImages = derived { shareAttachment?.images.orEmpty() }
@@ -154,14 +158,16 @@ internal fun ChatComposerBar(
             if (canAddPhotos) {
                 ButtonBase(
                     onClick = onAddPhotos,
-                    modifier = Modifier.size(40.dp).minimumTouchTarget().contentDescription("Add photos"),
+                    modifier =
+                        Modifier.size(40.dp).minimumTouchTarget().contentDescription("Add photos"),
                     style =
                         style {
                             shape(CircleShape)
                             pressed { background { Lens.colors.tertiaryFill } }
                             disabled { alpha(0.38f) }
                         },
-                    enabled = shareImages.value.size + preparingPhotos < ShareAttachments.MAX_IMAGES,
+                    enabled =
+                        shareImages.value.size + preparingPhotos < ShareAttachments.MAX_IMAGES,
                 ) {
                     Icon(
                         symbol = Symbols.Rounded.AddPhotoAlternate,
@@ -178,9 +184,13 @@ internal fun ChatComposerBar(
             ) {
                 val fieldModifier =
                     if (composerFocusRequester != null) {
-                        Modifier.fillMaxWidth()
-                            .focusRequester(composerFocusRequester)
-                            .onPlaced { _, _, _, _ -> onComposerPlaced() }
+                        Modifier.fillMaxWidth().focusRequester(composerFocusRequester).onPlaced {
+                            _,
+                            _,
+                            _,
+                            _ ->
+                            onComposerPlaced()
+                        }
                     } else {
                         Modifier.fillMaxWidth()
                     }
@@ -204,56 +214,43 @@ internal fun ChatComposerBar(
                 MicButton(dictation = dictation, onClick = onMic)
             }
 
-            if (showStop.value) {
-                ButtonBase(
-                    onClick = onStop,
-                    modifier =
-                        Modifier.size(40.dp)
-                            .minimumTouchTarget()
-                            .contentDescription("Stop")
-                            .glass(
-                                style = { LensGlass.prominent(Lens.colors.foreground) },
-                                shape = CircleShape,
-                            ),
-                    style = style { shape(CircleShape) },
-                ) {
-                    Box(
-                        Modifier.size(12.dp)
-                            .background(Lens.colors.background, RoundedCornerShape(3.dp))
-                    )
-                }
-            } else {
-                ButtonBase(
-                    onClick = onSend,
-                    modifier =
-                        Modifier.size(40.dp)
-                            .minimumTouchTarget()
-                            .contentDescription("Send")
-                            .glass(
-                                style = {
-                                    if (canSend.value) {
-                                        LensGlass.prominent(Lens.colors.accent)
-                                    } else {
-                                        Lens.glass.control.copy(interactive = false)
-                                    }
-                                },
-                                shape = CircleShape,
-                            ),
-                    style =
-                        style {
-                            shape(CircleShape)
-                            disabled { alpha(0.45f) }
+            // The same circle either way: its symbol turns from one into the other in place.
+            ButtonBase(
+                onClick = { if (showStop.peek()) onStop() else onSend() },
+                modifier =
+                    Modifier.size(40.dp)
+                        .minimumTouchTarget()
+                        .semantics { contentDescription { if (showStop.value) "Stop" else "Send" } }
+                        .glass(
+                            style = {
+                                when {
+                                    showStop.value -> LensGlass.prominent(Lens.colors.foreground)
+                                    canSend.value -> LensGlass.prominent(Lens.colors.accent)
+                                    else -> Lens.glass.control.copy(interactive = false)
+                                }
+                            },
+                            shape = CircleShape,
+                        ),
+                style =
+                    style {
+                        shape(CircleShape)
+                        disabled { alpha(0.45f) }
+                    },
+                enabled = showStop.value || canSend.value,
+            ) {
+                Icon(
+                    symbol =
+                        if (showStop.value) Symbols.Rounded.Stop else Symbols.Rounded.ArrowUpward,
+                    size = 22.dp,
+                    tint =
+                        when {
+                            showStop.value -> Lens.colors.background
+                            canSend.value -> Lens.colors.onAccent
+                            else -> Lens.colors.tertiaryLabel
                         },
-                    enabled = canSend.value,
-                ) {
-                    Icon(
-                        symbol = Symbols.Rounded.ArrowUpward,
-                        size = 22.dp,
-                        tint =
-                            if (canSend.value) Lens.colors.onAccent else Lens.colors.tertiaryLabel,
-                        contentDescription = null,
-                    )
-                }
+                    style = if (showStop.value) SymbolStyle(fill = 1f) else SymbolStyle.Regular,
+                    contentDescription = null,
+                )
             }
         }
     }

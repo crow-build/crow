@@ -221,7 +221,7 @@ private fun AccentSwatch(
                 CircleShape,
             )
             .clickable(onClick = onSelect)
-            .semantics { this.selected = selected }
+            .semantics { selected { selected } }
             .contentDescription("${accent.label} theme color"),
         contentAlignment = Alignment.Center,
     ) {

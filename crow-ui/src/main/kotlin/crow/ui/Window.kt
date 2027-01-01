@@ -100,7 +100,8 @@ public fun KeepScreenOn(@Once enabled: () -> Boolean = { true }) {
  *
  * On Android (`CrowActivity`), this holds the first frame via a pre-draw listener on API 31+ (or
  * Crow's launch splash overlay on API 26–30) and invokes `Activity.reportFullyDrawn()` once on the
- * first frame drawn after release.
+ * first frame drawn after release. To report later than that, or without holding anything, add a
+ * [ReportFullyDrawn].
  *
  * @param until Signal-tracked predicate returning `true` once the startup work is ready.
  * @param timeout Maximum duration this hold may keep the splash screen up before releasing anyway.
@@ -116,6 +117,29 @@ public fun SplashHold(
         timeout = timeout,
         until = until,
     )
+}
+
+/**
+ * Tells Android the app is fully drawn once [until] returns `true`: the end of its "time to full
+ * display", which Play Console and Macrobenchmark show.
+ *
+ * It holds nothing. The first frame appears as soon as it can, and the report follows the first
+ * frame drawn with the condition met:
+ * ```
+ * ReportFullyDrawn(until = { posts.isNotEmpty() && firstImagesShown })
+ * ```
+ *
+ * With several on screen, the report waits for all of them; one that unmounts first no longer
+ * counts. The launch is reported once, and this then takes over from [SplashHold], which otherwise
+ * reports when it lets go. Call `Activity.reportFullyDrawn()` yourself only outside Crow's UI: it is
+ * easy to be a frame early.
+ *
+ * @param until Signal-tracked predicate returning `true` once the content that matters is shown.
+ */
+@Ui
+public fun ReportFullyDrawn(@Once until: () -> Boolean = { true }) {
+    val host = LocalAppHost.current ?: return
+    host.window.registerFullyDrawn(currentOwner(), until)
 }
 
 /**

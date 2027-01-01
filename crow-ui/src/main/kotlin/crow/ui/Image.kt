@@ -106,8 +106,9 @@ public fun imageResource(
 
 /**
  * Displays an image from [source] (RFC §11.2): an http(s) URL, a drawable/raw resource ID, a
- * `content://` or `file://` `Uri`, a `File`, an [ImageRequest], a [Bitmap], a [Drawable], a [Read]
- * / [Resource] (such as from [imageResource]), or `null` (clears the image).
+ * `content://` or `file://` `Uri` (`file:///android_asset/…` names a file packed in the app's
+ * `assets/`), a `File`, an [ImageRequest], a [Bitmap], a [Drawable], a [Read] / [Resource] (such as
+ * from [imageResource]), or `null` (clears the image).
  *
  * [source] is live: changing it loads the new image while keeping the previous image visible until
  * the replacement arrives. All other parameters ([contentDescription], [modifier], [contentScale],

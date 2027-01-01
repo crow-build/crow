@@ -214,3 +214,16 @@ Rules distilled from on-device hardware testing for all `crow-lens` components a
 - **`Modifier.drawThroughGlass`** draws something else for the lens than for the screen: the accent icons exist only inside it. Each of the two drawings keeps its own signals.
 - The lens is opaque, so while it's up the bar beneath it stands still and only the lens redraws. Clipping the rows to it every frame made the drag drop more frames.
 - Below Android 12 the pill does all the moving.
+
+## 17. Motion and touch, compared with iOS 27
+
+This section compares recordings of the same controls in an iOS 27 simulator and notes what Crow matches or changes.
+
+- `Switch`, `Slider`, and `SegmentedControl` use one white pill thumb. It lifts into a clear lens and stretches with speed.
+- `Menu` and `Popover` grow out of their button and back into it. Menu rows pick an item by holding, sliding, and releasing.
+- `Sheet` is a floating card with four rounded corners at all heights. It stretches above its top detent.
+- `TabBar(minimizeOnScroll)` shrinks to a circle.
+- `ZoomTransition` grows a page out of its card and returns it on a pull down or swipe back. The transition is interruptible.
+- Pull to refresh moves the content and fills the spinner spoke by spoke. Unlike iOS 27, refresh starts on release rather than on reaching the threshold, so a pull can be taken back.
+- Glass controls have a dark version, `LensGlass.ControlDark`.
+- Text buttons keep rounded corners where iOS 27 uses capsules. This differs from iOS 27 under the shape rule.

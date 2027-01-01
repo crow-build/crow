@@ -11,12 +11,10 @@ import crow.style.style
 import crow.ui.Alignment
 import crow.ui.Box
 import crow.ui.ButtonBase
-import crow.ui.FontWeight
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.TextStyle
 import crow.ui.ToggleBase
 import crow.ui.dp
 import crow.ui.height
@@ -36,7 +34,7 @@ public object ChipDefaults {
     private val Base: Style = style {
         shape(RoundedCornerShape(8.dp))
         padding(horizontal = 8.dp)
-        textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium))
+        textStyle { MaterialTheme.typography.labelLarge }
         hovered { overlay { MaterialTheme.colorScheme.onSurfaceVariant.withAlpha(0.08f) } }
         focused { overlay { MaterialTheme.colorScheme.onSurfaceVariant.withAlpha(0.10f) } }
         pressed { overlay { MaterialTheme.colorScheme.onSurfaceVariant.withAlpha(0.10f) } }

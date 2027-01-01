@@ -52,9 +52,13 @@ internal fun literalCorners(root: File): List<String> {
         .filter { it.isFile && it.extension == "kt" && it.name != "Theme.kt" }
         .sortedBy { it.path }
         .flatMap { file ->
-            file.readLines().withIndex().filter { LITERAL_CORNER.containsMatchIn(it.value) }.map {
-                "${file.relativeTo(root).path}:${it.index + 1}"
-            }
+            file
+                .readLines()
+                .withIndex()
+                .filter { LITERAL_CORNER.containsMatchIn(it.value) }
+                .map {
+                    "${file.relativeTo(root).path}:${it.index + 1}"
+                }
         }
         .toList()
 }

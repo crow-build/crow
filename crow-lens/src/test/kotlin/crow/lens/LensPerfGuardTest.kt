@@ -178,8 +178,8 @@ class LensPerfGuardTest {
             "LENS_PERF_GUARD switchAnim: total=$totalPerFrame B, baseline=$baseline B, net=$net B"
         )
         assertTrue(
-            net <= 1024L,
-            "Switch animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=1024)",
+            net <= LIQUID_BUDGET,
+            "Switch animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=$LIQUID_BUDGET)",
         )
     }
 
@@ -219,8 +219,8 @@ class LensPerfGuardTest {
             "LENS_PERF_GUARD sliderAnim: total=$totalPerFrame B, baseline=$baseline B, net=$net B"
         )
         assertTrue(
-            net <= 1024L,
-            "Slider animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=1024)",
+            net <= LIQUID_BUDGET,
+            "Slider animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=$LIQUID_BUDGET)",
         )
     }
 
@@ -261,8 +261,8 @@ class LensPerfGuardTest {
             "LENS_PERF_GUARD segmentedAnim: total=$totalPerFrame B, baseline=$baseline B, net=$net B"
         )
         assertTrue(
-            net <= 1024L,
-            "SegmentedControl animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=1024)",
+            net <= LIQUID_BUDGET,
+            "SegmentedControl animating allocated $net B/frame net (total=$totalPerFrame, baseline=$baseline, budget=$LIQUID_BUDGET)",
         )
     }
 
@@ -614,3 +614,9 @@ class LensPerfGuardTest {
             }
     }
 }
+
+/**
+ * Bytes per frame a control with a liquid lens may allocate while it moves: it runs four or five
+ * springs at once (where it is, its lift, its stretch, its speed, the track's fill).
+ */
+private const val LIQUID_BUDGET = 2048L

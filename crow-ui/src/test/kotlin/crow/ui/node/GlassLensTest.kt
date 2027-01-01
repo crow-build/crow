@@ -17,6 +17,7 @@ import crow.ui.Box
 import crow.ui.CircleShape
 import crow.ui.GlassStyle
 import crow.ui.Modifier
+import crow.ui.RoundedCornerShape
 import crow.ui.background
 import crow.ui.dp
 import crow.ui.drawThroughGlass
@@ -102,6 +103,59 @@ class GlassLensTest {
     }
 
     @Test
+    fun aMorphMovesTheShapeAndGivesItsCornersItsOwnRadius() {
+        var out by signal(false)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(10.dp))
+                    Box(
+                        Modifier.size(100.dp, 50.dp)
+                            .glass(
+                                GlassStyle.Regular.copy(continuousCorners = false),
+                                RoundedCornerShape(8.dp),
+                                morph = {
+                                    if (out) {
+                                        scaleX = 0.4f
+                                        translationX = 20f
+                                        translationY = 60f
+                                        cornerRadius = 100f
+                                    }
+                                },
+                            )
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val glass = app.glass()
+                glass.prepare(1f / 60f, 0f)
+                val shape = glass.shapes.single()
+                val before = glass.swelled(shape).copyOf()
+                assertEquals(8f, glass.drawnRadii(shape, before[2], before[3])[0])
+
+                val margin = glass.margin
+                out = true
+                app.settle()
+                glass.prepare(1f / 60f, 0f)
+                val moved = glass.margin - margin // the padding the shape's place is measured from
+                val after = glass.swelled(shape)
+                assertEquals(40f, after[2], 0.01f)
+                assertEquals(before[0] + 30f + 20f + moved, after[0], 0.01f, "about its center, then moved")
+                assertEquals(before[1] + 60f + moved, after[1], 0.01f)
+                assertEquals(20f, glass.drawnRadii(shape, 40f, 50f)[2], "at most half the drawn shape")
+                assertTrue(
+                    after[1] + after[3] <= 50f + 2 * glass.margin,
+                    "the layer has room for where it went",
+                )
+
+                out = false
+                app.settle()
+                glass.prepare(1f / 60f, 0f)
+                assertEquals(8f, glass.drawnRadii(shape, 100f, 50f)[0], "its own corners again")
+            }
+    }
+
+    @Test
     fun aMorphScalesTheShapeAboutItsCenterWithoutLayout() {
         var scale by signal(1f)
         headless(widthDp = 200, heightDp = 100, density = 1f) {
@@ -178,7 +232,11 @@ class GlassLensTest {
     }
 
     /** Runs the lip over [content] with a 60 x 40 pill at (20, 20) in a 100 x 80 picture. */
-    private fun lip(dispersion: Float, content: (Int, Int) -> Int): Bitmap {
+    private fun lip(
+        dispersion: Float,
+        innerShade: Float = 0f,
+        content: (Int, Int) -> Int,
+    ): Bitmap {
         val source = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
         for (y in 0 until 80) for (x in 0 until 100) source.setPixel(x, y, content(x, y))
         // Robolectric's older Skia: no color qualifier (plain vectors do), sample() for eval().
@@ -196,6 +254,8 @@ class GlassLensTest {
         shader.setFloatUniform("saturation", 1f)
         for (color in listOf("tint", "rimColor", "outline"))
             shader.setFloatUniform(color, 0f, 0f, 0f, 0f)
+        shader.setFloatUniform("innerShade", 0f, 0f, 0f, innerShade)
+        shader.setFloatUniform("innerReach", 8f)
         shader.setFloatUniform("rimWidth", 1f)
         shader.setFloatUniform("light", 0f, 1f)
         val out = Bitmap.createBitmap(100, 80, Bitmap.Config.ARGB_8888)
@@ -228,10 +288,21 @@ class GlassLensTest {
                 val c = bitmap.getPixel(x, y)
                 Color.red(c) != Color.blue(c)
             }
-        assertEquals(0, colored(lip(0f, stripes), 25))
-        val split = lip(0.18f, stripes)
+        assertEquals(0, colored(lip(0f, content = stripes), 25))
+        val split = lip(0.18f, content = stripes)
         assertTrue(colored(split, 25) > 15, "a spectrum along the edge: ${colored(split, 25)}")
         assertEquals(0, colored(split, 40))
+    }
+
+    @Test
+    fun anInnerShadowFallsFromTheTopEdgeOnly() {
+        val out = lip(dispersion = 0f, innerShade = 0.5f) { _, _ -> Color.WHITE }
+        val top = Color.red(out.getPixel(50, 22))
+        assertTrue(top in 130..200, "shaded under the top edge: $top")
+        assertTrue(Color.red(out.getPixel(50, 28)) > top, "softer further in")
+        assertEquals(Color.WHITE, out.getPixel(50, 45))
+        assertTrue(Color.red(out.getPixel(50, 57)) > 240, "the bottom edge is lit")
+        assertEquals(Color.WHITE, lip(0f) { _, _ -> Color.WHITE }.getPixel(50, 22))
     }
 
     @Test

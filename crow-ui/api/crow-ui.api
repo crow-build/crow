@@ -203,6 +203,7 @@ public class crow/style/StylePropsScope {
 	public final fun scale (F)V
 	public final fun shape (Lcrow/ui/Shape;)V
 	public final fun textStyle (Lcrow/ui/TextStyle;)V
+	public final fun textStyle (Lkotlin/jvm/functions/Function0;)V
 }
 
 public final class crow/style/StyleScope : crow/style/StylePropsScope {
@@ -311,14 +312,15 @@ public final class crow/ui/AnchorRef {
 public final class crow/ui/AnchoredDraggableState : crow/ui/DraggableState {
 	public static final field Companion Lcrow/ui/AnchoredDraggableState$Companion;
 	public static final field DEFAULT_VELOCITY_THRESHOLD_PX F
-	public fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;ZLkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;ZLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun animateTo (Ljava/lang/Object;FLcrow/motion/Spring;)V
 	public static synthetic fun animateTo$default (Lcrow/ui/AnchoredDraggableState;Ljava/lang/Object;FLcrow/motion/Spring;ILjava/lang/Object;)V
 	public fun dispatchRawDelta (F)F
 	public final fun getAnchors ()Lcrow/ui/DraggableAnchors;
 	public final fun getConfirmValueChange ()Lkotlin/jvm/functions/Function1;
 	public final fun getCurrentValue ()Ljava/lang/Object;
+	public final fun getElastic ()Z
 	public final fun getOffset ()F
 	public final fun getPositionalThreshold ()Lkotlin/jvm/functions/Function1;
 	public final fun getSettledValue ()Ljava/lang/Object;
@@ -347,6 +349,12 @@ public final class crow/ui/AnimatedContentKt {
 	public static final fun IntSize (II)J
 	public static final fun animatedContent (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/ui/Alignment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun animatedContent$default (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/ui/Alignment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public static final fun blurIn-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/EnterTransition;
+	public static synthetic fun blurIn-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/EnterTransition;
+	public static final fun blurOut-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/ExitTransition;
+	public static synthetic fun blurOut-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/ExitTransition;
+	public static final fun blurReplace-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/ContentTransform;
+	public static synthetic fun blurReplace-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/ContentTransform;
 	public static final fun crossfade (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun crossfade$default (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public static final fun expandHorizontally (Lcrow/motion/Spring;Lcrow/ui/Alignment$Horizontal;ZLkotlin/jvm/functions/Function1;)Lcrow/ui/EnterTransition;
@@ -389,6 +397,12 @@ public final class crow/ui/AnimatedContentKt {
 public final class crow/ui/AnimatedContentTransitionScope {
 	public final fun getInitialState ()Ljava/lang/Object;
 	public final fun getTargetState ()Ljava/lang/Object;
+}
+
+public final class crow/ui/AnimatedTextKt {
+	public static final fun animateText (Lcrow/ui/Modifier;Lcrow/motion/Spring;Lcrow/ui/TextRoll;)Lcrow/ui/Modifier;
+	public static synthetic fun animateText$default (Lcrow/ui/Modifier;Lcrow/motion/Spring;Lcrow/ui/TextRoll;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun getTextChangeSpring ()Lcrow/motion/Spring;
 }
 
 public final class crow/ui/AnimatedVisibilityKt {
@@ -624,10 +638,12 @@ public final class crow/ui/ChangeOriginKt {
 
 public final class crow/ui/ClipInsetsScope {
 	public final fun getBottom ()F
+	public final fun getCornerRadius ()F
 	public final fun getLeft ()F
 	public final fun getRight ()F
 	public final fun getTop ()F
 	public final fun setBottom (F)V
+	public final fun setCornerRadius (F)V
 	public final fun setLeft (F)V
 	public final fun setRight (F)V
 	public final fun setTop (F)V
@@ -716,17 +732,23 @@ public final class crow/ui/CompositingStrategy : java/lang/Enum {
 	public static fun values ()[Lcrow/ui/CompositingStrategy;
 }
 
-public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTransition {
-	public fun <init> ()V
+public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTransition, crow/ui/GestureNavTransition {
 	public fun <init> (Lcrow/motion/Spring;Ljava/lang/Object;IIFF)V
 	public synthetic fun <init> (Lcrow/motion/Spring;Ljava/lang/Object;IIFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun animate (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLkotlin/jvm/functions/Function0;)V
 	public fun animateDepth (Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
 	public fun bindDepth (Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public fun getDrivenBy ()Lcrow/ui/NavGesture;
+	public fun getSettlesBy ()Lcrow/ui/SettlePolicy;
 	public fun getVisibleDepth ()I
 	public fun reset (Lcrow/runtime/UiRegion;)V
 	public fun seek (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLcrow/runtime/BackEvent;)V
 	public fun seekDepth (Lcrow/runtime/UiRegion;FZLcrow/runtime/BackEvent;)V
+}
+
+public final class crow/ui/ContainerTransformTransitionKt {
+	public static final fun ZoomTransition (Ljava/lang/Object;Lcrow/motion/Spring;IIFLcrow/ui/NavGesture;Lcrow/ui/SettlePolicy;)Lcrow/runtime/NavTransition;
+	public static synthetic fun ZoomTransition$default (Ljava/lang/Object;Lcrow/motion/Spring;IIFLcrow/ui/NavGesture;Lcrow/ui/SettlePolicy;ILjava/lang/Object;)Lcrow/runtime/NavTransition;
 }
 
 public final class crow/ui/ContentDrawScope : crow/ui/DrawScope {
@@ -1151,10 +1173,10 @@ public final class crow/ui/GlassKt {
 	public static final fun GlassGroup-JGSq3Lc (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun GlassGroup-JGSq3Lc$default (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static synthetic fun GlassGroup-JGSq3Lc$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
-	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static final fun getLocalSurfaceTone ()Lcrow/signals/Context;
 	public static final fun glass (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
 	public static final fun glass (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
@@ -1165,10 +1187,16 @@ public final class crow/ui/GlassKt {
 }
 
 public final class crow/ui/GlassMorphScope {
+	public final fun getCornerRadius ()F
 	public final fun getScaleX ()F
 	public final fun getScaleY ()F
+	public final fun getTranslationX ()F
+	public final fun getTranslationY ()F
+	public final fun setCornerRadius (F)V
 	public final fun setScaleX (F)V
 	public final fun setScaleY (F)V
+	public final fun setTranslationX (F)V
+	public final fun setTranslationY (F)V
 }
 
 public final class crow/ui/GlassRefraction : java/lang/Enum {
@@ -1197,8 +1225,8 @@ public final class crow/ui/GlassShadow {
 public final class crow/ui/GlassStyle {
 	public static final field Companion Lcrow/ui/GlassStyle$Companion;
 	public fun <init> ()V
-	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLcrow/ui/GlassShadow;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLcrow/ui/GlassShadow;Lkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1-r2nrmko ()F
 	public final fun component10 ()F
 	public final fun component11 ()F
@@ -1211,6 +1239,7 @@ public final class crow/ui/GlassStyle {
 	public final fun component18 ()F
 	public final fun component19-r2nrmko ()F
 	public final fun component2-r2nrmko ()F
+	public final fun component20 ()Lcrow/ui/GlassShadow;
 	public final fun component3-r2nrmko ()F
 	public final fun component4 ()F
 	public final fun component5 ()F
@@ -1218,8 +1247,8 @@ public final class crow/ui/GlassStyle {
 	public final fun component7 ()I
 	public final fun component8 ()I
 	public final fun component9-r2nrmko ()F
-	public final fun copy-qb6hUTU (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFF)Lcrow/ui/GlassStyle;
-	public static synthetic fun copy-qb6hUTU$default (Lcrow/ui/GlassStyle;FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFILjava/lang/Object;)Lcrow/ui/GlassStyle;
+	public final fun copy-Ma6_H-E (FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLcrow/ui/GlassShadow;)Lcrow/ui/GlassStyle;
+	public static synthetic fun copy-Ma6_H-E$default (Lcrow/ui/GlassStyle;FFFFFFIIFFFLcrow/ui/GlassShadow;IZZLcrow/ui/GlassRefraction;IFFLcrow/ui/GlassShadow;ILjava/lang/Object;)Lcrow/ui/GlassStyle;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBlur-r2nrmko ()F
 	public final fun getContinuousCorners ()Z
@@ -1229,6 +1258,7 @@ public final class crow/ui/GlassStyle {
 	public final fun getDispersion ()F
 	public final fun getFallback ()I
 	public final fun getFresnel ()F
+	public final fun getInnerShadow ()Lcrow/ui/GlassShadow;
 	public final fun getInteractive ()Z
 	public final fun getLightAngle ()F
 	public final fun getOutline ()I
@@ -2023,12 +2053,14 @@ public abstract class crow/ui/OverlayPlacement {
 }
 
 public final class crow/ui/OverlayPlacement$Anchored : crow/ui/OverlayPlacement {
-	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZFZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZFZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAlignment ()Lcrow/ui/PopupAlignment;
 	public final fun getAnchor ()Lcrow/ui/AnchorRef;
+	public final fun getCoversAnchor ()Z
 	public final fun getDismissWhenAnchorHidden ()Z
 	public final fun getGap-r2nrmko ()F
+	public final fun getMargin-r2nrmko ()F
 	public final fun getSide ()Lcrow/ui/PopupSide;
 }
 
@@ -2038,13 +2070,15 @@ public final class crow/ui/OverlayPlacement$Window : crow/ui/OverlayPlacement {
 
 public final class crow/ui/OverlayProperties {
 	public fun <init> ()V
-	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;)V
-	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;Lcrow/motion/Spring;Lcrow/motion/Spring;)V
+	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;Lcrow/motion/Spring;Lcrow/motion/Spring;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCancelTouchesOnOpen ()Z
 	public final fun getConsumeOutsideTaps ()Z
 	public final fun getDismissOnBack ()Z
 	public final fun getDismissOnEscape ()Z
 	public final fun getDismissOnOutsideTap ()Z
+	public final fun getEnter ()Lcrow/motion/Spring;
+	public final fun getExit ()Lcrow/motion/Spring;
 	public final fun getFocusPolicy ()Lcrow/ui/FocusPolicy;
 	public final fun getModal ()Z
 	public final fun getPaneKind ()Lcrow/ui/PaneKind;
@@ -2084,8 +2118,8 @@ public final class crow/ui/OverlaysKt {
 	public static synthetic fun DimScrim$default (ILcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun Overlay (ZLkotlin/jvm/functions/Function0;Lcrow/ui/OverlayProperties;Lcrow/ui/OverlayPlacement;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun Overlay$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/OverlayProperties;Lcrow/ui/OverlayPlacement;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun PopupBase-9PBI09E (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun PopupBase-9PBI09E$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PopupBase-joDkrHs (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZFZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PopupBase-joDkrHs$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZFZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun anchor (Lcrow/ui/Modifier;Lcrow/ui/AnchorRef;)Lcrow/ui/Modifier;
 	public static final fun consumeTouches (Lcrow/ui/Modifier;)Lcrow/ui/Modifier;
 	public static final fun getLocalOverlay ()Lcrow/signals/Context;
@@ -2250,8 +2284,8 @@ public final class crow/ui/PopupSide : java/lang/Enum {
 }
 
 public final class crow/ui/PullToRefreshKt {
-	public static final fun PullToRefreshBase-9PBI09E (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun PullToRefreshBase-9PBI09E$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PullToRefreshBase-7JTi81g (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PullToRefreshBase-7JTi81g$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun getDefaultPullToRefreshSpring ()Lcrow/motion/Spring;
 }
 
@@ -2301,18 +2335,24 @@ public final class crow/ui/ReorderableState {
 }
 
 public final class crow/ui/ResolvedPlacement {
-	public fun <init> (IILcrow/ui/PopupSide;FFII)V
-	public synthetic fun <init> (IILcrow/ui/PopupSide;FFIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IILcrow/ui/PopupSide;FFIIIIF)V
+	public synthetic fun <init> (IILcrow/ui/PopupSide;FFIIIIFILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
+	public final fun component10 ()F
 	public final fun component2 ()I
 	public final fun component3 ()Lcrow/ui/PopupSide;
 	public final fun component4 ()F
 	public final fun component5 ()F
 	public final fun component6 ()I
 	public final fun component7 ()I
-	public final fun copy (IILcrow/ui/PopupSide;FFII)Lcrow/ui/ResolvedPlacement;
-	public static synthetic fun copy$default (Lcrow/ui/ResolvedPlacement;IILcrow/ui/PopupSide;FFIIILjava/lang/Object;)Lcrow/ui/ResolvedPlacement;
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (IILcrow/ui/PopupSide;FFIIIIF)Lcrow/ui/ResolvedPlacement;
+	public static synthetic fun copy$default (Lcrow/ui/ResolvedPlacement;IILcrow/ui/PopupSide;FFIIIIFILjava/lang/Object;)Lcrow/ui/ResolvedPlacement;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnchorHeight ()I
+	public final fun getAnchorRadius ()F
+	public final fun getAnchorWidth ()I
 	public final fun getAnchorX ()I
 	public final fun getAnchorY ()I
 	public final fun getOriginX ()F
@@ -2452,11 +2492,13 @@ public final class crow/ui/ScrollCoordinator : crow/ui/NestedScrollConnection {
 	public final fun getScrollDirection ()Lcrow/ui/ScrollDirection;
 	public final fun getTopOffset ()F
 	public final fun isAtStart ()Z
+	public final fun isReading ()Z
 	public final fun isScrolling ()Z
 	public fun onPostFling--siusjs (JJ)J
 	public fun onPostScroll-Kl1e7fA (JJLcrow/ui/NestedScrollSource;)J
 	public fun onPreFling-6x3BfOE (J)J
 	public fun onPreScroll-GL828Ss (JLcrow/ui/NestedScrollSource;)J
+	public final fun showBars ()V
 }
 
 public final class crow/ui/ScrollDirection : java/lang/Enum {
@@ -2988,6 +3030,12 @@ public final class crow/ui/SharedAxisTransition$Companion {
 	public final fun getDefaultSpring ()Lcrow/motion/Spring;
 }
 
+public final class crow/ui/SharedBoundsKt {
+	public static final fun getSharedBoundsSpring ()Lcrow/motion/Spring;
+	public static final fun sharedBounds (Lcrow/ui/Modifier;Ljava/lang/Object;Lcrow/motion/Spring;)Lcrow/ui/Modifier;
+	public static synthetic fun sharedBounds$default (Lcrow/ui/Modifier;Ljava/lang/Object;Lcrow/motion/Spring;ILjava/lang/Object;)Lcrow/ui/Modifier;
+}
+
 public abstract class crow/ui/SheetDetent {
 }
 
@@ -3048,6 +3096,7 @@ public final class crow/ui/SheetState {
 	public final fun getDismissible ()Z
 	public final fun getExpansion ()F
 	public final fun getOpenness ()F
+	public final fun getOverhang ()F
 	public final fun hide ()V
 	public final fun isExpanded ()Z
 	public final fun isVisible ()Z
@@ -3104,10 +3153,10 @@ public final class crow/ui/SlideOverTransition$Companion {
 }
 
 public final class crow/ui/SliderKt {
-	public static final fun RangeSliderBase (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun RangeSliderBase$default (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun SliderBase (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun SliderBase$default (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun RangeSliderBase (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Ljava/lang/String;Ljava/lang/String;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun RangeSliderBase$default (Lkotlin/ranges/ClosedFloatingPointRange;Lkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/style/Interaction;Ljava/lang/String;Ljava/lang/String;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun SliderBase (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun SliderBase$default (FLkotlin/jvm/functions/Function1;Lcrow/ui/Modifier;ZLkotlin/ranges/ClosedFloatingPointRange;ILkotlin/jvm/functions/Function0;Lcrow/style/Interaction;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function2;Lkotlin/jvm/functions/Function1;Lcrow/signals/FloatProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }
 
 public final class crow/ui/SolidColor : crow/ui/Brush {
@@ -3185,12 +3234,14 @@ public final class crow/ui/SpanStyle {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class crow/ui/SpatialNavTransition : crow/runtime/NavTransition {
+public final class crow/ui/SpatialNavTransition : crow/runtime/NavTransition, crow/ui/GestureNavTransition {
 	public fun animate (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLkotlin/jvm/functions/Function0;)V
 	public fun animateDepth (Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
 	public fun bindDepth (Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public fun getDrivenBy ()Lcrow/ui/NavGesture;
 	public final fun getGesture ()Lcrow/ui/NavGesture;
 	public final fun getSettle ()Lcrow/ui/SettlePolicy;
+	public fun getSettlesBy ()Lcrow/ui/SettlePolicy;
 	public final fun getSpring ()Lcrow/motion/Spring;
 	public fun getVisibleDepth ()I
 	public fun reset (Lcrow/runtime/UiRegion;)V
@@ -3438,6 +3489,16 @@ public final class crow/ui/TextOverflow : java/lang/Enum {
 	public final fun getValue ()I
 	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/TextOverflow;
 	public static fun values ()[Lcrow/ui/TextOverflow;
+}
+
+public final class crow/ui/TextRoll : java/lang/Enum {
+	public static final field Auto Lcrow/ui/TextRoll;
+	public static final field Down Lcrow/ui/TextRoll;
+	public static final field None Lcrow/ui/TextRoll;
+	public static final field Up Lcrow/ui/TextRoll;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/TextRoll;
+	public static fun values ()[Lcrow/ui/TextRoll;
 }
 
 public final class crow/ui/TextSelectionColors {
@@ -3740,6 +3801,8 @@ public final class crow/ui/WindowInsetsType$Companion {
 public final class crow/ui/WindowKt {
 	public static final fun KeepScreenOn (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static synthetic fun KeepScreenOn$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun ReportFullyDrawn (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
+	public static synthetic fun ReportFullyDrawn$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun ScreenOrientation (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static final fun SecureWindow (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;)V
 	public static synthetic fun SecureWindow$default (Lkotlin/jvm/functions/Function0;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
@@ -4081,6 +4144,8 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun setInert (Z)V
 	public final fun setLayerBlur (F)V
 	public final fun setLayerClip (IIII)V
+	public final fun setLayerClip (IIIIF)V
+	public static synthetic fun setLayerClip$default (Lcrow/ui/node/LNode;IIIIFILjava/lang/Object;)V
 	public final fun setLayerProperties (FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;)V
 	public static synthetic fun setLayerProperties$default (Lcrow/ui/node/LNode;FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;ILjava/lang/Object;)V
 	public final fun setOnLongClick (Lkotlin/jvm/functions/Function0;)V

@@ -25,7 +25,7 @@ public object ButtonDefaults {
     private val Base: Style = style {
         shape(crow.ui.RoundedCornerShape(20.dp)) // the spec's full shape at 40 dp height
         padding(horizontal = 24.dp, vertical = 10.dp)
-        textStyle(crow.ui.TextStyle(fontSizeSp = 14f, fontWeight = crow.ui.FontWeight.Medium))
+        textStyle { MaterialTheme.typography.labelLarge }
         disabled { contentColor { MaterialTheme.colorScheme.onSurface.withAlpha(0.38f) } }
     }
 

@@ -302,8 +302,17 @@ class LensComponentsTest {
         val type = LensTypography()
         val styles =
             listOf(
-                type.largeTitle, type.title1, type.title2, type.title3, type.headline, type.body,
-                type.callout, type.subheadline, type.footnote, type.caption1, type.caption2,
+                type.largeTitle,
+                type.title1,
+                type.title2,
+                type.title3,
+                type.headline,
+                type.body,
+                type.callout,
+                type.subheadline,
+                type.footnote,
+                type.caption1,
+                type.caption2,
             )
         for (style in styles) {
             val ratio = style.lineHeightSp / style.fontSizeSp

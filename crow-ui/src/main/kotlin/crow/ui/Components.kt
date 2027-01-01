@@ -210,6 +210,9 @@ internal constructor(
         if (this.inert == inert) return
         this.inert = inert
         applyStates()
+        if (env.sharedBounds.isNotEmpty()) {
+            for (match in env.sharedBounds.values.toList()) match.refresh()
+        }
     }
 
     private fun applyStates() {

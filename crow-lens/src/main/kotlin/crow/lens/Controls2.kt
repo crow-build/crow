@@ -1,6 +1,7 @@
 package crow.lens
 
 import crow.color.withAlpha
+import crow.motion.Spring
 import crow.motion.animateFloat
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
@@ -25,6 +26,7 @@ import crow.ui.CheckboxBase
 import crow.ui.CircleShape
 import crow.ui.Column
 import crow.ui.Dp
+import crow.ui.DrawScope
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.RadioButtonBase
@@ -42,12 +44,12 @@ import crow.ui.background
 import crow.ui.border
 import crow.ui.clip
 import crow.ui.contentDescription
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.drawWithContent
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
-import crow.ui.glass
 import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
@@ -56,9 +58,7 @@ import crow.ui.minimumTouchTarget
 import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.rangeSemantics
-import crow.ui.requiredSize
 import crow.ui.semantics
-import crow.ui.shadow
 import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
@@ -70,8 +70,10 @@ import kotlin.math.sin
 import kotlin.time.Duration.Companion.milliseconds
 
 private val CheckboxCornerRadius: Dp = 4.dp
-private val SliderTrackHeight: Dp = 4.dp
-private val SliderThumbSize: Dp = 28.dp
+private val SliderTrackHeight: Dp = 6.dp
+
+/** How a slider's thumb gets to a value it wasn't dragged to. */
+private val SliderGlideSpring = Spring(300.milliseconds)
 private val SliderTouchHeight: Dp = 36.dp
 private val IndeterminateBarPeriod = 1500.milliseconds
 private val SpinnerCyclePeriod = 800.milliseconds
@@ -82,10 +84,11 @@ private const val STEPPER_REPEAT_INTERVAL_MS: Long = 80L
 // --- Slider ---------------------------------------------------------------------------------
 
 /**
- * Tactile horizontal slider over core's [SliderBase]: a 4 dp capsule track filled with
- * [LensColors.accent] on [LensColors.fill], a 28 dp crisp knob that turns into a Liquid Glass
- * [LensGlass.Lens] while dragged (matching [Switch]), tick marks along the track when [steps] > 0,
- * and optional [leading] / [trailing] icon slots.
+ * Lens slider over core's [SliderBase]: a 6 dp capsule track filled with [LensColors.accent] on
+ * [LensColors.fill] and a white thumb that lifts into a clear Liquid Glass lens while it's held (as
+ * a [Switch]'s does), stretches with its speed and runs up on itself as it stops. A touch elsewhere
+ * on the track brings the thumb gliding, and a flick carries it on. Tick marks along the track when
+ * [steps] > 0, and optional [leading] / [trailing] icon slots.
  *
  * The active track fill and tick marks draw in a tracked `drawBehind` block and the thumb moves in
  * the layer phase via [SliderBase], so dragging triggers zero re-measures.
@@ -107,28 +110,36 @@ public fun Slider(
         if (enabled) Lens.colors.secondaryLabel else Lens.colors.secondaryLabel.withAlpha(0.4f)
     }
 
+    var trackPx by signal(0)
+    // Where the thumb is, also while it glides: the track slot is given it.
+    var shown: () -> Float = { 0f }
+
     @Ui
     fun sliderBody(bodyModifier: Modifier) {
         SliderBase(
             value = value,
             onValueChange = onValueChange,
             modifier =
-                bodyModifier.height(SliderTouchHeight).minimumTouchTarget().graphicsLayer {
-                    alpha = if (enabled) 1f else 0.4f
-                },
+                bodyModifier
+                    .height(SliderTouchHeight)
+                    .minimumTouchTarget()
+                    .onSizeChanged { w, _ -> trackPx = w }
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
             enabled = enabled,
             valueRange = valueRange,
             steps = steps,
             onValueChangeFinished = onValueChangeFinished,
             interaction = interaction,
+            glide = SliderGlideSpring,
             track = { fraction ->
+                shown = fraction
                 Box(
                     Modifier.fillMaxWidth()
                         .height(SliderTrackHeight)
                         .clip(LensShape.Capsule)
                         .drawBehind {
                             val radius = height * 0.5f
-                            val thumbRadius = SliderThumbSize.toPx() * 0.5f
+                            val thumbRadius = LiquidThumb.Width.dp.toPx() * 0.5f
                             val travel = (width - thumbRadius * 2f).coerceAtLeast(0f)
                             val f = fraction()
                             val rtl = isRtl
@@ -174,7 +185,7 @@ public fun Slider(
                         }
                 )
             },
-            thumb = { LensSliderThumb(interaction) },
+            thumb = { LensSliderThumb(interaction, { trackPx }, shown) },
         )
     }
 
@@ -197,44 +208,49 @@ public fun Slider(
     }
 }
 
+/** One thumb of a slider [width] px wide, at [fraction] of it. */
 @Ui
-private fun LensSliderThumb(@Once interaction: Interaction) {
-    if (interaction.has(Interaction.DRAGGED)) {
-        // The lens grows by its size, not a layer scale: glass under a scaled layer
-        // can only frost (it can't refract what's under a transform). The thumb's slot
-        // stays 28 dp so the travel doesn't change mid-drag.
-        Box(Modifier.size(SliderThumbSize), contentAlignment = Alignment.Center) {
-            Box(Modifier.requiredSize(34.dp, 31.dp).glass(LensGlass.Lens, LensShape.Capsule))
-        }
-    } else {
-        // Crisp elevated knob reads cleanly on light surfaces via subtle shadow + hairline edge;
-        // keyboard focus adds an accent focus ring in the draw phase.
-        Box(
-            Modifier.size(SliderThumbSize)
-                .shadow(4.dp, CircleShape)
-                .background(0xFFFFFFFF.toInt(), CircleShape)
-                .border(0.5f.dp, 0x1F000000, CircleShape)
-                .drawWithContent {
-                    drawContent()
-                    if (interaction.has(Interaction.FOCUS_VISIBLE)) {
-                        val strokePx = 2.dp.toPx()
-                        drawCircle(
-                            color = Lens.colors.accent,
-                            radius = width * 0.5f - strokePx * 0.5f,
-                            style = Stroke(strokePx),
-                        )
-                    }
-                }
+private fun LensSliderThumb(
+    @Once interaction: Interaction,
+    @Once width: () -> Int,
+    @Once fraction: () -> Float,
+) {
+    val density = displayDensity()
+    val thumb =
+        LiquidThumb(
+            density,
+            held = { interaction.has(Interaction.DRAGGED) },
+            at = {
+                val travel = width() - LiquidThumb.Width * density
+                if (travel > 0f) fraction() * travel else Float.NaN
+            },
         )
-    }
+    LiquidThumbLook(
+        thumb,
+        Modifier.drawWithContent {
+            drawContent()
+            if (interaction.has(Interaction.FOCUS_VISIBLE)) {
+                val line = 2.dp.toPx()
+                val gap = line * 1.5f
+                drawRoundRect(
+                    Lens.colors.ring,
+                    cornerRadius = height / 2f + gap,
+                    left = -gap,
+                    top = -gap,
+                    right = this.width + gap,
+                    bottom = height + gap,
+                    style = Stroke(line),
+                )
+            }
+        },
+    )
 }
 
 /**
- * Tactile two-thumb horizontal range slider over core's [RangeSliderBase]: a 4 dp continuous
- * capsule track highlighted with [LensColors.accent] between the two thumbs on [LensColors.fill],
- * two 28 dp crisp knobs that independently swell into Liquid Glass [LensGlass.Lens] pills while
- * dragged, optional tick marks along the track when [steps] > 0, keyboard focus rings, and optional
- * [leading] / [trailing] icon slots.
+ * Lens range slider over core's [RangeSliderBase]: a 6 dp capsule track highlighted with
+ * [LensColors.accent] between two thumbs on [LensColors.fill], each lifting into a clear Liquid
+ * Glass lens while it's dragged, as a [Slider]'s does, optional tick marks along the track when
+ * [steps] > 0, keyboard focus rings, and optional [leading] / [trailing] icon slots.
  *
  * The active track highlight and tick marks draw in a tracked `drawBehind` block and both thumbs
  * move in the layer phase via [RangeSliderBase], so dragging triggers zero re-measures once
@@ -277,15 +293,22 @@ public fun RangeSlider(
         if (enabled) Lens.colors.secondaryLabel else Lens.colors.secondaryLabel.withAlpha(0.4f)
     }
 
+    var trackPx by signal(0)
+    // Where the thumbs are, also while they glide: the track slot is given it.
+    var shownStart: () -> Float = { 0f }
+    var shownEnd: () -> Float = { 0f }
+
     @Ui
     fun sliderBody(bodyModifier: Modifier) {
         RangeSliderBase(
             value = value,
             onValueChange = onValueChange,
             modifier =
-                bodyModifier.height(SliderTouchHeight).minimumTouchTarget().graphicsLayer {
-                    alpha = if (enabled) 1f else 0.4f
-                },
+                bodyModifier
+                    .height(SliderTouchHeight)
+                    .minimumTouchTarget()
+                    .onSizeChanged { w, _ -> trackPx = w }
+                    .graphicsLayer { alpha = if (enabled) 1f else 0.4f },
             enabled = enabled,
             valueRange = valueRange,
             steps = steps,
@@ -294,14 +317,17 @@ public fun RangeSlider(
             endInteraction = endInteraction,
             startContentDescription = startContentDescription,
             endContentDescription = endContentDescription,
+            glide = SliderGlideSpring,
             track = { startFraction, endFraction ->
+                shownStart = startFraction
+                shownEnd = endFraction
                 Box(
                     Modifier.fillMaxWidth()
                         .height(SliderTrackHeight)
                         .clip(LensShape.Capsule)
                         .drawBehind {
                             val radius = height * 0.5f
-                            val thumbRadius = SliderThumbSize.toPx() * 0.5f
+                            val thumbRadius = LiquidThumb.Width.dp.toPx() * 0.5f
                             val travel = (width - thumbRadius * 2f).coerceAtLeast(0f)
                             val sf = startFraction().coerceIn(0f, 1f)
                             val ef = endFraction().coerceIn(sf, 1f)
@@ -350,8 +376,8 @@ public fun RangeSlider(
                         }
                 )
             },
-            startThumb = { LensSliderThumb(startInteraction) },
-            endThumb = { LensSliderThumb(endInteraction) },
+            startThumb = { LensSliderThumb(startInteraction, { trackPx }, shownStart) },
+            endThumb = { LensSliderThumb(endInteraction, { trackPx }, shownEnd) },
         )
     }
 
@@ -377,9 +403,9 @@ public fun RangeSlider(
 // --- Stepper --------------------------------------------------------------------------------
 
 /**
- * Tactile glass `−` / `+` stepper: a 96 × 36 dp Liquid Glass capsule split by a hairline separator.
- * Tapping steps [value] by [step] within [range]; holding either half repeats after 400 ms and
- * every 80 ms thereafter until released, disabled, or [range]'s bound is reached.
+ * Lens `−` / `+` stepper: a 96 × 36 dp neutral capsule split by a hairline separator. Tapping steps
+ * [value] by [step] within [range]; holding either half repeats after 400 ms and every 80 ms
+ * thereafter until released, disabled, or [range]'s bound is reached.
  */
 @Ui
 public fun Stepper(
@@ -516,13 +542,8 @@ public fun Stepper(
         modifier
             .width(96.dp)
             .height(36.dp)
-            .glass(
-                style = {
-                    val base = Lens.glass.control
-                    if (enabled) base else base.copy(interactive = false)
-                },
-                shape = LensShape.Capsule,
-            ),
+            .clip(LensShape.Capsule)
+            .background(Lens.colors.tertiaryFill),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         StepperHalf(
@@ -678,27 +699,37 @@ public fun ActivityIndicator(
                 rotation = (floor(phase.value * 8f).toInt() % 8) * 45f
             }
     ) {
-        val base = if (color == Unspecified) Lens.colors.secondaryLabel else color
-        val rOuter = minOf(width, height) * 0.44f
-        val rInner = rOuter * 0.48f
-        val strokeWidth = (minOf(width, height) * 0.11f).coerceAtLeast(1.5f)
-        for (i in 0 until 8) {
-            val angleRad = (-90.0 + i * 45.0) * (PI / 180.0)
-            val cosA = cos(angleRad).toFloat()
-            val sinA = sin(angleRad).toFloat()
-            // Spoke 0 is the head; the ones behind it (counter-clockwise) fade.
-            val alpha = 0.15f + 0.85f * (1f - ((8 - i) % 8) / 7f)
-            val a = ((base ushr 24) * alpha).toInt().coerceIn(0, 255)
-            drawLine(
-                color = (base and 0x00FFFFFF) or (a shl 24),
-                startX = centerX + cosA * rInner,
-                startY = centerY + sinA * rInner,
-                endX = centerX + cosA * rOuter,
-                endY = centerY + sinA * rOuter,
-                strokeWidth = strokeWidth,
-                cap = StrokeCap.Round,
-            )
+        // Spoke 0 is the head; the ones behind it (counter-clockwise) fade.
+        drawSpokes(if (color == Unspecified) Lens.colors.secondaryLabel else color) { spoke ->
+            0.15f + 0.85f * (1f - ((SpinnerSpokes - spoke) % SpinnerSpokes) / 7f)
         }
+    }
+}
+
+internal const val SpinnerSpokes: Int = 8
+
+/**
+ * The ring of [ActivityIndicator], clockwise from the top, each spoke as strong as [alphaOf] it.
+ */
+internal inline fun DrawScope.drawSpokes(color: Int, alphaOf: (spoke: Int) -> Float) {
+    val rOuter = minOf(width, height) * 0.44f
+    val rInner = rOuter * 0.48f
+    val strokeWidth = (minOf(width, height) * 0.11f).coerceAtLeast(1.5f)
+    for (i in 0 until SpinnerSpokes) {
+        val a = ((color ushr 24) * alphaOf(i)).toInt().coerceIn(0, 255)
+        if (a == 0) continue
+        val angleRad = (-90.0 + i * 360.0 / SpinnerSpokes) * (PI / 180.0)
+        val cosA = cos(angleRad).toFloat()
+        val sinA = sin(angleRad).toFloat()
+        drawLine(
+            color = (color and 0x00FFFFFF) or (a shl 24),
+            startX = centerX + cosA * rInner,
+            startY = centerY + sinA * rInner,
+            endX = centerX + cosA * rOuter,
+            endY = centerY + sinA * rOuter,
+            strokeWidth = strokeWidth,
+            cap = StrokeCap.Round,
+        )
     }
 }
 

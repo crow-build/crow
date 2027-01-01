@@ -258,7 +258,7 @@ public object SnackbarDefaults {
     public val ActionButtonStyle: Style = style {
         shape(crow.ui.RoundedCornerShape(20.dp))
         padding(horizontal = 12.dp, vertical = 10.dp)
-        textStyle(crow.ui.TextStyle(fontSizeSp = 14f, fontWeight = crow.ui.FontWeight.Medium))
+        textStyle { MaterialTheme.typography.labelLarge }
         contentColor { MaterialTheme.colorScheme.inversePrimary }
         hovered { overlay { MaterialTheme.colorScheme.inversePrimary.withAlpha(0.08f) } }
         focused { overlay { MaterialTheme.colorScheme.inversePrimary.withAlpha(0.10f) } }

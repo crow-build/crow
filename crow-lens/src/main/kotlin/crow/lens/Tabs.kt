@@ -11,7 +11,6 @@ import crow.signals.derived
 import crow.signals.externalSignal
 import crow.signals.getValue
 import crow.signals.onCleanup
-import crow.signals.renderEffect
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
@@ -25,20 +24,18 @@ import crow.ui.Modifier
 import crow.ui.Offset
 import crow.ui.Role
 import crow.ui.RoundedCornerShape
-import crow.ui.Row
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
+import crow.ui.Row
 import crow.ui.SelectableItemBase
 import crow.ui.SelectionGroupState
 import crow.ui.Text
 import crow.ui.TypeaheadState
 import crow.ui.background
-import crow.ui.border
 import crow.ui.clip
 import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.fillMaxWidth
-import crow.ui.glass
 import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.layoutDirection
@@ -50,6 +47,7 @@ import crow.ui.padding
 import crow.ui.rovingFocus
 import crow.ui.rovingItem
 import crow.ui.semanticsRole
+import crow.ui.shadow
 import crow.ui.weight
 import crow.ui.width
 
@@ -58,9 +56,7 @@ internal class TabsContext(
     val onValueChange: ((String) -> Unit)? = null,
 )
 
-internal class TabListTracker(
-    val roving: RovingFocusState<String>,
-) {
+internal class TabListTracker(val roving: RovingFocusState<String>) {
     private val boundsSignal =
         externalSignal<Map<String, Pair<Int, Int>>>(emptyMap(), lane = Lane.Immediate)
 
@@ -124,13 +120,12 @@ public fun Tabs(
 }
 
 /**
- * Horizontal pill rail holding [TabTrigger] items inside [Tabs], with a tactile Liquid Glass
- * sliding indicator that glides smoothly on [LensMotion.snappy] between selected tabs.
+ * Horizontal rail holding [TabTrigger] items inside [Tabs]. The selected one lies on a card, as in
+ * [SegmentedControl], which glides on [LensMotion.snappy] from tab to tab.
  */
 @Ui
 public fun TabList(
     @Once modifier: Modifier = Modifier,
-    @Once glassIndicator: Boolean = true,
     content: @Ui () -> Unit,
 ) {
     val tabs =
@@ -170,8 +165,7 @@ public fun TabList(
         modifier
             .semanticsRole(Role.TabList)
             .fillMaxWidth()
-            .background(Lens.colors.secondaryBackground, trackShape)
-            .border(1.dp, Lens.colors.border, trackShape)
+            .background(Lens.colors.tertiaryFill, trackShape)
             .padding(4.dp)
     ) {
         // Tactile sliding selection pill beneath the tab triggers.
@@ -190,29 +184,19 @@ public fun TabList(
                 }
                 .graphicsLayer { alpha = if (hasMeasured.value) 1f else 0f }
         ) {
-            if (glassIndicator) {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .height(34.dp)
-                        .glass({ Lens.glass.control.copy(interactive = false) }, pillShape)
-                        .border(0.5f.dp, Lens.colors.border, pillShape)
-                )
-            } else {
-                Box(
-                    Modifier.fillMaxWidth()
-                        .height(34.dp)
-                        .background(Lens.colors.card, pillShape)
-                        .border(1.dp, Lens.colors.border, pillShape)
-                )
-            }
+            Box(
+                Modifier.fillMaxWidth()
+                    .height(34.dp)
+                    .shadow(2.dp, pillShape)
+                    .background(Lens.colors.selectionPill, pillShape)
+            )
         }
 
         LocalTabListTracker(tracker) {
             Row(
-                Modifier.fillMaxWidth()
-                    .height(34.dp)
-                    .rovingFocus(roving)
-                    .onSizeChanged { w, _ -> rowWidthPx = w },
+                Modifier.fillMaxWidth().height(34.dp).rovingFocus(roving).onSizeChanged { w, _ ->
+                    rowWidthPx = w
+                },
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 content()

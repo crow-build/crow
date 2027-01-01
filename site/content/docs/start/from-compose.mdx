@@ -242,6 +242,11 @@ Compose screens often collect a `Loading` / `Error` / `Ready` sealed class from 
 - **`fillMaxSize()` / `fillMaxHeight()` in a bounded `Column`:** Matches Compose for `Column(Modifier.fillMaxSize()) { Header(); LazyColumn(Modifier.fillMaxSize()) }` and inside unbounded scrolls. Unlike Compose, Crow treats an unweighted filling child in a bounded `Column` as an implicit `weight(1f)`: a trailing `Footer()` keeps its height instead of collapsing to `0 px`, and mixing `fillMaxHeight()` with `weight(1f)` splits remaining space proportionally.
 - **Colors:** Crow uses ARGB `Int` values (with OKLCH helpers in `crow-color`) rather than a `Color` value class.
 - **Custom `Layout`:** `measurePolicy` receives `(measurables, maxWidth: Int, maxHeight: Int)` (with `UnboundedSize` for unbounded axes) instead of a `Constraints` object ([Layout](/docs/ui/layout)).
+- **Touch targets:** Material buttons take 40 dp of layout height, while `Modifier.minimumTouchTarget` expands only their touch area to 48 dp and routes overlapping touches to the nearest control. Compose Material 3 reserves 48 dp in layout, so a ported row can sit tighter in Crow. To match Compose's spacing, wrap buttons in `Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically)`.
+- **Lists:** Multiple elements emitted by a single list item stack along the list. State from `saved()` inside an item is kept under the item's key while it is scrolled away and after process death. Give each item a stable `key` so its saved state stays with it.
+- **`ReportFullyDrawn`:** Call `ReportFullyDrawn { condition }` from `crow-ui` (signature `ReportFullyDrawn(until: () -> Boolean)`) to tell Android when your first real content is on screen. It fills the same role as Compose's `ReportDrawnWhen`.
+- **Images:** Pass a `file:///android_asset/` URI, such as `Image("file:///android_asset/photo.jpg", ...)`, to load a file from your app's assets.
+- **Text styles in component styles:** Inside `style { }`, read a text style from the theme with `textStyle { MaterialTheme.typography.labelLarge }`. Labels that use the style then follow your app's `Typography`.
 
 ## Next
 

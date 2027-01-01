@@ -140,6 +140,34 @@ private fun LNode.overscrollCrossFraction(crossRootPos: Float): Float {
 
 // --- RenderNode layers & Android Canvas drawing ---------------------------------------------
 
+/** The corner radius (px) of [node]'s layer clip as drawn: at most half the clip's shorter side. */
+private fun NodeExt.clipRadiusFor(node: LNode): Float {
+    if (!hasLayerClip || layerClipRadius <= 0f) return 0f
+    val w = node.measuredWidth - layerClipLeft - layerClipRight
+    val h = node.measuredHeight - layerClipTop - layerClipBottom
+    return min(layerClipRadius, min(w, h) / 2f).coerceAtLeast(0f)
+}
+
+/** Clips [canvas] to this layer clip of [node], drawn at ([ox], [oy]). */
+private fun NodeExt.clipCanvas(canvas: Canvas, node: LNode, ox: Float, oy: Float) {
+    if (!hasLayerClip) return
+    val l = ox + layerClipLeft
+    val t = oy + layerClipTop
+    val r = ox + node.measuredWidth - layerClipRight
+    val b = oy + node.measuredHeight - layerClipBottom
+    val radius = clipRadiusFor(node)
+    if (radius <= 0f) {
+        canvas.clipRect(l, t, r, b)
+    } else {
+        val path = scratchClipPath
+        path.reset()
+        path.addRoundRect(l, t, r, b, radius, radius, android.graphics.Path.Direction.CW)
+        canvas.clipPath(path)
+    }
+}
+
+private val scratchClipPath = android.graphics.Path()
+
 @TargetApi(29)
 internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     if (!e.hasLayerProps) return
@@ -171,7 +199,14 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
 
     val totalElevation = e.elevation + e.layerShadowElevation
     l.setElevation(totalElevation)
-    if (e.hasLayerCorners && measuredWidth > 0 && measuredHeight > 0) {
+    val clipRadius = e.clipRadiusFor(this)
+    if (clipRadius > 0f) {
+        val outline = scratchOutline
+        outline.setEmpty()
+        outline.setRoundRect(scratchClipRect, clipRadius)
+        l.setOutline(outline)
+        l.setClipToOutline(true)
+    } else if (e.hasLayerCorners && measuredWidth > 0 && measuredHeight > 0) {
         val rtl = effectiveRtl()
         val tl = if (rtl) e.layerCornerTopEnd else e.layerCornerTopStart
         val tr = if (rtl) e.layerCornerTopStart else e.layerCornerTopEnd
@@ -329,7 +364,7 @@ private fun LNode.recordLayer(l: RenderNode) {
  * only clipping containers, chunks and layers save.
  */
 internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
-    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
+    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced || isConcealed) return
     set(LNode.F_DRAWN, true)
     // Replayed into a glass backdrop with glass inside: drawn here, never through (or into)
     // its layer, so the frost standing in for that glass stays in the backdrop.
@@ -359,7 +394,8 @@ internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
  * reducing draw recordings.
  */
 private fun LNode.isRedundantLayerWrapper(): Boolean {
-    if (kind != LNode.BOX || background != 0 || has(LNode.F_CLIP)) return false
+    if (kind != LNode.BOX && kind != LNode.COLUMN && kind != LNode.ROW) return false
+    if (background != 0 || has(LNode.F_CLIP)) return false
     val list = children ?: return false
     val e = extOrNull
     if (e != null && (e.visual != null || e.layerExt?.extra != null || e.indication != null)) {
@@ -416,13 +452,7 @@ private fun LNode.drawTransformed(canvas: Canvas, ox: Float, oy: Float, e: NodeE
     if (e.layerAlpha <= 0f) return
     val saved = canvas.save()
     canvas.translate(e.layerTx + e.boundsTx + e.placeDx, e.layerTy + e.boundsTy + e.placeDy)
-    if (e.hasLayerClip)
-        canvas.clipRect(
-            ox + e.layerClipLeft,
-            oy + e.layerClipTop,
-            ox + measuredWidth - e.layerClipRight,
-            oy + measuredHeight - e.layerClipBottom,
-        )
+    e.clipCanvas(canvas, this, ox, oy)
     val pivotX = ox + measuredWidth * e.layerPivotX
     val pivotY = oy + measuredHeight * e.layerPivotY
     canvas.scale(e.layerScaleX, e.layerScaleY, pivotX, pivotY)
@@ -509,13 +539,7 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
     if (e.layerScrimAlpha > 0f && e.layerAlpha > 0f) {
         val scrimSaved = canvas.save()
         canvas.translate(e.layerTx + e.boundsTx + e.placeDx, e.layerTy + e.boundsTy + e.placeDy)
-        if (e.hasLayerClip)
-            canvas.clipRect(
-                e.layerClipLeft.toFloat(),
-                e.layerClipTop.toFloat(),
-                (measuredWidth - e.layerClipRight).toFloat(),
-                (measuredHeight - e.layerClipBottom).toFloat(),
-            )
+        e.clipCanvas(canvas, this, 0f, 0f)
         val px = measuredWidth * e.layerPivotX
         val py = measuredHeight * e.layerPivotY
         canvas.scale(e.layerScaleX, e.layerScaleY, px, py)
@@ -750,6 +774,16 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
     }
 }
 
+/** A node to draw without its background color: something else draws that, in another shape. */
+internal var groundless: LNode? = null
+
+/** A node to draw without corners of its own: what it is drawn into has the corners. */
+internal var squared: LNode? = null
+
+/** The background's shape as it is drawn now, see [squared]. */
+private val LNode.drawnBackgroundShape: Int
+    get() = if (squared === this) LNode.SHAPE_RECT else backgroundShape
+
 /**
  * The node's background (color, gradient or brush) and its interaction overlay color, in its shape.
  */
@@ -757,7 +791,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
     e?.glass?.draw(canvas, ox, oy, this) // glass is the backmost thing a node paints
     val gradient = e != null && e.hasGradient
     val brushBg = e?.brushBackground
-    if (background != 0 || gradient || brushBg != null) {
+    if ((background != 0 && groundless !== this) || gradient || brushBg != null) {
         val paint = backgroundPaint
         val stage = e?.bgStage ?: -1
         val l = ox + stageLeft(e, stage)
@@ -772,7 +806,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             val count = canvas.save()
             canvas.translate(l, t)
             try {
-                when (backgroundShape) {
+                when (drawnBackgroundShape) {
                     LNode.SHAPE_CIRCLE -> canvas.drawOval(0f, 0f, w, h, paint)
                     LNode.SHAPE_ROUNDED -> {
                         val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -801,7 +835,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             } else {
                 paint.color = background
             }
-            when (backgroundShape) {
+            when (drawnBackgroundShape) {
                 LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
                 LNode.SHAPE_ROUNDED -> {
                     val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -822,7 +856,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
         val t = oy + stageTop(e, stage)
         val r = ox + stageRight(e, stage)
         val b = oy + stageBottom(e, stage)
-        when (backgroundShape) {
+        when (drawnBackgroundShape) {
             LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
             LNode.SHAPE_ROUNDED -> {
                 val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -896,7 +930,9 @@ internal fun LNode.drawBeneathChild(
                 if (c === stop) break
                 val cx = sx + c.x
                 val cy = sy + c.y
-                if (c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated) {
+                if (
+                    c.glassBelow > 0 && Build.VERSION.SDK_INT >= 29 && canvas.isHardwareAccelerated
+                ) {
                     // Any glass-containing sibling (replayed or culled) depends on geometry and
                     // layer visibility, so layer-only updates must still re-record the backdrop.
                     drewInline = true
@@ -916,12 +952,11 @@ internal fun LNode.drawBeneathChild(
 }
 
 /**
- * Whether this node or any descendant can paint inside the backdrop rectangle
- * `[clipL, clipT, clipR, clipB]` (in root coordinates), given layout origin `([ox], [oy])`.
- * Conservative: returns `true` for any custom draw lambda, non-translation layer transform, or
- * shadow/blur/shader effect that may paint outside layout bounds. Lets [drawBeneathChild] skip
- * replaying disjoint glass-containing siblings (e.g. a top bar when recording a bottom bar's
- * backdrop).
+ * Whether this node or any descendant can paint inside the backdrop rectangle `[clipL, clipT,
+ * clipR, clipB]` (in root coordinates), given layout origin `([ox], [oy])`. Conservative: returns
+ * `true` for any custom draw lambda, non-translation layer transform, or shadow/blur/shader effect
+ * that may paint outside layout bounds. Lets [drawBeneathChild] skip replaying disjoint
+ * glass-containing siblings (e.g. a top bar when recording a bottom bar's backdrop).
  */
 private fun LNode.intersectsBackdrop(
     ox: Float,
@@ -988,7 +1023,8 @@ private fun LNode.intersectsBackdrop(
 @TargetApi(29)
 private fun LNode.drawReplayed(canvas: Canvas, ox: Float, oy: Float) {
     if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
-    // Seen through clear glass the glass inside draws as it is: not the recording that frost shares.
+    // Seen through clear glass the glass inside draws as it is: not the recording that frost
+    // shares.
     if (GlassSurface.replayingLive) return draw(canvas, ox, oy)
     val e = ext()
     val r =
@@ -1033,7 +1069,13 @@ private fun LNode.drawEntry(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, en
 }
 
 /** Draws a background after the node's first one (see [StackedPaint]). */
-private fun LNode.fillStacked(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, fill: StackedPaint) {
+private fun LNode.fillStacked(
+    canvas: Canvas,
+    ox: Float,
+    oy: Float,
+    e: NodeExt,
+    fill: StackedPaint,
+) {
     val brush = fill.brush
     if (brush == null && fill.color == 0) return
     val paint = backgroundPaint
@@ -1041,7 +1083,8 @@ private fun LNode.fillStacked(canvas: Canvas, ox: Float, oy: Float, e: NodeExt, 
     val top = oy + stageTop(e, fill.stage)
     val w = ox + stageRight(e, fill.stage) - left
     val h = oy + stageBottom(e, fill.stage) - top
-    if (brush != null) crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
+    if (brush != null)
+        crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
     else paint.color = fill.color
     // Local coordinates, as for the first background: a brush starts at the box's corner.
     val count = canvas.save()
@@ -1209,8 +1252,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                         val sx = ox - childScrollOffsetX
                         val sy = oy - (if (offsetsChildrenY) scrollY else 0)
                         scrollClipActive = true
-                        scrollClipTop =
-                            if (prevClipActive) max(prevClipTop, boxTop) else boxTop
+                        scrollClipTop = if (prevClipActive) max(prevClipTop, boxTop) else boxTop
                         scrollClipBottom =
                             if (prevClipActive) min(prevClipBottom, boxTop + boxH)
                             else boxTop + boxH
@@ -1309,7 +1351,7 @@ private fun LNode.saveAndClip(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) 
         r = ox + measuredWidth - marginRight - e.clipInsetRight
         b = oy + measuredHeight - marginBottom - e.clipInsetBottom
     }
-    when (e.clipShape) {
+    when (if (squared === this) LNode.SHAPE_RECT else e.clipShape) {
         LNode.SHAPE_CIRCLE -> {
             val path = scratchPath
             path.reset()

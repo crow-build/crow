@@ -3,8 +3,8 @@ package crow.ui.node
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.os.SystemClock
-import android.text.TextDirectionHeuristics
 import android.text.InputType
+import android.text.TextDirectionHeuristics
 import crow.runtime.OffsetMapping
 import crow.runtime.OutputTransformation
 import crow.runtime.PasswordTransformation
@@ -345,7 +345,8 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
         val density = hostOf(this)?.resources?.displayMetrics?.density ?: 1f
         val radius = SelectionHandles.radius(density).toInt()
         val edge = contentInsetLeft - textScrollX + textNode.caretX(offset)
-        val cx = SelectionHandles.centerX(edge, radius.toFloat(), handleHangsLeft(startHandle)).toInt()
+        val cx =
+            SelectionHandles.centerX(edge, radius.toFloat(), handleHangsLeft(startHandle)).toInt()
         val cy = contentInsetTop + textNode.lineBottom(line) + radius
         out[0] = cx
         out[1] = cy

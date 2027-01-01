@@ -112,6 +112,11 @@ internal class ScaleSpec(
     val spring: Spring,
 )
 
+internal class BlurSpec(
+    val radius: Dp,
+    val spring: Spring,
+)
+
 internal class ChangeSizeSpec(
     val alignment: Alignment,
     val clip: Boolean,
@@ -123,7 +128,7 @@ internal class ChangeSizeSpec(
  * Describes how arriving content enters in [AnimatedContent]. Combine specs with `+` (`fadeIn() +
  * slideInVertically { it } + scaleIn(initialScale = 0.92f)`).
  *
- * Fade, slide and scale animate layer properties only (no re-record or re-measure); expand animates
+ * Fade, slide, scale and blur animate layer properties only (no re-record or re-measure); expand animates
  * the entering slot's bounds in the layout phase.
  */
 public class EnterTransition
@@ -132,6 +137,7 @@ internal constructor(
     internal val slide: SlideSpec? = null,
     internal val scale: ScaleSpec? = null,
     internal val changeSize: ChangeSizeSpec? = null,
+    internal val blur: BlurSpec? = null,
 ) {
     /**
      * Combines this transition with [enter]. When both specify the same channel (for example, two
@@ -143,10 +149,12 @@ internal constructor(
             slide = enter.slide ?: slide,
             scale = enter.scale ?: scale,
             changeSize = enter.changeSize ?: changeSize,
+            blur = enter.blur ?: blur,
         )
 
     internal val isNone: Boolean
-        get() = fade == null && slide == null && scale == null && changeSize == null
+        get() =
+            fade == null && slide == null && scale == null && changeSize == null && blur == null
 
     /** Built-in [EnterTransition] constants. */
     public companion object {
@@ -168,6 +176,7 @@ internal constructor(
     internal val slide: SlideSpec? = null,
     internal val scale: ScaleSpec? = null,
     internal val changeSize: ChangeSizeSpec? = null,
+    internal val blur: BlurSpec? = null,
 ) {
     /**
      * Combines this transition with [exit]. When both specify the same channel, [exit]'s spec wins.
@@ -178,10 +187,12 @@ internal constructor(
             slide = exit.slide ?: slide,
             scale = exit.scale ?: scale,
             changeSize = exit.changeSize ?: changeSize,
+            blur = exit.blur ?: blur,
         )
 
     internal val isNone: Boolean
-        get() = fade == null && slide == null && scale == null && changeSize == null
+        get() =
+            fade == null && slide == null && scale == null && changeSize == null && blur == null
 
     /** Built-in [ExitTransition] constants. */
     public companion object {
@@ -201,6 +212,39 @@ public fun fadeOut(
     spring: Spring = Spring.Default,
     targetAlpha: Float = 0f,
 ): ExitTransition = ExitTransition(fade = FadeSpec(targetAlpha.coerceIn(0f, 1f), spring))
+
+/**
+ * Brings content into focus: blurred by [initialRadius] to sharp, on [spring]. Pair it with
+ * [fadeIn], so the first frame isn't a smudge at full strength. The blur needs Android 12; below it
+ * the other parts of the transition run alone.
+ */
+public fun blurIn(
+    spring: Spring = Spring.Default,
+    initialRadius: Dp = 8.dp,
+): EnterTransition = EnterTransition(blur = BlurSpec(initialRadius, spring))
+
+/** Takes content out of focus, sharp to blurred by [targetRadius], on [spring] ([blurIn]). */
+public fun blurOut(
+    spring: Spring = Spring.Default,
+    targetRadius: Dp = 8.dp,
+): ExitTransition = ExitTransition(blur = BlurSpec(targetRadius, spring))
+
+/**
+ * One piece of content turning into another in place: the old one shrinks out of focus while the
+ * new one comes into it, and the container goes to the new size. For a label, a badge or a status
+ * that changes where it stands; nothing travels, so it says "this is now that", not "next".
+ *
+ * ```kotlin
+ * AnimatedContent(status, transitionSpec = { blurReplace() }) { Text(it.label) }
+ * ```
+ */
+public fun blurReplace(
+    spring: Spring = Spring(350.milliseconds),
+    radius: Dp = 8.dp,
+): ContentTransform =
+    (fadeIn(spring) + blurIn(spring, radius) + scaleIn(spring, 0.9f)) togetherWith
+        (fadeOut(spring) + blurOut(spring, radius) + scaleOut(spring, 0.9f)) using
+        SizeTransform(clip = false)
 
 /** Slides content in from [initialOffset] (given the content's measured [IntSize]) to `(0, 0)`. */
 public fun slideIn(
@@ -439,7 +483,7 @@ internal constructor(
  *   mounted that key).
  *
  * [targetState] is live; [modifier], [transitionSpec], [contentAlignment], and [contentKey] are
- * captured once at mount. Fade, slide, and scale run in the layer phase; expand/shrink and
+ * captured once at mount. Fade, slide, scale, and blur run in the layer phase; expand/shrink and
  * [SizeTransform] run in the layout phase. Must be called on the UI thread inside a `@Ui` scope;
  * owner cleanup cancels running size transforms and unmounts all active entries.
  *
@@ -598,6 +642,7 @@ public fun <S> animatedContent(
                 slot = slot,
                 zIndex = zIndex,
                 order = order,
+                density = nodeScope.env.density,
                 onExitSettled = { settled ->
                     if (settled.exiting && !settled.isAnimating) {
                         if (container.measuring) {
@@ -1053,6 +1098,7 @@ private class MountedContentEntry<S>(
     val slot: ContentSlotNode,
     var zIndex: Float,
     var order: Long,
+    private val density: Float,
     private val onExitSettled: (MountedContentEntry<S>) -> Unit,
 ) {
     var disposeOwner: (() -> Unit)? = null
@@ -1064,6 +1110,7 @@ private class MountedContentEntry<S>(
     private val scaleAnim = Animatable(1f, threshold = 0.001f)
     private val offsetXAnim = Animatable(0f, threshold = 0.5f)
     private val offsetYAnim = Animatable(0f, threshold = 0.5f)
+    private val blurAnim = Animatable(0f, threshold = 0.1f)
 
     private var pendingEnterSlide: SlideSpec? = null
     private var pendingEnterSize: ChangeSizeSpec? = null
@@ -1076,6 +1123,7 @@ private class MountedContentEntry<S>(
                 scaleAnim.isRunning ||
                 offsetXAnim.isRunning ||
                 offsetYAnim.isRunning ||
+                blurAnim.isRunning ||
                 slot.channels?.running == true ||
                 pendingExitSlide != null ||
                 pendingExitSize != null
@@ -1087,6 +1135,7 @@ private class MountedContentEntry<S>(
             scaleAnim.value
             offsetXAnim.value
             offsetYAnim.value
+            blurAnim.value
         }) { _, _ ->
             applyLayer()
         }
@@ -1101,6 +1150,7 @@ private class MountedContentEntry<S>(
         scaleAnim.snapTo(scaleAnim.target)
         offsetXAnim.snapTo(offsetXAnim.target)
         offsetYAnim.snapTo(offsetYAnim.target)
+        blurAnim.snapTo(blurAnim.target)
         slot.channels?.stop()
     }
 
@@ -1114,6 +1164,7 @@ private class MountedContentEntry<S>(
             scaleX = scale,
             scaleY = scale,
         )
+        slot.setLayerBlur(blurAnim.peek())
     }
 
     private fun onChannelEnd(finished: Boolean) {
@@ -1138,6 +1189,7 @@ private class MountedContentEntry<S>(
             scaleAnim.snapTo(1f)
             offsetXAnim.snapTo(0f)
             offsetYAnim.snapTo(0f)
+            blurAnim.snapTo(0f)
             slot.changeSizeActive = false
             slot.setClipActive(false)
             applyLayer()
@@ -1159,6 +1211,14 @@ private class MountedContentEntry<S>(
                 scaleAnim.animateTo(1f, scale.spring, ::onChannelEnd)
             } else {
                 scaleAnim.snapTo(1f)
+            }
+
+            val blur = enter.blur
+            if (blur != null) {
+                blurAnim.snapTo(blur.radius.value * density)
+                blurAnim.animateTo(0f, blur.spring, ::onChannelEnd)
+            } else {
+                blurAnim.snapTo(0f)
             }
 
             val slide = enter.slide
@@ -1218,6 +1278,12 @@ private class MountedContentEntry<S>(
                 scaleAnim.snapTo(1f)
             }
 
+            if (blurAnim.peek() >= 0.1f || blurAnim.isRunning) {
+                blurAnim.animateTo(0f, enter.blur?.spring ?: Spring.Default, ::onChannelEnd)
+            } else {
+                blurAnim.snapTo(0f)
+            }
+
             val slideSpring = enter.slide?.spring ?: Spring.Default
             if (abs(offsetXAnim.peek()) >= 0.5f || offsetXAnim.isRunning) {
                 offsetXAnim.animateTo(0f, slideSpring, ::onChannelEnd)
@@ -1271,6 +1337,13 @@ private class MountedContentEntry<S>(
                 scaleAnim.animateTo(scale.scale, scale.spring, ::onChannelEnd)
             } else {
                 scaleAnim.snapTo(scaleAnim.peek())
+            }
+
+            val blur = exit.blur
+            if (blur != null) {
+                blurAnim.animateTo(blur.radius.value * density, blur.spring, ::onChannelEnd)
+            } else {
+                blurAnim.snapTo(blurAnim.peek())
             }
 
             val slide = exit.slide

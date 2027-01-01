@@ -15,6 +15,10 @@ import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.hostInvalidateLayers
 import crow.ui.node.hostOverlays
+import crow.ui.node.squared
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Computed per-frame geometry, corner radii, uniform scale factors, and alpha values for one frame
@@ -49,6 +53,156 @@ internal class ContainerFrameState {
 
     /** Whether arriving screen content should be drawn on this frame. */
     var drawArriving: Boolean = false
+
+    /**
+     * Where the source is drawn. The container itself, unless the arriving screen shows the same
+     * element: then the place that one has on the page, so the two are one picture all the way.
+     */
+    val sourcePlace: FloatArray = FloatArray(4)
+
+    /** Where the whole arriving page is drawn `[x, y, w, h]`; the container shows a part of it. */
+    val page: FloatArray = FloatArray(4)
+}
+
+/**
+ * How far a page held by a finger is from where its transition has it: moved by [x], [y] and scaled
+ * by 1 + [scale] around its top left corner.
+ */
+internal class HeldOffset {
+    var x: Float = 0f
+    var y: Float = 0f
+    var scale: Float = 0f
+}
+
+/**
+ * Lines the page up by the element it shares with the screen it came from ([hero], in the page's
+ * own pixels; null when it shows none), and moves everything by [held]. Call after
+ * [computeContainerFrame].
+ */
+internal fun alignContainerPage(
+    rawP: Float,
+    sourceRect: FloatArray,
+    targetRect: FloatArray,
+    hero: FloatArray?,
+    held: HeldOffset,
+    out: ContainerFrameState,
+) {
+    val p = rawP.coerceIn(0f, 1f)
+    val container = out.containerRect
+    val place = out.sourcePlace
+    val page = out.page
+    if (hero != null && out.drawSource) {
+        val scale = lerp(sourceRect[2] / hero[2], 1f, p)
+        place[0] = lerp(sourceRect[0], targetRect[0] + hero[0], p)
+        place[1] = lerp(sourceRect[1], targetRect[1] + hero[1], p)
+        place[2] = hero[2] * scale
+        place[3] = lerp(sourceRect[3], hero[3], p)
+        page[0] = place[0] - hero[0] * scale
+        page[1] = place[1] - hero[1] * scale
+        page[2] = targetRect[2] * scale
+        page[3] = targetRect[3] * scale
+    } else {
+        container.copyInto(place)
+        container.copyInto(page)
+    }
+    val grow = held.scale
+    if (grow == 0f && held.x == 0f && held.y == 0f) return
+    container[0] += held.x
+    container[1] += held.y
+    container[2] += targetRect[2] * grow
+    container[3] += targetRect[3] * grow
+    page[0] += held.x
+    page[1] += held.y
+    page[2] += targetRect[2] * grow
+    page[3] += targetRect[3] * grow
+    if (hero != null && out.drawSource) {
+        place[0] += held.x + hero[0] * grow
+        place[1] += held.y + hero[1] * grow
+        place[2] += hero[2] * grow
+        place[3] += hero[3] * grow
+    } else {
+        container.copyInto(place)
+    }
+}
+
+private fun LNode.isWithin(roots: ArrayList<LNode>): Boolean {
+    var cur: LNode? = this
+    while (cur != null) {
+        for (i in 0 until roots.size) if (roots[i] === cur) return true
+        cur = cur.parent
+    }
+    return false
+}
+
+private fun lerp(a: Float, b: Float, t: Float): Float = a + (b - a) * t
+
+/** What [ZoomTransition] adds to a container transform. */
+internal class ZoomMotion(
+    /** Size of the covered screen while the page is over it. */
+    val coveredScale: Float,
+    val gesture: NavGesture,
+    val settle: SettlePolicy,
+)
+
+/** A transition that [interactiveNavGesture] can drive. */
+internal interface GestureNavTransition {
+    val drivenBy: NavGesture
+    val settlesBy: SettlePolicy
+}
+
+/**
+ * Opens a screen out of the card, picture or button it belongs to, and lets it be pulled back into
+ * it with a finger.
+ *
+ * Mark the card with [sharedElement] or [sharedContainer] on the first screen, and, if the second
+ * one shows the same thing (an album's cover, large), mark it there with the same key. The page then
+ * grows around that element, which stays one picture from the grid to its place on the page, and
+ * lands exactly on the card on the way back, wherever the grid has been scrolled to meanwhile. A
+ * page without it grows out of the card as a whole.
+ *
+ * ```kotlin
+ * val zoom = ZoomTransition(containerColor = theme.background)
+ * Box(Modifier.interactiveNavGesture(zoom)) {
+ *     NavHost(stack, transition = zoom) { route -> … }
+ * }
+ * ```
+ *
+ * Pulling the page down (from the top of its content) or swiping back lifts it off the screen: it
+ * follows the finger in every direction, a little smaller the further it goes, and on release flies
+ * into the card at the finger's speed, or back to full size. The screen underneath stands back
+ * while the page covers it.
+ *
+ * @param sharedKey the key to zoom from; by default the one both screens have.
+ * @param spring the motion of opening, closing and letting go.
+ * @param containerColor what the page is drawn on. Use the screen's background color; `0` for pages
+ *   that paint their own.
+ * @param scrimColor drawn over the covered screen.
+ * @param coveredScale the size of the covered screen, as a part of its own.
+ * @param gesture the drag that pulls the page off, for [interactiveNavGesture];
+ *   [NavGesture.None] to leave only system back.
+ * @param settle when letting go closes the page.
+ */
+public fun ZoomTransition(
+    sharedKey: Any? = null,
+    spring: Spring = Spring(440.milliseconds, bounce = 0f),
+    containerColor: Int = 0xFFFFFFFF.toInt(),
+    scrimColor: Int = 0x29000000,
+    coveredScale: Float = 0.93f,
+    gesture: NavGesture = NavGesture.Drag(Orientation.Vertical, zone = GestureZone.FullScreen),
+    settle: SettlePolicy = SettlePolicy(distanceThreshold = 0.14f),
+): NavTransition {
+    require(coveredScale > 0f && coveredScale <= 1f) {
+        "coveredScale must be in (0, 1], was $coveredScale"
+    }
+    return ContainerTransformNavTransition(
+        spring = spring,
+        sharedKey = sharedKey,
+        scrimColor = scrimColor,
+        containerColor = containerColor,
+        fadeEnd = ContainerTransformNavTransition.DEFAULT_FADE_END,
+        fallbackScale = ContainerTransformNavTransition.DEFAULT_FALLBACK_SCALE,
+        zoom = ZoomMotion(coveredScale, gesture, settle),
+    )
 }
 
 /**
@@ -149,14 +303,31 @@ internal fun computeContainerFrame(
  * @param fallbackScale Starting uniform scale (`(0f, 1f]`) when no matching source container
  *   exists.
  */
-public class ContainerTransformNavTransition(
-    private val spring: Spring = Spring.Calm,
-    private val sharedKey: Any? = null,
-    private val scrimColor: Int = DEFAULT_SCRIM_COLOR,
-    private val containerColor: Int = DEFAULT_CONTAINER_COLOR,
-    private val fadeEnd: Float = DEFAULT_FADE_END,
-    private val fallbackScale: Float = DEFAULT_FALLBACK_SCALE,
-) : NavTransition {
+public class ContainerTransformNavTransition
+internal constructor(
+    private val spring: Spring,
+    private val sharedKey: Any?,
+    private val scrimColor: Int,
+    private val containerColor: Int,
+    private val fadeEnd: Float,
+    private val fallbackScale: Float,
+    private val zoom: ZoomMotion?,
+) : NavTransition, GestureNavTransition {
+
+    public constructor(
+        spring: Spring = Spring.Calm,
+        sharedKey: Any? = null,
+        scrimColor: Int = DEFAULT_SCRIM_COLOR,
+        containerColor: Int = DEFAULT_CONTAINER_COLOR,
+        fadeEnd: Float = DEFAULT_FADE_END,
+        fallbackScale: Float = DEFAULT_FALLBACK_SCALE,
+    ) : this(spring, sharedKey, scrimColor, containerColor, fadeEnd, fallbackScale, null)
+
+    override val drivenBy: NavGesture
+        get() = zoom?.gesture ?: NavGesture.None
+
+    override val settlesBy: SettlePolicy
+        get() = zoom?.settle ?: SettlePolicy()
 
     init {
         require(fadeEnd in 0f..1f) { "fadeEnd must be in 0..1, was $fadeEnd" }
@@ -205,9 +376,34 @@ public class ContainerTransformNavTransition(
         private val scrimPaint = Paint().apply { style = Paint.Style.FILL }
         private val containerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
+        // A page in a finger: where the finger has it, on top of where [progress] has it.
+        private var held = false
+        private val heldX = Animatable(0f, threshold = 0.25f)
+        private val heldY = Animatable(0f, threshold = 0.25f)
+        private val heldScale = Animatable(0f, threshold = 0.0005f)
+        private var heldNanos = 0L
+        private var heldSpeedX = 0f
+        private var heldSpeedY = 0f
+        // Where the page was when it was caught in the air.
+        private var caughtX = 0f
+        private var caughtY = 0f
+        private var caughtScale = 0f
+        private val heldOffset = HeldOffset()
+        private var moving = 0
+        private var heroNode: LNode? = null
+        private val heroRect = FloatArray(4)
+        private val heroInsets = FloatArray(2)
+        private val heroRadii = FloatArray(8)
+        private val belowRoots = ArrayList<LNode>(4)
+        private var coveredBy = Float.NaN
+
         private val overlay: (PlatformCanvas) -> Unit = { canvas -> drawAt(canvas) }
         private val stopFollowing: () -> Unit = detachedRoot { dispose ->
             renderEffect({ progress.value }) { p, _ -> onProgress(p) }
+            if (zoom != null)
+                renderEffect({ heldX.value + heldY.value + heldScale.value }) { _, _ ->
+                    host?.hostInvalidateLayers()
+                }
             dispose
         }
 
@@ -232,13 +428,17 @@ public class ContainerTransformNavTransition(
             region.motion = this
             region.depthSink?.invoke(progress.peek().coerceIn(0f, 1f))
             resolveAndHideSource()
+            coveredBy = Float.NaN
+            standBack(progress.peek().coerceIn(0f, 1f))
             host?.hostInvalidateLayers()
         }
 
         fun animateTo(target: Float, onSettled: (finished: Boolean) -> Unit) {
             seekPos = Float.NaN
-            progress.animateTo(target, spring) { ok ->
-                if (!ok) return@animateTo
+            held = false
+            val settled = settled@{ ok: Boolean ->
+                // Caught again meanwhile, or another part is still moving.
+                if (!ok || --moving > 0 || held) return@settled
                 val aDone = aboveDone
                 val bDone = belowDone
                 aboveDone = null
@@ -249,6 +449,63 @@ public class ContainerTransformNavTransition(
                 aDone?.invoke()
                 bDone?.invoke()
             }
+            if (zoom == null) {
+                moving = 1
+                progress.animateTo(target, spring, settled)
+                return
+            }
+            moving = 4
+            // A finger that rested before letting go throws nothing.
+            val thrown = UiClock.uptimeNanos() - heldNanos < REST_NANOS
+            heldX.snapTo(heldX.peek(), if (thrown) heldSpeedX else 0f)
+            heldY.snapTo(heldY.peek(), if (thrown) heldSpeedY else 0f)
+            heldNanos = 0L
+            heldX.animateTo(0f, spring, settled)
+            heldY.animateTo(0f, spring, settled)
+            heldScale.animateTo(0f, spring, settled)
+            progress.animateTo(target, spring, settled)
+        }
+
+        /** The finger that [event] tells of has the page. */
+        fun hold(event: BackEvent) {
+            val now = UiClock.uptimeNanos()
+            if (!held) {
+                held = true
+                caughtX = heldX.peek()
+                caughtY = heldY.peek()
+                caughtScale = heldScale.peek()
+                heldSpeedX = 0f
+                heldSpeedY = 0f
+                heldNanos = 0L
+            }
+            val w = above.parentNode.measuredWidth.toFloat().coerceAtLeast(1f)
+            val h = above.parentNode.measuredHeight.toFloat().coerceAtLeast(1f)
+            val dx = event.touchX - event.startX
+            val dy = event.touchY - event.startY
+            // Back from a key or a test has a progress, but no finger.
+            val finger = dx != 0f || dy != 0f || event.startX != 0f || event.startY != 0f
+            val far = if (finger) hypot(dx, dy) / h else event.progress * 0.5f
+            val shrink = HELD_SHRINK * (1f - exp(-1.9f * far))
+            val scale = 1f - shrink
+            // The spot that was touched stays under the finger.
+            val x = if (finger) event.touchX - event.startX * scale else w * shrink * 0.5f
+            val y = if (finger) event.touchY - event.startY * scale else h * shrink * 0.5f
+            // One caught in the air goes into the finger over the first stretch.
+            val rest = (1f - far / CATCH_STRETCH).coerceIn(0f, 1f)
+            val nextX = x + caughtX * rest
+            val nextY = y + caughtY * rest
+            val nextScale = (-shrink + caughtScale * rest).coerceAtLeast(-HELD_SHRINK)
+            val sameSpot = nextX == heldX.peek() && nextY == heldY.peek()
+            if (heldNanos != 0L && now > heldNanos && !(sameSpot && now - heldNanos < REST_NANOS)) {
+                val dt = (now - heldNanos) / 1e9f
+                heldSpeedX = 0.6f * (nextX - heldX.peek()) / dt + 0.4f * heldSpeedX
+                heldSpeedY = 0.6f * (nextY - heldY.peek()) / dt + 0.4f * heldSpeedY
+            }
+            if (heldNanos == 0L || !sameSpot || now - heldNanos >= REST_NANOS) heldNanos = now
+            heldX.snapTo(nextX)
+            heldY.snapTo(nextY)
+            heldScale.snapTo(nextScale)
+            host?.hostInvalidateLayers()
         }
 
         fun seekTo(next: Float) {
@@ -271,6 +528,9 @@ public class ContainerTransformNavTransition(
             aboveDone = null
             belowDone = null
             progress.snapTo(progress.peek())
+            heldX.snapTo(0f)
+            heldY.snapTo(0f)
+            heldScale.snapTo(0f)
             teardown()
             aDone?.invoke()
             bDone?.invoke()
@@ -283,7 +543,78 @@ public class ContainerTransformNavTransition(
             publishedProgress = p
             above.depthSink?.invoke(-(1f - p))
             below?.depthSink?.invoke(p)
+            standBack(p)
             host?.hostInvalidateLayers()
+        }
+
+        /** How large the covered screen is now. */
+        private fun coveredScale(): Float =
+            if (zoom == null) 1f else 1f - (1f - zoom.coveredScale) * progress.peek().coerceIn(0f, 1f)
+
+        /** Scales the covered screen around the middle of the window. */
+        private fun standBack(p: Float) {
+            if (zoom == null || below == null || coveredBy == p) return
+            coveredBy = p
+            val scale = coveredScale()
+            val w = above.parentNode.measuredWidth
+            val h = above.parentNode.measuredHeight
+            belowRoots.clear()
+            below?.collectNodes(belowRoots)
+            for (i in 0 until belowRoots.size) {
+                val n = belowRoots[i]
+                if (n.isAnchor) continue
+                // A screen that was put away has no size until the coming layout; it fills the
+                // window, so its middle will do.
+                val known = n.measuredWidth > 0 && n.measuredHeight > 0
+                n.setLayerProperties(
+                    scaleX = scale,
+                    scaleY = scale,
+                    transformOriginX = if (known) (w * 0.5f - n.x) / n.measuredWidth else 0.5f,
+                    transformOriginY = if (known) (h * 0.5f - n.y) / n.measuredHeight else 0.5f,
+                )
+            }
+        }
+
+        private fun restoreBelow() {
+            if (zoom == null || coveredBy.isNaN()) return
+            coveredBy = Float.NaN
+            belowRoots.clear()
+            below?.collectNodes(belowRoots)
+            for (i in 0 until belowRoots.size) {
+                if (!belowRoots[i].isAnchor) belowRoots[i].setLayerProperties()
+            }
+        }
+
+        /** The element both screens show, where the page has it, or null if it isn't in sight. */
+        private fun heroOnPage(): FloatArray? {
+            val k = key ?: return null
+            if (zoom == null) return null
+            var node = heroNode
+            if (node == null || !isNodeAttached(node)) {
+                val nodes = above.env.sharedElements[k] ?: return null
+                aboveNodes.clear()
+                above.collectNodes(aboveNodes)
+                node =
+                    SharedTransitionDraw.pickNode(nodes, above.env) { it.isWithin(aboveNodes) }
+                        ?: return null
+                heroNode = node
+            }
+            SharedTransitionDraw.captureNodeGeometry(
+                node = node,
+                env = above.env,
+                posScratch = posScratch,
+                outRect = heroRect,
+                outInsets = heroInsets,
+                outRadii = heroRadii,
+            )
+            heroRect[0] -= targetRect[0]
+            heroRect[1] -= targetRect[1]
+            val inSight =
+                heroRect[2] > 1f &&
+                    heroRect[3] > 1f &&
+                    heroRect[1] > -heroRect[3] * 0.5f &&
+                    heroRect[1] < targetRect[3] - heroRect[3] * 0.25f
+            return if (inSight) heroRect else null
         }
 
         private fun hideAboveNodes() {
@@ -349,6 +680,7 @@ public class ContainerTransformNavTransition(
             if (pendingExitSession === this) pendingExitSession = null
             if (activeSeekSession === this) activeSeekSession = null
             stopFollowing()
+            restoreBelow()
             if (overlayRegistered) {
                 overlayRegistered = false
                 host?.hostOverlays?.remove(overlay)
@@ -397,6 +729,16 @@ public class ContainerTransformNavTransition(
                     outRadii = sourceRadii,
                 )
                 hasSource = sourceRect[2] > 1f && sourceRect[3] > 1f
+                val covered = coveredScale()
+                if (covered != 1f) {
+                    val midX = targetRect[0] + targetRect[2] * 0.5f
+                    val midY = targetRect[1] + targetRect[3] * 0.5f
+                    sourceRect[0] = midX + (sourceRect[0] - midX) * covered
+                    sourceRect[1] = midY + (sourceRect[1] - midY) * covered
+                    sourceRect[2] *= covered
+                    sourceRect[3] *= covered
+                    for (i in 0 until 8) sourceRadii[i] *= covered
+                }
             }
 
             val corners = above.env.appHost?.config?.displayCorners?.peek() ?: DisplayCorners.Zero
@@ -418,6 +760,28 @@ public class ContainerTransformNavTransition(
                 fallbackScale = fallbackScale,
                 out = frameState,
             )
+            heldOffset.x = heldX.peek()
+            heldOffset.y = heldY.peek()
+            heldOffset.scale = heldScale.peek()
+            val hero = if (hasSource) heroOnPage() else null
+            alignContainerPage(
+                rawP = progress.peek(),
+                sourceRect = sourceRect,
+                targetRect = targetRect,
+                hero = hero,
+                held = heldOffset,
+                out = frameState,
+            )
+            if (heldOffset.scale < 0f) {
+                // Off the edges of the screen a page has corners even where the display has none.
+                val corner =
+                    HELD_CORNER_DP * above.env.density * (-heldOffset.scale * 10f).coerceAtMost(1f)
+                val full = progress.peek().coerceIn(0f, 1f)
+                for (i in 0 until 8) {
+                    val radius = frameState.containerRadii[i]
+                    frameState.containerRadii[i] = maxOf(radius, lerp(radius, corner, full))
+                }
+            }
 
             // 1. Scrim over the underlying screen.
             if (frameState.scrimAlpha > 0) {
@@ -455,13 +819,42 @@ public class ContainerTransformNavTransition(
 
             // 3. Source container content, uniformly scaled to container width, top-aligned,
             // opaque.
-            if (frameState.drawSource && src != null) {
+            if (hero != null && frameState.drawSource && src != null) {
+                // The container has the corners. Under a page that hides it there is nothing to
+                // draw.
+                if (frameState.arrivingAlpha < 1f) {
+                    val place = frameState.sourcePlace
+                    val placeSaved = canvas.save()
+                    canvas.clipRect(
+                        place[0],
+                        place[1],
+                        place[0] + place[2],
+                        place[1] + place[3],
+                    )
+                    squared = src
+                    try {
+                        SharedTransitionDraw.drawNodeUniformCrop(
+                            canvas = canvas,
+                            node = src,
+                            containerRect = place,
+                            surfaceW = sourceRect[2] / coveredScale(),
+                            surfaceH = sourceRect[3] / coveredScale(),
+                            insetX = sourceInsets[0],
+                            insetY = sourceInsets[1],
+                            alpha = 1f,
+                        )
+                    } finally {
+                        squared = null
+                        canvas.restoreToCount(placeSaved)
+                    }
+                }
+            } else if (frameState.drawSource && src != null) {
                 SharedTransitionDraw.drawNodeUniformFitWidth(
                     canvas = canvas,
                     node = src,
                     containerRect = cRect,
-                    surfaceW = sourceRect[2],
-                    surfaceH = sourceRect[3],
+                    surfaceW = sourceRect[2] / coveredScale(),
+                    surfaceH = sourceRect[3] / coveredScale(),
                     insetX = sourceInsets[0],
                     insetY = sourceInsets[1],
                     alpha = 1f,
@@ -476,7 +869,7 @@ public class ContainerTransformNavTransition(
                 SharedTransitionDraw.drawNodesUniformFitWidth(
                     canvas = canvas,
                     nodes = aboveNodes,
-                    containerRect = cRect,
+                    containerRect = frameState.page,
                     targetW = targetRect[2],
                     targetH = targetRect[3],
                     alpha = frameState.arrivingAlpha,
@@ -650,7 +1043,7 @@ public class ContainerTransformNavTransition(
                                 above = r,
                                 below = null,
                                 key = key,
-                                initialProgress = next,
+                                initialProgress = if (zoom != null) 1f else next,
                             )
                             .also {
                                 r.motion = it
@@ -662,7 +1055,7 @@ public class ContainerTransformNavTransition(
                     prev()
                 }
                 activeSeekSession = session
-                session.seekTo(next)
+                if (zoom != null) session.hold(event) else session.seekTo(next)
             }
             ScreenChange.Reveal -> {
                 val session =
@@ -711,37 +1104,35 @@ public class ContainerTransformNavTransition(
         toScratch.clear()
         to.collectNodes(toScratch)
 
-        fun LNode.isInside(roots: ArrayList<LNode>): Boolean {
-            var cur: LNode? = this
-            while (cur != null) {
-                for (i in 0 until roots.size) {
-                    if (roots[i] === cur) return true
-                }
-                cur = cur.parent
-            }
-            return false
-        }
-
         val keyToMatch = explicitKey ?: sharedKey
         if (keyToMatch != null) {
             val nodes = shared[keyToMatch] ?: return null
             val src =
-                SharedTransitionDraw.pickNode(nodes, from.env) { it.isInside(fromScratch) }
+                SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithin(fromScratch) }
                     ?: return null
             return keyToMatch to src
         }
 
         for ((k, nodes) in shared) {
-            if (nodes.none { it.isInside(toScratch) }) continue
+            if (nodes.none { it.isWithin(toScratch) }) continue
             val src =
-                SharedTransitionDraw.pickNode(nodes, from.env) { it.isInside(fromScratch) }
+                SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithin(fromScratch) }
                     ?: continue
             return k to src
         }
         return null
     }
 
-    private companion object {
+    internal companion object {
+        /** A page held by a finger never gets smaller than 1 minus this. */
+        private const val HELD_SHRINK = 0.42f
+        /** Corners of a held page on a display that has none. */
+        private const val HELD_CORNER_DP = 32f
+        /** A finger still for this long has stopped. */
+        private const val REST_NANOS = 60_000_000L
+        /** How far (of the height) a page caught in the air is dragged until it is in hand. */
+        private const val CATCH_STRETCH = 0.06f
+
         const val DEFAULT_SCRIM_COLOR: Int = 0x52000000
         const val DEFAULT_CONTAINER_COLOR: Int = 0xFFFFFFFF.toInt()
         const val DEFAULT_FADE_END: Float = 0.3f

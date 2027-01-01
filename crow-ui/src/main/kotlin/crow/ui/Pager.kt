@@ -4,12 +4,12 @@ import crow.motion.Animatable
 import crow.motion.Spring
 import crow.runtime.BackEvent
 import crow.runtime.BackPreview
-import crow.runtime.For
 import crow.runtime.LayoutDirection
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.runtime.currentUiScope
 import crow.runtime.invokeUi
+import crow.runtime.keyedList
 import crow.signals.Equality
 import crow.signals.Lane
 import crow.signals.Owner
@@ -839,7 +839,11 @@ private fun PagerCore(
                 state.stridePx = (main + spacingPx).coerceAtLeast(1f)
             }
         ) {
-            For(visiblePages.value, key = { page -> key?.invoke(page) ?: page }) { page ->
+            MountedPages(
+                visiblePages.value,
+                key = { page -> key?.invoke(page) ?: page },
+                exists = { page -> page < state.pageCount },
+            ) { page ->
                 val pageScope =
                     PagerPageScope(
                         page = page,
@@ -876,6 +880,19 @@ private fun PagerCore(
                 }
             }
         }
+    }
+}
+
+/** `For`, but a page swiped out of the mounted window keeps its saved values for its return. */
+@Ui
+private fun MountedPages(
+    pages: List<Int>,
+    @Once key: (page: Int) -> Any?,
+    @Once exists: (page: Int) -> Boolean,
+    content: @Ui (page: Int) -> Unit,
+) {
+    keyedList(currentUiScope(), { pages }, { _, page -> key(page) }, mayReturn = exists) { page, scope ->
+        invokeUi({ content(page.value) }, scope)
     }
 }
 

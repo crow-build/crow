@@ -81,7 +81,7 @@ class LensGlassAndEmptyTest {
                 appearance = LensGlassAppearance.Liquid
                 app.settle()
                 assertEquals(
-                    LensGlass.Control.forTheme(true),
+                    LensGlass.ControlDark.forTheme(true),
                     glassStyleOf(glassButton),
                     "back to liquid, dark fallback",
                 )

@@ -87,7 +87,8 @@ private fun Modifier.focusRing(@Once alpha: Read<Float>, @Once hasError: () -> B
                 stroke = Stroke(ringPx)
             }
             val half = ringPx * 0.5f
-            val color = if (hasError()) Lens.colors.destructive.withAlpha(0.4f) else Lens.colors.ring
+            val color =
+                if (hasError()) Lens.colors.destructive.withAlpha(0.4f) else Lens.colors.ring
             drawRoundRect(
                 color = scaleAlpha(color, visible),
                 cornerRadius = (LensRadius.md.value + 1.5f).dp.toPx(),
@@ -424,7 +425,7 @@ public fun ListTextField(
         if (divider) {
             Box(
                 Modifier.fillMaxWidth()
-                    .padding(start = 16.dp)
+                    .padding(horizontal = 16.dp)
                     .height(0.5f.dp)
                     .background(Lens.colors.separator)
             )
@@ -435,8 +436,8 @@ public fun ListTextField(
 /**
  * Borderless multi-line text field that fills a [ListGroup] row, for a paragraph the group's header
  * already names: the group is its frame, so it doesn't draw a box inside a box as a [TextArea]
- * would. It grows from [minLines] to [maxLines], then scrolls. [label] is what a screen reader calls
- * it.
+ * would. It grows from [minLines] to [maxLines], then scrolls. [label] is what a screen reader
+ * calls it.
  */
 @Ui
 public fun ListTextArea(
@@ -469,7 +470,7 @@ public fun ListTextArea(
         if (divider) {
             Box(
                 Modifier.fillMaxWidth()
-                    .padding(start = 16.dp)
+                    .padding(horizontal = 16.dp)
                     .height(0.5f.dp)
                     .background(Lens.colors.separator)
             )
@@ -520,10 +521,11 @@ public fun ListTextField(
  * text.
  *
  * When [expandFrom] is non-null, the field starts collapsed as a 44 dp circular glass search button
- * carrying [expandFrom] as its glass morph `id`. Place it inside a `GlassGroup` so tapping the
- * button morphs it smoothly into the capsule field on a spring, focused with the keyboard up, and
- * tapping [cancelLabel] clears the query, calls [onCancel], and collapses it back. Pass [expanded]
- * to observe or control the expanded state from outside.
+ * carrying [expandFrom] as its glass morph `id`. Place it inside a `GlassGroup(style = {
+ * Lens.glass.chrome })` so tapping the button morphs it smoothly into the capsule field on a
+ * spring, focused with the keyboard up, and tapping [cancelLabel] clears the query, calls
+ * [onCancel], and collapses it back. Pass [expanded] to observe or control the expanded state from
+ * outside.
  */
 @Ui
 public fun SearchField(

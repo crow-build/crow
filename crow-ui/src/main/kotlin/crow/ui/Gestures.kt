@@ -235,6 +235,7 @@ internal class DraggableModifier(
     private val onDragStopped: ((velocity: Float) -> Unit)?,
     private val startDragImmediately: Boolean = false,
     private val enabledProvider: (() -> Boolean)? = null,
+    private val onLeftover: ((Float) -> Unit)? = null,
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         node.setDragHandler(
@@ -249,6 +250,7 @@ internal class DraggableModifier(
                     interaction = interaction,
                     startImmediately = startDragImmediately,
                     enabledProvider = enabledProvider,
+                    onLeftover = onLeftover,
                 ),
         )
     }
@@ -508,6 +510,9 @@ public fun <T> DraggableAnchors(
  * @param velocityThreshold Release speed in px/s above which the gesture flings to the next anchor
  *   in the velocity's direction regardless of distance.
  * @param spring Spring used to settle to anchors after release or programmatic [animateTo].
+ * @param elastic Whether a drag past the first or last anchor still moves it a little, less and
+ *   less the further it goes, and springs back on release. Anything around it that can scroll the
+ *   same way gets the drag first. Without it a drag stops at the last anchor.
  * @param confirmValueChange Veto callback invoked before settling to a new anchor; returning
  *   `false` rejects the change and springs back to [currentValue].
  */
@@ -517,8 +522,12 @@ public class AnchoredDraggableState<T>(
     public val positionalThreshold: (totalDistance: Float) -> Float = { it * 0.5f },
     public val velocityThreshold: () -> Float = { DEFAULT_VELOCITY_THRESHOLD_PX },
     public val spring: Spring = Spring.Default,
+    public val elastic: Boolean = false,
     public val confirmValueChange: (newValue: T) -> Boolean = { true },
 ) : DraggableState {
+    /** Where a drag begins to give instead of moving freely, when that's before the last anchor. */
+    internal var elasticEnd: Float = Float.NaN
+
     private val anchorsSignal = externalSignal(anchors, lane = Lane.Immediate)
     private val currentValueSignal = externalSignal(initialValue, lane = Lane.Immediate)
     private val targetValueSignal = externalSignal(initialValue, lane = Lane.Immediate)
@@ -672,16 +681,78 @@ public class AnchoredDraggableState<T>(
     override fun dispatchRawDelta(delta: Float): Float {
         val currentAnchors = anchorsSignal.peek()
         val min = currentAnchors.minAnchor()
-        val max = currentAnchors.maxAnchor()
-        if (min.isNaN() || max.isNaN()) return 0f
+        if (min.isNaN()) return 0f
         val currentOffset = offsetAnim.peek().let { if (it.isNaN()) 0f else it }
-        val newOffset = (currentOffset + delta).coerceIn(min, max)
-        val consumed = newOffset - currentOffset
-        if (consumed != 0f) {
-            offsetAnim.snapTo(newOffset)
-            targetValueSignal.value = computeTarget(newOffset, currentValueSignal.peek(), 0f)
+        val max = dragEnd(currentOffset)
+        val over = currentOffset - currentOffset.coerceIn(min, max)
+        // Past an end (stretched there, or caught while it bounced): further out is the leftover's.
+        if (over != 0f && (over > 0f) == (delta > 0f)) return 0f
+        if (over != 0f && elastic) {
+            // Back the way it came, so the finger finds it where it took it.
+            val give = give()
+            val finger = unstretch(over, give) + delta
+            val bound = if (over > 0f) max else min
+            moveTo(
+                if ((finger > 0f) == (over > 0f)) bound + stretch(finger, give)
+                else (bound + finger).coerceIn(min, max)
+            )
+            return delta
         }
+        val newOffset =
+            if (over > 0f) maxOf(min, currentOffset + delta)
+            else if (over < 0f) minOf(max, currentOffset + delta)
+            else (currentOffset + delta).coerceIn(min, max)
+        val consumed = newOffset - currentOffset
+        if (consumed != 0f) moveTo(newOffset)
         return consumed
+    }
+
+    private fun moveTo(offset: Float) {
+        offsetAnim.snapTo(offset)
+        targetValueSignal.value = computeTarget(offset, currentValueSignal.peek(), 0f)
+    }
+
+    /** A drag step nothing wanted: an [elastic] state at its end gives to it. */
+    internal fun stretchBy(delta: Float) {
+        if (!elastic) return
+        val min = anchorsSignal.peek().minAnchor()
+        val current = offsetAnim.peek()
+        if (min.isNaN() || current.isNaN()) return
+        val max = dragEnd(current)
+        val bound = if (delta > 0f) max else min
+        val over = current - bound
+        // Only at the end the step points to: anywhere else a parent held the step back on purpose.
+        if (if (delta > 0f) over < -0.5f else over > 0.5f) return
+        val give = give()
+        moveTo(bound + stretch(unstretch(over, give) + delta, give))
+    }
+
+    /** The furthest this can be pulled past an end: a share of the whole way it has. */
+    private fun give(): Float {
+        val all = anchorsSignal.peek()
+        return ((all.maxAnchor() - all.minAnchor()) * 0.12f).coerceAtLeast(1f)
+    }
+
+    /** The last offset a drag at [offset] moves freely to. */
+    private fun dragEnd(offset: Float): Float {
+        val currentAnchors = anchorsSignal.peek()
+        val last = currentAnchors.maxAnchor()
+        val end = elasticEnd
+        // Already further out than it can be pulled: it was caught on its way there.
+        val free = end.isNaN() || offset > end + give()
+        return if (free) last else minOf(last, end)
+    }
+
+    /** How fast the value moves when the finger leaves at [velocity]: an end it pushes on holds. */
+    private fun releaseVelocity(offset: Float, velocity: Float): Float {
+        val min = anchorsSignal.peek().minAnchor()
+        val max = dragEnd(offset)
+        val atEnd = if (velocity > 0f) offset >= max else offset <= min
+        if (!atEnd) return velocity
+        if (!elastic) return 0f
+        val give = give()
+        val left = 1f - (abs(offset - offset.coerceIn(min, max)) / give).coerceAtMost(1f)
+        return velocity * Stretchiness * left * left
     }
 
     /**
@@ -711,7 +782,7 @@ public class AnchoredDraggableState<T>(
 
         targetValueSignal.value = target
         // Hand the finger's velocity into the analytic spring so motion continues seamlessly.
-        offsetAnim.snapTo(currentOffset, velocity = velocity)
+        offsetAnim.snapTo(currentOffset, velocity = releaseVelocity(currentOffset, velocity))
         offsetAnim.animateTo(targetPos, spring) { finished ->
             if (finished) {
                 currentValueSignal.value = target
@@ -780,6 +851,23 @@ public class AnchoredDraggableState<T>(
     }
 }
 
+// The share of a pull that shows at first; it goes toward nothing as the pull grows.
+private const val Stretchiness = 0.55f
+
+/** How far something moves that gives at most [give] to a finger [pull] px past its end. */
+internal fun stretch(pull: Float, give: Float): Float {
+    val moved = (1f - 1f / (abs(pull) * Stretchiness / give + 1f)) * give
+    return if (pull < 0f) -moved else moved
+}
+
+/** The pull that [stretch]es to [moved]. */
+internal fun unstretch(moved: Float, give: Float): Float {
+    // At `give` itself the pull would be endless.
+    val share = (abs(moved) / give).coerceAtMost(0.98f)
+    val pull = (1f / (1f - share) - 1f) * give / Stretchiness
+    return if (moved < 0f) -pull else pull
+}
+
 /**
  * Enables dragging this node between the discrete anchors of [state] along [orientation], settling
  * on release with the fling velocity via [AnchoredDraggableState.spring].
@@ -800,7 +888,8 @@ public fun <T> Modifier.anchoredDraggable(
     applyTranslation: Boolean = true,
 ): Modifier {
     val dragged =
-        this.draggable(
+        DraggableModifier(
+            outer = this,
             state = state,
             orientation = orientation,
             enabled = enabled,
@@ -808,6 +897,7 @@ public fun <T> Modifier.anchoredDraggable(
             interaction = interaction,
             onDragStarted = { state.onDragStart() },
             onDragStopped = { velocity -> state.settle(velocity) },
+            onLeftover = if (state.elastic) state::stretchBy else null,
         )
     if (!applyTranslation) return dragged
     return dragged.graphicsLayer {

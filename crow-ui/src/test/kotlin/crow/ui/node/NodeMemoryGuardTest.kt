@@ -360,8 +360,8 @@ class NodeMemoryGuardTest {
                     assertBudget("LazyColumn_keyed_total", report.totalBytes, 43_500)
                     assertBudget("LazyColumn_keyed_per_item", perMounted, 2_720)
                     assertTrue(
-                        contextOwners <= 8 && contextOwners < mountedAfter,
-                        "Expected hoisted LocalLazyItemInserted (<=8 ContextOwners, <$mountedAfter mounted), got $contextOwners",
+                        contextOwners <= mountedAfter + 8,
+                        "One context per item (its saved() values) and a hoisted rest: $contextOwners for $mountedAfter items",
                     )
                 }
         }

@@ -10,12 +10,10 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.ButtonBase
-import crow.ui.FontWeight
 import crow.ui.Modifier
 import crow.ui.RectangleShape
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.TextStyle
 import crow.ui.clip
 import crow.ui.dp
 import crow.ui.height
@@ -83,7 +81,7 @@ public object FloatingActionButtonDefaults {
         Standard +
             style {
                 padding(horizontal = 16.dp)
-                textStyle(TextStyle(fontSizeSp = 14f, fontWeight = FontWeight.Medium))
+                textStyle { MaterialTheme.typography.labelLarge }
             }
 }
 

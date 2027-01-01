@@ -185,7 +185,7 @@ private fun ColorChoice(
         Modifier.size(36.dp)
             .minimumTouchTarget()
             .clickable(onClick = onSelect)
-            .semantics { this.selected = selected }
+            .semantics { selected { selected } }
             .contentDescription(name),
         contentAlignment = Alignment.Center,
     ) {
@@ -224,7 +224,7 @@ private fun FaceChoice(
             .minimumTouchTarget()
             .background(Lens.colors.muted, CircleShape)
             .clickable(onClick = onSelect)
-            .semantics { this.selected = selected }
+            .semantics { selected { selected } }
             .contentDescription(face.name),
         contentAlignment = Alignment.Center,
     ) {
