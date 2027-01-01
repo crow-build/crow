@@ -2127,6 +2127,7 @@ internal object GlassEffects {
         rs.setFloatUniform("innerReach", innerReach)
         rs.setFloatUniform("rimWidth", rimWidth)
         rs.setFloatUniform("hairline", max(1f, HAIRLINE_DP * density))
+        rs.setFloatUniform("outlineTop", outlineTop(style))
         rs.setFloatUniform(
             "flatDepth",
             maxOf(style.refractionHeight.value * density, rimWidth * 6f, innerReach * 1.6f),
@@ -2137,6 +2138,13 @@ internal object GlassEffects {
 
     /** As wide as iOS's. */
     private const val HAIRLINE_DP = 0.5f
+
+    /**
+     * How much of its outline glass keeps at the top and bottom. On dark glass the light there is
+     * enough to set it off, and a dark line would only dull it.
+     */
+    internal fun outlineTop(style: GlassStyle): Float =
+        if (luminance(GlassSurface.frostColor(style)) < 0.5f) 0f else 0.27f
 
     /** The uniforms of [GlassShaders.Lip]. */
     @TargetApi(33)
@@ -2590,7 +2598,7 @@ half3 rimLight(float2 n, float2 direction, half3 backdrop) {
      * What is drawn at the edge of inward glass, from the inside out: the soft shade of its own
      * thickness, a faint reflection, the rim's light, and the hairline. Measured on iOS 27 over
      * plain white, where nothing else shows that there is glass: the hairline goes all the way
-     * round at 0.3 of its strength and rises to all of it only where the edge turns upright.
+     * round at a quarter of its strength and rises to all of it where the edge turns upright.
      */
     private const val Edge: String =
         Rim +
@@ -2602,6 +2610,7 @@ layout(color) uniform half4 innerShade;
 uniform float innerReach;
 uniform float rimWidth;
 uniform float hairline;
+uniform float outlineTop;
 uniform float flatDepth; // nothing of the edge reaches further in
 uniform float2 light;
 
@@ -2623,7 +2632,7 @@ half3 edgeOn(half3 c, half3 backdrop, float2 n, float deep, float below) {
     float rim = clamp(1.0 - deep / rimWidth, 0.0, 1.0);
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(n, light, backdrop);
     // On top of the light, which would hide it: beside the hairline the rim is a line of its own.
-    float line = clamp(hairline - deep + 0.5, 0.0, 1.0) * mix(0.27, 1.0, n.x * n.x);
+    float line = clamp(hairline - deep + 0.5, 0.0, 1.0) * mix(outlineTop, 1.0, n.x * n.x);
     return mix(min(c, half3(1.0)), outline.rgb, outline.a * half(line));
 }
 """

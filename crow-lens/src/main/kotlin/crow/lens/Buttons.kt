@@ -226,7 +226,7 @@ public object LensGlass {
             saturation = 1.38f,
             tint = 0x64525252,
             lift = 0.6f,
-            outline = 0,
+            outline = DarkOutline,
             innerShadow = null,
         )
 
@@ -266,7 +266,8 @@ public object LensGlass {
             tint = 0xA0323232.toInt(),
             lift = 1.48f,
             rim = 0x40FFFFFF,
-            outline = 0x1FFFFFFF,
+            fresnel = Chrome.fresnel,
+            outline = DarkOutline,
             innerShadow = null,
             fallback = 0xEB1E1E20.toInt(),
         )
@@ -283,6 +284,9 @@ public object LensGlass {
             fallback = (accent and 0x00FFFFFF) or 0xEB000000.toInt(),
         )
 }
+
+/** Where dark glass meets the page at its sides, as on iOS 27. */
+private const val DarkOutline = 0x8C000000.toInt()
 
 /** Panels float higher than controls: their shadow spreads further and is fainter for it. */
 private val PanelShadow = GlassShadow(elevation = 30.dp, color = 0x4A000000)

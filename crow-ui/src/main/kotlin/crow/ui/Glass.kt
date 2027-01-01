@@ -97,7 +97,7 @@ public data class GlassStyle(
      * A hairline at the very edge (ARGB) that sets the glass off from what it lies on; over a plain
      * background it is nearly all there is to see. Even all around [GlassRefraction.Outward] glass;
      * around other glass its alpha is what the upright sides get, and the top and bottom, which
-     * [rim] lights, get a quarter of it. Android 13+.
+     * [rim] lights, get a quarter of it, or none if the glass is dark. Android 13+.
      */
     val outline: Int = 0,
     /**

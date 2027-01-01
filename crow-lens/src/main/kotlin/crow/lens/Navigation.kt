@@ -201,7 +201,7 @@ public fun Sheet(
         onDismissRequest,
         Modifier.align(Alignment.TopCenter).widthIn(max = SheetMaxWidth),
         // The glass already sets the sheet apart; on a dark page a light dim would not show.
-        scrim = { SheetScrim(state, if (Lens.colors.dark) 0x52000000 else 0x33000000) },
+        scrim = { SheetScrim(state, pageDim()) },
     ) {
         Box(
             Modifier.fillMaxSize()

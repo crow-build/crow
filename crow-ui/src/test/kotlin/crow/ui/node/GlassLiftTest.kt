@@ -109,6 +109,17 @@ class GlassLiftTest {
     }
 
     @Test
+    fun onlyLightGlassIsOutlinedAtTheTop() {
+        assertEquals(0f, GlassEffects.outlineTop(smoked))
+        assertEquals(
+            0f,
+            GlassEffects.outlineTop(GlassStyle.Clear.copy(fallback = 0xEB27272A.toInt())),
+        )
+        assertEquals(0.27f, GlassEffects.outlineTop(GlassStyle.Clear))
+        assertEquals(0.27f, GlassEffects.outlineTop(GlassStyle(tint = 0x88FBFBFB.toInt())))
+    }
+
+    @Test
     fun theToneOfTheGlassIsWhatTheShaderDraws() {
         for ((page, glass) in ios) {
             val gray = Color.green(page)

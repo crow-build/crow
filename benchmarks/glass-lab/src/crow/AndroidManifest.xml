@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <application>
+    <application android:enableOnBackInvokedCallback="true">
         <!-- The glass tab bar alone, over a picture:
              am start -n crow.bench.glasslab.crow/crow.bench.glasslab.TabsActivity -e scene grid|white|black|file [-ez light true]
              (file: files/scene.png in the app's external files folder). -->

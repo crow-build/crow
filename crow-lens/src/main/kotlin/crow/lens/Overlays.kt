@@ -24,6 +24,7 @@ import crow.ui.ButtonBase
 import crow.ui.Column
 import crow.ui.ContinuousCornerShape
 import crow.ui.DialogBase
+import crow.ui.DimScrim
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.LocalOverlay
@@ -65,6 +66,9 @@ import kotlin.time.Duration.Companion.milliseconds
 private fun chromeGlass() = if (Lens.colors.dark) LensGlass.ChromeDark else LensGlass.Chrome
 
 private fun panelGlass() = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
+
+/** How far the page steps back behind a sheet or an alert, as on iOS 27. */
+internal fun pageDim(): Int = if (Lens.colors.dark) 0x7A000000 else 0x33000000
 
 private val LocalLensMenuRoving: Context<RovingFocusState<Any>?> = contextOf(null)
 
@@ -253,6 +257,7 @@ public fun AlertDialog(
                 enter = AlertEnter,
                 exit = AlertExit,
             ),
+        scrim = { DimScrim(pageDim()) },
         // Only the fade is a layer's: glass under a scaled layer would draw as frost.
         transition = { overlay ->
             Modifier.graphicsLayer { alpha = overlay.progress.value.coerceIn(0f, 1f) }
