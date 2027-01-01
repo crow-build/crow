@@ -416,6 +416,11 @@ public class ImageNode : LNode(IMAGE) {
         val clip =
             contentScale == CROP ||
                 (contentScale == NONE && (dst.width() > boxW || dst.height() > boxH))
+        val reach = DrawReach.current
+        if (clip) reach?.add(canvas, left, top, left + boxW, top + boxH)
+        else if (d == null || d.staysInBounds())
+            reach?.add(canvas, dst.left, dst.top, dst.right, dst.bottom)
+        else reach?.unknown()
         if (clip) {
             canvas.save()
             canvas.clipRect(left, top, left + boxW, top + boxH)
@@ -462,6 +467,14 @@ public class ImageNode : LNode(IMAGE) {
         state.softwareCopy?.let { if (it.width == b.width && it.height == b.height) return it }
         return b.copy(Bitmap.Config.ARGB_8888, false).also { state.softwareCopy = it }
     }
+
+    /** Whether a drawable is a picture: a custom one may draw past the bounds it is given. */
+    private fun android.graphics.drawable.Drawable.staysInBounds(): Boolean =
+        this is android.graphics.drawable.BitmapDrawable ||
+            this is android.graphics.drawable.VectorDrawable ||
+            this is android.graphics.drawable.ColorDrawable ||
+            (android.os.Build.VERSION.SDK_INT >= 28 &&
+                this is android.graphics.drawable.AnimatedImageDrawable)
 
     private fun fadeAlpha(): Float {
         if (fadeMillis <= 0) return 1f

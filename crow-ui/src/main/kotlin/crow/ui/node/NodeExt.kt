@@ -677,6 +677,14 @@ internal class NodeExt {
             layerExt().layer = value
         }
 
+    /** How far this node's layer draws (see [DrawReach]); null before its first recording. */
+    var layerReach: LayerReach?
+        get() = layerExt?.reach
+        set(value) {
+            if (value == null && layerExt == null) return
+            layerExt().reach = value
+        }
+
     var replayLayer: PlatformRenderLayer?
         get() = layerExt?.extra?.replayLayer
         set(value) {
@@ -1710,6 +1718,7 @@ internal class NodeVisualExtra {
 
 internal class NodeLayerExt {
     var layer: PlatformRenderLayer? = null
+    var reach: LayerReach? = null
     var extra: NodeLayerExtra? = null
     var contentChanges: Int = 0
 }

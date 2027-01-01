@@ -238,6 +238,7 @@ internal class IconNode(
         val k = box / maxOf(s.viewportWidth, s.viewportHeight) * scale
         // A mask filter scales with the canvas.
         iconVectorPaint.maskFilter = TextChange.blur(replaceBlurPx / k)
+        iconBlurRadius = replaceBlurPx / k
         val count = canvas.save()
         canvas.scale(if (mirror) -k else k, k)
         canvas.translate(-s.viewportWidth / 2f, -s.viewportHeight / 2f)
@@ -304,6 +305,9 @@ internal class IconNode(
         p.pathEffect = if (ie.softness > 0f) CornerPathEffect(box * 0.03f) else null
         val n = Character.toChars(codepoint, iconGlyphChars, 0)
         p.maskFilter = TextChange.blur(replaceBlurPx)
+        // A symbol fills its em square; a heavy one may lean out a little.
+        val half = box * 0.62f + BLUR_REACH * replaceBlurPx
+        DrawReach.current?.addLocal(canvas, -half, -half, half, half)
         try {
             canvas.drawText(iconGlyphChars, 0, n, -box / 2f, box / 2f, p)
         } finally {
@@ -332,9 +336,27 @@ internal class IconNode(
             }
             else -> paint.style = Paint.Style.FILL
         }
+        val reach = DrawReach.current
+        if (reach != null && reach.isCounting) {
+            val b = iconPathBounds
+            @Suppress("DEPRECATION") path.computeBounds(b, true)
+            // A pointed join reaches up to four times its stroke's half width.
+            val past =
+                (if (paint.style == Paint.Style.FILL) 0f else paint.strokeWidth * 2f) +
+                    (if (paint.maskFilter == null) 0f else BLUR_REACH * iconBlurRadius)
+            reach.addLocal(canvas, b.left - past, b.top - past, b.right + past, b.bottom + past)
+        }
         canvas.drawPath(path, paint)
     }
 }
+
+private val iconPathBounds = android.graphics.RectF()
+
+/** The blur of the vector being drawn, in its own units. */
+private var iconBlurRadius = 0f
+
+/** A Gaussian is invisible past three sigmas; a mask filter's sigma is 0.58 of its radius. */
+private const val BLUR_REACH = 2f
 
 /**
  * Symbol fonts packaged as app assets, loaded once per process (null when the app doesn't ship

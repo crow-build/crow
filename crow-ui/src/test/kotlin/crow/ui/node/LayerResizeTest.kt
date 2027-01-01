@@ -23,9 +23,9 @@ import org.robolectric.annotation.Config
 
 /**
  * A node with its own layer must be recorded again when a layout pass changes its size, even if
- * that layer was recorded (and cleaned) between the change that asked for the layout and the
- * layout itself. Found on a device: Lens's `SegmentedControl` pill learns its width from
- * `onSizeChanged` and stayed invisible on a screen where a frame was drawn before the relayout.
+ * that layer was recorded (and cleaned) between the change that asked for the layout and the layout
+ * itself. Found on a device: Lens's `SegmentedControl` pill learns its width from `onSizeChanged`
+ * and stayed invisible on a screen where a frame was drawn before the relayout.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -71,7 +71,12 @@ class LayerResizeTest {
 
                 assertEquals(80, pill.measuredWidth)
                 val layer = checkNotNull(pill.extOrNull?.layer) { "the pill draws through a layer" }
-                assertEquals(80, layer.width, "the pill's layer is recorded at its new width")
+                val spare = 2 * LayerReach.SPARE // a pixel at each side
+                assertEquals(
+                    80 + spare,
+                    layer.width,
+                    "the pill's layer is recorded at its new width",
+                )
             }
     }
 }

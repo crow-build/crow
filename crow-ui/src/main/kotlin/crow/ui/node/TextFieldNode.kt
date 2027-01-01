@@ -170,6 +170,7 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
 
     init {
         setFocusable()
+        set(F_PROMOTE, true) // a layer of its own, so the blinking caret redraws nothing else
     }
 
     internal fun syncText() {
@@ -517,6 +518,13 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
                 val x = x0 + textNode.caretX(caret)
                 paint.color =
                     if (caretColor != TextNode.COLOR_UNSPECIFIED) caretColor else textNode.color
+                DrawReach.current?.add(
+                    canvas,
+                    x,
+                    y0 + textNode.lineTop(line),
+                    x + CARET_WIDTH,
+                    y0 + textNode.lineBottom(line),
+                )
                 canvas.drawRect(
                     x,
                     y0 + textNode.lineTop(line),
@@ -525,7 +533,7 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
                     paint,
                 )
             }
-            hostOf(this)?.postInvalidateDelayed(BLINK_MILLIS - phase % BLINK_MILLIS)
+            hostOf(this)?.redrawLater(this, BLINK_MILLIS - phase % BLINK_MILLIS)
         }
     }
 
@@ -545,6 +553,7 @@ public class TextFieldNode constructor(style: TextNodeStyle) : LNode(TEXT_FIELD)
             val to = if (line == last) textNode.caretX(end) else textNode.measuredWidth.toFloat()
             val top = y0 + textNode.lineTop(line)
             val bottom = y0 + textNode.lineBottom(line)
+            DrawReach.current?.add(canvas, x0 + minOf(from, to), top, x0 + maxOf(from, to), bottom)
             if (underline) canvas.drawRect(x0 + from, bottom - UNDERLINE, x0 + to, bottom, paint)
             else canvas.drawRect(x0 + from, top, x0 + to, bottom, paint)
         }

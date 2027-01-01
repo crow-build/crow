@@ -8,9 +8,10 @@ import android.os.SystemClock
 /**
  * Indeterminate circular progress indicator node (draw phase only).
  *
- * Draws a continuously rotating and sweeping arc driven by `SystemClock.uptimeMillis()` and
- * schedules the next frame via `postInvalidateOnAnimation()` while drawn; when hidden or dormant,
- * invalidation stops automatically. Initializes its accessibility [role] to [ROLE_PROGRESS].
+ * Draws a continuously rotating and sweeping arc driven by `SystemClock.uptimeMillis()` and asks
+ * for the next frame each time it is drawn; when hidden or dormant, that stops by itself. Only its
+ * own layer is recorded again and repainted. Initializes its accessibility [role] to
+ * [ROLE_PROGRESS].
  *
  * Main-thread only; does not trigger layout passes while animating.
  */
@@ -25,6 +26,7 @@ public class SpinnerNode : LNode(BOX) {
 
     init {
         role = ROLE_PROGRESS
+        set(F_PROMOTE, true) // a layer of its own, so a frame of it redraws nothing else
     }
 
     override fun drawContent(canvas: Canvas, ox: Float, oy: Float) {
@@ -37,10 +39,17 @@ public class SpinnerNode : LNode(BOX) {
         val t = (SystemClock.uptimeMillis() - start) % 1333L / 1333f
         val sweep = 30f + 240f * (if (t < 0.5f) t * 2 else 2 - t * 2)
         val rotation = (SystemClock.uptimeMillis() - start) % 1100L / 1100f * 360f
+        DrawReach.current?.add(
+            canvas,
+            oval.left - strokeWidth,
+            oval.top - strokeWidth,
+            oval.right + strokeWidth,
+            oval.bottom + strokeWidth,
+        )
         paint.color = color
         paint.strokeWidth = strokeWidth
         canvas.drawArc(oval, rotation, sweep, false, paint)
-        hostOf(this)?.postInvalidateOnAnimation()
+        hostOf(this)?.redrawNextFrame(this)
     }
 
     private companion object {

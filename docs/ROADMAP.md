@@ -14,9 +14,10 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 - Scrolling a Raven chat within 8.33 ms (the chat's own glass sits at the budget), card interaction p99 under 6 ms, card streaming's total p99, and the first tall block of a reply. Numbers so far: [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [GENUI.md](benchmarks/GENUI.md), [STREAM.md](benchmarks/STREAM.md).
 - Glass: the slowest 1% of frames against HooshOne (14.3 ms against 14.0), and the runs where a late frame leaves the queue full (one in five here, [2026-12-27](benchmarks/glass-lab-sd695-2026-12-27/README.md)).
-- Motion on the phone ([2027-01-01](benchmarks/motion-sd695-2027-01-01/README.md)): menus and tab switches still skip a few refreshes each. Two causes to remove, in this order:
-  - **Repaint only what moved.** Every frame records `CrowView` again, so Android redraws the whole window even when one switch moves. Glass reads what is beneath it, so each glass must be marked as changed when its backdrop is.
+- Motion on the phone ([2027-01-01](benchmarks/motion-sd695-2027-01-01/README.md)): menus and tab switches still skip a few refreshes each. To do, in this order:
+  - **Cheaper frames when the whole window moves.** Small animations now repaint only what moved, but tab switches and sheets move nearly everything and gain nothing from that ([2027-01-01](benchmarks/repaint-sd695-2027-01-01/README.md)).
   - **Compile glass shaders before they are needed.** After an install, the first menus compile about 20 shader variants each, about 12 ms apiece, on the render thread.
+- A blurred box grows outward with hard edges. It should fade out softly.
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
 - Compiler output: app classes at or below 1.0× Compose (1.12× now, [E2.md](benchmarks/E2.md)), with a single `ThunkTable` (CC5 in [CORE-COMPLETION.md](proposal/CORE-COMPLETION.md)).

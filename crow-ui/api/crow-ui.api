@@ -937,6 +937,7 @@ public class crow/ui/DrawScope {
 	public final fun getCenterY ()F
 	public final fun getDensity ()F
 	public final fun getHeight ()F
+	public final fun getRecorder ()Landroid/graphics/Canvas;
 	public final fun getWidth ()F
 	public final fun isRtl ()Z
 	public final fun rotate (FFFLkotlin/jvm/functions/Function1;)V

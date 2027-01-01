@@ -1109,12 +1109,11 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             // Only the height changed (an animation): a RenderNode property, nothing re-recorded.
             e.elevation = elevationPx
             setPlatformLayerElevation(l, elevationPx)
-            hostOf(this)?.hostInvalidateLayers()
+            layerMoved()
             return
         }
         e.elevation = elevationPx
         if (elevationPx > 0f) set(F_PROMOTE, true)
-        set(F_LAYER_DIRTY, true)
         invalidateDraw()
     }
 
@@ -1389,7 +1388,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         val e = ext
         if (e != null && e.layer != null) {
             // Only this layer is re-recorded; the host's recording, which draws it, stays valid.
-            markLayerDirty(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
+            markLayerDirty(this)?.invalidateLayersOf(this)
             return
         }
         if (has(F_DRAWN) && ++ext().contentChanges >= PROMOTE_AFTER && supportsHardwareLayers()) {
@@ -1413,7 +1412,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             if (pe != null) {
                 markChunkDirty(pe, node)
                 if (pe.layer != null) {
-                    markLayerDirty(p)?.let { it.hostInvalidateLayers(from.isInOverlayLayer(it)) }
+                    markLayerDirty(p)?.invalidateLayersOf(from)
                     return
                 }
             }
@@ -1534,11 +1533,8 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             val l = e.layer
             if (l != null) {
                 applyPlatformLayerProperties(this, l, e)
-                if (zChanged || overlayDecorChanged) {
-                    invalidateEnclosing(this)
-                } else {
-                    hostOf(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
-                }
+                if (zChanged || overlayDecorChanged) invalidateEnclosing(this)
+                layerMoved()
                 return
             }
             set(F_PROMOTE, true)
@@ -1565,7 +1561,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
             val l = e.layer
             if (l != null) {
                 applyPlatformLayerProperties(this, l, e)
-                hostOf(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
+                layerMoved()
                 return
             }
             if (clamped > 0f) set(F_PROMOTE, true)
@@ -1864,7 +1860,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
      * Marks [node]'s layer dirty and ensures it is queued even if [F_LAYER_DIRTY] was already set
      * while inactive.
      */
-    private fun queueLayerDirty(node: LNode): PlatformHost? {
+    internal fun queueLayerDirty(node: LNode): PlatformHost? {
         val host = hostOf(node)
         node.set(F_LAYER_DIRTY, true)
         if (host != null && node !in host.hostDirtyLayers) host.hostDirtyLayers.add(node)

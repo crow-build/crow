@@ -24,6 +24,7 @@ import android.text.style.MetricAffectingSpan
 import crow.signals.Bindable
 import kotlin.math.ceil
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.min
 
 /**
@@ -2010,6 +2011,33 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         own.drawHandles(canvas, ox - at[0], oy - at[1])
     }
 
+    /**
+     * Notes how far text drawn in this rectangle may put ink: letters lean, hang and stack out of
+     * their lines. No font draws further than its own tallest letter, so that is the room around
+     * it; marks piled on one letter, or a span that draws what it likes, could be anywhere.
+     */
+    private fun inkReaches(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        layout: Layout? = null,
+    ) {
+        val reach = DrawReach.current ?: return
+        if (!reach.isCounting) return
+        if (hasPiledMarks(text) || (text as? Spanned).drawsItself()) return reach.unknown()
+        val paint = layout?.paint ?: style.paint
+        paint.getFontMetrics(inkMetrics)
+        var room = max(paint.textSize, inkMetrics.bottom - inkMetrics.top)
+        // A span may set larger letters than the text's own.
+        if (layout != null && text is Spanned) {
+            for (i in 0 until layout.lineCount) room =
+                max(room, (layout.getLineBottom(i) - layout.getLineTop(i)).toFloat())
+        }
+        reach.add(canvas, left - room, top - room, right + room, bottom + room)
+    }
+
     private fun drawText(canvas: Canvas, ox: Float, oy: Float) {
         val bx = ox + contentInsetLeft
         val by = oy + contentInsetTop
@@ -2025,6 +2053,20 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // Shape at the last measured width just as caret queries do. Keep new lines inside the
         // current box until measure grows it, reusing this layout if the constraints still match.
         val l = editableLayout() ?: return
+        if (clipToBox || isLayoutDirty) {
+            DrawReach.current?.add(canvas, bx, by, bx + boxW, by + boxH)
+        } else {
+            val reachW = max(boxW, l.width).toFloat()
+            val reachH = max(boxH, l.height).toFloat()
+            inkReaches(
+                canvas,
+                x - (l.width - boxW).coerceAtLeast(0),
+                by,
+                x + reachW,
+                by + reachH,
+                l,
+            )
+        }
         // Lines StaticLayout put at its right edge (measureContent's linesAlignRight) in a box
         // narrower than the layout: shift left so they sit flush inside this node's box.
         val drawX = if (linesAlignRight && boxW < l.width) x + (boxW - l.width).toFloat() else x
@@ -2262,6 +2304,17 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val paint = style.paint
         val te = textExt
         val change = te?.change?.takeIf { it.isRunning }
+        if (change != null) change.reaches(canvas, x, by + style.baseline, paint)
+        else {
+            val w = max(max(measuredTextWidth, contentWidth.toFloat()), boxW)
+            inkReaches(
+                canvas,
+                min(x, bx),
+                by,
+                max(x, bx) + w,
+                by + max(boxH, style.lineHeight.toFloat()),
+            )
+        }
         // Single-line shimmer fast path: translate the canvas by tx and draw glyphs at x - bx - tx
         // so the cached LinearGradient sweeps across the text without calling setLocalMatrix or
         // discarding its native SkShader (0 bytes allocated per frame).
@@ -2433,3 +2486,32 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         private const val TEXT_CHUNK_LINES: Int = 32
     }
 }
+
+private val inkMetrics = Paint.FontMetrics()
+
+/** More marks on one letter than any language writes: they pile up out of the line. */
+private fun hasPiledMarks(text: CharSequence): Boolean {
+    var run = 0
+    for (i in 0 until text.length) {
+        val c = text[i]
+        if (c < '\u0300') run = 0
+        else {
+            val type = Character.getType(c)
+            val isMark =
+                type == Character.NON_SPACING_MARK.toInt() ||
+                    type == Character.ENCLOSING_MARK.toInt()
+            run = if (isMark) run + 1 else 0
+            if (run > MOST_MARKS) return true
+        }
+    }
+    return false
+}
+
+/** Whether a span in this text draws on the canvas itself (an inline image, a background). */
+private fun Spanned?.drawsItself(): Boolean =
+    this != null &&
+        (getSpans(0, length, android.text.style.ReplacementSpan::class.java).isNotEmpty() ||
+            getSpans(0, length, android.text.style.LineBackgroundSpan::class.java).isNotEmpty() ||
+            getSpans(0, length, android.text.style.LeadingMarginSpan::class.java).isNotEmpty())
+
+private const val MOST_MARKS = 3

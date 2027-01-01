@@ -263,7 +263,7 @@ internal fun LNode.setBoundsTranslation(tx: Float, ty: Float) {
         val l = extObj.layer
         if (l != null) {
             applyPlatformLayerProperties(this, l, extObj)
-            hostOf(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
+            layerMoved()
             return
         }
         if (tx != 0f || ty != 0f) set(F_PROMOTE, true)
@@ -286,7 +286,7 @@ internal fun LNode.setLayerRenderEffect(effect: Any?) {
         val l = e.layer
         if (l != null) {
             applyPlatformLayerProperties(this, l, e)
-            hostOf(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
+            layerMoved()
             return
         }
         if (effect != null) set(F_PROMOTE, true)
@@ -318,7 +318,7 @@ internal fun LNode.layerGeometryChanged(e: NodeExt) {
         val l = e.layer
         if (l != null) {
             applyPlatformLayerProperties(this, l, e)
-            hostOf(this)?.let { it.hostInvalidateLayers(isInOverlayLayer(it)) }
+            layerMoved()
             return
         }
         set(F_PROMOTE, true)

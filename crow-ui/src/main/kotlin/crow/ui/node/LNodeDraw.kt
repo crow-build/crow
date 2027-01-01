@@ -171,6 +171,8 @@ private val scratchClipPath = android.graphics.Path()
 @TargetApi(29)
 internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     if (!e.hasLayerProps) return
+    val roomLeft = e.layerReach?.left ?: 0 // the layer's origin is this far outside the node's box
+    val roomTop = e.layerReach?.top ?: 0
     l.setUseCompositingLayer(e.layerOffscreen, null)
     l.setAlpha(e.layerAlpha)
     l.setTranslationX(e.layerTx + e.boundsTx + e.placeDx)
@@ -183,6 +185,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
             measuredWidth - e.layerClipRight,
             measuredHeight - e.layerClipBottom,
         )
+        r.offset(roomLeft, roomTop)
         l.setClipRect(r) // copied by the RenderNode
     } else {
         l.setClipRect(null)
@@ -194,8 +197,8 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     l.setRotationY(e.layerRotationY)
     val density = hostOf(this)?.resources?.displayMetrics?.density ?: e.drawDensity
     l.setCameraDistance(e.layerCameraDistance * 160f * density)
-    l.setPivotX(measuredWidth * e.layerPivotX)
-    l.setPivotY(measuredHeight * e.layerPivotY)
+    l.setPivotX(roomLeft + measuredWidth * e.layerPivotX)
+    l.setPivotY(roomTop + measuredHeight * e.layerPivotY)
 
     val totalElevation = e.elevation + e.layerShadowElevation
     l.setElevation(totalElevation)
@@ -238,6 +241,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= 30) outline.setPath(path) else outline.setConvexPath(path)
         }
+        outline.offset(roomLeft, roomTop)
         l.setOutline(outline)
         l.setClipToOutline(true)
     } else if (
@@ -246,6 +250,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
         val outline = scratchOutline
         outline.setEmpty()
         outline.setRect(0, 0, measuredWidth, measuredHeight)
+        outline.offset(roomLeft, roomTop)
         l.setOutline(outline)
         l.setClipToOutline(false)
     } else if (e.elevation > 0f) {
@@ -286,6 +291,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
             }
         l.setRenderEffect(combined)
     }
+    syncLayerClip(l, e)
 }
 
 @TargetApi(29)
@@ -316,6 +322,7 @@ private fun LNode.applyStaticElevationOutline(l: RenderNode, e: NodeExt) {
         }
         else -> outline.setRect(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
     }
+    e.layerReach?.let { outline.offset(it.left, it.top) }
     l.setOutline(outline)
 }
 
@@ -331,10 +338,18 @@ internal fun LNode.recordLayerIfDirty() {
 }
 
 @TargetApi(29)
-private fun LNode.recordLayer(l: RenderNode) {
+private fun LNode.recordLayer(l: RenderNode, isRepeat: Boolean = false) {
     set(LNode.F_LAYER_DIRTY, false)
     activeMountProbe?.onLayerRecorded(this)
-    l.setPosition(0, 0, measuredWidth, measuredHeight)
+    val reachOfLayer = prepareLayerReach(ext())
+    val roomLeft = reachOfLayer.left
+    val roomTop = reachOfLayer.top
+    l.setPosition(
+        -roomLeft,
+        -roomTop,
+        measuredWidth + reachOfLayer.right,
+        measuredHeight + reachOfLayer.bottom,
+    )
     // Property setters update the live RenderNode immediately. Only a new recording needs
     // to reapply size-dependent pivots, clipping and outlines, even when its parent stays clean.
     val e = ext()
@@ -345,16 +360,30 @@ private fun LNode.recordLayer(l: RenderNode) {
         if (e.elevation > 0f) applyStaticElevationOutline(l, e)
     }
     val c = l.beginRecording()
+    if (roomLeft != 0 || roomTop != 0) c.translate(roomLeft.toFloat(), roomTop.toFloat())
     val replaying = GlassSurface.pauseReplay()
     val prevClipActive = scrollClipActive
     scrollClipActive = false
+    val outer = DrawReach.current
+    val reach =
+        DrawReach.begin(
+            this,
+            measuredWidth.toFloat(),
+            measuredHeight.toFloat(),
+            roomLeft.toFloat(),
+            roomTop.toFloat(),
+        )
+    val isShort: Boolean
     try {
         drawSelf(c, 0f, 0f)
+        isShort = finishLayerReach(l, e, reach, isRepeat)
     } finally {
+        DrawReach.end(reach, outer)
         scrollClipActive = prevClipActive
         GlassSurface.resumeReplay(replaying)
         l.endRecording()
     }
+    if (isShort) recordLayer(l, isRepeat = true)
 }
 
 /**
@@ -425,6 +454,7 @@ internal fun LNode.discardLayers() {
                 it.discardDisplayList()
                 le.layer = null
             }
+            le.reach = null // it holds the node that drew this layer
             le.extra?.let { extra ->
                 extra.replayLayer?.let {
                     it.discardDisplayList()
@@ -451,6 +481,10 @@ internal fun LNode.discardLayers() {
 private fun LNode.drawTransformed(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) {
     if (e.layerAlpha <= 0f) return
     val saved = canvas.save()
+    val reach = DrawReach.current
+    val wasTransformed = reach?.isTransformed ?: false
+    reach?.isTransformed = true
+    if (e.layerEdgeShadowAlpha > 0f) reach?.unknown()
     canvas.translate(e.layerTx + e.boundsTx + e.placeDx, e.layerTy + e.boundsTy + e.placeDy)
     e.clipCanvas(canvas, this, ox, oy)
     val pivotX = ox + measuredWidth * e.layerPivotX
@@ -497,6 +531,7 @@ private fun LNode.drawTransformed(canvas: Canvas, ox: Float, oy: Float, e: NodeE
         }
     }
     canvas.restoreToCount(saved)
+    reach?.isTransformed = wasTransformed
 }
 
 @TargetApi(29)
@@ -513,13 +548,13 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
             }
     // The renderer frees the display list of a RenderNode that leaves the drawn tree (a dormant
     // or hidden subtree, a scrolled-away chunk): record it again then, not just when dirty.
-    if (
-        has(LNode.F_LAYER_DIRTY) ||
-            !l.hasDisplayList() ||
-            l.width != measuredWidth ||
-            l.height != measuredHeight
-    )
+    if (has(LNode.F_LAYER_DIRTY) || !l.hasDisplayList() || !layerMatchesSize(l, this))
         recordLayer(l)
+    DrawReach.current?.let {
+        addLayerReach(it, canvas, e, ox, oy)
+        // Cast past the layer, or drawn beside it: this recording's bounds can't hold them.
+        if (e.layerEdgeShadowAlpha > 0f) it.unknown()
+    }
     canvas.save()
     canvas.translate(ox, oy)
     if (e.layerEdgeShadowAlpha > 0f) {
@@ -702,11 +737,21 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
     val e = extOrNull
     val entries = e?.drawEntries
     // Drawings placed before the background in the chain are under it (Compose's order).
-    if (entries != null)
-        for (i in entries.indices) if (entries[i].belowBackground)
-            drawEntry(canvas, ox, oy, e, entries[i])
     val clipped = has(LNode.F_CLIP)
     var clipSaved = false
+    val reach = DrawReach.current
+    val clips = reach?.clipCount ?: 0
+    reach?.add(canvas, ox, oy, ox + measuredWidth, oy + measuredHeight)
+    if (entries != null)
+        for (i in entries.indices) if (entries[i].belowBackground) {
+            val inClip = clipped && entries[i].clipped // a clip before it in the chain holds it
+            if (inClip) saveAndClip(canvas, ox, oy, e)
+            drawEntry(canvas, ox, oy, e, entries[i])
+            if (inClip) {
+                canvas.restore()
+                reach?.popClips(clips)
+            }
+        }
     if (clipped && e != null && e.clipBeforeBackground) {
         clipSaved = true
         saveAndClip(canvas, ox, oy, e)
@@ -745,6 +790,7 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
             val border = borders[i]
             if (clipSaved && !border.clipped) {
                 canvas.restore()
+                reach?.popClips(clips)
                 clipSaved = false
             }
             if (border.color != 0)
@@ -762,6 +808,7 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
         }
     if (clipSaved && e != null && !e.clipBeforeBorder) {
         canvas.restore()
+        reach?.popClips(clips)
         clipSaved = false
     }
     if (e != null && e.borderWidth > 0f && e.borderColor != 0) {
@@ -779,6 +826,7 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
     }
     if (clipSaved) {
         canvas.restore()
+        reach?.popClips(clips)
     }
 }
 
@@ -806,6 +854,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
         val t = oy + stageTop(e, stage)
         val r = ox + stageRight(e, stage)
         val b = oy + stageBottom(e, stage)
+        DrawReach.current?.add(canvas, l, t, r, b)
         if (brushBg != null) {
             val w = r - l
             val h = b - t
@@ -864,6 +913,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
         val t = oy + stageTop(e, stage)
         val r = ox + stageRight(e, stage)
         val b = oy + stageBottom(e, stage)
+        DrawReach.current?.add(canvas, l, t, r, b)
         when (drawnBackgroundShape) {
             LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
             LNode.SHAPE_ROUNDED -> {
@@ -1091,6 +1141,7 @@ private fun LNode.fillStacked(
     val top = oy + stageTop(e, fill.stage)
     val w = ox + stageRight(e, fill.stage) - left
     val h = oy + stageBottom(e, fill.stage) - top
+    DrawReach.current?.add(canvas, left, top, left + w, top + h)
     if (brush != null)
         crow.ui.applyBrushToPaint(this, paint, brush, w, h, canvas.isHardwareAccelerated)
     else paint.color = fill.color
@@ -1200,6 +1251,10 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                     val prevClipActive = scrollClipActive
                     val prevClipTop = scrollClipTop
                     val prevClipBottom = scrollClipBottom
+                    val reach = DrawReach.current
+                    val clips = reach?.clipCount ?: 0
+                    reach?.add(canvas, boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
+                    reach?.pushClip(canvas, boxLeft, boxTop, boxLeft + boxW, boxTop + boxH)
                     if (os != null && os.isActive && boxW > 0 && boxH > 0) {
                         val needsMore =
                             if (Build.VERSION.SDK_INT >= 31 && canvas.isHardwareAccelerated) {
@@ -1221,7 +1276,7 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                                     scrollClipTop = 0f
                                     scrollClipBottom = boxH.toFloat()
                                     try {
-                                        drawScrollChildren(rc, list, sx, sy)
+                                        DrawReach.muted { drawScrollChildren(rc, list, sx, sy) }
                                     } finally {
                                         scrollClipActive = prevClipActive
                                         scrollClipTop = prevClipTop
@@ -1273,16 +1328,21 @@ internal fun LNode.drawContentAndChildren(canvas: Canvas, ox: Float, oy: Float) 
                         }
                         canvas.restore()
                     }
+                    reach?.popClips(clips)
                 }
                 kind == LNode.TEXT_FIELD -> {
                     canvas.save()
                     val v = viewportScratch
                     scrollViewport(v)
                     canvas.clipRect(ox + v[0], oy + v[1], ox + v[2], oy + v[3])
+                    val reach = DrawReach.current
+                    val clips = reach?.clipCount ?: 0
+                    reach?.pushClip(canvas, ox + v[0], oy + v[1], ox + v[2], oy + v[3])
                     for (i in 0 until list.size) {
                         val c = list[i]
                         c.draw(canvas, ox + c.x, oy + c.y)
                     }
+                    reach?.popClips(clips)
                     canvas.restore()
                 }
                 kind == LNode.COLUMN &&
@@ -1359,6 +1419,7 @@ private fun LNode.saveAndClip(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) 
         r = ox + measuredWidth - marginRight - e.clipInsetRight
         b = oy + measuredHeight - marginBottom - e.clipInsetBottom
     }
+    DrawReach.current?.pushClip(canvas, l, t, r, b)
     when (if (squared === this) LNode.SHAPE_RECT else e.clipShape) {
         LNode.SHAPE_CIRCLE -> {
             val path = scratchPath
@@ -1391,6 +1452,7 @@ private fun LNode.strokeShape(
     val r = ox + stageRight(e, stage) - half
     val b = oy + stageBottom(e, stage) - half
     if (r <= l || b <= t) return
+    DrawReach.current?.add(canvas, l - sw, t - sw, r + sw, b + sw)
     val paint = borderPaint
     paint.color = color
     paint.strokeWidth = sw
@@ -1469,15 +1531,18 @@ private fun LNode.drawChunked(canvas: Canvas, list: ArrayList<LNode>, ox: Float,
             val prevClipActive = scrollClipActive
             scrollClipActive = false
             try {
-                for (i in first..last) {
-                    val c = list[i]
-                    c.draw(chunkCanvas, c.x.toFloat(), (c.y - top).toFloat())
+                DrawReach.muted {
+                    for (i in first..last) {
+                        val c = list[i]
+                        c.draw(chunkCanvas, c.x.toFloat(), (c.y - top).toFloat())
+                    }
                 }
             } finally {
                 scrollClipActive = prevClipActive
                 node.endRecording()
             }
         }
+        DrawReach.current?.add(canvas, ox, oy + top, ox + measuredWidth, oy + bottom)
         canvas.save()
         canvas.translate(ox, oy + top)
         canvas.drawRenderNode(node)

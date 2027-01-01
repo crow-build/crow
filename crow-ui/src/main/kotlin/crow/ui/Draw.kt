@@ -4,6 +4,7 @@ import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.onCleanup
 import crow.signals.reaction
+import crow.ui.node.DrawReach
 import crow.ui.node.GlassSurface
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
@@ -35,8 +36,20 @@ public open class DrawScope internal constructor() {
     /**
      * The platform canvas, already translated so (0, 0) is this area's top-left. Only inside a draw
      * block.
+     *
+     * What is drawn on it directly can reach anywhere, so Crow repaints the whole window when this
+     * node moves or changes. This scope's own functions say how far they draw: with those, only the
+     * part of the screen they touch is repainted.
      */
     public val canvas: PlatformCanvas
+        get() {
+            DrawReach.current?.unknown()
+            return recorder
+        }
+
+    /** [canvas] for this scope's own functions, which report what they draw (see [DrawReach]). */
+    @PublishedApi
+    internal val recorder: PlatformCanvas
         get() =
             canvasOrNull ?: error("DrawScope.canvas is only available while the draw block runs")
 
@@ -276,12 +289,12 @@ public open class DrawScope internal constructor() {
 
     /** Draws [block] moved by ([dx], [dy]). */
     public inline fun translate(dx: Float, dy: Float, block: DrawScope.() -> Unit) {
-        val count = canvas.save()
-        canvas.translate(dx, dy)
+        val count = recorder.save()
+        recorder.translate(dx, dy)
         try {
             block()
         } finally {
-            canvas.restoreToCount(count)
+            recorder.restoreToCount(count)
         }
     }
 
@@ -295,12 +308,12 @@ public open class DrawScope internal constructor() {
         pivotY: Float = centerY,
         block: DrawScope.() -> Unit,
     ) {
-        val count = canvas.save()
-        canvas.rotate(degrees, pivotX, pivotY)
+        val count = recorder.save()
+        recorder.rotate(degrees, pivotX, pivotY)
         try {
             block()
         } finally {
-            canvas.restoreToCount(count)
+            recorder.restoreToCount(count)
         }
     }
 
@@ -312,12 +325,12 @@ public open class DrawScope internal constructor() {
         pivotY: Float = centerY,
         block: DrawScope.() -> Unit,
     ) {
-        val count = canvas.save()
-        canvas.scale(scaleX, scaleY, pivotX, pivotY)
+        val count = recorder.save()
+        recorder.scale(scaleX, scaleY, pivotX, pivotY)
         try {
             block()
         } finally {
-            canvas.restoreToCount(count)
+            recorder.restoreToCount(count)
         }
     }
 
@@ -334,12 +347,12 @@ public open class DrawScope internal constructor() {
         outside: Boolean = false,
         block: DrawScope.() -> Unit,
     ) {
-        val count = canvas.save()
+        val count = recorder.save()
         clipToRoundRect(cornerRadius, left, top, right, bottom, outside)
         try {
             block()
         } finally {
-            canvas.restoreToCount(count)
+            recorder.restoreToCount(count)
         }
     }
 
@@ -366,12 +379,12 @@ public open class DrawScope internal constructor() {
         bottom: Float = height,
         block: DrawScope.() -> Unit,
     ) {
-        val count = canvas.save()
-        canvas.clipRect(left, top, right, bottom)
+        val count = recorder.save()
+        recorder.clipRect(left, top, right, bottom)
         try {
             block()
         } finally {
-            canvas.restoreToCount(count)
+            recorder.restoreToCount(count)
         }
     }
 }
@@ -393,12 +406,16 @@ public class ContentDrawScope internal constructor() : DrawScope() {
      */
     public fun drawContent() {
         val node = drawer ?: return
-        val c = canvas
+        val c = recorder
         val count = c.save()
         c.translate(-originX, -originY) // undo the area's offset (the node's place plus its stage)
+        val reach = DrawReach.current
+        val wasTransformed = reach?.isTransformed ?: false
+        if (reach != null && !wasTransformed) reach.isTransformed = !reach.isPlain(c)
         try {
             crow.signals.untrack { node.platformDrawContentAndChildren(c, contentX, contentY) }
         } finally {
+            reach?.isTransformed = wasTransformed
             c.restoreToCount(count)
         }
     }

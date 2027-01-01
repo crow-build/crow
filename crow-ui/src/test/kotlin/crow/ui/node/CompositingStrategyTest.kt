@@ -72,7 +72,7 @@ class CompositingStrategyTest {
                 flush()
                 app.drawHardware()
                 assertFalse(layer().useCompositingLayer, "the buffer is released when it stops")
-                assertEquals(40, layer().width)
+                assertEquals(40 + 2 * LayerReach.SPARE, layer().width)
             }
     }
 }

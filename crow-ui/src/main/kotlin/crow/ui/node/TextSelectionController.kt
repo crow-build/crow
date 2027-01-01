@@ -391,6 +391,7 @@ internal object SelectionHandles {
         if (hangsLeft) edgeX - radius else edgeX + radius
 
     fun draw(canvas: Canvas, cx: Float, cy: Float, radius: Float, hangsLeft: Boolean, color: Int) {
+        DrawReach.current?.add(canvas, cx - radius, cy - radius, cx + radius, cy + radius)
         paint.color = color
         canvas.drawCircle(cx, cy, radius, paint)
         // The square corner that points at the text.

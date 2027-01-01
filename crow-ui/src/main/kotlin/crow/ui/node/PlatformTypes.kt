@@ -160,8 +160,13 @@ internal fun supportsHardwareLayers(): Boolean = Build.VERSION.SDK_INT >= 29
 internal fun layerHasDisplayList(layer: PlatformRenderLayer): Boolean =
     Build.VERSION.SDK_INT >= 29 && layer.hasDisplayList()
 
-internal fun layerMatchesSize(layer: PlatformRenderLayer, width: Int, height: Int): Boolean =
-    Build.VERSION.SDK_INT >= 29 && layer.width == width && layer.height == height
+/** Whether [layer] was recorded at [node]'s present size (its bounds have room around that). */
+internal fun layerMatchesSize(layer: PlatformRenderLayer, node: LNode): Boolean {
+    if (Build.VERSION.SDK_INT < 29) return false
+    val r = node.extOrNull?.layerReach
+    return layer.width == node.measuredWidth + (r?.left ?: 0) + (r?.right ?: 0) &&
+        layer.height == node.measuredHeight + (r?.top ?: 0) + (r?.bottom ?: 0)
+}
 
 internal fun setPlatformLayerElevation(layer: PlatformRenderLayer, elevationPx: Float) {
     if (Build.VERSION.SDK_INT >= 29) {

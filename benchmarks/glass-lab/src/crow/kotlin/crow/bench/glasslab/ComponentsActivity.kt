@@ -3,6 +3,7 @@ package crow.bench.glasslab
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
 import crow.lens.Accordion
@@ -59,6 +60,7 @@ import crow.lens.TextArea
 import crow.lens.Toaster
 import crow.lens.ToasterState
 import crow.lens.ToolbarButton
+import crow.motion.Motion
 import crow.runtime.BackStack
 import crow.runtime.NavHost
 import crow.runtime.Once
@@ -140,8 +142,15 @@ import kotlinx.coroutines.launch
  * same controls, content and test pattern, so two screenshots or recordings lie side by side.
  */
 class ComponentsActivity : Activity() {
+    private var steps: StepClock? = null
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        steps?.onKey(event) == true || super.dispatchKeyEvent(event)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (intent.getBooleanExtra("steps", false))
+            steps = StepClock().also { Motion.clock = it } // before a host installs the display's
         AndroidScheduler.install()
         val host = CrowView(this)
         setContentView(host)
