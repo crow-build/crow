@@ -163,6 +163,8 @@ internal class PanelMorph(
         val under = button.shadow
         return panel.copy(
             tint = lerpColor(button.tint, panel.tint, u),
+            saturation = mix(button.saturation, panel.saturation, u),
+            lift = mix(button.lift, panel.lift, u),
             rim = lerpColor(button.rim, panel.rim, u),
             outline = lerpColor(button.outline, panel.outline, u),
             shadow =

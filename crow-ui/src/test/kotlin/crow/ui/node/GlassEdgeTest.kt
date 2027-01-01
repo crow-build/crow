@@ -71,6 +71,7 @@ class GlassEdgeTest {
         set("innerReach", 42f)
         set("rimWidth", 3f)
         set("hairline", 1.5f)
+        set("outlineTop", 0.27f)
         set("flatDepth", 67.2f)
         set("light", 0.7f, 0.7f)
         val out = Bitmap.createBitmap(140, 140, Bitmap.Config.ARGB_8888)

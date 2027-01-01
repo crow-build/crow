@@ -97,7 +97,7 @@ public data class GlassStyle(
      * A hairline at the very edge (ARGB) that sets the glass off from what it lies on; over a plain
      * background it is nearly all there is to see. Even all around [GlassRefraction.Outward] glass;
      * around other glass its alpha is what the upright sides get, and the top and bottom, which
-     * [rim] lights, get a quarter of it. Android 13+.
+     * [rim] lights, get a quarter of it, or none if the glass is dark. Android 13+.
      */
     val outline: Int = 0,
     /**
@@ -114,6 +114,13 @@ public data class GlassStyle(
      * [GlassShadow.elevation] is how far in it reaches. Android 13+.
      */
     val innerShadow: GlassShadow? = null,
+    /**
+     * Brightens what's beneath before [tint] goes over it: black by this much more (0.6 is 60 %),
+     * lighter parts by less and white not at all, every color keeping its hue. Smoked glass needs
+     * it to stay close to black over a black page and still let a picture through: a tint alone
+     * grays the black as much as it dims the picture. 0 for none.
+     */
+    val lift: Float = 0f,
 ) {
     /** Built-in [GlassStyle] presets. */
     public companion object {
