@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Screenshots of Lens's animations held in the middle (StepClock), each twice: as Crow repainted
 # it, and after a forced repaint of the whole window. Compare with stale.py.
+# An emulator repaints everything unless it uses Vulkan: setprop debug.hwui.renderer skiavk first.
 # Usage: ANDROID_SERIAL=<serial> stale.sh <out-dir> [scenario...]   (1080x2400 at 440 dpi)
 set -euo pipefail
 S=${ANDROID_SERIAL:?set ANDROID_SERIAL}; OUT=$1; shift

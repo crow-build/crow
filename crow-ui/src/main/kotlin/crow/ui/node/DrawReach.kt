@@ -245,7 +245,11 @@ internal class DrawReach {
 
 /** What a layer knows of its own reach (see [DrawReach]); one per node with a layer. */
 internal class LayerReach {
-    /** Room around the node's box in the layer's bounds, as recorded. */
+    /**
+     * Room around the node's box in the layer's bounds, as recorded. At least [SPARE], except where
+     * the layer may not grow: a clip has hard edges, so what ends right at it would lose its smooth
+     * ones while anything around it is scaled.
+     */
     @JvmField var left = 0
 
     @JvmField var top = 0
@@ -255,13 +259,13 @@ internal class LayerReach {
     @JvmField var bottom = 0
 
     /** The room the next recording gives it. */
-    @JvmField var nextLeft = 0
+    @JvmField var nextLeft = SPARE
 
-    @JvmField var nextTop = 0
+    @JvmField var nextTop = SPARE
 
-    @JvmField var nextRight = 0
+    @JvmField var nextRight = SPARE
 
-    @JvmField var nextBottom = 0
+    @JvmField var nextBottom = SPARE
 
     /** Counts recordings: a child drawn in an earlier one ([parentRecording]) counts no more. */
     @JvmField var recording = 0
@@ -333,19 +337,28 @@ internal class LayerReach {
         return true
     }
 
-    private fun room(past: Float): Int = max(0, ceil(past - 0.01f).toInt())
+    /** Whether a child drawn to [bounds] is inside these, with the pixel to spare. */
+    fun holds(bounds: FloatArray, width: Int, height: Int): Boolean =
+        bounds[0] >= SPARE - left &&
+            bounds[1] >= SPARE - top &&
+            bounds[2] <= width + right - SPARE &&
+            bounds[3] <= height + bottom - SPARE
+
+    private fun room(past: Float): Int = max(0, ceil(past - 0.01f).toInt()) + SPARE
 
     /** In steps, and not given back at once, so a moving edge doesn't change it every frame. */
     private fun next(need: Int, has: Int, moves: Boolean): Int {
         if (need <= has && has <= 2 * need + SLACK) return has
+        if (need == SPARE) return SPARE
         val want = if (moves && need > has) need + min(need / 2, AHEAD) else need
         return (want + STEP - 1) / STEP * STEP
     }
 
-    private companion object {
-        const val STEP = 8
-        const val SLACK = 64
-        const val AHEAD = 48
+    companion object {
+        const val SPARE = 1
+        private const val STEP = 8
+        private const val SLACK = 64
+        private const val AHEAD = 48
     }
 }
 
@@ -402,7 +415,8 @@ private val NodeExt.endsAtBounds: Boolean
 @TargetApi(29)
 internal fun LNode.syncLayerClip(l: RenderNode, e: NodeExt) {
     l.setClipToBounds(
-        e.layerReach?.isBounded(e) == true &&
+        e.mayGrow &&
+            e.layerReach?.isBounded(e) == true &&
             e.endsAtBounds &&
             l.width.toFloat() * l.height <= mostWorth()
     )
@@ -525,8 +539,7 @@ internal fun LNode.checkReachOfParent(e: NodeExt, r: LayerReach) {
         val b = boundsScratch
         val w = p.measuredWidth
         val h = p.measuredHeight
-        strays =
-            !(b[0] >= -pr.left && b[1] >= -pr.top && b[2] <= w + pr.right && b[3] <= h + pr.bottom)
+        strays = !pr.holds(b, w, h)
         if (
             strays &&
                 !p.has(LNode.F_LAYER_DIRTY) &&
@@ -582,10 +595,11 @@ internal fun LNode.layerMoved() {
 
 /** Where the layer, its blur and its shadow are drawn in the recording that draws it. */
 private fun LNode.drawnBounds(e: NodeExt, r: LayerReach, out: FloatArray) {
-    var l = -r.left.toFloat()
-    var t = -r.top.toFloat()
-    var right = (measuredWidth + r.right).toFloat()
-    var b = (measuredHeight + r.bottom).toFloat()
+    // Without the pixel to spare, or each layer around another would need one more.
+    var l = -max(0, r.left - LayerReach.SPARE).toFloat()
+    var t = -max(0, r.top - LayerReach.SPARE).toFloat()
+    var right = (measuredWidth + max(0, r.right - LayerReach.SPARE)).toFloat()
+    var b = (measuredHeight + max(0, r.bottom - LayerReach.SPARE)).toFloat()
     var dx = r.x
     var dy = r.y
     var spare = 0f // none when it's upright: a child flush with its parent's edge is inside it

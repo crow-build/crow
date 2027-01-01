@@ -89,7 +89,7 @@ class PartialRepaintTest {
                 app.drawHardware()
                 val n = app.root.child(0)
                 assertTrue(n.renderNode.clipToBounds)
-                assertEquals(listOf(0, 0, 0, 0), n.room())
+                assertEquals(listOf(1, 1, 1, 1), n.room())
             }
     }
 
@@ -303,7 +303,7 @@ class PartialRepaintTest {
                 flush()
                 app.drawHardware()
                 assertTrue(app.root.child(0).renderNode.clipToBounds)
-                assertEquals(listOf(0, 0, 0, 0), app.root.child(0).room())
+                assertEquals(listOf(1, 1, 1, 1), app.root.child(0).room())
             }
     }
 
