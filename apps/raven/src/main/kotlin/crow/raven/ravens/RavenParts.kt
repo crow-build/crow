@@ -18,20 +18,19 @@ import crow.ui.Box
 import crow.ui.Capitalization
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.HapticType
 import crow.ui.Icon
 import crow.ui.ImeAction
 import crow.ui.KeyboardOptions
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.SymbolStyle
 import crow.ui.Text
 import crow.ui.TextAlign
 import crow.ui.TextField
-import crow.ui.align
 import crow.ui.background
 import crow.ui.border
 import crow.ui.clickable
@@ -73,7 +72,7 @@ internal fun PinnedAction(
                 .padding(horizontal = 16.dp, vertical = 14.dp)
                 .widthIn(max = FORM_WIDTH)
                 .fillMaxWidth()
-                .background(Lens.colors.groupedBackground, RoundedCornerShape(LensRadius.lg))
+                .background(Lens.colors.groupedBackground, ContinuousCornerShape(LensRadius.lg))
         ) {
             Button(
                 onClick = onClick,
@@ -257,7 +256,7 @@ internal fun Starters(@Once onPick: (RavenStarter) -> Unit) {
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         for (starter in RAVEN_STARTERS) {
-            val shape = RoundedCornerShape(LensRadius.md)
+            val shape = ContinuousCornerShape(LensRadius.md)
             Row(
                 Modifier.height(48.dp)
                     .background(Lens.colors.card, shape)

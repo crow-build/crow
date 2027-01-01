@@ -60,6 +60,7 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.FocusRequester
 import crow.ui.HapticType
@@ -68,7 +69,6 @@ import crow.ui.LazyColumn
 import crow.ui.LazyListState
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.SheetDetent
@@ -213,19 +213,18 @@ internal fun ConversationScreen(
         activeReceipts.value = emptyList()
         loadingReceipts.value = true
         receiptSheet.show()
-        receiptLoadJob =
-            scope.launch {
-                try {
-                    val loaded = state.readReceipts(runId)
-                    activeReceipts.value = loaded
-                    loadingReceipts.value = false
-                } catch (ce: CancellationException) {
-                    throw ce
-                } catch (_: Exception) {
-                    activeReceipts.value = emptyList()
-                    loadingReceipts.value = false
-                }
+        receiptLoadJob = scope.launch {
+            try {
+                val loaded = state.readReceipts(runId)
+                activeReceipts.value = loaded
+                loadingReceipts.value = false
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (_: Exception) {
+                activeReceipts.value = emptyList()
+                loadingReceipts.value = false
             }
+        }
     }
     // The composer floats over the list; its height (without the inset padding) keeps the newest
     // line clear of it while the list itself runs under the status, navigation and IME areas.
@@ -267,7 +266,8 @@ internal fun ConversationScreen(
     // approval card into view even when this raven was already open and scrolled up.
     if (approvalFocus != null) {
         renderEffect({ approvalFocus.value }) { req, _ ->
-            if (req == null || req.conversationId != state.activeConversationId.peek()) return@renderEffect
+            if (req == null || req.conversationId != state.activeConversationId.peek())
+                return@renderEffect
             val msgs = state.messages.peek()
             val idx = msgs.indexOfLast { it.approval.peek() != null }
             if (idx in 0 until msgs.lastIndex) {
@@ -328,11 +328,13 @@ internal fun ConversationScreen(
         val openConvId = state.activeConversationId.peek()
         val attachedShare =
             shareAttachment?.peek()?.takeIf { it.conversationId == openConvId && it.hasContent }
-        if ((text.isEmpty() && attachedShare == null) || (state.isStreaming.peek() && !state.canSteer.peek())) {
+        if (
+            (text.isEmpty() && attachedShare == null) ||
+                (state.isStreaming.peek() && !state.canSteer.peek())
+        ) {
             return
         }
-        val attachedScreen =
-            screenAttachment?.peek()?.takeIf { it.conversationId == openConvId }
+        val attachedScreen = screenAttachment?.peek()?.takeIf { it.conversationId == openConvId }
         haptics.perform(HapticType.Light)
         // Sending ends dictation. Clearing the field below cancels it too, except when the field
         // is already empty (a share sent on its own), so cancel here.
@@ -360,7 +362,8 @@ internal fun ConversationScreen(
                             message = message,
                             isStreaming = state.isStreaming.value,
                             canRetry =
-                                !state.isStreaming.value && state.messages.value.lastOrNull()?.id == message.id,
+                                !state.isStreaming.value &&
+                                    state.messages.value.lastOrNull()?.id == message.id,
                             isSeen = state.isUserMessageSeenAt(index),
                             onRetry = {
                                 haptics.perform(HapticType.Light)
@@ -368,7 +371,11 @@ internal fun ConversationScreen(
                                 state.retry(message.id)
                             },
                             // Cards copy as their fallback text, never as raw JSON lines.
-                            onCopy = { context.copyToClipboard(GenUiSpec.extractFallbackText(message.text.peek())) },
+                            onCopy = {
+                                context.copyToClipboard(
+                                    GenUiSpec.extractFallbackText(message.text.peek())
+                                )
+                            },
                             onOpenSettings = { onOpenSettings(SettingsPage.Connections) },
                             onOpenImage = onOpenImage,
                             onOpenLink = { url -> state.openLink(message, url) },
@@ -580,7 +587,9 @@ private fun EmptyConversationPrompt(
             }
     Box(Modifier.fillMaxSize().padding(room), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 340.dp).verticalScroll(ScrollState()).padding(horizontal = 4.dp, vertical = 12.dp),
+            Modifier.widthIn(max = 340.dp)
+                .verticalScroll(ScrollState())
+                .padding(horizontal = 4.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
@@ -598,7 +607,8 @@ private fun EmptyConversationPrompt(
             }
             Text(
                 text =
-                    if (needsAccount.value) "Connect an OpenRouter account and I can answer. You pay OpenRouter for what you use."
+                    if (needsAccount.value)
+                        "Connect an OpenRouter account and I can answer. You pay OpenRouter for what you use."
                     else "What can I help with?",
                 style =
                     (if (raven != null) Lens.typography.body else Lens.typography.title2).copy(
@@ -625,7 +635,7 @@ private fun EmptyConversationPrompt(
 /** One thing to say first; the arrow says it goes to the composer, not off to the raven yet. */
 @Ui
 private fun SuggestionRow(@Once text: String, @Once onClick: () -> Unit) {
-    val shape = RoundedCornerShape(LensRadius.lg)
+    val shape = ContinuousCornerShape(LensRadius.lg)
     Row(
         Modifier.fillMaxWidth()
             .background(Lens.colors.secondaryBackground, shape)

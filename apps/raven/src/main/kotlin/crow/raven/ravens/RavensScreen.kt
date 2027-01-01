@@ -39,6 +39,7 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.GlassGroup
@@ -46,7 +47,6 @@ import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Spacer
 import crow.ui.SwipeToDismissState
@@ -284,7 +284,7 @@ private fun RavenRow(
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(LensRadius.lg))
+            .clip(ContinuousCornerShape(LensRadius.lg))
             .clickable(onClick = onClick)
             .padding(start = 10.dp, top = 12.dp, bottom = 12.dp, end = 2.dp),
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -391,7 +391,7 @@ private fun ConversationListItem(
     @Once onLongPressDelete: () -> Unit,
 ) {
     val swipeState = SwipeToDismissState()
-    val cardShape = RoundedCornerShape(LensRadius.lg)
+    val cardShape = ContinuousCornerShape(LensRadius.lg)
 
     Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 10.dp)) {
         SwipeToDismissRow(

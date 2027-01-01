@@ -94,6 +94,7 @@ import crow.ui.Box
 import crow.ui.Brush
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.GlassStyle
 import crow.ui.Icon
@@ -102,7 +103,6 @@ import crow.ui.LazyVerticalGrid
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.SheetDetent
@@ -214,7 +214,7 @@ private fun Tracks(@Once padding: PaddingValues) {
                 Modifier.size(72.dp)
                     .background(
                         Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))),
-                        RoundedCornerShape(12.dp),
+                        ContinuousCornerShape(12.dp),
                     )
             )
             Column {
@@ -395,8 +395,8 @@ private fun Glass() {
             Pill("Clear", GlassStyle.Clear)
             Pill("Interactive", chrome)
             Pill("Tint", LensGlass.prominent(Lens.colors.accent))
-            Box(Modifier.size(300.dp, 140.dp).glass(chrome, RoundedCornerShape(34.dp)))
-            Box(Modifier.size(300.dp, 100.dp).glass(GlassStyle.Clear, RoundedCornerShape(34.dp)))
+            Box(Modifier.size(300.dp, 140.dp).glass(chrome, ContinuousCornerShape(34.dp)))
+            Box(Modifier.size(300.dp, 100.dp).glass(GlassStyle.Clear, ContinuousCornerShape(34.dp)))
             Box(
                 Modifier.size(56.dp).glass(chrome, CircleShape),
                 contentAlignment = Alignment.Center,
@@ -442,9 +442,9 @@ private fun Plain(@Once over: Int) {
             val chrome = Lens.glass.chrome
             Pill("Regular", chrome)
             Pill("Clear", GlassStyle.Clear)
-            Box(Modifier.size(280.dp, 160.dp).glass(chrome, RoundedCornerShape(32.dp)))
+            Box(Modifier.size(280.dp, 160.dp).glass(chrome, ContinuousCornerShape(32.dp)))
             val panel = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
-            Box(Modifier.size(280.dp, 120.dp).glass(panel, RoundedCornerShape(32.dp)))
+            Box(Modifier.size(280.dp, 120.dp).glass(panel, ContinuousCornerShape(32.dp)))
         }
     }
 }
@@ -452,7 +452,7 @@ private fun Plain(@Once over: Int) {
 @Ui
 private fun Pill(@Once text: String, @Once style: GlassStyle) {
     Box(
-        Modifier.glass(style, RoundedCornerShape(27.dp))
+        Modifier.glass(style, ContinuousCornerShape(27.dp))
             .padding(horizontal = 30.dp, vertical = 16.dp)
     ) {
         Text(text, style = Lens.typography.body)
@@ -558,7 +558,7 @@ private fun MorphPage() {
                     Modifier.padding(top = 60.dp)
                         .sharedBounds("player")
                         .fillMaxWidth()
-                        .background(Lens.colors.muted, RoundedCornerShape(36.dp))
+                        .background(Lens.colors.muted, ContinuousCornerShape(36.dp))
                         .clickable { open = false }
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -567,7 +567,7 @@ private fun MorphPage() {
                         Modifier.sharedBounds("art")
                             .fillMaxWidth()
                             .height(320.dp)
-                            .background(art, RoundedCornerShape(24.dp))
+                            .background(art, ContinuousCornerShape(24.dp))
                     ) {}
                     Text("Track number 4", style = Lens.typography.title1)
                     Text("Artist 2", color = Lens.colors.secondaryLabel)
@@ -576,7 +576,7 @@ private fun MorphPage() {
                 Row(
                     Modifier.sharedBounds("player")
                         .fillMaxWidth()
-                        .background(Lens.colors.muted, RoundedCornerShape(28.dp))
+                        .background(Lens.colors.muted, ContinuousCornerShape(28.dp))
                         .clickable { open = true }
                         .padding(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -585,7 +585,7 @@ private fun MorphPage() {
                     Box(
                         Modifier.sharedBounds("art")
                             .size(48.dp)
-                            .background(art, RoundedCornerShape(20.dp))
+                            .background(art, ContinuousCornerShape(20.dp))
                     ) {}
                     Text("Track number 4", style = Lens.typography.headline)
                 }
@@ -652,7 +652,7 @@ private fun Cover(@Once i: Int, @Once corner: Dp, @Once modifier: Modifier) {
             .fillMaxWidth()
             .background(
                 Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))),
-                RoundedCornerShape(corner),
+                ContinuousCornerShape(corner),
             ),
         contentAlignment = Alignment.Center,
     ) {

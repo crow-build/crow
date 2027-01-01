@@ -22,12 +22,12 @@ import crow.symbols.Symbols
 import crow.symbols.rounded.Check
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.SheetState
 import crow.ui.background
 import crow.ui.contentDescription
@@ -60,7 +60,10 @@ internal class InstalledApps(
     }
 }
 
-/** Picks any number of [apps]: a tap turns one on or off at once, and swiping the sheet away is done. */
+/**
+ * Picks any number of [apps]: a tap turns one on or off at once, and swiping the sheet away is
+ * done.
+ */
 @Ui
 internal fun AppPickerSheet(
     @Once state: SheetState,
@@ -130,7 +133,7 @@ internal fun AppIcon(
         Modifier.size(30.dp)
             .background(
                 if (icon.value == null) Lens.colors.secondaryFill else 0,
-                RoundedCornerShape(LensRadius.xs),
+                ContinuousCornerShape(LensRadius.xs),
             )
     ) {
         Image(icon.value, contentDescription = null, modifier = Modifier.fillMaxSize())

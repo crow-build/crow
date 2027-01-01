@@ -19,13 +19,13 @@ import crow.signals.signal
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.DialogBase
 import crow.ui.Modifier
 import crow.ui.OverlayPhase
 import crow.ui.OverlayProperties
 import crow.ui.OverlayScope
 import crow.ui.PaneKind
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
 import crow.ui.Text
@@ -41,8 +41,8 @@ import crow.ui.width
 
 /**
  * One-card scope confirmation shown when creating a raven in `RavenEditorScreen` (`RAVEN-R7.md`
- * §2): summarizes what the raven will use, lets the person change each permission
- * right on the card via **`[Permissions]`**, and creates the raven on **`[Create]`**.
+ * §2): summarizes what the raven will use, lets the person change each permission right on the card
+ * via **`[Permissions]`**, and creates the raven on **`[Create]`**.
  */
 @Ui
 internal fun ScopeConfirmCard(
@@ -74,7 +74,7 @@ internal fun ScopeConfirmCard(
             Modifier.width(332.dp)
                 .glass(
                     style = { if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel },
-                    shape = RoundedCornerShape(LensRadius.xxl),
+                    shape = ContinuousCornerShape(LensRadius.xxl),
                 )
                 .padding(vertical = 18.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -95,15 +95,15 @@ internal fun ScopeConfirmCard(
             if (editing.value) {
                 // Rows bring their own side padding, so they reach the card's edges.
                 Column(
-                    Modifier.fillMaxWidth()
-                        .heightIn(max = 380.dp)
-                        .verticalScroll(ScrollState())
+                    Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(ScrollState())
                 ) {
                     for ((index, info) in CapabilityMeta.active.withIndex()) {
                         CapabilityRow(
                             capability = info.capability,
                             state = scopes.value[info.capability] ?: CapabilityGrantState.Ask,
-                            onChange = { next -> scopes.value = scopes.peek() + (info.capability to next) },
+                            onChange = { next ->
+                                scopes.value = scopes.peek() + (info.capability to next)
+                            },
                             enabled = !creating,
                             divider = index < CapabilityMeta.active.lastIndex,
                         )

@@ -15,10 +15,10 @@ import crow.runtime.Ui
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.Icon
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollEdge
 import crow.ui.Symbol
@@ -38,8 +38,8 @@ import crow.ui.scrollEdgeEffect
 import crow.ui.windowInsets
 import java.io.File
 
-internal val GlassPillShape = RoundedCornerShape(LensRadius.md)
-internal val ComposerGlassShape = RoundedCornerShape(LensRadius.xl)
+internal val GlassPillShape = ContinuousCornerShape(LensRadius.md)
+internal val ComposerGlassShape = ContinuousCornerShape(LensRadius.xl)
 
 /**
  * Floating rounded glass title pill for top chrome (text inside, so Lens token corners, not a
