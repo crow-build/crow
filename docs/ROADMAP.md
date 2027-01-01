@@ -17,6 +17,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - Motion on the phone ([2027-01-01](benchmarks/motion-sd695-2027-01-01/README.md)): menus still skip about three refreshes each and a sheet about two as it opens. Tab switches are nearly clean since glass is drawn again only when needed ([2027-01-01](benchmarks/glass-frames-sd695-2027-01-01/README.md)). Still to do:
   - **Compile glass shaders before they are needed.** After an install, the first menus compile about 20 shader variants each, about 12 ms apiece, on the render thread.
 - Dark glass over black is lighter than iOS 27's (44 against 32), and over white it is too (192 against 184). iOS lifts dark pages less and holds bright ones back more: pages of 0, 10, 28, 77, 153 and 255 show through as 32, 41, 58, 100, 147 and 184, close to `32 + 0.9x - 0.0012x²`. One flat tint can't follow that.
+- Dragging a sheet with continuous corners takes about 1 ms more per frame than with circular ones ([2027-01-01](benchmarks/continuous-corners-sd695-2027-01-01/README.md)). Find out which shape on the page costs it.
 - A blurred box grows outward with hard edges. It should fade out softly.
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
@@ -25,7 +26,6 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 ## Framework
 
-- **Continuous corners for every shape** (founder, 2027-01-01). iOS's rounded rectangles ease into their corners instead of meeting a circle's arc; only Crow's glass can do that today. One shape that works for backgrounds, borders, clips, shadows, images, press effects, shared elements and custom drawing, with Apple's exact curve, and used by `crow-lens` everywhere. `RoundedCornerShape` stays circular for Material.
 - `TextField`: check the input-method matrix on devices.
 - Splash: deep-link launches and API 26–30 recordings ([SPLASH.md](benchmarks/SPLASH.md)).
 - Headless: `delay()` on the virtual clock.
