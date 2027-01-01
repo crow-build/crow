@@ -218,7 +218,8 @@ public object LensGlass {
         )
 
     /** [Chrome] for dark themes: smoked instead of milky, so white labels stay legible on it. */
-    public val ChromeDark: GlassStyle = Chrome.copy(tint = 0x6B696969, outline = 0, innerShadow = null)
+    public val ChromeDark: GlassStyle =
+        Chrome.copy(tint = 0x6B696969, outline = 0, innerShadow = null)
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle = Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)

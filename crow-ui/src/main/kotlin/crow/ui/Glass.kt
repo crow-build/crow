@@ -41,9 +41,9 @@ public enum class GlassRefraction {
     /**
      * A lip: the edge shows what's just outside the glass, folded back in and split into colors.
      * The look of a clear lens gliding over a control, such as the held selection of a tab bar.
-     * [GlassStyle.refractionHeight] is the lip's width and [GlassStyle.refractionAmount] how far out
-     * it reaches at most; [GlassStyle.dispersion] smears the light into a spectrum along the edge.
-     * One shape only: in a [GlassGroup] it bends inward. Android 13+.
+     * [GlassStyle.refractionHeight] is the lip's width and [GlassStyle.refractionAmount] how far
+     * out it reaches at most; [GlassStyle.dispersion] smears the light into a spectrum along the
+     * edge. One shape only: in a [GlassGroup] it bends inward. Android 13+.
      */
     Outward,
 }
@@ -256,8 +256,8 @@ public class GlassMorphScope internal constructor() {
 
     /**
      * Radius (px) of all four corners as drawn, at most half the drawn shape's shorter side; `NaN`
-     * keeps the shape's own corners. A shape growing out of another one goes from that one's corners
-     * to its own with it.
+     * keeps the shape's own corners. A shape growing out of another one goes from that one's
+     * corners to its own with it.
      */
     public var cornerRadius: Float = Float.NaN
 
@@ -268,7 +268,9 @@ public class GlassMorphScope internal constructor() {
     private var lastRadius = Float.NaN
     private var version = 0
 
-    /** Runs [block] from the shape at rest; returns a number that differs whenever the result does. */
+    /**
+     * Runs [block] from the shape at rest; returns a number that differs whenever the result does.
+     */
     internal fun evaluate(block: GlassMorphScope.() -> Unit): Int {
         scaleX = 1f
         scaleY = 1f
@@ -363,10 +365,11 @@ internal class GlassModifier(
  * Glass with no blur, like a lens, shows other glass beneath it as it is; blurred glass shows it as
  * a frosted fill.
  *
- * A [morph] block scales the shape about its center, moves it and rounds its corners with no layout,
- * tracked like a `graphicsLayer` block: a control that swells while held drives it from its own
- * animation, and scales what's on the glass by the same amount; a menu grows out of its button. It replaces how [GlassStyle.interactive] glass answers touch: no swell, no
- * pull, no glow. (Scaling the node itself with `graphicsLayer` would turn the glass to frost.)
+ * A [morph] block scales the shape about its center, moves it and rounds its corners with no
+ * layout, tracked like a `graphicsLayer` block: a control that swells while held drives it from its
+ * own animation, and scales what's on the glass by the same amount; a menu grows out of its button.
+ * It replaces how [GlassStyle.interactive] glass answers touch: no swell, no pull, no glow.
+ * (Scaling the node itself with `graphicsLayer` would turn the glass to frost.)
  */
 public fun Modifier.glass(
     style: GlassStyle = GlassStyle.Regular,
@@ -424,9 +427,9 @@ internal class BalloonGlassModifier(
 /**
  * Makes a balloon (on [BalloonBase]) Liquid Glass: its body and its arrow are one glass shape, so
  * the arrow refracts, catches the rim light and casts the shadow with the body, and slides along
- * the edge as the balloon shifts. Put it on the balloon's content box. A [morph] block scales, moves
- * and rounds the body ([GlassMorphScope]); the arrow stays where it points, so a body that grows out
- * of it has to keep touching it.
+ * the edge as the balloon shifts. Put it on the balloon's content box. A [morph] block scales,
+ * moves and rounds the body ([GlassMorphScope]); the arrow stays where it points, so a body that
+ * grows out of it has to keep touching it.
  */
 public fun Modifier.balloonGlass(
     scope: BalloonScope,
@@ -471,7 +474,8 @@ internal class ScrollEdgeModifier(
             else untrack(color)
         }
         val detach = attachPlatformScrollEdge(node, env, edge, resolvedColor, blur)
-        // The edge reads its color as it draws; a new one (the theme turned dark) has to ask for that.
+        // The edge reads its color as it draws; a new one (the theme turned dark) has to ask for
+        // that.
         renderEffect(color) { _, previous -> if (previous != null) node.invalidateDraw() }
         onCleanup(detach)
     }

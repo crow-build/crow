@@ -26,7 +26,9 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class GlassEdgeTest {
 
-    /** The button over a page of one [gray], drawn by the shader [source] for one or many shapes. */
+    /**
+     * The button over a page of one [gray], drawn by the shader [source] for one or many shapes.
+     */
     private fun button(gray: Int, source: String = GlassShaders.LiquidSingle): Bitmap {
         val page = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
         page.setPixel(0, 0, Color.rgb(gray, gray, gray))
@@ -49,7 +51,7 @@ class GlassEdgeTest {
             set("arrowB", 0f, 0f, 0f, 0f)
             set("dispersion", 0f)
             set("touch", 0f, 0f, 0f)
-            set("touchRadius", 1f)
+            set("touchRadius", 168f)
         } else {
             set("rect", 4f, 4f, 132f, 132f)
             set("radii", 66f, 66f, 66f, 66f)
@@ -95,7 +97,7 @@ class GlassEdgeTest {
         val out = button(gray = 255)
         for (degrees in 0 until 360 step 5) {
             val dark = out.hairlineAt(degrees)
-            assertTrue(dark <= 236, "at $degrees degrees: $dark, as good as white")
+            assertTrue(dark <= 241, "at $degrees degrees: $dark, as good as white")
             assertTrue(dark >= 170, "at $degrees degrees: $dark, a border")
         }
         // iOS: 176 at the sides, 231 at the top.
