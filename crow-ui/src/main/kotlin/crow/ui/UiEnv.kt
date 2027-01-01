@@ -65,6 +65,9 @@ public class UiEnv(
      */
     internal val sharedContainers: HashMap<LNode, SharedContainerMeta> = HashMap()
 
+    /** Elements marked with `Modifier.sharedBounds`, by key; an outer one before its parts. */
+    internal val sharedBounds: LinkedHashMap<Any, SharedBoundsMatch> = LinkedHashMap()
+
     /**
      * Nodes marked with `Modifier.splashTarget()` for the splash shared-element exit (SPLASH.md
      * §3).

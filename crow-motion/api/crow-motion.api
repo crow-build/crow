@@ -76,7 +76,7 @@ public final class crow/motion/SpringMotion {
 	public final fun sample (JF)Z
 	public static synthetic fun sample$default (Lcrow/motion/SpringMotion;JFILjava/lang/Object;)Z
 	public final fun snap (F)V
-	public final fun start (FLcrow/motion/Spring;F)V
-	public static synthetic fun start$default (Lcrow/motion/SpringMotion;FLcrow/motion/Spring;FILjava/lang/Object;)V
+	public final fun start (FLcrow/motion/Spring;FF)V
+	public static synthetic fun start$default (Lcrow/motion/SpringMotion;FLcrow/motion/Spring;FFILjava/lang/Object;)V
 }
 

@@ -275,6 +275,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         var lineLayoutStyle: TextNodeStyle? = null
         var cachedMaxWidthPx: Float = -1f
         var cachedMinWidthPx: Int = -1
+        var change: TextChange? = null
     }
 
     private var textExt: TextExt? = null
@@ -293,6 +294,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         set(value) = setTextFlag(TF_TAP_OPENS_LINK, value)
 
     private fun textExt(): TextExt = textExt ?: TextExt().also { textExt = it }
+
+    /** What animates this text from one value to the next ([crow.ui.animateText]), if anything. */
+    internal var textChange: TextChange?
+        get() = textExt?.change
+        set(value) {
+            if (value == null && textExt == null) return
+            textExt().change = value
+        }
+
+    /** Whether the box is as wide as the text, so a change of its width is a change of layout. */
+    internal val wrapsWidth: Boolean
+        get() = width == WRAP
 
     internal val shimmer: crow.ui.TextShimmerState?
         get() = textExt?.shimmer
@@ -421,6 +434,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
     public fun setText(value: CharSequence) {
         if (value == text) return
         val old = text
+        beginTextChange(old, value)
         text = value
         textOwnedSpannable = false
         val isPlainAppend =
@@ -441,6 +455,18 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         // apply must not count as a change (layer promotion) or allocate the node's extension.
         if (neverMeasured) return
         invalidateLayout()
+    }
+
+    /** Starts the change animation, if this text has one and is a line it can animate. */
+    private fun beginTextChange(old: CharSequence, next: CharSequence) {
+        val change = textExt?.change ?: return
+        if (neverMeasured) return
+        if (old !is String || next !is String || !drawsShaped() || shimmer != null) {
+            change.stop()
+            return
+        }
+        val shown = if (change.isRunning) change.drawnWidth else contentWidth.toFloat()
+        change.begin(old, next, shown, effectiveRtl())
     }
 
     /**
@@ -505,6 +531,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 s.removeSpan(oldLhs)
             }
         }
+        textExt?.change?.stop() // its glyphs are placed for the old style
         clearDynamicLayout(resetAppend = true)
         measured = null
         clearLayout()
@@ -801,7 +828,9 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
                 clipToBox = false
                 setTextFlag(TF_LAYOUT_MEASURED_W, false)
                 layoutRtl = rtl
-                contentWidth = min(ceil(measuredTextWidth).toInt(), maxWidth)
+                val change = textExt?.change?.takeIf { it.isRunning }
+                val lineWidth = change?.widthToward(measuredTextWidth) ?: measuredTextWidth
+                contentWidth = min(ceil(lineWidth).toInt(), maxWidth)
                 contentHeight = minL * style.lineHeight
                 return
             }
@@ -812,6 +841,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         }
         val wasSingleLine = singleLine
         singleLine = false
+        textExt?.change?.stop() // it didn't fit on the line after all
         var current: Layout
         var activeDyn: DynamicState? = reusableDyn
         var reusedStatic = false
@@ -1942,13 +1972,14 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
      */
     private fun singleLineShift(boxW: Int): Float {
         if (!singleLine || editable) return 0f
-        val free = boxW - contentWidth
+        val change = textExt?.change?.takeIf { it.isRunning }
+        val free = boxW - (change?.drawnWidth ?: contentWidth.toFloat())
         if (free <= 0) return 0f
         val startRight = effectiveRtl() || paragraphRtl
         return when (style.align) {
             TextNodeStyle.ALIGN_CENTER -> free / 2f
-            TextNodeStyle.ALIGN_END -> if (startRight) 0f else free.toFloat()
-            else -> if (startRight) free.toFloat() else 0f
+            TextNodeStyle.ALIGN_END -> if (startRight) 0f else free
+            else -> if (startRight) free else 0f
         }
     }
 
@@ -2219,6 +2250,7 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
         val n = text.length
         val paint = style.paint
         val te = textExt
+        val change = te?.change?.takeIf { it.isRunning }
         // Single-line shimmer fast path: translate the canvas by tx and draw glyphs at x - bx - tx
         // so the cached LinearGradient sweeps across the text without calling setLocalMatrix or
         // discarding its native SkShader (0 bytes allocated per frame).
@@ -2244,11 +2276,15 @@ public class TextNode constructor(text: CharSequence, style: TextNodeStyle) :
             val saved = canvas.save()
             canvas.translate(bx, by)
             try {
-                if (n > 0) drawShapedRuns(canvas, mt, n, x - bx, style.baseline.toFloat(), paint)
+                if (change != null) change.draw(canvas, x - bx, style.baseline.toFloat(), paint)
+                else if (n > 0)
+                    drawShapedRuns(canvas, mt, n, x - bx, style.baseline.toFloat(), paint)
             } finally {
                 paint.shader = null
                 canvas.restoreToCount(saved)
             }
+        } else if (change != null) {
+            change.draw(canvas, x, by + style.baseline, paint)
         } else {
             if (n > 0) drawShapedRuns(canvas, mt, n, x, by + style.baseline, paint)
         }

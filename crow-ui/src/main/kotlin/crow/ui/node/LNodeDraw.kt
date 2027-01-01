@@ -774,6 +774,16 @@ private fun LNode.drawSelfBody(canvas: Canvas, ox: Float, oy: Float) {
     }
 }
 
+/** A node to draw without its background color: something else draws that, in another shape. */
+internal var groundless: LNode? = null
+
+/** A node to draw without corners of its own: what it is drawn into has the corners. */
+internal var squared: LNode? = null
+
+/** The background's shape as it is drawn now, see [squared]. */
+private val LNode.drawnBackgroundShape: Int
+    get() = if (squared === this) LNode.SHAPE_RECT else backgroundShape
+
 /**
  * The node's background (color, gradient or brush) and its interaction overlay color, in its shape.
  */
@@ -781,7 +791,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
     e?.glass?.draw(canvas, ox, oy, this) // glass is the backmost thing a node paints
     val gradient = e != null && e.hasGradient
     val brushBg = e?.brushBackground
-    if (background != 0 || gradient || brushBg != null) {
+    if ((background != 0 && groundless !== this) || gradient || brushBg != null) {
         val paint = backgroundPaint
         val stage = e?.bgStage ?: -1
         val l = ox + stageLeft(e, stage)
@@ -796,7 +806,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             val count = canvas.save()
             canvas.translate(l, t)
             try {
-                when (backgroundShape) {
+                when (drawnBackgroundShape) {
                     LNode.SHAPE_CIRCLE -> canvas.drawOval(0f, 0f, w, h, paint)
                     LNode.SHAPE_ROUNDED -> {
                         val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -825,7 +835,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
             } else {
                 paint.color = background
             }
-            when (backgroundShape) {
+            when (drawnBackgroundShape) {
                 LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
                 LNode.SHAPE_ROUNDED -> {
                     val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -846,7 +856,7 @@ private fun LNode.drawBackgroundAndOverlay(canvas: Canvas, ox: Float, oy: Float,
         val t = oy + stageTop(e, stage)
         val r = ox + stageRight(e, stage)
         val b = oy + stageBottom(e, stage)
-        when (backgroundShape) {
+        when (drawnBackgroundShape) {
             LNode.SHAPE_CIRCLE -> canvas.drawOval(l, t, r, b, paint)
             LNode.SHAPE_ROUNDED -> {
                 val u = if (e?.cornerRadii == null) e?.uniformCornerRadius ?: 0f else 0f
@@ -1333,7 +1343,7 @@ private fun LNode.saveAndClip(canvas: Canvas, ox: Float, oy: Float, e: NodeExt) 
         r = ox + measuredWidth - marginRight - e.clipInsetRight
         b = oy + measuredHeight - marginBottom - e.clipInsetBottom
     }
-    when (e.clipShape) {
+    when (if (squared === this) LNode.SHAPE_RECT else e.clipShape) {
         LNode.SHAPE_CIRCLE -> {
             val path = scratchPath
             path.reset()

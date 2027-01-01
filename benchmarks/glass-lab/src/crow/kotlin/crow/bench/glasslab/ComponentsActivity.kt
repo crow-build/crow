@@ -43,11 +43,14 @@ import crow.symbols.rounded.Favorite
 import crow.symbols.rounded.Home
 import crow.symbols.rounded.MoreHoriz
 import crow.symbols.rounded.MusicNote
+import crow.symbols.rounded.Pause
 import crow.symbols.rounded.Person
+import crow.symbols.rounded.PlayArrow
 import crow.symbols.rounded.Search
 import crow.symbols.rounded.Share
 import crow.ui.Alignment
 import crow.ui.AnchorRef
+import crow.ui.AnimatedContent
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Brush
@@ -66,7 +69,10 @@ import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.Text
 import crow.ui.anchor
+import crow.ui.animateText
 import crow.ui.background
+import crow.ui.blurReplace
+import crow.ui.clickable
 import crow.ui.dp
 import crow.ui.drawBehind
 import crow.ui.enableEdgeToEdge
@@ -78,8 +84,11 @@ import crow.ui.node.AndroidScheduler
 import crow.ui.node.CrowView
 import crow.ui.padding
 import crow.ui.setContent
+import crow.ui.sharedBounds
 import crow.ui.size
+import crow.ui.sp
 import crow.ui.statusBarsPadding
+import crow.ui.using
 import crow.ui.verticalScroll
 import crow.ui.weight
 
@@ -115,6 +124,8 @@ private fun Page(@Once page: String) {
         "glass" -> Glass()
         "sheet" -> Sheets()
         "fields" -> Fields()
+        "motion" -> MotionPage()
+        "morph" -> MorphPage()
         else -> Tabs()
     }
 }
@@ -350,3 +361,86 @@ private fun Fields() {
         }
     }
 }
+
+/** Content that changes where it stands: a number, a symbol, and one label for another. */
+@Ui
+private fun MotionPage() {
+    var number by signal(1249)
+    var playing by signal(false)
+    var replaced by signal(false)
+    Column(
+        Modifier.fillMaxSize().padding(top = 80.dp),
+        verticalArrangement = Arrangement.spacedBy(30.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            "%,d".format(number),
+            style = Lens.typography.largeTitle,
+            fontSize = 60.sp,
+            lineHeight = 72.sp,
+            modifier = Modifier.animateText(),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = { number += 87 }) { Text("+87") }
+            Button(onClick = { number -= 300 }) { Text("-300") }
+            Button(onClick = { number *= 10 }) { Text("x10") }
+        }
+        Icon(if (playing) Symbols.Rounded.Pause else Symbols.Rounded.PlayArrow, size = 72.dp)
+        Button(onClick = { playing = !playing }) { Text("Symbol") }
+        AnimatedContent(
+            replaced,
+            transitionSpec = { blurReplace() },
+            contentAlignment = Alignment.Center,
+        ) { now ->
+            Text(
+                if (now) "Blur replace" else "Something else",
+                style = Lens.typography.title1,
+            )
+        }
+        Button(onClick = { replaced = !replaced }) { Text("Replace") }
+    }
+}
+
+/** One element in two places: a mini player that becomes the player, art and all. */
+@Ui
+private fun MorphPage() {
+    var open by signal(false)
+    AnimatedContent(open, Modifier.fillMaxSize(), transitionSpec = { blurReplace() using null }) {
+        full ->
+        Box(
+            Modifier.fillMaxSize().padding(16.dp),
+            contentAlignment = if (full) Alignment.TopCenter else Alignment.BottomCenter,
+        ) {
+            if (full) {
+                Column(
+                    Modifier.padding(top = 60.dp)
+                        .sharedBounds("player")
+                        .fillMaxWidth()
+                        .background(Lens.colors.muted, RoundedCornerShape(36.dp))
+                        .clickable { open = false }
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp),
+                ) {
+                    Box(Modifier.sharedBounds("art").fillMaxWidth().height(320.dp).background(art, RoundedCornerShape(24.dp))) {}
+                    Text("Track number 4", style = Lens.typography.title1)
+                    Text("Artist 2", color = Lens.colors.secondaryLabel)
+                }
+            } else {
+                Row(
+                    Modifier.sharedBounds("player")
+                        .fillMaxWidth()
+                        .background(Lens.colors.muted, RoundedCornerShape(28.dp))
+                        .clickable { open = true }
+                        .padding(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.sharedBounds("art").size(48.dp).background(art, RoundedCornerShape(20.dp))) {}
+                    Text("Track number 4", style = Lens.typography.headline)
+                }
+            }
+        }
+    }
+}
+
+private val art = Brush.linearGradient(listOf(hue(4, 0.9f, 0.95f), hue(7, 0.9f, 0.6f)))

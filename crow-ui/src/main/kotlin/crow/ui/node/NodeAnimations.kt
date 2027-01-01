@@ -15,7 +15,7 @@ import kotlin.math.pow
  * stay vivid instead of going muddy through gray) and redraws only itself. Frames come from
  * [Motion.clock] (the Choreographer on Android, a hand-stepped clock in tests).
  */
-internal class NodeAnimator(private val node: LNode) {
+internal class NodeAnimator(private val node: LNode) : NodeMotion {
     private val background = ColorMotion()
     private val overlay = ColorMotion()
     private val alpha = SpringMotion()
@@ -108,7 +108,7 @@ internal class NodeAnimator(private val node: LNode) {
      * Advances every running motion to [frameNanos] and writes the node; returns whether any still
      * runs.
      */
-    fun tick(frameNanos: Long, timeScale: Float = Motion.timeScale): Boolean {
+    override fun tick(frameNanos: Long, timeScale: Float): Boolean {
         if (timeScale > 0f && node.isInactiveInTree()) {
             finish()
             return false
@@ -140,7 +140,7 @@ internal class NodeAnimator(private val node: LNode) {
      * Snaps every running motion straight to its target (when no clock is installed or timeScale <=
      * 0).
      */
-    fun finish() {
+    override fun finish() {
         tick(0L, timeScale = 0f)
     }
 
@@ -201,10 +201,19 @@ private class ColorMotion {
     }
 }
 
+/** A motion [NodeAnimations] steps once per frame. */
+internal interface NodeMotion {
+    /** Advances to [frameNanos]; returns whether it still runs. */
+    fun tick(frameNanos: Long, timeScale: Float = Motion.timeScale): Boolean
+
+    /** Jumps to the end: there are no frames to come. */
+    fun finish()
+}
+
 /** Drives running node animations from [Motion.clock], one frame request for all of them. */
 internal object NodeAnimations {
-    private val active = LinkedHashSet<NodeAnimator>()
-    private val scratch = ArrayList<NodeAnimator>()
+    private val active = LinkedHashSet<NodeMotion>()
+    private val scratch = ArrayList<NodeMotion>()
     /**
      * The clock a frame was requested from, until it ticks (a swapped clock gets its own request).
      */
@@ -212,11 +221,11 @@ internal object NodeAnimations {
     private val onFrame: (Long) -> Unit = ::tick
 
     @OptIn(CrowMotionSpi::class)
-    private fun reportMotion(animator: NodeAnimator, running: Boolean, retarget: Boolean = false) {
+    private fun reportMotion(animator: NodeMotion, running: Boolean, retarget: Boolean = false) {
         if (MotionSpi.hasObservers) MotionSpi.report(animator, running, retarget)
     }
 
-    fun add(animator: NodeAnimator) {
+    fun add(animator: NodeMotion) {
         val retarget = !active.add(animator)
         val clock = Motion.clock
         if (clock == null || Motion.timeScale <= 0f) {
@@ -227,7 +236,7 @@ internal object NodeAnimations {
         request()
     }
 
-    fun remove(animator: NodeAnimator) {
+    fun remove(animator: NodeMotion) {
         if (active.remove(animator)) {
             reportMotion(animator, running = false)
         }

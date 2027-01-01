@@ -348,6 +348,12 @@ public final class crow/ui/AnimatedContentKt {
 	public static final fun IntSize (II)J
 	public static final fun animatedContent (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/ui/Alignment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun animatedContent$default (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function1;Lcrow/ui/Alignment;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
+	public static final fun blurIn-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/EnterTransition;
+	public static synthetic fun blurIn-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/EnterTransition;
+	public static final fun blurOut-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/ExitTransition;
+	public static synthetic fun blurOut-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/ExitTransition;
+	public static final fun blurReplace-0itaOwA (Lcrow/motion/Spring;F)Lcrow/ui/ContentTransform;
+	public static synthetic fun blurReplace-0itaOwA$default (Lcrow/motion/Spring;FILjava/lang/Object;)Lcrow/ui/ContentTransform;
 	public static final fun crossfade (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;)V
 	public static synthetic fun crossfade$default (Lcrow/runtime/UiScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function2;ILjava/lang/Object;)V
 	public static final fun expandHorizontally (Lcrow/motion/Spring;Lcrow/ui/Alignment$Horizontal;ZLkotlin/jvm/functions/Function1;)Lcrow/ui/EnterTransition;
@@ -390,6 +396,12 @@ public final class crow/ui/AnimatedContentKt {
 public final class crow/ui/AnimatedContentTransitionScope {
 	public final fun getInitialState ()Ljava/lang/Object;
 	public final fun getTargetState ()Ljava/lang/Object;
+}
+
+public final class crow/ui/AnimatedTextKt {
+	public static final fun animateText (Lcrow/ui/Modifier;Lcrow/motion/Spring;Lcrow/ui/TextRoll;)Lcrow/ui/Modifier;
+	public static synthetic fun animateText$default (Lcrow/ui/Modifier;Lcrow/motion/Spring;Lcrow/ui/TextRoll;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun getTextChangeSpring ()Lcrow/motion/Spring;
 }
 
 public final class crow/ui/AnimatedVisibilityKt {
@@ -3009,6 +3021,12 @@ public final class crow/ui/SharedAxisTransition$Companion {
 	public final fun getDefaultSpring ()Lcrow/motion/Spring;
 }
 
+public final class crow/ui/SharedBoundsKt {
+	public static final fun getSharedBoundsSpring ()Lcrow/motion/Spring;
+	public static final fun sharedBounds (Lcrow/ui/Modifier;Ljava/lang/Object;Lcrow/motion/Spring;)Lcrow/ui/Modifier;
+	public static synthetic fun sharedBounds$default (Lcrow/ui/Modifier;Ljava/lang/Object;Lcrow/motion/Spring;ILjava/lang/Object;)Lcrow/ui/Modifier;
+}
+
 public abstract class crow/ui/SheetDetent {
 }
 
@@ -3459,6 +3477,16 @@ public final class crow/ui/TextOverflow : java/lang/Enum {
 	public final fun getValue ()I
 	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/TextOverflow;
 	public static fun values ()[Lcrow/ui/TextOverflow;
+}
+
+public final class crow/ui/TextRoll : java/lang/Enum {
+	public static final field Auto Lcrow/ui/TextRoll;
+	public static final field Down Lcrow/ui/TextRoll;
+	public static final field None Lcrow/ui/TextRoll;
+	public static final field Up Lcrow/ui/TextRoll;
+	public static fun getEntries ()Lkotlin/enums/EnumEntries;
+	public static fun valueOf (Ljava/lang/String;)Lcrow/ui/TextRoll;
+	public static fun values ()[Lcrow/ui/TextRoll;
 }
 
 public final class crow/ui/TextSelectionColors {
