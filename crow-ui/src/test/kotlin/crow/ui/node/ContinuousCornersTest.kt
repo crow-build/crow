@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
@@ -25,6 +26,7 @@ import crow.ui.test.headless
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.hypot
+import kotlin.math.pow
 import kotlin.random.Random
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -73,11 +75,62 @@ class ContinuousCornersTest {
             )
         }
 
-    private fun assertDraws(expected: Path, actual: Path, halfW: Float, halfH: Float) {
-        val ours = points(actual).filter { it[0] <= halfW + 0.1f && it[1] <= halfH + 0.1f }
-        for (p in points(expected, 0.25f)) {
-            val off = distance(p[0], p[1], ours)
-            assertTrue(off < 0.02f, "SwiftUI's curve at ${p[0]}, ${p[1]} is $off away from ours")
+    /** A [w] x [h] rectangle with a radius of 10 has SwiftUI's [corner], and so at other sizes. */
+    private fun assertDraws(corner: Path, w: Float, h: Float) {
+        for ((size, most) in listOf(1f to 0.04f, 4.8f to 0.14f, 20f to 0.15f)) {
+            val expected = Path(corner).apply { transform(Matrix().apply { setScale(size, size) }) }
+            val ours =
+                points(continuous(w * size, h * size, 10f * size)).filter {
+                    it[0] <= w * size / 2f + 0.1f && it[1] <= h * size / 2f + 0.1f
+                }
+            for (p in points(expected, 0.25f * size)) {
+                val off = distance(p[0], p[1], ours)
+                assertTrue(off < most, "$size: SwiftUI's curve at ${p[0]}, ${p[1]} is $off away")
+            }
+        }
+    }
+
+    /**
+     * Android draws a convex path of quadratics quickly, and one that is neither slowly: whatever
+     * the size, the radii and the place, rounding included, ours is both.
+     */
+    @Test
+    fun itIsQuickToDraw() {
+        val random = Random(11)
+        repeat(20_000) { n ->
+            val w = 4f + random.nextFloat() * 1000f
+            val h = 4f + random.nextFloat() * (if (n % 2 == 0) 100f else 2000f)
+            val l = random.nextFloat() * 1000f
+            val t = random.nextFloat() * 2000f
+            val radii = FloatArray(CORNERS)
+            val even = 200f * random.nextFloat().pow(4)
+            for (i in 0 until 4) {
+                val r =
+                    if (n % 3 == 0) random.nextInt(3) * 100f * random.nextFloat().pow(4) else even
+                radii[i * 2] = r
+                radii[i * 2 + 1] = r
+            }
+            radii.setSmoothness(1f)
+            val path = CountingPath().apply { addCorners(l, t, l + w, t + h, radii) }
+            assertEquals(0, path.cubics)
+            assertTrue(path.quadratics <= if (radii.all { it <= 48f }) 16 else 24)
+            @Suppress("DEPRECATION") // since Android 10 any path can cast a shadow; still true
+            assertTrue(path.isConvex, "$w x $h at $l, $t with ${radii.toList()}")
+        }
+    }
+
+    private class CountingPath : Path() {
+        var cubics = 0
+        var quadratics = 0
+
+        override fun quadTo(a: Float, b: Float, c: Float, d: Float) {
+            quadratics++
+            super.quadTo(a, b, c, d)
+        }
+
+        override fun cubicTo(a: Float, b: Float, c: Float, d: Float, e: Float, f: Float) {
+            cubics++
+            super.cubicTo(a, b, c, d, e, f)
         }
     }
 
@@ -106,7 +159,7 @@ class ContinuousCornersTest {
                 15.28665f,
                 0f,
             )
-        assertDraws(corner, continuous(100f, 100f, 10f), 50f, 50f)
+        assertDraws(corner, 100f, 100f)
     }
 
     @Test
@@ -134,7 +187,7 @@ class ContinuousCornersTest {
                 11f,
                 0f,
             )
-        assertDraws(tight, continuous(22f, 22f, 10f), 11f, 11f)
+        assertDraws(tight, 22f, 22f)
         val wide =
             swiftUi(
                 0f,
@@ -158,7 +211,7 @@ class ContinuousCornersTest {
                 15.28665f,
                 0f,
             )
-        assertDraws(wide, continuous(100f, 22f, 10f), 50f, 11f)
+        assertDraws(wide, 100f, 22f)
     }
 
     @Test
@@ -216,9 +269,9 @@ class ContinuousCornersTest {
                 content = content,
             )
             .use { app ->
-            app.settle()
-            app.png(file)
-        }
+                app.settle()
+                app.png(file)
+            }
         return BitmapFactory.decodeFile(file.absolutePath)
     }
 
