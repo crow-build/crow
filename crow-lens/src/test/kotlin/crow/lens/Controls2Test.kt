@@ -433,4 +433,18 @@ class Controls2Test {
             last = edge
         }
     }
+
+    @Test
+    fun aLiftedLensIsDrawnByLightInTheDarkAndByALineInTheLight() {
+        fun lens(dark: Boolean): crow.ui.GlassStyle {
+            lateinit var style: crow.ui.GlassStyle
+            headless { LensTheme(dark = dark) { style = clearLens(lift = 1f, lip = 9f) } }
+                .use { it.settle() }
+            return style
+        }
+        assertEquals(0, lens(dark = true).outline)
+        assertTrue(lens(dark = true).fresnel > 0f)
+        assertTrue(lens(dark = false).outline ushr 24 > 0)
+        assertEquals(0f, lens(dark = false).fresnel)
+    }
 }

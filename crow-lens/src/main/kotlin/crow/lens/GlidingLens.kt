@@ -249,12 +249,15 @@ internal class GlidingLens(
  */
 internal fun clearLens(lift: Float, lip: Float, dispersion: Float = 0.18f): GlassStyle {
     val up = lift.coerceIn(0f, 1f)
+    val dark = Lens.colors.dark
     return Clear.copy(
         refractionHeight = lip.dp,
         refractionAmount = (lip * 0.5f * up).dp,
         tint = GlidingLens.fade(Clear.tint, up),
-        rim = GlidingLens.fade(Clear.rim, up),
-        outline = GlidingLens.fade(Clear.outline, up),
+        // A dark line draws the lens on a light control; on a dark one only light can.
+        rim = GlidingLens.fade(if (dark) 0xFFFFFFFF.toInt() else Clear.rim, up),
+        outline = if (dark) 0 else GlidingLens.fade(Clear.outline, up),
+        fresnel = if (dark) 0.35f * up else 0f,
         dispersion = dispersion,
         innerShadow = GlassShadow(elevation = lip.dp, color = GlidingLens.fade(0x24000000, up)),
         shadow = GlassShadow(elevation = 12.dp, color = GlidingLens.fade(0x38000000, up)),
@@ -270,5 +273,4 @@ private val Clear =
         rim = 0x40FFFFFF,
         outline = 0x80000000.toInt(),
         rimWidth = 0.8f.dp,
-        fresnel = 0f,
     )

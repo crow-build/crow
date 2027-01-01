@@ -1776,6 +1776,7 @@ internal object GlassEffects {
         rs.setFloatUniform("amount", style.refractionAmount.value * density)
         rs.setFloatUniform("dispersion", style.dispersion)
         rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform("rimColor", style.rim)
         rs.setColorUniform("outline", style.outline)
@@ -2296,6 +2297,7 @@ uniform float band;
 uniform float amount;
 uniform float dispersion;
 uniform float saturation;
+uniform float fresnel;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 rimColor;
 layout(color) uniform half4 outline;
@@ -2343,6 +2345,8 @@ half4 main(float2 coord) {
         float below = sdgShape(coord - float2(0.0, innerReach * 0.6), rect, radii, corner).z;
         c = mix(c, innerShade.rgb, innerShade.a * half(smoothstep(-innerReach, innerReach, below)));
     }
+    float edge = clamp(1.0 - depth / (rimWidth * 6.0), 0.0, 1.0);
+    c = mix(c, half3(1.0), half(fresnel * edge * edge * edge * rimFacing(f.xy)));
     float rim = clamp(1.0 - depth / rimWidth, 0.0, 1.0);
     c += rimColor.rgb * half(rimColor.a * rim) * rimLight(f.xy, light, backdrop);
     c = mix(c, outline.rgb, outline.a * half(rim));
