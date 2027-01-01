@@ -1,8 +1,10 @@
 package crow.ui.node
 
 import android.graphics.Bitmap
+import android.graphics.BlendMode
 import android.graphics.Canvas
 import android.graphics.RenderNode
+import android.view.ViewGroup
 import crow.signals.flush
 import crow.signals.getValue
 import crow.signals.setValue
@@ -11,6 +13,9 @@ import crow.ui.Box
 import crow.ui.GlassStyle
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
+import crow.ui.SheetBase
+import crow.ui.SheetDetent
+import crow.ui.SheetState
 import crow.ui.background
 import crow.ui.dp
 import crow.ui.drawBehind
@@ -25,8 +30,11 @@ import crow.ui.test.headless
 import crow.ui.width
 import java.time.Duration
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 import kotlin.random.Random
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +60,10 @@ class GlassChangesTest {
     private fun HeadlessApp.drawHardware() {
         flush()
         settle()
+        draw()
+    }
+
+    private fun HeadlessApp.draw() {
         val rn = RenderNode("glass-changes-test")
         rn.setPosition(0, 0, widthPx, heightPx)
         val c = rn.beginRecording()
@@ -73,7 +85,8 @@ class GlassChangesTest {
         settle()
         ShadowChoreographer.setFrameDelay(Duration.ofMillis(16))
         ShadowChoreographer.setPaused(true) // frames come from drawHardware alone
-        Robolectric.setupActivity(android.app.Activity::class.java).setContentView(host)
+        Robolectric.setupActivity(android.app.Activity::class.java)
+            .setContentView(host, ViewGroup.LayoutParams(widthPx, heightPx))
         ShadowLooper.idleMainLooper(32, TimeUnit.MILLISECONDS) // the window takes it in
         // Robolectric's windows have no renderer, and say so.
         val window = ReflectionHelpers.getField<Any>(host, "mAttachInfo")
@@ -226,11 +239,22 @@ class GlassChangesTest {
     }
 
     @Test
-    fun glassCarriedOverAStillPageShowsAnotherPartOfIt() {
+    fun aStillPageIsBlurredOnceForGlassThatMovesOverIt() {
         var y by signal(0f)
+        var dim by signal(0.1f)
+        var x by signal(0f)
         headless(widthDp = 200, heightDp = 200, density = 1f) {
-                Box(Modifier.fillMaxSize()) {
-                    Box(Modifier.size(20.dp).background(0xFFFF0000.toInt()))
+                Box(Modifier.fillMaxSize().background(PAGE)) {
+                    Box(
+                        Modifier.graphicsLayer { translationX = x }
+                            .size(20.dp)
+                            .background(0xFFFF0000.toInt())
+                    )
+                    Box(
+                        Modifier.fillMaxSize().background(0xFF000000.toInt()).graphicsLayer {
+                            alpha = dim
+                        }
+                    )
                     Box(Modifier.graphicsLayer { translationY = y }.size(100.dp)) {
                         Box(Modifier.size(100.dp, 40.dp).glass(style, shape))
                     }
@@ -238,11 +262,137 @@ class GlassChangesTest {
             }
             .use { app ->
                 app.drawSettled()
+                val glass = checkNotNull(app.root.child(0).child(2).child(0).glassSurface)
+                fun step() {
+                    y += 5f
+                    dim += 0.05f
+                    app.drawHardware()
+                }
+                step()
+                assertTrue(glass.isWide && glass.isPictureNew, "on its way")
+                repeat(8) {
+                    step()
+                    assertFalse(glass.isPictureNew, "the same page, darker and elsewhere")
+                }
+                x = 1f
+                step()
+                assertTrue(glass.isPictureNew && glass.isWide, "a change now and then")
+                x = 2f
+                step()
+                assertTrue(glass.isPictureNew)
+                assertFalse(glass.isWide, "a page that moves isn't blurred whole each time")
+                repeat(7) { step() }
+                assertFalse(glass.isWide)
+                step()
+                assertTrue(glass.isWide, "still again")
+            }
+    }
+
+    @Test
+    fun aSheetBlursItsPageOnceOnItsWayUp() {
+        val state = SheetState(listOf(SheetDetent.Medium, SheetDetent.Large))
+        headless(widthDp = 200, heightDp = 400, density = 1f) {
+                Box(Modifier.fillMaxSize().background(PAGE)) {
+                    Box(Modifier.size(20.dp).background(0xFFFF0000.toInt()))
+                }
+                SheetBase(state, onDismissRequest = { state.hide() }) {
+                    Box(Modifier.fillMaxSize().glass(style, shape))
+                }
+            }
+            .use { app ->
+                app.drawSettled()
+                state.show()
+                flush()
+                val places = HashSet<Float>()
+                var blurs = 0
+                repeat(20) {
+                    app.frame(16L) // the glass's frame
+                    val g = app.root.glassIn()
+                    if (g != null && g.isActive) {
+                        if (places.add(g.backdropRegion[1]) && g.isPictureNew) blurs++
+                    }
+                    app.draw() // that frame is drawn in software, and only hardware has layers
+                }
+                assertTrue(places.size > 8, "it was seen in ${places.size} places")
+                assertTrue(blurs <= 3, "blurred $blurs times on its way")
+            }
+    }
+
+    private fun LNode.glassIn(): GlassSurface? =
+        glassSurface ?: children?.firstNotNullOfOrNull { it.glassIn() }
+
+    @Test
+    fun aScrimThatSomethingPaintsWithIsPartOfThePicture() {
+        var y by signal(0f)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.fillMaxSize().background(PAGE)) {
+                    Box(Modifier.fillMaxSize()) {
+                        Box(Modifier.size(20.dp).background(0xFFFF0000.toInt()))
+                        Box(Modifier.fillMaxSize().background(0x52000000))
+                    }
+                    Box(Modifier.graphicsLayer { translationY = y }.size(100.dp)) {
+                        Box(Modifier.size(100.dp, 40.dp).glass(style, shape))
+                    }
+                }
+            }
+            .use { app ->
+                app.drawSettled()
+                val glass = checkNotNull(app.root.child(0).child(1).child(0).glassSurface)
+                y = 1f
+                app.drawHardware()
+                assertEquals(0, glass.beneath.veils.size, "it would be put on twice")
+                assertSame(app.root.child(0).child(1), glass.beneath.until)
+            }
+    }
+
+    @Test
+    fun aPanelThatCarriesItsOwnBackgroundIsPartOfThePicture() {
+        var y by signal(0f)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.fillMaxSize().background(PAGE)) {
+                    Box(
+                        Modifier.graphicsLayer { translationY = y }
+                            .size(100.dp)
+                            .background(0xFF00FF00.toInt())
+                    ) {
+                        Box(Modifier.size(100.dp, 40.dp).glass(style, shape))
+                    }
+                }
+            }
+            .use { app ->
+                app.drawSettled()
+                val glass = checkNotNull(app.root.child(0).child(0).child(0).glassSurface)
                 repeat(3) {
                     y += 5f
                     app.drawHardware()
-                    assertTrue(app.isSeen(0, 1, 0))
+                    assertTrue(glass.isPictureNew, "the panel's color moved over the page")
                 }
+            }
+    }
+
+    @Test
+    fun aScrimThatOnlyFadesIsPutOnAgain() {
+        var dim by signal(0.1f)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.fillMaxSize().background(PAGE)) {
+                    Box(
+                        Modifier.fillMaxSize().background(0xFF000000.toInt()).graphicsLayer {
+                            alpha = dim
+                        }
+                    )
+                    Box(Modifier.size(100.dp, 40.dp).glass(style, shape))
+                }
+            }
+            .use { app ->
+                app.drawSettled()
+                val glass = checkNotNull(app.root.child(0).child(1).glassSurface)
+                assertFalse(glass.looksDifferent)
+                dim = 0.5f
+                app.drawHardware()
+                assertTrue(glass.looksDifferent, "darker")
+                assertFalse(glass.isPictureNew, "by the scrim alone")
+                app.drawHardware()
+                assertFalse(glass.looksDifferent)
             }
     }
 
@@ -281,18 +431,23 @@ class GlassChangesTest {
     }
 
     /**
-     * Random layers, in each other, that move, turn, grow, fade and change color: whenever a pixel
-     * beneath the glass differs from the last frame, the glass must have drawn again.
+     * Random layers, in each other, that move, turn, grow, fade and change color, beneath a scrim
+     * that fades and glass that is carried around: on every frame the picture the glass keeps,
+     * where it has slid to and with the scrim over it, has to be what is really beneath.
      */
     @Test
-    fun noChangeBeneathTheGlassIsMissed() {
-        var skipped = 0
-        var changes = 0
-        repeat(60) { seed ->
+    fun theGlassShowsWhatIsBeneathIt() {
+        var kept = 0
+        var slid = 0
+        var frames = 0
+        repeat(80) { seed ->
             val random = Random(seed)
             val n = 5
             val props = List(n) { List(6) { signal(0f) } }
             val colors = List(n) { signal(random.nextInt() or 0xFF000000.toInt()) }
+            val dim = signal(random.nextFloat())
+            val carriedX = signal(0f)
+            val carriedY = signal(0f)
             fun value(k: Int) =
                 when (k) {
                     0,
@@ -316,55 +471,103 @@ class GlassChangesTest {
                         val past = props[i][5].value
                         drawRect(colors[i].value, -past, 0f, width, height)
                     }
+            val scrim =
+                Modifier.fillMaxSize().background(0xFF203040.toInt()).graphicsLayer {
+                    alpha = dim.value
+                }
+            val carrier =
+                Modifier.fillMaxSize().graphicsLayer {
+                    translationX = carriedX.value
+                    translationY = carriedY.value
+                }
             headless(widthDp = 200, heightDp = 200, density = 1f) {
-                    Box(Modifier.fillMaxSize()) {
+                    // A page that isn't opaque can't have its scrim put on after the blur.
+                    val page = if (seed % 5 == 0) Modifier else Modifier.background(PAGE)
+                    Box(Modifier.fillMaxSize().then(page)) {
                         Box(layer(0)) { Box(layer(1)) }
                         Box(Modifier.padding(start = 20.dp, top = 30.dp).then(layer(2))) {
                             Box(Modifier.size(20.dp)) { Box(layer(3)) }
                         }
-                        Box(Modifier.size(90.dp, 50.dp).glass(style, shape))
+                        // Painted after the scrim on half of the runs, so that it isn't a veil.
+                        if (seed % 2 == 0) Box(scrim)
                         Box(layer(4))
+                        if (seed % 2 == 1) Box(scrim)
+                        Box(carrier) { Box(Modifier.size(90.dp, 50.dp).glass(style, shape)) }
                     }
                 }
                 .use { app ->
                     app.drawSettled()
-                    val page = app.root.child(0)
-                    val glass = page.child(2)
+                    val glass = app.root.child(0).child(4).child(0)
                     val surface = checkNotNull(glass.glassSurface)
-                    fun beneath(): Bitmap {
-                        val r = surface.backdropRegion
-                        val b = Bitmap.createBitmap(r.width(), r.height(), Bitmap.Config.ARGB_8888)
+                    fun painted(until: LNode, region: FloatArray): Bitmap {
+                        val b = bitmap(region)
                         val c = Canvas(b)
-                        c.translate(-r[0], -r[1])
-                        page.drawBeneathChild(c, 0f, 0f, glass, FloatArray(2))
+                        c.translate(-region[0], -region[1])
+                        surface.drawBefore(until, c, region)
                         return b
                     }
-                    var was = beneath()
-                    repeat(25) { step ->
-                        repeat(random.nextInt(1, 3)) {
+                    lateinit var picture: Bitmap
+                    val at = FloatArray(4)
+                    repeat(40) { step ->
+                        // Most frames are a sheet's: it moves and its scrim fades, no more.
+                        if (random.nextInt(6) > 0 && step > 0) {
+                            carriedY.value += random.nextInt(-9, 10)
+                            if (random.nextInt(4) == 0) carriedX.value += random.nextInt(-9, 10)
+                            dim.value = random.nextFloat()
+                        } else {
                             val i = random.nextInt(n)
                             val k = random.nextInt(7)
                             if (k == 6) colors[i].value = random.nextInt() or 0xFF000000.toInt()
                             else props[i][k].value = value(k)
                         }
                         app.drawHardware()
-                        val now = beneath()
-                        changes++
-                        if (!surface.isSeen) {
-                            skipped++
-                            assertTrue(
-                                was.sameAs(now),
-                                "seed $seed, step $step: a change was missed",
-                            )
+                        if (!surface.isActive) return@repeat // carried out of the window
+                        frames++
+                        if (surface.isPictureNew || step == 0) {
+                            surface.picture.copyInto(at)
+                            picture = painted(surface.beneath.until ?: glass, at)
+                        } else {
+                            kept++
+                            if (surface.isWide) slid++
                         }
-                        was = now
+                        val region = surface.backdropRegion
+                        val shown = bitmap(region)
+                        val c = Canvas(shown)
+                        c.drawBitmap(picture, at[0] - region[0], at[1] - region[1], null)
+                        for (v in surface.beneath.veils.reversed()) c.drawColor(
+                            v.veilColor(),
+                            BlendMode.SRC_ATOP,
+                        )
+                        assertShows(painted(glass, region), shown, region, "seed $seed, step $step")
                     }
                 }
         }
-        assertTrue(skipped > changes / 10, "only $skipped of $changes frames left the glass alone")
+        assertTrue(kept > frames / 6, "only $kept of $frames frames kept the picture")
+        assertTrue(slid > frames / 10, "only $slid of $frames frames slid over a still page")
     }
 
-    private fun FloatArray.width() = (this[2] - this[0]).toInt()
+    /** Inside the 200 x 200 window: past its edges nothing shows. */
+    private fun assertShows(truth: Bitmap, shown: Bitmap, region: FloatArray, at: String) {
+        var wrong = 0
+        for (y in 0 until truth.height) for (x in 0 until truth.width) {
+            if (x + region[0] !in 0f..199f || y + region[1] !in 0f..199f) continue
+            val a = truth.getPixel(x, y)
+            val b = shown.getPixel(x, y)
+            if (a == b) continue
+            if ((0..24 step 8).any { abs((a ushr it and 255) - (b ushr it and 255)) > 24 }) wrong++
+        }
+        // A slanted edge is smoothed otherwise when it is drawn somewhere else: a pixel or two.
+        assertTrue(wrong <= 4, "$at: $wrong pixels show something else than what is beneath")
+    }
 
-    private fun FloatArray.height() = (this[3] - this[1]).toInt()
+    private fun bitmap(region: FloatArray) =
+        Bitmap.createBitmap(
+            (region[2] - region[0]).toInt(),
+            (region[3] - region[1]).toInt(),
+            Bitmap.Config.ARGB_8888,
+        )
+
+    private companion object {
+        const val PAGE = 0xFFE8E0D0.toInt()
+    }
 }

@@ -56,13 +56,15 @@ internal class GlassChanges(private val host: CrowView) {
     fun end() = changed.clear()
 
     /**
-     * Whether any of the changes shows through the glass of [surface], whose backdrop covers
-     * [backdrop] in the root.
+     * Whether any of the changes shows in a picture of everything painted before [until] (see
+     * [GlassBeneath]) that covers [backdrop] in the root.
      */
-    fun reach(surface: LNode, backdrop: FloatArray): Boolean {
+    fun reach(until: LNode, backdrop: FloatArray): Boolean {
         if (wasEverything) return true
         for (i in changed.indices) {
-            if (overlap(regions, i * 4, backdrop) && changed[i].isBeneath(surface)) return true
+            val node = changed[i]
+            if (node !== until && overlap(regions, i * 4, backdrop) && node.isBeneath(until))
+                return true
         }
         return false
     }
@@ -97,12 +99,12 @@ internal class GlassChanges(private val host: CrowView) {
 }
 
 /**
- * Whether [glass] shows this node: it is painted before it, in the order [drawBeneathChild] has. An
- * ancestor counts, since it may have moved the glass itself; what is on the glass doesn't.
+ * Whether this node is painted before [other], in the order [drawBeneathChild] has. An ancestor
+ * counts, for what it paints itself; what is in [other] doesn't.
  */
-internal fun LNode.isBeneath(glass: LNode): Boolean {
+internal fun LNode.isBeneath(other: LNode): Boolean {
     var a = this
-    var b = glass
+    var b = other
     var depthA = a.depth()
     var depthB = b.depth()
     var fromA: LNode? = null
@@ -123,7 +125,7 @@ internal fun LNode.isBeneath(glass: LNode): Boolean {
         a = a.parent ?: return true // not in one tree: nobody knows
         b = b.parent ?: return true
     }
-    if (fromB == null) return fromA == null // on the glass, or the glass itself
+    if (fromB == null) return fromA == null // in it, or the same one
     if (fromA == null) return true
     val siblings = a.children ?: return true
     for (i in siblings.indices) {

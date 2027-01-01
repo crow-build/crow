@@ -6,7 +6,7 @@
 set -euo pipefail
 S=${ANDROID_SERIAL:?set ANDROID_SERIAL}; OUT=$1; shift
 PKG=crow.bench.glasslab.crow; DARK=${DARK:-false}; STOPS=${STOPS:-5}
-ALL=(menu menuclose popover alert sheet number symbol replace morph zoom tabs slider segmented switch)
+ALL=(menu menuclose popover alert sheet sheetclose number symbol replace morph zoom tabs slider segmented switch)
 [ $# -gt 0 ] && ALL=("$@")
 mkdir -p "$OUT"
 steps() { # page; what opens the scene; what is held
@@ -16,6 +16,7 @@ steps() { # page; what opens the scene; what is held
     popover) echo "sheet;;tap 540 1366";;
     alert) echo "sheet;;tap 540 1201";;
     sheet) echo "sheet;;tap 540 1036";;
+    sheetclose) echo "sheet;tap 540 1036;tap 540 500";;
     number) echo "motion;;tap 316 562";;
     symbol) echo "motion;;tap 540 1047";;
     replace) echo "motion;;tap 540 1422";;
