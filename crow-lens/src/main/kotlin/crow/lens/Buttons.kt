@@ -9,11 +9,11 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.GlassShadow
 import crow.ui.GlassStyle
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Shape
 import crow.ui.dp
@@ -69,7 +69,7 @@ public enum class ButtonSize(
 
 /** Circle for icon-only sizes, rounded corners for text. */
 internal val ButtonSize.shape: Shape
-    get() = if (round) CircleShape else RoundedCornerShape(corner)
+    get() = if (round) CircleShape else ContinuousCornerShape(corner)
 
 /**
  * Lens's button styles; combine to customize (`ButtonDefaults.style(Default, Md) + style { … }`).

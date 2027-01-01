@@ -14,10 +14,10 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -31,12 +31,12 @@ import crow.ui.semantics
 import crow.ui.size
 
 /**
- * Dismissible screen-context snapshot waiting above the primary raven's composer
- * (`RAVEN-R8.md` §4.3).
+ * Dismissible screen-context snapshot waiting above the primary raven's composer (`RAVEN-R8.md`
+ * §4.3).
  *
  * Consumed once from `AndroidAssistantRelay`; tapping Send pairs [toExternalEvent] with the
- * person's `InboxEvent.UserMessage` in the same run and clears the chip, while tapping `×` drops
- * it so the next prompt stays `Provenance.Trusted`.
+ * person's `InboxEvent.UserMessage` in the same run and clears the chip, while tapping `×` drops it
+ * so the next prompt stays `Provenance.Trusted`.
  */
 public data class AttachedScreenContext(
     /** Single-use assistant invocation token (`"screen:<token>"` event id). */
@@ -69,8 +69,8 @@ public data class AttachedScreenContext(
 internal class MessageFocusRequest(val messageId: String, val find: List<String>)
 
 /**
- * One-shot focus request telling `ConversationScreen` to focus the composer `TextField` when
- * opened via `raven://assistant[?token=<id>]` (`RAVEN-R8.md` §4.2).
+ * One-shot focus request telling `ConversationScreen` to focus the composer `TextField` when opened
+ * via `raven://assistant[?token=<id>]` (`RAVEN-R8.md` §4.2).
  */
 public data class ComposerFocusRequest(
     public val conversationId: String,
@@ -79,8 +79,8 @@ public data class ComposerFocusRequest(
 )
 
 /**
- * Formats [snapshot] into the untrusted outside-text body attached to the run: app label,
- * sanitized URL if present, and already-redacted visible screen text (`RAVEN-R8.md` §4.3).
+ * Formats [snapshot] into the untrusted outside-text body attached to the run: app label, sanitized
+ * URL if present, and already-redacted visible screen text (`RAVEN-R8.md` §4.3).
  */
 internal fun formatScreenSnapshot(snapshot: FilteredScreenSnapshot): String = buildString {
     val app = snapshot.appLabel.ifBlank { snapshot.packageName }
@@ -98,7 +98,7 @@ internal fun formatScreenSnapshot(snapshot: FilteredScreenSnapshot): String = bu
     }
 }
 
-private val ScreenChipShape = RoundedCornerShape(LensRadius.xs)
+private val ScreenChipShape = ContinuousCornerShape(LensRadius.xs)
 
 /**
  * Dismissible `Screen · <AppName> [×]` chip rendered above the composer when an assistant

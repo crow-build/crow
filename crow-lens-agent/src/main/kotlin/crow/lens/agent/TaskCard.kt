@@ -24,10 +24,10 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -41,14 +41,14 @@ import crow.ui.shimmer
 import crow.ui.weight
 
 private val TaskCardContainerStyle: Style = style {
-    shape(RoundedCornerShape(LensRadius.lg))
+    shape(ContinuousCornerShape(LensRadius.lg))
     background { Lens.colors.card }
     border(1.dp) { Lens.colors.border }
     padding(horizontal = 14.dp, vertical = 12.dp)
 }
 
 private val TaskCardHeaderStyle: Style = style {
-    shape(RoundedCornerShape(LensRadius.sm))
+    shape(ContinuousCornerShape(LensRadius.sm))
     pressed { background { Lens.colors.tertiaryFill } }
 }
 
@@ -94,8 +94,7 @@ public fun TaskCard(
                         tint = Lens.colors.mutedForeground,
                         contentDescription = null,
                     )
-                TaskStatus.Running ->
-                    ActivityIndicator(size = 18.dp, color = Lens.colors.accent)
+                TaskStatus.Running -> ActivityIndicator(size = 18.dp, color = Lens.colors.accent)
                 TaskStatus.Paused ->
                     Icon(
                         symbol = Symbols.Rounded.Pause,

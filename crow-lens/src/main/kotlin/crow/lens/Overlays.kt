@@ -22,6 +22,7 @@ import crow.ui.BalloonState
 import crow.ui.Box
 import crow.ui.ButtonBase
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.DialogBase
 import crow.ui.Icon
 import crow.ui.LocalContentColor
@@ -34,7 +35,6 @@ import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
-import crow.ui.RoundedCornerShape
 import crow.ui.RovingFocusState
 import crow.ui.RovingOrientation
 import crow.ui.Row
@@ -128,7 +128,7 @@ public fun Menu(
                     .widthIn(min = 250.dp, max = 300.dp)
                     .glass(
                         { morph.material(panelGlass(), chromeGlass()) },
-                        RoundedCornerShape(LensRadius.xxl),
+                        ContinuousCornerShape(LensRadius.xxl),
                         morph = morph.glass,
                     )
             ) {
@@ -171,7 +171,7 @@ public fun MenuItem(
     @Once interaction: Interaction = Interaction(),
 ) {
     val itemStyle = style {
-        shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, MenuInset)))
+        shape(ContinuousCornerShape(LensRadius.concentric(LensRadius.xxl, MenuInset)))
         padding(horizontal = 16.dp, vertical = 11.dp)
         contentColor { if (destructive) Lens.colors.red else Lens.colors.label }
         hovered { background { Lens.colors.tertiaryFill } }
@@ -264,7 +264,7 @@ public fun AlertDialog(
             Modifier.width(320.dp)
                 .glass(
                     { panelGlass() },
-                    RoundedCornerShape(LensRadius.xxl),
+                    ContinuousCornerShape(LensRadius.xxl),
                     morph = {
                         scaleX = settle()
                         scaleY = settle()
@@ -320,7 +320,7 @@ private fun AlertButton(
         modifier = modifier.heightIn(min = 48.dp),
         style =
             style {
-                shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, AlertInset)))
+                shape(ContinuousCornerShape(LensRadius.concentric(LensRadius.xxl, AlertInset)))
                 padding(horizontal = 12.dp, vertical = 8.dp)
                 background { Lens.colors.secondaryFill }
                 contentColor { if (destructive) Lens.colors.red else Lens.colors.label }

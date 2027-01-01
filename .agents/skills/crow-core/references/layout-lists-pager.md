@@ -11,7 +11,7 @@ Packages: `crow.ui`, `crow.runtime` (`TextState`), `crow.image` (`ImageLoader`, 
 | `Row(gap = 10.dp, alignment = Alignment.Center)` | `Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically)` (`Row` defaults to `Alignment.Top`, matching Compose) |
 | `Column(gap = 8.dp, arrangement = ...)` | `Column(verticalArrangement = Arrangement.spacedBy(8.dp), horizontalAlignment = Alignment.Start)` |
 | `Box(center = true)` or `Box(alignment = Alignment.Center)` | `Box(contentAlignment = Alignment.Center)` |
-| `Modifier.rounded(8.dp)` | `Modifier.clip(RoundedCornerShape(8.dp))` (clips children) or `Modifier.background(color, RoundedCornerShape(8.dp))` (rounds fill without clip layer) |
+| `Modifier.rounded(8.dp)` | `Modifier.clip(RoundedCornerShape(8.dp))` (clips children) or `Modifier.background(color, RoundedCornerShape(8.dp))` (rounds fill without clip layer). `ContinuousCornerShape(radius)` is the same with iOS's continuous corners |
 | `Modifier.clip()` *(no-arg)* | `Modifier.clip(RectangleShape)` or `Modifier.clip(RoundedCornerShape(8.dp))` |
 | `Modifier.margin(8.dp)` | `Modifier.padding(8.dp)` placed **before** `.background(...)` |
 | `Modifier.Empty` | `Modifier` |

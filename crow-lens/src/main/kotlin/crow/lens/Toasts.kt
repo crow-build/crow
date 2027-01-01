@@ -24,6 +24,7 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.DraggableState
 import crow.ui.FocusPolicy
 import crow.ui.FontWeight
@@ -36,7 +37,6 @@ import crow.ui.Orientation
 import crow.ui.Overlay
 import crow.ui.OverlayPlacement
 import crow.ui.OverlayProperties
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SymbolStyle
 import crow.ui.Text
@@ -652,7 +652,7 @@ private fun ToastCard(
         dragY.snapTo(resisted)
     }
 
-    val shape = RoundedCornerShape(LensRadius.xl)
+    val shape = ContinuousCornerShape(LensRadius.xl)
 
     Box(
         Modifier.widthIn(max = 360.dp)

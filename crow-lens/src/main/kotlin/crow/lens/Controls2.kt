@@ -25,6 +25,7 @@ import crow.ui.Canvas
 import crow.ui.CheckboxBase
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.DrawScope
 import crow.ui.LocalContentColor
@@ -32,7 +33,6 @@ import crow.ui.Modifier
 import crow.ui.RadioButtonBase
 import crow.ui.RangeSliderBase
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SliderBase
 import crow.ui.Stroke
@@ -747,7 +747,7 @@ internal val LensDisabledFadeStyle: Style = style {
 }
 
 private val LensCheckboxBoxStyle: Style = style {
-    shape(RoundedCornerShape(CheckboxCornerRadius))
+    shape(ContinuousCornerShape(CheckboxCornerRadius))
     background(0)
     border(1.5f.dp) { Lens.colors.gray } // 3:1 on every surface, so an empty control is seen
     selected {

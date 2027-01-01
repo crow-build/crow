@@ -27,6 +27,7 @@ import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.Icon
 import crow.ui.ImeAction
@@ -35,7 +36,6 @@ import crow.ui.KeyboardType
 import crow.ui.LiveRegion
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Shape
 import crow.ui.Stroke
@@ -64,7 +64,7 @@ import crow.ui.size
 import crow.ui.weight
 import crow.ui.width
 
-private val InputShape: Shape = RoundedCornerShape(LensRadius.md)
+private val InputShape: Shape = ContinuousCornerShape(LensRadius.md)
 private val RingWidth: Dp = 3.dp
 private const val DISABLED_ALPHA: Float = 0.45f
 private const val LINE_HEIGHT_MULTIPLIER: Float = 1.2f
@@ -97,6 +97,7 @@ private fun Modifier.focusRing(@Once alpha: Read<Float>, @Once hasError: () -> B
                 right = width + half,
                 bottom = height + half,
                 style = stroke,
+                continuous = true,
             )
         }
     }
@@ -567,7 +568,7 @@ public fun SearchField(
                         // A text button: rounded corners, not a capsule (Lens's shape rule).
                         .glass(
                             { Lens.glass.chrome },
-                            RoundedCornerShape(LensRadius.md),
+                            ContinuousCornerShape(LensRadius.md),
                             tone = cancelTone,
                         )
                         .clickable {
@@ -972,11 +973,12 @@ private fun OtpSlot(
                         right = width + half,
                         bottom = height + half,
                         style = cachedRingStroke,
+                        continuous = true,
                     )
                 }
             }
-            .background(backgroundColor.value, RoundedCornerShape(LensRadius.sm))
-            .border(1.dp, borderColor.value, RoundedCornerShape(LensRadius.sm)),
+            .background(backgroundColor.value, ContinuousCornerShape(LensRadius.sm))
+            .border(1.dp, borderColor.value, ContinuousCornerShape(LensRadius.sm)),
         contentAlignment = Alignment.Center,
     ) {
         if (charText.value.isNotEmpty()) {

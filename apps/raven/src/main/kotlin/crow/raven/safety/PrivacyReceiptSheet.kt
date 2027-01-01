@@ -40,12 +40,12 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SheetState
 import crow.ui.Symbol
@@ -65,8 +65,8 @@ import crow.ui.weight
 import java.net.URI
 import java.util.Locale
 
-private val ReceiptCardShape = RoundedCornerShape(LensRadius.lg)
-private val RawCodeShape = RoundedCornerShape(LensRadius.md)
+private val ReceiptCardShape = ContinuousCornerShape(LensRadius.lg)
+private val RawCodeShape = ContinuousCornerShape(LensRadius.md)
 private const val RECEIPT_COPY_FEEDBACK_MS = 2_000L
 
 /** Display mode inside [PrivacyReceiptSheet] (`RAVEN-R7.md` §7). */
@@ -129,8 +129,8 @@ internal data class ReceiptSection(
 )
 
 /**
- * Parser and formatter turning durable [PrivacyReceipt] lists into readable summaries,
- * message cards, and byte-accurate metadata (`RAVEN-R7.md` §7).
+ * Parser and formatter turning durable [PrivacyReceipt] lists into readable summaries, message
+ * cards, and byte-accurate metadata (`RAVEN-R7.md` §7).
  */
 internal object ReceiptFormatter {
 
@@ -190,7 +190,9 @@ internal object ReceiptFormatter {
         return "${item.count} ${if (item.count == 1) one else many} hidden"
     }
 
-    /** What the requests went without: what Raven hid, and vault details that went as a name only. */
+    /**
+     * What the requests went without: what Raven hid, and vault details that went as a name only.
+     */
     fun keptBack(summary: ReceiptSummary): List<ReceiptKeptBack> = buildList {
         for (item in summary.hidden) {
             add(ReceiptKeptBack(hiddenLabel(item), null, Symbols.Rounded.VisibilityOff))
@@ -210,28 +212,28 @@ internal object ReceiptFormatter {
         receipts
             .filterNot { it.provider == "tool" }
             .mapIndexed { idx, r ->
-            val heading =
-                when {
-                    r.provider == "fal" -> "Image request · fal"
-                    r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${providerName(r.provider)}"
-                    else -> "Request ${idx + 1} · ${providerName(r.provider)}"
-                }
-            val host = extractHost(r.destination)
-            val sub =
-                listOfNotNull(
-                        r.model.takeIf { it.isNotBlank() },
-                        host.takeIf { it.isNotBlank() },
-                        formatBytes(r.payloadBytes),
-                    )
-                    .joinToString(" · ")
-            ReceiptSection(
-                key = "${r.runId}:$idx:${r.timestampMillis}",
-                title = heading,
-                subtitle = sub,
-                receipt = r,
-                messages = parseMessages(r, sectionIndex = idx),
-            )
-        }
+                val heading =
+                    when {
+                        r.provider == "fal" -> "Image request · fal"
+                        r.turnIndex > 0 -> "Turn ${r.turnIndex} · ${providerName(r.provider)}"
+                        else -> "Request ${idx + 1} · ${providerName(r.provider)}"
+                    }
+                val host = extractHost(r.destination)
+                val sub =
+                    listOfNotNull(
+                            r.model.takeIf { it.isNotBlank() },
+                            host.takeIf { it.isNotBlank() },
+                            formatBytes(r.payloadBytes),
+                        )
+                        .joinToString(" · ")
+                ReceiptSection(
+                    key = "${r.runId}:$idx:${r.timestampMillis}",
+                    title = heading,
+                    subtitle = sub,
+                    receipt = r,
+                    messages = parseMessages(r, sectionIndex = idx),
+                )
+            }
 
     /** What people call [provider]. */
     private fun providerName(provider: String): String =
@@ -257,7 +259,8 @@ internal object ReceiptFormatter {
 
     /** `Photo · 480.0 KB`, from the size a receipt keeps in place of a picture's bytes. */
     private fun pictureOf(part: JsonValue.Obj): String {
-        val url = ((part["image_url"] as? JsonValue.Obj)?.get("url") as? JsonValue.Str)?.value.orEmpty()
+        val url =
+            ((part["image_url"] as? JsonValue.Obj)?.get("url") as? JsonValue.Str)?.value.orEmpty()
         val bytes = PICTURE_BYTES.find(url)?.groupValues?.get(1)?.toIntOrNull()
         return if (bytes == null) "Photo" else "Photo · ${formatBytes(bytes)}"
     }
@@ -294,22 +297,21 @@ internal object ReceiptFormatter {
                     }
                 val content = contentOf(obj["content"])
                 val toolCalls = (obj["tool_calls"] as? JsonValue.Arr)?.elements.orEmpty()
-                val body =
-                    buildString {
-                        if (content.isNotBlank()) append(content)
-                        if (toolCalls.isNotEmpty()) {
-                            if (isNotEmpty()) append("\n\n")
-                            for ((tcIdx, tcElem) in toolCalls.withIndex()) {
-                                val tcObj = tcElem as? JsonValue.Obj ?: continue
-                                val fn = tcObj["function"] as? JsonValue.Obj
-                                val name = (fn?.get("name") as? JsonValue.Str)?.value.orEmpty()
-                                val args = (fn?.get("arguments") as? JsonValue.Str)?.value.orEmpty()
-                                if (tcIdx > 0) append('\n')
-                                append("Tool call: ").append(name)
-                                if (args.isNotBlank()) append(' ').append(args)
-                            }
+                val body = buildString {
+                    if (content.isNotBlank()) append(content)
+                    if (toolCalls.isNotEmpty()) {
+                        if (isNotEmpty()) append("\n\n")
+                        for ((tcIdx, tcElem) in toolCalls.withIndex()) {
+                            val tcObj = tcElem as? JsonValue.Obj ?: continue
+                            val fn = tcObj["function"] as? JsonValue.Obj
+                            val name = (fn?.get("name") as? JsonValue.Str)?.value.orEmpty()
+                            val args = (fn?.get("arguments") as? JsonValue.Str)?.value.orEmpty()
+                            if (tcIdx > 0) append('\n')
+                            append("Tool call: ").append(name)
+                            if (args.isNotBlank()) append(' ').append(args)
                         }
                     }
+                }
                 out +=
                     messageItem(
                         key = "$sectionIndex:m:$msgIdx",
@@ -339,9 +341,7 @@ internal object ReceiptFormatter {
                             }
                         str?.let { "$k: $it" }
                     }
-            val body =
-                if (extras.isEmpty()) prompt
-                else "$prompt\n\n${extras.joinToString(" · ")}"
+            val body = if (extras.isEmpty()) prompt else "$prompt\n\n${extras.joinToString(" · ")}"
             return listOf(
                 messageItem(
                     key = "$sectionIndex:prompt",
@@ -445,7 +445,8 @@ internal fun PrivacyReceiptSheet(
                             selected = viewMode.value.ordinal,
                             onSelect = { viewMode.value = ReceiptViewMode.entries[it] },
                             modifier =
-                                Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+                                Modifier.fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
                         )
                     }
                     items(sections.value, key = { it.key }) { section ->
@@ -516,7 +517,9 @@ private fun ReceiptMessagesSection(section: ReceiptSection) {
         For(section.messages, key = { it.key }) { msg ->
             // Long ones (the instructions every request starts with) open on a tap, so the
             // conversation isn't pages down.
-            val long = msg.body.length > COLLAPSED_CHARS || msg.body.count { it == '\n' } >= COLLAPSED_LINES
+            val long =
+                msg.body.length > COLLAPSED_CHARS ||
+                    msg.body.count { it == '\n' } >= COLLAPSED_LINES
             var open by signal(!long)
             Column(
                 Modifier.fillMaxWidth()
@@ -608,7 +611,8 @@ private fun ReceiptRawJsonSection(section: ReceiptSection) {
                 size = ButtonSize.Sm,
             ) {
                 Icon(
-                    symbol = if (copied.value) Symbols.Rounded.Check else Symbols.Rounded.ContentCopy,
+                    symbol =
+                        if (copied.value) Symbols.Rounded.Check else Symbols.Rounded.ContentCopy,
                     size = 14.dp,
                     contentDescription = null,
                 )

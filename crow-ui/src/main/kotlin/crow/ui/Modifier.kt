@@ -23,6 +23,7 @@ import crow.ui.node.addRequiredSize
 import crow.ui.node.addSizeIn
 import crow.ui.node.addWrapContent
 import crow.ui.node.anchorSurface
+import crow.ui.node.cornersOf
 import crow.ui.node.setBorderStage
 import crow.ui.node.setClickStage
 import crow.ui.node.setClickable
@@ -57,8 +58,8 @@ public enum class IntrinsicSize {
 
 /**
  * A length in density-independent pixels. Lengths add, scale and compare like numbers, so a size
- * can be written as what it's made of: `16.dp + 30.dp`, `gap * 2`, `if (width < 600.dp)`. Arithmetic
- * with [Unspecified] stays [Unspecified].
+ * can be written as what it's made of: `16.dp + 30.dp`, `gap * 2`, `if (width < 600.dp)`.
+ * Arithmetic with [Unspecified] stays [Unspecified].
  *
  * @param value Magnitude in dp (or [Float.NaN] for [Unspecified]).
  */
@@ -231,12 +232,15 @@ public sealed class Shape {
      * @param topEnd Top-end corner radius in dp.
      * @param bottomEnd Bottom-end corner radius in dp.
      * @param bottomStart Bottom-start corner radius in dp.
+     * @param continuous Whether the edges ease into the corners as on iOS, instead of turning along
+     *   a circle's arc; see [ContinuousCornerShape].
      */
     public data class Rounded(
         val topStart: Float,
         val topEnd: Float,
         val bottomEnd: Float,
         val bottomStart: Float,
+        val continuous: Boolean = false,
     ) : Shape()
 }
 
@@ -261,6 +265,30 @@ public fun RoundedCornerShape(
 ): Shape = Shape.Rounded(topStart.value, topEnd.value, bottomEnd.value, bottomStart.value)
 
 /**
+ * A rounded rectangle with the corners iOS draws: the edge starts to bend well before the corner,
+ * so it flows into the curve instead of meeting an arc. It looks calmer than [RoundedCornerShape]
+ * at the same radius, most of all on large surfaces such as cards and sheets. Use it anywhere a
+ * shape goes: backgrounds, borders, clips and shadows. Material 3 asks for [RoundedCornerShape].
+ */
+public fun ContinuousCornerShape(radius: Dp): Shape =
+    Shape.Rounded(radius.value, radius.value, radius.value, radius.value, continuous = true)
+
+/** A [ContinuousCornerShape] with each corner radius specified individually. */
+public fun ContinuousCornerShape(
+    topStart: Dp = 0.dp,
+    topEnd: Dp = 0.dp,
+    bottomEnd: Dp = 0.dp,
+    bottomStart: Dp = 0.dp,
+): Shape =
+    Shape.Rounded(
+        topStart.value,
+        topEnd.value,
+        bottomEnd.value,
+        bottomStart.value,
+        continuous = true,
+    )
+
+/**
  * Vertical two-color linear gradient for [Modifier.background].
  *
  * @param top ARGB color at the top edge.
@@ -279,6 +307,7 @@ internal fun applyShape(node: LNode, env: UiEnv, shape: Shape) {
                 env.px(shape.topEnd).toFloat(),
                 env.px(shape.bottomEnd).toFloat(),
                 env.px(shape.bottomStart).toFloat(),
+                shape.continuous,
             )
     }
 }
@@ -291,22 +320,15 @@ private fun shapeKind(shape: Shape): Int =
         is Shape.Rounded -> LNode.SHAPE_ROUNDED
     }
 
-/** The corner radii of a rounded [shape] in px, two per corner; null for the other shapes. */
+/** The corners of a rounded [shape] in px (see [cornersOf]); null for the other shapes. */
 private fun shapeRadii(env: UiEnv, shape: Shape): FloatArray? {
     if (shape !is Shape.Rounded) return null
-    val topStart = env.px(shape.topStart).toFloat()
-    val topEnd = env.px(shape.topEnd).toFloat()
-    val bottomEnd = env.px(shape.bottomEnd).toFloat()
-    val bottomStart = env.px(shape.bottomStart).toFloat()
-    return floatArrayOf(
-        topStart,
-        topStart,
-        topEnd,
-        topEnd,
-        bottomEnd,
-        bottomEnd,
-        bottomStart,
-        bottomStart,
+    return cornersOf(
+        env.px(shape.topStart).toFloat(),
+        env.px(shape.topEnd).toFloat(),
+        env.px(shape.bottomEnd).toFloat(),
+        env.px(shape.bottomStart).toFloat(),
+        shape.continuous,
     )
 }
 
@@ -355,7 +377,9 @@ internal constructor(
     internal open val isSemanticsLink: Boolean
         get() = false
 
-    /** Applies only the semantics (or only the non-semantics) links in this chain, outermost first. */
+    /**
+     * Applies only the semantics (or only the non-semantics) links in this chain, outermost first.
+     */
     internal open fun applyFiltered(node: LNode, env: UiEnv, semanticsOnly: Boolean) {
         outer?.applyFiltered(node, env, semanticsOnly)
         if (isSemanticsLink == semanticsOnly) {
@@ -1455,12 +1479,12 @@ private data class LayerValues(
  * How a [Modifier.graphicsLayer] layer reaches the screen.
  *
  * [Offscreen] draws the layer into its own buffer, then composites that buffer. The renderer keeps
- * the buffer while the layer's content is unchanged, so content that moves (a list scrolling
- * under a streaming reply) is redrawn as one image instead of re-running all of its drawing every
- * frame. It costs GPU memory for the buffer (width × height × 4 bytes) and one extra pass when the
- * content changes: use it for large, mostly static content that moves often, and switch it back to
- * [Auto] once that stops. The buffer is the node's size, so drawing outside the node's bounds is
- * cut off while it is [Offscreen].
+ * the buffer while the layer's content is unchanged, so content that moves (a list scrolling under
+ * a streaming reply) is redrawn as one image instead of re-running all of its drawing every frame.
+ * It costs GPU memory for the buffer (width × height × 4 bytes) and one extra pass when the content
+ * changes: use it for large, mostly static content that moves often, and switch it back to [Auto]
+ * once that stops. The buffer is the node's size, so drawing outside the node's bounds is cut off
+ * while it is [Offscreen].
  */
 public enum class CompositingStrategy {
     /** Draws the layer directly into its parent's drawing; no extra buffer. */
@@ -1649,6 +1673,7 @@ internal fun applyClip(node: LNode, env: UiEnv, shape: Shape) {
                 env.px(shape.topEnd).toFloat(),
                 env.px(shape.bottomEnd).toFloat(),
                 env.px(shape.bottomStart).toFloat(),
+                shape.continuous,
             )
     }
     node.setClipStage(stage)
@@ -1688,6 +1713,7 @@ internal fun writeBorder(node: LNode, env: UiEnv, width: Float, color: Int, shap
                 env.px(shape.topEnd).toFloat(),
                 env.px(shape.bottomEnd).toFloat(),
                 env.px(shape.bottomStart).toFloat(),
+                shape.continuous,
             )
     }
 }
@@ -1725,8 +1751,10 @@ internal fun applyBorder(
 }
 
 @PublishedApi
-internal fun applyOnSizeChanged(node: LNode, onSizeChanged: (width: Int, height: Int) -> Unit): Unit =
-    applyOnSizeChangedWithOwner(node, onSizeChanged, crow.signals.currentOwner())
+internal fun applyOnSizeChanged(
+    node: LNode,
+    onSizeChanged: (width: Int, height: Int) -> Unit,
+): Unit = applyOnSizeChangedWithOwner(node, onSizeChanged, crow.signals.currentOwner())
 
 internal fun applyOnSizeChangedWithOwner(
     node: LNode,
@@ -1758,7 +1786,8 @@ internal fun applyOnPlacedWithOwner(
 internal fun applyOnGloballyPositioned(
     node: LNode,
     onGloballyPositioned: (rootX: Int, rootY: Int, width: Int, height: Int) -> Unit,
-): Unit = applyOnGloballyPositionedWithOwner(node, onGloballyPositioned, crow.signals.currentOwner())
+): Unit =
+    applyOnGloballyPositionedWithOwner(node, onGloballyPositioned, crow.signals.currentOwner())
 
 internal fun applyOnGloballyPositionedWithOwner(
     node: LNode,

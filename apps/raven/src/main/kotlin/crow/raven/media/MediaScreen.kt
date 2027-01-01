@@ -21,12 +21,12 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.ContentScale
+import crow.ui.ContinuousCornerShape
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.WindowInsetsType
@@ -53,7 +53,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
-private val TileShape = RoundedCornerShape(LensRadius.md)
+private val TileShape = ContinuousCornerShape(LensRadius.md)
 
 /** Room between tiles, and between a tile and the next line. */
 private val TILE_GAP = 6.dp
@@ -122,10 +122,14 @@ internal fun MediaScreen(
                             section.title,
                             style = Lens.typography.headline,
                             color = Lens.colors.foreground,
-                            modifier = Modifier.padding(top = 16.dp, bottom = 10.dp).semantics { heading() },
+                            modifier =
+                                Modifier.padding(top = 16.dp, bottom = 10.dp).semantics {
+                                    heading()
+                                },
                         )
                     }
-                    items(section.items.chunked(columns), key = { line -> line.first().id }) { line ->
+                    items(section.items.chunked(columns), key = { line -> line.first().id }) { line
+                        ->
                         Row(
                             Modifier.fillMaxWidth().padding(bottom = TILE_GAP),
                             horizontalArrangement = Arrangement.spacedBy(TILE_GAP),

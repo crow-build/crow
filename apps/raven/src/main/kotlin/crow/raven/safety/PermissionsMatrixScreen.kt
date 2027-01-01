@@ -38,12 +38,12 @@ import crow.system.permissions
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.background
@@ -88,7 +88,9 @@ internal fun PermissionsMatrixScreen(
     val selectedRavenId = signal<String?>(initialRavenId)
     // The raven picked, or the main one: also once the one picked is gone.
     val shownRaven by {
-        ravens.list.value.run { find { it.id == selectedRavenId.value } ?: find { it.primary } ?: firstOrNull() }
+        ravens.list.value.run {
+            find { it.id == selectedRavenId.value } ?: find { it.primary } ?: firstOrNull()
+        }
     }
     val selectedCapability = signal<Capability>(Capability.WorkspaceRead)
 
@@ -96,25 +98,23 @@ internal fun PermissionsMatrixScreen(
     effect({ ravens.list.value to reactiveScopes.version.value }) { (profiles, _), _ ->
         loadJob?.cancel()
         val ids = profiles.map { it.id }
-        loadJob =
-            scope.launch {
-                scopesByAgent.value = reactiveScopes.loadAll(ids)
-            }
+        loadJob = scope.launch {
+            scopesByAgent.value = reactiveScopes.loadAll(ids)
+        }
     }
     var vaultLoadJob: Job? = null
     if (reactiveVault != null) {
         effect({ reactiveVault.version.value }) { _, _ ->
             vaultLoadJob?.cancel()
-            vaultLoadJob =
-                scope.launch {
-                    try {
-                        vaultDescriptors.value = reactiveVault.loadDescriptors()
-                    } catch (ce: CancellationException) {
-                        throw ce
-                    } catch (_: Exception) {
-                        // Keep previous descriptors on transient read error.
-                    }
+            vaultLoadJob = scope.launch {
+                try {
+                    vaultDescriptors.value = reactiveVault.loadDescriptors()
+                } catch (ce: CancellationException) {
+                    throw ce
+                } catch (_: Exception) {
+                    // Keep previous descriptors on transient read error.
                 }
+            }
         }
     }
     onCleanup {
@@ -268,15 +268,15 @@ private fun RavenPermissions(
         for ((index, info) in CapabilityMeta.active.withIndex()) {
             val onPhone by {
                 permissions == null ||
-                    PhonePermissions.status(info.capability, permissions) == PermissionStatus.Granted
+                    PhonePermissions.status(info.capability, permissions) ==
+                        PermissionStatus.Granted
             }
             val state by { scopes[info.capability] ?: CapabilityGrantState.Ask }
             CapabilityRow(
                 capability = info.capability,
                 state = state,
                 subtitle =
-                    if (onPhone || state == CapabilityGrantState.Denied) null
-                    else "Off in Android",
+                    if (onPhone || state == CapabilityGrantState.Denied) null else "Off in Android",
                 onChange = { next -> onChange(info.capability, next) },
                 divider = index < CapabilityMeta.active.lastIndex,
             )
@@ -294,7 +294,8 @@ private fun RavenPermissions(
                             onClick = { onRevokeVaultItem(itemId) },
                             variant = ButtonVariant.Outline,
                             size = ButtonSize.Sm,
-                            modifier = Modifier.contentDescription("Revoke ${item.label} from $name"),
+                            modifier =
+                                Modifier.contentDescription("Revoke ${item.label} from $name"),
                         ) {
                             Text("Revoke")
                         }
@@ -395,4 +396,4 @@ private fun RavenChip(raven: AgentProfile, selected: Boolean, @Once onClick: () 
     }
 }
 
-private val RavenChipShape = RoundedCornerShape(LensRadius.md)
+private val RavenChipShape = ContinuousCornerShape(LensRadius.md)

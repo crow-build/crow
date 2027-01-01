@@ -3,8 +3,8 @@ package crow.lens
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.ui.Box
+import crow.ui.ContinuousCornerShape
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Shape
 import crow.ui.Unspecified
 import crow.ui.background
@@ -32,7 +32,7 @@ private const val SKELETON_REDUCED_PHASE: Float = 0.2179529f
 @Ui
 public fun Skeleton(
     @Once modifier: Modifier = Modifier,
-    @Once shape: Shape = RoundedCornerShape(LensRadius.sm),
+    @Once shape: Shape = ContinuousCornerShape(LensRadius.sm),
     color: Int = Unspecified,
 ) {
     val phase =

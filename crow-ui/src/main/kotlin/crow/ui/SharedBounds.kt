@@ -6,6 +6,7 @@ import crow.motion.Motion
 import crow.motion.Spring
 import crow.motion.SpringMotion
 import crow.signals.onCleanup
+import crow.ui.node.CORNERS
 import crow.ui.node.LNode
 import crow.ui.node.NodeAnimations
 import crow.ui.node.NodeMotion
@@ -36,11 +37,11 @@ public val SharedBoundsSpring: Spring = Spring(420.milliseconds, bounce = 0.14f)
  * It works wherever one piece of UI replaces another: an `if`, a `when`, an [AnimatedContent] (the
  * element then travels on its own, above the transition of the rest). Content is scaled evenly and
  * cropped by one shape whose corners go from one radius to the other, so text and images never
- * stretch and the corners never double up: a picture stays centred, and what is in a container keeps
- * its place from the top as the container opens over it. Parts can be shared too, with keys of
- * their own (a player's artwork), and then travel separately above it. Turning back halfway carries on from where the element
- * is, at the speed it has, and if the new place moves meanwhile (a list being scrolled), the
- * element lands where that place is by then.
+ * stretch and the corners never double up: a picture stays centred, and what is in a container
+ * keeps its place from the top as the container opens over it. Parts can be shared too, with keys
+ * of their own (a player's artwork), and then travel separately above it. Turning back halfway
+ * carries on from where the element is, at the speed it has, and if the new place moves meanwhile
+ * (a list being scrolled), the element lands where that place is by then.
  *
  * While it moves it is drawn above the rest of the screen; touch and screen readers see the new
  * element in its place from the start. With animations turned off the change is immediate.
@@ -104,7 +105,7 @@ internal class SharedBoundsMatch(private val key: Any, private val env: UiEnv) :
     private class Geometry {
         val rect = FloatArray(4)
         val insets = FloatArray(2)
-        val radii = FloatArray(8)
+        val radii = FloatArray(CORNERS)
         private val at = IntArray(2)
 
         val tallness: Float

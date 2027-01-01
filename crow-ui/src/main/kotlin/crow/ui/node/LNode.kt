@@ -893,31 +893,27 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
 
     // --- Shape, gradient, elevation (cold: in the extension) ---------------------------------
 
-    /** Rounds the background's corners (px: top-left, top-right, bottom-right, bottom-left). */
+    /**
+     * Rounds the background's corners (px: top-left, top-right, bottom-right, bottom-left), along a
+     * circle's arc or, if [continuous], as iOS does.
+     */
     public fun setCornerRadii(
         topLeft: Float,
         topRight: Float,
         bottomRight: Float,
         bottomLeft: Float,
+        continuous: Boolean = false,
     ) {
         backgroundShape = SHAPE_ROUNDED
         val e = ext()
-        if (topLeft == topRight && topRight == bottomRight && bottomRight == bottomLeft) {
+        // The uniform radius is for circular arcs, which Android draws by itself.
+        val uniform = topLeft == topRight && topRight == bottomRight && bottomRight == bottomLeft
+        if (uniform && !continuous) {
             e.uniformCornerRadius = topLeft
             e.cornerRadii = null
         } else {
             e.uniformCornerRadius = 0f
-            e.cornerRadii =
-                floatArrayOf(
-                    topLeft,
-                    topLeft,
-                    topRight,
-                    topRight,
-                    bottomRight,
-                    bottomRight,
-                    bottomLeft,
-                    bottomLeft,
-                )
+            e.cornerRadii = cornersOf(topLeft, topRight, bottomRight, bottomLeft, continuous)
         }
         invalidateDraw()
     }
@@ -952,21 +948,12 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         topRight: Float,
         bottomRight: Float,
         bottomLeft: Float,
+        continuous: Boolean = false,
     ) {
         val e = ext()
         set(F_CLIP, true)
         e.clipShape = SHAPE_ROUNDED
-        e.clipRadii =
-            floatArrayOf(
-                topLeft,
-                topLeft,
-                topRight,
-                topRight,
-                bottomRight,
-                bottomRight,
-                bottomLeft,
-                bottomLeft,
-            )
+        e.clipRadii = cornersOf(topLeft, topRight, bottomRight, bottomLeft, continuous)
         recordClipPosition(e)
         if (has(F_DRAWN)) invalidateDraw()
     }
@@ -1026,22 +1013,13 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         topRight: Float,
         bottomRight: Float,
         bottomLeft: Float,
+        continuous: Boolean = false,
     ) {
         val e = ext()
         e.borderWidth = widthPx
         e.borderColor = color
         e.borderShape = SHAPE_ROUNDED
-        e.borderRadii =
-            floatArrayOf(
-                topLeft,
-                topLeft,
-                topRight,
-                topRight,
-                bottomRight,
-                bottomRight,
-                bottomLeft,
-                bottomLeft,
-            )
+        e.borderRadii = cornersOf(topLeft, topRight, bottomRight, bottomLeft, continuous)
         if (has(F_DRAWN)) invalidateDraw()
     }
 

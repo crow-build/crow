@@ -5,6 +5,7 @@ import android.graphics.BitmapShader
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RuntimeShader
 import android.graphics.Shader
 import kotlin.math.PI
@@ -106,6 +107,46 @@ class GlassEdgeTest {
         assertEquals(231f, out.hairlineAt(270).toFloat(), 6f)
     }
 
+    /**
+     * How much darkness the line adds up to across its width, averaged near [degrees]: everything
+     * within one dp (3 px) of its darkest point.
+     */
+    private fun Bitmap.lineAt(degrees: Int): Float {
+        var sum = 0f
+        for (d in degrees - 4..degrees + 4) {
+            val t = d * PI / 180
+            val across = List(36) { i -> between(60 + i * 0.25, cos(t), sin(t)) }
+            val darkest = across.indices.minBy { across[it] }
+            for (i in maxOf(0, darkest - 12)..minOf(35, darkest + 12)) sum += 255 - across[i]
+        }
+        return sum
+    }
+
+    /** The gray [r] px from the button's middle, between the four pixels around that point. */
+    private fun Bitmap.between(r: Double, dx: Double, dy: Double): Float {
+        val x = 70 + r * dx - 0.5
+        val y = 70 + r * dy - 0.5
+        val l = x.toInt()
+        val t = y.toInt()
+        val u = (x - l).toFloat()
+        val v = (y - t).toFloat()
+        return (gray(l, t) * (1 - u) + gray(l + 1, t) * u) * (1 - v) +
+            (gray(l, t + 1) * (1 - u) + gray(l + 1, t + 1) * u) * v
+    }
+
+    @Test
+    fun theHairlineFadesAroundTheCornerAsOnIos() {
+        val out = button(gray = 255)
+        val side = out.lineAt(5)
+        // iOS 27's toolbar button, measured the same way, as parts of the line at its side.
+        for ((degrees, part) in listOf(25 to 0.82f, 45 to 0.61f, 65 to 0.38f)) assertEquals(
+            part,
+            out.lineAt(degrees) / side,
+            0.09f,
+            "at $degrees degrees",
+        )
+    }
+
     @Test
     fun theHairlineIsHalfADpWide() {
         val out = button(gray = 255)
@@ -150,6 +191,45 @@ class GlassEdgeTest {
         for (y in 0 until 140) for (x in 0 until 140) {
             val off = abs(one.gray(x, y) - many.gray(x, y))
             assertTrue(off <= 1, "off by $off at $x, $y")
+        }
+    }
+
+    /**
+     * Glass draws its corners in a shader, everything else with a path: they have to look alike.
+     */
+    @Test
+    fun aGlassCardHasTheCornersOfAContinuousShape() {
+        for (source in listOf(GlassShaders.SingleShape, GlassShaders.Field)) {
+            val call =
+                if (source === GlassShaders.Field) "sdgShape(p, r, k)" else "sdgShape(p, r, k, 2.5)"
+            val shader =
+                RuntimeShader(
+                    source +
+                        """
+                        half4 main(float2 p) {
+                            float4 r = float4(0.0, 0.0, 300.0, 200.0);
+                            float4 k = float4(60.0 * ${GlassSurface.CONTINUOUS_RADIUS});
+                            return half4(half3(half(clamp(0.5 - $call.z, 0.0, 1.0))), 1.0);
+                        }
+                        """
+                )
+            if (source === GlassShaders.Field) shader.setFloatUniform("corner", 2.5f)
+            val glass = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
+            object : Canvas(glass) {
+                    override fun isHardwareAccelerated(): Boolean = true
+                }
+                .drawPaint(Paint().apply { this.shader = shader })
+            val card = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
+            val path = Path().apply { addContinuousRect(0f, 0f, 300f, 200f, 60f) }
+            Canvas(card).drawColor(Color.BLACK)
+            Canvas(card).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
+            // Along each row, how far apart the two edges are. The rows above run along the edge,
+            // where a hair's difference is many pixels wide; the corner is symmetric.
+            for (y in 16 until 95) {
+                val a = (0 until 100).sumOf { 255 - glass.gray(it, y) } / 255f
+                val b = (0 until 100).sumOf { 255 - card.gray(it, y) } / 255f
+                assertEquals(b, a, 0.4f, "row $y")
+            }
         }
     }
 }

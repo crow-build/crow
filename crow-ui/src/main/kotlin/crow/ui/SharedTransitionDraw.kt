@@ -2,13 +2,17 @@ package crow.ui
 
 import android.graphics.Path
 import crow.runtime.DisplayCorners
+import crow.ui.node.CORNERS
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
+import crow.ui.node.addCorners
 import crow.ui.node.fillSurfaceBoundsInRoot
 import crow.ui.node.fillVisualCornerRadiiPx
 import crow.ui.node.layerDx
 import crow.ui.node.layerDy
 import crow.ui.node.platformDrawSelf
+import crow.ui.node.setSmoothness
+import crow.ui.node.smoothness
 import kotlin.math.max
 
 /**
@@ -74,6 +78,15 @@ internal object SharedTransitionDraw {
         for (i in 0 until 8) {
             out[i] = (start[i] + (end[i] - start[i]) * clamped).coerceAtLeast(0f)
         }
+        // A square end has no curve of its own: the corners keep the other end's all the way.
+        val from = if (start.isSquare()) end.smoothness else start.smoothness
+        val to = if (end.isSquare()) start.smoothness else end.smoothness
+        out.setSmoothness(from + (to - from) * clamped)
+    }
+
+    private fun FloatArray.isSquare(): Boolean {
+        for (i in 0 until 8) if (this[i] > 0f) return false
+        return true
     }
 
     /**
@@ -93,6 +106,7 @@ internal object SharedTransitionDraw {
         outRadii[5] = br
         outRadii[6] = bl
         outRadii[7] = bl
+        outRadii.setSmoothness(0f) // a display's corners are arcs
     }
 
     /**
@@ -115,7 +129,7 @@ internal object SharedTransitionDraw {
             canvas.clipRect(l, t, r, b)
         } else {
             path.reset()
-            path.addRoundRect(l, t, r, b, radii, Path.Direction.CW)
+            path.addCorners(l, t, r, b, radii)
             canvas.clipPath(path)
         }
     }
@@ -281,7 +295,7 @@ internal class SharedFlightDrawer(
     private val sourceInsets = FloatArray(2)
     private val endRect = FloatArray(4)
     private val endInsets = FloatArray(2)
-    private val endRadii = FloatArray(8)
+    private val endRadii = FloatArray(CORNERS)
     private val posScratch = IntArray(2)
     private val clipPath = Path()
 

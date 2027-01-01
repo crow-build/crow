@@ -26,12 +26,12 @@ import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LazyColumn
 import crow.ui.Modifier
 import crow.ui.PaddingValues
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SpanStyle
 import crow.ui.Text
@@ -74,11 +74,10 @@ internal fun SearchResults(
     val scope = currentCoroutineScope()
     val found = signal(Found("", emptyList()))
     effect({ query.value to state.allMessages.value }) { (text, messages), _ ->
-        val job =
-            scope.launch {
-                val hits = withContext(work) { MessageSearch.search(text, messages) }
-                found.value = Found(text, hits)
-            }
+        val job = scope.launch {
+            val hits = withContext(work) { MessageSearch.search(text, messages) }
+            found.value = Found(text, hits)
+        }
         onCleanup { job.cancel() }
     }
     val byName by {
@@ -116,7 +115,8 @@ internal fun SearchResults(
                     ResultRow(
                         raven = raven,
                         title = raven?.identity?.name ?: state.titleOf(hit.conversationId),
-                        moment = messageMoment(hit.createdAtMs, System.currentTimeMillis(), use24Hour),
+                        moment =
+                            messageMoment(hit.createdAtMs, System.currentTimeMillis(), use24Hour),
                         line = snippetText(hit, Lens.colors.foreground),
                         onClick = { onOpenHit(hit) },
                     )
@@ -160,7 +160,7 @@ private fun ResultRow(
     Row(
         Modifier.fillMaxWidth()
             .padding(horizontal = 8.dp)
-            .clip(RoundedCornerShape(LensRadius.lg))
+            .clip(ContinuousCornerShape(LensRadius.lg))
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),

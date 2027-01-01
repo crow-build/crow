@@ -14,11 +14,11 @@ import crow.ui.Box
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
 import crow.ui.ContentScale
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -35,7 +35,7 @@ import crow.ui.semantics
 import crow.ui.size
 import crow.ui.widthIn
 
-private val ShareChipShape = RoundedCornerShape(LensRadius.xs)
+private val ShareChipShape = ContinuousCornerShape(LensRadius.xs)
 
 /**
  * Dismissible `Shared · <host> [×]` or `Shared text [×]` chip rendered above the composer for
@@ -146,4 +146,4 @@ internal fun PreparingPhotoTile() {
 }
 
 private val PhotoTileSize = 72.dp
-private val PhotoTileShape = RoundedCornerShape(LensRadius.sm)
+private val PhotoTileShape = ContinuousCornerShape(LensRadius.sm)

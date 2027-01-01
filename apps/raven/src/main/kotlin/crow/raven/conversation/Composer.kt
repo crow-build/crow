@@ -21,12 +21,12 @@ import crow.ui.ButtonBase
 import crow.ui.Capitalization
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.FocusRequester
 import crow.ui.Icon
 import crow.ui.KeyboardOptions
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.SymbolStyle
 import crow.ui.Text
@@ -325,10 +325,10 @@ private fun DictationProblemLine(
                     Modifier.minimumTouchTarget()
                         .glass(
                             style = { Lens.glass.control },
-                            shape = RoundedCornerShape(10.dp),
+                            shape = ContinuousCornerShape(10.dp),
                         )
                         .padding(horizontal = 12.dp, vertical = 6.dp),
-                style = style { shape(RoundedCornerShape(10.dp)) },
+                style = style { shape(ContinuousCornerShape(10.dp)) },
             ) {
                 Text(
                     text = problem.action?.label.orEmpty(),

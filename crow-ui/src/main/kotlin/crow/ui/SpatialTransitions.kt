@@ -14,6 +14,7 @@ import crow.signals.detachedRoot
 import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.untrack
+import crow.ui.node.CORNERS
 import crow.ui.node.LNode
 import crow.ui.node.NodeAnimations
 import crow.ui.node.NodeMotion
@@ -748,7 +749,7 @@ internal constructor(
             val posScratch = IntArray(2)
             val startRect = FloatArray(4)
             val startInsets = FloatArray(2)
-            val startRadii = FloatArray(8)
+            val startRadii = FloatArray(CORNERS)
             for ((key, nodes) in shared) {
                 val source =
                     SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithinRegion(fromNodes) }
@@ -832,7 +833,7 @@ internal constructor(
         val posScratch = IntArray(2)
         val startRect = FloatArray(4)
         val startInsets = FloatArray(2)
-        val startRadii = FloatArray(8)
+        val startRadii = FloatArray(CORNERS)
         for ((key, nodes) in shared) {
             val source =
                 SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithinRegion(fromNodes) }

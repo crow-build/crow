@@ -20,10 +20,10 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
 import crow.ui.ContentScale
+import crow.ui.ContinuousCornerShape
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Text
 import crow.ui.UiThread
@@ -40,7 +40,7 @@ import java.io.File
 
 /** Generated images keep their real shape, up to this width, with rounded corners. */
 private val ImageMaxWidth = 320.dp
-internal val GeneratedImageShape = RoundedCornerShape(LensRadius.lg)
+internal val GeneratedImageShape = ContinuousCornerShape(LensRadius.lg)
 
 /**
  * An image turn's reply (CHAT-V1.md §5): "Generating image" while fal works, then "Generated image"

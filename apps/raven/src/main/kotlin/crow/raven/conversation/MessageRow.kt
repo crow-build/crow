@@ -54,15 +54,15 @@ import crow.system.permissions
 import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.Role
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.SymbolStyle
 import crow.ui.SelectionContainer
 import crow.ui.SelectionContainerState
+import crow.ui.SymbolStyle
 import crow.ui.Text
 import crow.ui.TextOverflow
 import crow.ui.background
@@ -92,7 +92,9 @@ internal fun MessageRow(
     isStreaming: Boolean,
     /** Only the last reply can be retried, and not while one streams (RAVEN.md R1: one log). */
     canRetry: Boolean,
-    /** Whether a subsequent reply has already absorbed this user message (`✓✓` seen vs `✓` sent). */
+    /**
+     * Whether a subsequent reply has already absorbed this user message (`✓✓` seen vs `✓` sent).
+     */
     isSeen: Boolean = false,
     @Once onRetry: () -> Unit,
     @Once onCopy: () -> Unit,
@@ -112,7 +114,9 @@ internal fun MessageRow(
      * card fences as code.
      */
     @Once cards: ((tainted: Boolean) -> LensGenUiCards)? = null,
-    /** The file behind one of the message's [LiveMessage.photos], or `null` outside a raven's chat. */
+    /**
+     * The file behind one of the message's [LiveMessage.photos], or `null` outside a raven's chat.
+     */
     @Once photoFile: (path: String) -> File? = { null },
     @Once onOpenPhoto: (File) -> Unit = {},
     /** A search result to show in this chat; cleared once its words are selected on screen. */
@@ -123,14 +127,13 @@ internal fun MessageRow(
         val scope = currentCoroutineScope()
         effect({ focus.value?.takeIf { it.messageId == message.id } }) { request, _ ->
             if (request == null) return@effect
-            val job =
-                scope.launch {
-                    // The row was only just scrolled to: its text is there in a frame or two.
-                    withTimeoutOrNull(FOCUS_WAIT_MS) {
-                        while (request.find.none(selection::find)) delay(FOCUS_RETRY_MS)
-                    }
-                    focus.value = null
+            val job = scope.launch {
+                // The row was only just scrolled to: its text is there in a frame or two.
+                withTimeoutOrNull(FOCUS_WAIT_MS) {
+                    while (request.find.none(selection::find)) delay(FOCUS_RETRY_MS)
                 }
+                focus.value = null
+            }
             onCleanup { job.cancel() }
         }
     }
@@ -311,12 +314,12 @@ internal fun MessageRow(
 }
 
 /**
- * Compact rounded tag shown above a reply woken by a timer (`RAVEN-R6.md` §4). Uses rounded
- * corners (never pill/semicircle ends) per the shape rule.
+ * Compact rounded tag shown above a reply woken by a timer (`RAVEN-R6.md` §4). Uses rounded corners
+ * (never pill/semicircle ends) per the shape rule.
  */
 @Ui
 private fun TimerWakePill(label: String) {
-    val shape = RoundedCornerShape(LensRadius.xs)
+    val shape = ContinuousCornerShape(LensRadius.xs)
     Row(
         Modifier.background(Lens.colors.secondaryBackground, shape)
             .border(1.dp, Lens.colors.border, shape)
@@ -344,7 +347,7 @@ private fun TimerWakePill(label: String) {
  */
 @Ui
 private fun SenderWakePill(label: String) {
-    val shape = RoundedCornerShape(LensRadius.xs)
+    val shape = ContinuousCornerShape(LensRadius.xs)
     Row(
         Modifier.background(Lens.colors.secondaryBackground, shape)
             .border(1.dp, Lens.colors.border, shape)
@@ -452,7 +455,9 @@ private fun ApprovalPrompt(
         actionSummary = message.approval.value?.summary.orEmpty(),
         onApprove = { onAnswer(true, GrantDuration.Once) },
         onDeny = { onAnswer(false, GrantDuration.Once) },
-        provenance = if (message.approval.value?.untrusted == true) Provenance.Untrusted else Provenance.Trusted,
+        provenance =
+            if (message.approval.value?.untrusted == true) Provenance.Untrusted
+            else Provenance.Trusted,
         enabled = message.approval.value?.confirming != true,
         approveLabel = "Allow",
         kind = message.approval.value?.kind ?: ApprovalKind.Action,
@@ -478,7 +483,11 @@ private fun ApprovalPrompt(
                     )
                 }
                 if (message.approval.value?.canStartFresh == true) {
-                    Button(onClick = onStartFresh, variant = ButtonVariant.Link, size = ButtonSize.Sm) {
+                    Button(
+                        onClick = onStartFresh,
+                        variant = ButtonVariant.Link,
+                        size = ButtonSize.Sm,
+                    ) {
                         Text("Start fresh")
                     }
                 }
@@ -497,7 +506,7 @@ private fun InlineMessageNotice(
     @Once onOpenSettings: () -> Unit,
 ) {
     val tone by { if (isRefusal) Lens.colors.orange else Lens.colors.destructive }
-    val shape = RoundedCornerShape(LensRadius.lg)
+    val shape = ContinuousCornerShape(LensRadius.lg)
     Row(
         Modifier.fillMaxWidth()
             .background(tone.withAlpha(if (Lens.colors.dark) 0.14f else 0.07f), shape)
@@ -528,7 +537,9 @@ private fun InlineMessageNotice(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     if (showSettingsAction) {
-                        Button(onClick = onOpenSettings, size = ButtonSize.Sm) { Text("Connections") }
+                        Button(onClick = onOpenSettings, size = ButtonSize.Sm) {
+                            Text("Connections")
+                        }
                     }
                     if (showRetry) {
                         Button(

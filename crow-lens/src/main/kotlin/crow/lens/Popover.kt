@@ -16,6 +16,7 @@ import crow.ui.BalloonGeometry
 import crow.ui.BalloonState
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Dp
 import crow.ui.LocalContentColor
 import crow.ui.LocalOverlay
@@ -26,7 +27,6 @@ import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
-import crow.ui.RoundedCornerShape
 import crow.ui.balloonGlass
 import crow.ui.displayDensity
 import crow.ui.dp
@@ -117,7 +117,7 @@ public fun Popover(
             Box(
                 morph
                     .appearing()
-                    .glass(material, RoundedCornerShape(LensRadius.xxl), morph = morph.glass)
+                    .glass(material, ContinuousCornerShape(LensRadius.xxl), morph = morph.glass)
             ) {
                 PopoverPanel(morph, modifier, content)
             }

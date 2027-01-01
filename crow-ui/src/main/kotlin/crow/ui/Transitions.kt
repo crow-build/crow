@@ -9,6 +9,7 @@ import crow.runtime.ScreenChange
 import crow.runtime.UiRegion
 import crow.signals.detachedRoot
 import crow.signals.renderEffect
+import crow.ui.node.CORNERS
 import crow.ui.node.LNode
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.PlatformHost
@@ -36,8 +37,7 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
      * One region's motion. Position: 0 at rest on screen, 1 off past the end edge (entering or
      * leaving), -1 covered (drifted back). Modal screens use 0 shown, 1 hidden.
      */
-    private class RegionMotion(val region: NodeRegion, val modal: Boolean) :
-        CancellableMotion {
+    private class RegionMotion(val region: NodeRegion, val modal: Boolean) : CancellableMotion {
         val position = Animatable(0f, threshold = 0.0005f)
         var done: (() -> Unit)? = null
         val prime = MountPrimeSlot()
@@ -170,7 +170,9 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
             }
         }
         val primeHost =
-            if (existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)) {
+            if (
+                existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)
+            ) {
                 mountPrimeHost(r)
             } else {
                 null
@@ -196,8 +198,7 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
         } else {
             launch()
             if (
-                (change == ScreenChange.Cover || change == ScreenChange.Exit) &&
-                    motion.done != null
+                (change == ScreenChange.Cover || change == ScreenChange.Exit) && motion.done != null
             ) {
                 motion.pendingStartPos = startPos
                 motion.pendingStartVel = startVel
@@ -276,7 +277,7 @@ public class SlideNavTransition(private val spring: Spring = Spring.Calm) : NavT
         val posScratch = IntArray(2)
         val startRect = FloatArray(4)
         val startInsets = FloatArray(2)
-        val startRadii = FloatArray(8)
+        val startRadii = FloatArray(CORNERS)
         for ((key, nodes) in shared) {
             val source =
                 SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithin(fromNodes) }
@@ -915,7 +916,9 @@ private class LayerTransitionEngine(
             }
         }
         val primeHost =
-            if (existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)) {
+            if (
+                existing == null && (change == ScreenChange.Enter || change == ScreenChange.Reveal)
+            ) {
                 mountPrimeHost(r)
             } else {
                 null
@@ -941,8 +944,7 @@ private class LayerTransitionEngine(
         } else {
             launch()
             if (
-                (change == ScreenChange.Cover || change == ScreenChange.Exit) &&
-                    motion.done != null
+                (change == ScreenChange.Cover || change == ScreenChange.Exit) && motion.done != null
             ) {
                 motion.pendingStartPos = startPos
                 motion.pendingStartVel = startVel
@@ -1017,7 +1019,7 @@ private class LayerTransitionEngine(
         val posScratch = IntArray(2)
         val startRect = FloatArray(4)
         val startInsets = FloatArray(2)
-        val startRadii = FloatArray(8)
+        val startRadii = FloatArray(CORNERS)
         for ((key, nodes) in shared) {
             val source =
                 SharedTransitionDraw.pickNode(nodes, from.env) { it.isWithin(fromNodes) }

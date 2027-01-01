@@ -26,10 +26,10 @@ import crow.ui.Box
 import crow.ui.ButtonBase
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.Icon
 import crow.ui.Modifier
 import crow.ui.Offset
-import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.Symbol
 import crow.ui.UiThread
@@ -47,8 +47,8 @@ import crow.ui.semantics
 import crow.ui.size
 
 private const val COPY_FEEDBACK_MS = 2_000L
-private val UserBubbleShape = RoundedCornerShape(LensRadius.md)
-private val SystemNoteShape = RoundedCornerShape(LensRadius.sm)
+private val UserBubbleShape = ContinuousCornerShape(LensRadius.md)
+private val SystemNoteShape = ContinuousCornerShape(LensRadius.sm)
 private const val USER_BUBBLE_MAX_WIDTH_FRACTION = 0.85f
 
 private val GhostActionButtonStyle: Style = style {
@@ -75,21 +75,24 @@ private val GhostActionButtonStyle: Style = style {
  * @param role Speaker role (`@Once`).
  * @param status Live [MessageStatus] passed to [MessageBase] and [statusSlot].
  * @param modifier Outer layout modifier (`@Once`).
- * @param showFooter Live flag controlling visibility of the assistant footer row (defaults to `true`).
+ * @param showFooter Live flag controlling visibility of the assistant footer row (defaults to
+ *   `true`).
  * @param showCopy Live flag controlling visibility of [CopyActionButton] when [onCopy] is set.
  * @param showRetry Live flag controlling visibility of [RetryActionButton] when [onRetry] is set.
  * @param showUserActionsOnTap When `true`, tapping a user bubble toggles its action row; when
  *   `false`, user actions remain visible (`@Once`).
  * @param canRetry Live enablement flag for [onRetry].
  * @param onCopy Optional copy handler; renders [CopyActionButton] when provided (`@Once`).
- * @param onRetry Optional retry handler for assistant turns; renders [RetryActionButton] when provided (`@Once`).
- * @param onEdit Optional edit handler for user turns; renders [EditActionButton] when provided (`@Once`).
- * @param traces Optional slot rendered above assistant [content] for [ReasoningBlock], [ToolCallRow],
- *   [TraceRow], or [TaskCard] items (`@Once`).
- * @param attachments Optional slot rendered above a user turn's bubble, outside it, for the pictures
- *   or files sent with the message (`@Once`).
- * @param showUserBubble Live flag for a user turn's bubble: `false` leaves only [attachments], for a
- *   picture sent without a word.
+ * @param onRetry Optional retry handler for assistant turns; renders [RetryActionButton] when
+ *   provided (`@Once`).
+ * @param onEdit Optional edit handler for user turns; renders [EditActionButton] when provided
+ *   (`@Once`).
+ * @param traces Optional slot rendered above assistant [content] for [ReasoningBlock],
+ *   [ToolCallRow], [TraceRow], or [TaskCard] items (`@Once`).
+ * @param attachments Optional slot rendered above a user turn's bubble, outside it, for the
+ *   pictures or files sent with the message (`@Once`).
+ * @param showUserBubble Live flag for a user turn's bubble: `false` leaves only [attachments], for
+ *   a picture sent without a word.
  * @param statusSlot Optional status/timestamp slot rendered below [content] (`@Once`).
  * @param actions Optional additional actions placed in the message footer (`@Once`).
  * @param content Main message body (plain [crow.ui.Text], media, or R4 streaming markdown).
@@ -172,7 +175,10 @@ public fun AgentMessage(
                         if (showUserActionsOnTap && hasVisibleUserActions) {
                             Box(
                                 modifier =
-                                    Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                    Modifier.background(
+                                            Lens.colors.secondaryBackground,
+                                            UserBubbleShape,
+                                        )
                                         .clickable { actionsVisible.value = !actionsVisible.peek() }
                                         .semantics {
                                             expanded { actionsVisible.value }
@@ -198,7 +204,10 @@ public fun AgentMessage(
                         } else {
                             Box(
                                 modifier =
-                                    Modifier.background(Lens.colors.secondaryBackground, UserBubbleShape)
+                                    Modifier.background(
+                                            Lens.colors.secondaryBackground,
+                                            UserBubbleShape,
+                                        )
                                         .padding(horizontal = 14.dp, vertical = 10.dp)
                             ) {
                                 content()
@@ -301,8 +310,8 @@ private const val ACTION_ICON_DP = 18f
  * Compact 32 dp ghost icon button with a 48 dp minimum touch target and TalkBack accessibility
  * label (`CHAT-V1.md` §3).
  *
- * Built directly on core's [ButtonBase] using Lens's restrained ghost press surface (which
- * supplies `Lens.colors.mutedForeground` via [crow.ui.LocalContentColor]).
+ * Built directly on core's [ButtonBase] using Lens's restrained ghost press surface (which supplies
+ * `Lens.colors.mutedForeground` via [crow.ui.LocalContentColor]).
  */
 @Ui
 public fun AgentActionButton(
@@ -330,8 +339,8 @@ public fun AgentActionButton(
 }
 
 /**
- * Ghost copy icon button that invokes [onCopy] and transitions to a checkmark (`"Copied"`) for
- * 2 seconds (`CHAT-V1.md` §3). Any pending reset timer is cancelled cleanly on unmount.
+ * Ghost copy icon button that invokes [onCopy] and transitions to a checkmark (`"Copied"`) for 2
+ * seconds (`CHAT-V1.md` §3). Any pending reset timer is cancelled cleanly on unmount.
  */
 @Ui
 public fun CopyActionButton(

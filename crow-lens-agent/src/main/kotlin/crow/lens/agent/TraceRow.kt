@@ -23,11 +23,11 @@ import crow.symbols.rounded.KeyboardArrowDown
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.Column
+import crow.ui.ContinuousCornerShape
 import crow.ui.FontWeight
 import crow.ui.Icon
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.SpanStyle
 import crow.ui.Text
 import crow.ui.TextOverflow
@@ -44,18 +44,17 @@ import crow.ui.shimmer
 import crow.ui.weight
 
 private val TraceTriggerStyle: Style = style {
-    shape(RoundedCornerShape(LensRadius.sm))
+    shape(ContinuousCornerShape(LensRadius.sm))
     padding(vertical = 4.dp)
     pressed { background { Lens.colors.tertiaryFill } }
 }
 
-private val ToolDetailShape = RoundedCornerShape(LensRadius.md)
+private val ToolDetailShape = ContinuousCornerShape(LensRadius.md)
 
 @Ui
 internal fun LensTraceStatusIcon(status: TraceStatus) {
     when (status) {
-        TraceStatus.Running ->
-            ActivityIndicator(size = 16.dp, color = Lens.colors.mutedForeground)
+        TraceStatus.Running -> ActivityIndicator(size = 16.dp, color = Lens.colors.mutedForeground)
         TraceStatus.Completed ->
             Icon(
                 symbol = Symbols.Rounded.Check,
@@ -176,7 +175,8 @@ public fun TraceRow(
 }
 
 /**
- * Lens-styled reasoning / thinking disclosure built on core's [ReasoningBlockBase] (`CHAT-V1.md` §3).
+ * Lens-styled reasoning / thinking disclosure built on core's [ReasoningBlockBase] (`CHAT-V1.md`
+ * §3).
  *
  * Displays shimmering `"Thinking"` with a spinning [ActivityIndicator] and no chevron until
  * reasoning tokens arrive, auto-opens to stream muted reasoning text inside a rounded
@@ -315,8 +315,7 @@ public fun ToolCallRow(
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = "Arguments",
-                            style =
-                                Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
+                            style = Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
                             color = Lens.colors.mutedForeground,
                         )
                         Text(
@@ -335,8 +334,7 @@ public fun ToolCallRow(
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
                             text = if (status == TraceStatus.Error) "Error" else "Result",
-                            style =
-                                Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
+                            style = Lens.typography.caption2.copy(fontWeight = FontWeight.SemiBold),
                             color =
                                 if (status == TraceStatus.Error) Lens.colors.destructive
                                 else Lens.colors.mutedForeground,

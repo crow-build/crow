@@ -13,11 +13,11 @@ import crow.ui.Alignment
 import crow.ui.Arrangement
 import crow.ui.Box
 import crow.ui.ContentScale
+import crow.ui.ContinuousCornerShape
 import crow.ui.FlowRow
 import crow.ui.Icon
 import crow.ui.Image
 import crow.ui.Modifier
-import crow.ui.RoundedCornerShape
 import crow.ui.background
 import crow.ui.clickable
 import crow.ui.clip
@@ -31,8 +31,8 @@ import java.io.File
 
 /**
  * The pictures sent with a message, above its bubble: one at its own shape, several as squares two
- * to a row. Tapping one opens it full screen. A picture whose file is gone (deleted from the raven's
- * workspace) keeps its place, so the conversation still makes sense.
+ * to a row. Tapping one opens it full screen. A picture whose file is gone (deleted from the
+ * raven's workspace) keeps its place, so the conversation still makes sense.
  */
 @Ui
 internal fun SentPhotos(@Once files: List<File>, @Once onOpen: (File) -> Unit) {
@@ -89,4 +89,4 @@ private val TILE = 116.dp
 private val GAP = 4.dp
 private val WIDEST = 236.dp
 private val TALLEST = 280.dp
-private val PhotoShape = RoundedCornerShape(LensRadius.md)
+private val PhotoShape = ContinuousCornerShape(LensRadius.md)
