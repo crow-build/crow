@@ -45,6 +45,8 @@ fun PhotoActions(
 - **`Modifier.minimumTouchTarget(48.dp)`:** Expands hit testing and TalkBack bounds centered on small controls without changing layout or visual size.
 - **`Modifier.consumeTouches()`:** Prevents touches on an overlay surface from reaching content behind it.
 
+A press stays with its button while the finger is on the button or beside it by no more than the touch slop. When the finger moves off, the pressed look goes away and letting go does nothing. Moving back restores the pressed look. In a list, drifting sideways does not lose the tap, while scrolling does.
+
 ## Track 1D and 2D drags
 
 - **[`Modifier.draggable`](/api/crow-ui/crow.ui/draggable.html):** Tracks single-axis pointer drags (`Orientation.Horizontal` or `Orientation.Vertical`) into a [`DraggableState`](/api/crow-ui/crow.ui/-draggable-state/index.html). Cross-axis gestures cooperate automatically (a horizontal `draggable` inside a vertical `LazyColumn` yields vertical motion to the list and locks horizontal motion once touch slop passes). Same-axis deltas flow through enclosing `NestedScrollConnection`s. Pass `startDragImmediately = true` for controls like sliders that should capture on touch-down while still yielding to perpendicular scrollers until slop.
@@ -137,6 +139,14 @@ fun SwipeCard(title: String, onArchive: () -> Unit) {
 ```
 
 By default, `anchoredDraggable` applies `state.offset` in the layer phase via `Modifier.graphicsLayer`, so dragging and settling trigger no relayout. On release, `settle` chooses the destination anchor from `positionalThreshold` and `velocityThreshold`, checks `confirmValueChange`, and springs to that anchor with the finger's release velocity.
+
+With `AnchoredDraggableState(elastic = true)`, a drag past the first or last anchor still moves the dragged content a little. It moves less and less the further the drag goes, and springs back on release. Any surrounding container that scrolls in the same direction gets the drag first. Without `elastic = true`, a drag stops at the last anchor. Sheets and swipe-to-dismiss rows are elastic.
+
+## Refresh with a pull
+
+`PullToRefreshBase(isRefreshing, onRefresh, indicator = { state -> ... }) { content }` wraps any vertical scroller and leaves drawing to `indicator`. The pull follows the finger at `dragMultiplier`, which is half the finger's movement by default, until `threshold` (80 dp). At `threshold`, the phone ticks and `state.distanceFraction` is 1. Past `threshold`, the pull holds back more and more. Pushing back before letting go cancels the refresh.
+
+With `pushesContent = true`, the content moves down with the pull and stays lower while refreshing. Scrolling while refreshing closes that gap first. `PullToRefreshBox` in Lens uses this behavior with a spinner that fills in. Material 3's version keeps the content in place and moves an indicator over it.
 
 ## Intercept descendant scroll with `NestedScrollConnection`
 

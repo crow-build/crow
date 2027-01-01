@@ -166,6 +166,9 @@ fun AnchoredMenuAndTooltip(onShare: () -> Unit) {
 ```
 
 - **[`PopupBase`](/api/crow-ui/crow.ui/-popup-base.html):** General anchored menus and popovers. Defaults to non-modal with `consumeOutsideTaps = true` and `dismissWhenAnchorHidden = true`.
+- **Menus:** Pass `OverlayProperties(modal = false, consumeOutsideTaps = true, paneKind = PaneKind.Menu)` to a popup so holding its anchor button opens it without lifting your finger; the same finger slides to an item and letting go picks it. Sliding also picks in a menu that is already open, unless the menu scrolls. An anchor with its own long click keeps it. `Menu` in Lens and `DropdownMenu` in Material 3 do this already.
+- **`coversAnchor = true`:** Places the popup in the anchor's position instead of beside it and hides the anchor while it is open, so a menu can grow out of its button.
+- **`SheetState.overhang`:** When you draw a sheet as a floating card, `SheetState.overhang` gives the number of pixels of the panel that hang below the window at a lower detent. Draw the card shorter by that amount.
 - **[`BalloonBase`](/api/crow-ui/crow.ui/-balloon-base.html):** Speech-bubble callout with a directional [`BalloonArrow`](/api/crow-ui/crow.ui/-balloon-arrow/index.html) whose tip tracks the anchor even when the body clamps. Style the unified body-and-arrow outline with `surface = { Modifier.balloonBackground(it, { bg }, { border }) }` or `surface = { Modifier.balloonGlass(it) }`.
 - **[`TooltipBase`](/api/crow-ui/crow.ui/-tooltip-base.html):** Pairs with [`tooltipState()`](/api/crow-ui/crow.ui/tooltip-state.html) and [`Modifier.tooltipTrigger(state)`](/api/crow-ui/crow.ui/tooltip-trigger.html). Long-press shows the tooltip with Android's accessibility-scaled timeout; hover and keyboard focus keep it visible until exit.
 

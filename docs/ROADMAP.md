@@ -14,6 +14,7 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 
 - Scrolling a Raven chat within 8.33 ms (the chat's own glass sits at the budget), card interaction p99 under 6 ms, card streaming's total p99, and the first tall block of a reply. Numbers so far: [APP-SCROLL.md](benchmarks/APP-SCROLL.md), [GENUI.md](benchmarks/GENUI.md), [STREAM.md](benchmarks/STREAM.md).
 - Glass: the slowest 1% of frames against HooshOne (14.3 ms against 14.0), and the runs where a late frame leaves the queue full (one in five here, [2026-12-27](benchmarks/glass-lab-sd695-2026-12-27/README.md)).
+- Measure the new motion on the phone: menus growing out of their button, `animateText`, `sharedBounds`, `ZoomTransition`, the floating sheet and the shrinking tab bar. Checked on the emulator only so far.
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).
 - Compiler output: app classes at or below 1.0× Compose (1.12× now, [E2.md](benchmarks/E2.md)), with a single `ThunkTable` (CC5 in [CORE-COMPLETION.md](proposal/CORE-COMPLETION.md)).

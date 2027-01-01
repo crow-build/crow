@@ -130,9 +130,94 @@ fun StepWizard(step: Int) {
 
 Use [`Crossfade`](/api/crow-ui/crow.ui/-crossfade.html) for an opacity-only swap.
 
+`blurReplace()` is a ready `ContentTransform` for content that changes in place, such as a label, badge, or status: `AnimatedContent(status, transitionSpec = { blurReplace() }) { Text(it) }`. The old content shrinks out of focus while the new content comes into focus, and the container goes to the new size. Use slide transitions when order matters. You can combine `blurIn` and `blurOut` with other transitions using `+`. Blur requires Android 12; below Android 12, the rest of the transition runs alone.
+
+### Text that changes with `Modifier.animateText`
+
+Add `Modifier.animateText(spring = TextChangeSpring, roll = TextRoll.Auto)` to a `Text` for values that change in place, such as numbers, prices, times, or short labels.
+
+Glyphs present in both the old and new text slide to their new positions. Other glyphs roll out and in with a slight blur. Digits match by place value, so changing `999` to `1,000` rolls the three existing digits and brings in a fourth. The width follows on the same spring.
+
+If the text changes mid-transition, the animation continues from its current position and speed, so a value that updates every frame stays readable. Screen readers get the new text immediately.
+
+`Modifier.animateText` applies to single-line, left-to-right text of up to 64 characters on Android 10 and newer. Anything else changes at once.
+
+```kotlin title="CartTotal.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun CartTotal() {
+    var total by signal(995)
+    Row(Modifier.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(48.dp)
+                .background(0xFF1F2937.toInt(), RoundedCornerShape(12.dp))
+                .clickable { if (total > 0) total -= 5 },
+        ) {
+            Text("-")
+        }
+        Text("$${total}", modifier = Modifier.animateText())
+        Box(
+            Modifier
+                .size(48.dp)
+                .background(0xFF1F2937.toInt(), RoundedCornerShape(12.dp))
+                .clickable { total += 5 },
+        ) {
+            Text("+")
+        }
+    }
+}
+```
+
 ### `Modifier.animateBounds`
 
 Attach [`Modifier.animateBounds`](/api/crow-ui/crow.ui/animate-bounds.html) to any node inside a `Column`, `Row`, `FlowRow`, or `LazyColumn` to animate layout coordinate changes in the hardware layer phase (`RenderNode` translation) without extra per-frame layout passes.
+
+### Move one element between two places with `Modifier.sharedBounds`
+
+Mark both versions of an element with the same key using `Modifier.sharedBounds(key, spring = SharedBoundsSpring)`. When one replaces the other on the same screen inside `if`, `when`, or `AnimatedContent`, the element moves from its old position, size, and corners to the new ones.
+
+Content scales evenly and crops, so text and pictures do not stretch. Inner parts can carry their own keys and travel separately. Reversing midway continues from the current position and speed. Touch input and screen readers see the new element at once.
+
+Between two routes, use `sharedElement`.
+
+```kotlin title="PlayerTransition.kt"
+import crow.runtime.Ui // hide
+import crow.signals.getValue // hide
+import crow.signals.setValue // hide
+import crow.signals.signal // hide
+import crow.ui.* // hide
+
+@Ui
+fun PlayerTransition() {
+    var expanded by signal(false)
+    if (expanded) {
+        Box(
+            Modifier
+                .sharedBounds("player")
+                .fillMaxWidth()
+                .height(320.dp)
+                .background(0xFF1F2937.toInt(), RoundedCornerShape(28.dp))
+                .clickable { expanded = false },
+        ) {
+            Text("Now playing")
+        }
+    } else {
+        Box(
+            Modifier
+                .sharedBounds("player")
+                .size(56.dp)
+                .background(0xFF1F2937.toInt(), RoundedCornerShape(14.dp))
+                .clickable { expanded = true },
+        ) {}
+    }
+}
+```
 
 ## Connect routes with shared elements and container transforms
 
@@ -166,6 +251,7 @@ fun AlbumTile(@Once id: String, title: String, @Once onOpen: () -> Unit) {
 
 - **[`Modifier.sharedElement(key)`](/api/crow-ui/crow.ui/shared-element.html):** Tag matching nodes on the source and destination screens with the same key (such as `"album-art-$id"`). `SlideNavTransition` flies matching elements between their measured bounds across the transition.
 - **[`Modifier.sharedContainer(key, cornerRadius)`](/api/crow-ui/crow.ui/shared-container.html):** Pair with [`ContainerTransformNavTransition`](/api/crow-ui/crow.ui/-container-transform-nav-transition/index.html) to morph a card or tile into the destination screen, interpolating corner radii to the display corners while scaling content. On pop and predictive back, the source bounds re-resolve live so scrolls or rotations still land back on the tile.
+- **`ZoomTransition`:** `ZoomTransition(...)` opens a screen out of the card or picture it belongs to and lets your finger pull it back in. Mark the card with `sharedElement(key)` or `sharedContainer(key)`; if the page shows the same item, mark it with the same key so it stays one picture the whole way. Create `val zoom = ZoomTransition(containerColor = background)` and put `NavHost(stack, transition = zoom) { ... }` inside `Box(Modifier.interactiveNavGesture(zoom))`. Pulling down from the top of the content or swiping back lifts the page so it follows your finger, and releasing sends it into the card or back to full size. Parameters are `sharedKey`, `spring`, `containerColor`, `scrimColor`, `coveredScale`, `gesture`, and `settle`.
 
 ## Sample a spring without a display
 
