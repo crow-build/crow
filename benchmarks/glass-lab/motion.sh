@@ -8,6 +8,13 @@ PKG=${PKG:-crow.bench.glasslab.crow}; DARK=${DARK:-false}
 WARM=${WARM:-4} # untraced repeats first: an install empties the shader cache; 0 measures that
 ALL=(menu popover alert sheet sheetdrag number symbol replace morph zoom tabs tabbar fling slider segmented switch pull rowswipe)
 [ $# -gt 0 ] && ALL=("$@")
+# GFX=true also records how much of the window each frame repaints (repaint.py). It slows frames down,
+# so never compare the speed of two builds with it.
+EXTRA= KB=16384
+if [ "${GFX:-false}" = true ]; then
+  KB=65536 SETTLE=${SETTLE:-2}
+  EXTRA='data_sources { config { name: \"linux.ftrace\" ftrace_config { atrace_categories: \"view\" atrace_categories: \"gfx\" atrace_apps: \"'$PKG'\" } } } '
+fi
 mkdir -p "$OUT"
 steps() { # page, then device commands: one "a" line per action
   case $1 in
@@ -41,7 +48,7 @@ for ((r = 1; r <= ROUNDS; r++)); do
     IFS=';' read -ra A <<<"$acts"
     { echo "front() { dumpsys window | grep mCurrentFocus | grep -q $PKG || { echo ABORT; [ -n \"\$P\" ] && kill \$P; exit 3; }; }"
       echo "w=0; while [ \$w -lt $WARM ]; do w=\$((w+1))"; for a in "${A[@]}"; do echo "front; input $a; sleep 0.6"; done; echo done
-      echo 'cfg="buffers { size_kb: 16384 fill_policy: RING_BUFFER } data_sources { config { name: \"android.surfaceflinger.frametimeline\" } } data_sources { config { name: \"linux.process_stats\" process_stats_config { scan_all_processes_on_start: true } } } duration_ms: 60000"'
+      echo 'cfg="buffers { size_kb: '"$KB"' fill_policy: RING_BUFFER } data_sources { config { name: \"android.surfaceflinger.frametimeline\" } } '"$EXTRA"'data_sources { config { name: \"linux.process_stats\" process_stats_config { scan_all_processes_on_start: true } } } duration_ms: 60000"'
       echo 'P=$(echo "$cfg" | perfetto -c - --txt --background -o /data/misc/perfetto-traces/motion.pftrace 2>/dev/null); sleep 0.4'
       echo "i=0; while [ \$i -lt $times ]; do i=\$((i+1))"
       n=0
