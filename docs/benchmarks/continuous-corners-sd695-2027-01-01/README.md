@@ -12,4 +12,4 @@ Mean per frame, both runs:
 | A tile opening into a page | 6.2, 6.7 ms | 7.2, 6.3 ms | 10.6, 11.2 ms | 12.9, 11.1 ms |
 | Sheet, dragged | median 7, 7 ms | 7, 8 ms | 10.9, 11.2 ms | 11.6, 12.2 ms |
 
-Scrolling costs the same. One of the two runs of the opening tile was slower, the other was not. Dragging a sheet took 0.4 to 1.3 ms longer per frame in both runs; the drags skipped as many refreshes as before.
+Scrolling costs the same. One of the two runs of the opening tile was slower, the other was not. Dragging a sheet took 0.4 to 1.3 ms longer per frame in both runs; the drags skipped as many refreshes as before. Why, and what came of it: [corner-quads-sd695-2027-01-01](../corner-quads-sd695-2027-01-01/README.md).
