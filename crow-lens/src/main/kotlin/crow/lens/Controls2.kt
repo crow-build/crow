@@ -143,11 +143,9 @@ public fun Slider(
                             val travel = (width - thumbRadius * 2f).coerceAtLeast(0f)
                             val f = fraction()
                             val rtl = isRtl
-                            val activeLeft =
-                                if (rtl) (width - thumbRadius - f * travel).coerceIn(0f, width)
-                                else 0f
-                            val activeRight =
-                                if (rtl) width else (thumbRadius + f * travel).coerceIn(0f, width)
+                            val edge = sliderFillEdge(f, width, thumbRadius)
+                            val activeLeft = if (rtl) width - edge else 0f
+                            val activeRight = if (rtl) width else edge
 
                             drawRoundRect(Lens.colors.fill, cornerRadius = radius)
                             if (activeRight > activeLeft) {
@@ -206,6 +204,18 @@ public fun Slider(
             }
         }
     }
+}
+
+/**
+ * Where a slider's fill ends, from its start, with the thumb at [fraction]: under the thumb's
+ * center, and running out to the track's ends with it. A held thumb is clear glass, so at the
+ * lowest value a fill up to its center would show through as if there were some.
+ */
+internal fun sliderFillEdge(fraction: Float, width: Float, thumbRadius: Float): Float {
+    val travel = (width - thumbRadius * 2f).coerceAtLeast(0f)
+    val before = fraction.coerceIn(0f, 1f) * travel
+    val after = travel - before
+    return before + minOf(before, thumbRadius) + thumbRadius - minOf(after, thumbRadius)
 }
 
 /** One thumb of a slider [width] px wide, at [fraction] of it. */
@@ -332,13 +342,10 @@ public fun RangeSlider(
                             val sf = startFraction().coerceIn(0f, 1f)
                             val ef = endFraction().coerceIn(sf, 1f)
                             val rtl = isRtl
-                            val activeLeft =
-                                if (rtl) (width - thumbRadius - ef * travel).coerceIn(0f, width)
-                                else (thumbRadius + sf * travel).coerceIn(0f, width)
-                            val activeRight =
-                                if (rtl)
-                                    (width - thumbRadius - sf * travel).coerceIn(activeLeft, width)
-                                else (thumbRadius + ef * travel).coerceIn(activeLeft, width)
+                            val startEdge = sliderFillEdge(sf, width, thumbRadius)
+                            val endEdge = sliderFillEdge(ef, width, thumbRadius)
+                            val activeLeft = if (rtl) width - endEdge else startEdge
+                            val activeRight = if (rtl) width - startEdge else endEdge
 
                             drawRoundRect(Lens.colors.fill, cornerRadius = radius)
                             if (activeRight > activeLeft) {

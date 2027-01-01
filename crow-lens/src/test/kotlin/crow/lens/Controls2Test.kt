@@ -416,4 +416,21 @@ class Controls2Test {
                 assertEquals("Medium", choice, "disabled RadioItem must not select")
             }
     }
+
+    @Test
+    fun aSlidersFillRunsOutAtItsEndsAndMeetsTheThumbBetweenThem() {
+        val width = 300f
+        val radius = 20f
+        assertEquals(0f, sliderFillEdge(0f, width, radius), "nothing shows through at the start")
+        assertEquals(width, sliderFillEdge(1f, width, radius), "the track is full at the end")
+        assertEquals(150f, sliderFillEdge(0.5f, width, radius), 0.01f)
+        var last = 0f
+        for (i in 1..100) {
+            val edge = sliderFillEdge(i / 100f, width, radius)
+            val center = radius + i / 100f * (width - 2 * radius)
+            assertTrue(edge > last, "at $i the fill went back")
+            assertTrue(kotlin.math.abs(edge - center) <= radius + 0.01f, "at $i it left the thumb")
+            last = edge
+        }
+    }
 }
