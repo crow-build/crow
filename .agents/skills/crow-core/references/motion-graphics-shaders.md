@@ -72,7 +72,7 @@ Box(Modifier.drawWithContent {
     drawRect(color = scrim)
 }) { ... }
 ```
-- `DrawScope` members: `canvas`, `width`, `height`, `density`, `centerX`, `centerY`, `Dp.toPx()`, `drawRect`, `strokeRect`, `drawRoundRect`, `drawCircle`, `drawOval`, `drawLine`, `drawArc`, `drawPath` (all overloaded for ARGB `Int` and `Brush`), `translate`, `rotate`, `scale`, `clipRect`.
+- `DrawScope` members: `canvas`, `width`, `height`, `density`, `centerX`, `centerY`, `Dp.toPx()`, `drawRect`, `strokeRect`, `drawRoundRect`, `drawCircle`, `drawOval`, `drawLine`, `drawArc`, `drawPath` (all overloaded for ARGB `Int` and `Brush`), `translate`, `rotate`, `scale`, `clipRect`. In anything that animates, prefer these over `canvas`: they tell Crow how far they draw, so only that part of the window is repainted. Drawing on `canvas` repaints all of it.
 - `DrawStyle` (`crow.ui`): top-level `crow.ui.Fill` and `crow.ui.Stroke(width, cap = StrokeCap.Butt|Round|Square, join = StrokeJoin.Miter|Round|Bevel)` (top-level types, not nested under `DrawStyle`).
 - At most one `drawWithContent` per node.
 
