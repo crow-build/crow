@@ -24,7 +24,7 @@ One AGSL pass after the blur, extending HooshOne's shader:
 - **Any shape** as an SDF: rounded rect with per-corner radii, capsule, circle, and Apple's **continuous corners** (squircle curvature), plus `ConcentricShape` (inner radius = outer radius − inset, computed from the container automatically, as Apple's concentric rectangles).
 - **Lens profile:** refraction height and amount with a convex (squircle) profile, optional dome, chromatic **dispersion**, a **Fresnel** edge lift, an inner shadow at the rim, and a soft outer shadow.
 - **Living light:** the specular highlight follows the device's tilt (rotation sensor, low-passed, off in battery saver) and the touch point, as on iOS.
-- **Vibrancy and tint:** saturation and contrast lift after the blur, tint as `regular`, `clear` or a color (`tinted(accent)`), and thickness from `ultraThin` to `thick` (frosted materials) on the same shader.
+- **Vibrancy and tint:** saturation and a lift of the dark parts after the blur (`GlassStyle.lift`, fitted to iOS 27.3's dark glass over nine grays and six colors: within 3 levels for chrome, 6 for panels), tint as `regular`, `clear` or a color (`tinted(accent)`), and thickness from `ultraThin` to `thick` (frosted materials) on the same shader.
 
 ### 2.3 Adaptive legibility
 Glass over a light photo and over dark text must stay readable without the designer choosing. The engine samples the backdrop's luminance under each surface at low resolution (a tiny RenderNode render to a 4×4 hardware buffer, only when what's beneath changed and at most a few times a second, with hysteresis), and publishes it as a signal: the glass's tint adapts, and **`LocalGlassContentColor` flips labels and icons between light and dark**, animated, as Apple's do.
