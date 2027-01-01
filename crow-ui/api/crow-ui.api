@@ -881,8 +881,9 @@ public final class crow/ui/DrawKt {
 
 public final class crow/ui/DrawPath {
 	public fun <init> ()V
-	public final fun addRoundRect (FFFFF)V
 	public final fun addRoundRect (FFFFFFFF)V
+	public final fun addRoundRect (FFFFFZ)V
+	public static synthetic fun addRoundRect$default (Lcrow/ui/DrawPath;FFFFFZILjava/lang/Object;)V
 	public final fun arcTo (FFFFFFZ)V
 	public static synthetic fun arcTo$default (Lcrow/ui/DrawPath;FFFFFFZILjava/lang/Object;)V
 	public final fun asAndroidPath ()Landroid/graphics/Path;
@@ -928,10 +929,10 @@ public class crow/ui/DrawScope {
 	public final fun drawRect (Lcrow/ui/Brush;FFFFLcrow/ui/DrawStyle;)V
 	public static synthetic fun drawRect$default (Lcrow/ui/DrawScope;IFFFFLcrow/ui/DrawStyle;ILjava/lang/Object;)V
 	public static synthetic fun drawRect$default (Lcrow/ui/DrawScope;Lcrow/ui/Brush;FFFFLcrow/ui/DrawStyle;ILjava/lang/Object;)V
-	public final fun drawRoundRect (IFFFFFLcrow/ui/DrawStyle;)V
-	public final fun drawRoundRect (Lcrow/ui/Brush;FFFFFLcrow/ui/DrawStyle;)V
-	public static synthetic fun drawRoundRect$default (Lcrow/ui/DrawScope;IFFFFFLcrow/ui/DrawStyle;ILjava/lang/Object;)V
-	public static synthetic fun drawRoundRect$default (Lcrow/ui/DrawScope;Lcrow/ui/Brush;FFFFFLcrow/ui/DrawStyle;ILjava/lang/Object;)V
+	public final fun drawRoundRect (IFFFFFLcrow/ui/DrawStyle;Z)V
+	public final fun drawRoundRect (Lcrow/ui/Brush;FFFFFLcrow/ui/DrawStyle;Z)V
+	public static synthetic fun drawRoundRect$default (Lcrow/ui/DrawScope;IFFFFFLcrow/ui/DrawStyle;ZILjava/lang/Object;)V
+	public static synthetic fun drawRoundRect$default (Lcrow/ui/DrawScope;Lcrow/ui/Brush;FFFFFLcrow/ui/DrawStyle;ZILjava/lang/Object;)V
 	public final fun getCanvas ()Landroid/graphics/Canvas;
 	public final fun getCenterX ()F
 	public final fun getCenterY ()F
@@ -1768,6 +1769,9 @@ public final class crow/ui/Modifier$Companion : crow/ui/Modifier {
 }
 
 public final class crow/ui/ModifierKt {
+	public static final fun ContinuousCornerShape-Hgqrx5k (FFFF)Lcrow/ui/Shape;
+	public static synthetic fun ContinuousCornerShape-Hgqrx5k$default (FFFFILjava/lang/Object;)Lcrow/ui/Shape;
+	public static final fun ContinuousCornerShape-nihZgGQ (F)Lcrow/ui/Shape;
 	public static final fun RoundedCornerShape-Hgqrx5k (FFFF)Lcrow/ui/Shape;
 	public static synthetic fun RoundedCornerShape-Hgqrx5k$default (FFFFILjava/lang/Object;)Lcrow/ui/Shape;
 	public static final fun RoundedCornerShape-nihZgGQ (F)Lcrow/ui/Shape;
@@ -2985,16 +2989,19 @@ public final class crow/ui/Shape$Rectangle : crow/ui/Shape {
 }
 
 public final class crow/ui/Shape$Rounded : crow/ui/Shape {
-	public fun <init> (FFFF)V
+	public fun <init> (FFFFZ)V
+	public synthetic fun <init> (FFFFZILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()F
 	public final fun component2 ()F
 	public final fun component3 ()F
 	public final fun component4 ()F
-	public final fun copy (FFFF)Lcrow/ui/Shape$Rounded;
-	public static synthetic fun copy$default (Lcrow/ui/Shape$Rounded;FFFFILjava/lang/Object;)Lcrow/ui/Shape$Rounded;
+	public final fun component5 ()Z
+	public final fun copy (FFFFZ)Lcrow/ui/Shape$Rounded;
+	public static synthetic fun copy$default (Lcrow/ui/Shape$Rounded;FFFFZILjava/lang/Object;)Lcrow/ui/Shape$Rounded;
 	public fun equals (Ljava/lang/Object;)Z
 	public final fun getBottomEnd ()F
 	public final fun getBottomStart ()F
+	public final fun getContinuous ()Z
 	public final fun getTopEnd ()F
 	public final fun getTopStart ()F
 	public fun hashCode ()I
@@ -4128,15 +4135,18 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun setBorder (FII)V
 	public static synthetic fun setBorder$default (Lcrow/ui/node/LNode;FIIILjava/lang/Object;)V
 	public final fun setBorderColor (I)V
-	public final fun setBorderRadii (FIFFFF)V
+	public final fun setBorderRadii (FIFFFFZ)V
+	public static synthetic fun setBorderRadii$default (Lcrow/ui/node/LNode;FIFFFFZILjava/lang/Object;)V
 	public final fun setChecked (I)V
 	public final fun setChildAlignBox (I)V
 	public final fun setChildAlignHorizontal (I)V
 	public final fun setChildAlignVertical (I)V
 	public final fun setClip (I)V
-	public final fun setClipRadii (FFFF)V
+	public final fun setClipRadii (FFFFZ)V
+	public static synthetic fun setClipRadii$default (Lcrow/ui/node/LNode;FFFFZILjava/lang/Object;)V
 	public final fun setContentDescription (Ljava/lang/String;)V
-	public final fun setCornerRadii (FFFF)V
+	public final fun setCornerRadii (FFFFZ)V
+	public static synthetic fun setCornerRadii$default (Lcrow/ui/node/LNode;FFFFZILjava/lang/Object;)V
 	public final fun setDormant (Z)V
 	public final fun setElevation (F)V
 	public final fun setFocusable (Z)V

@@ -1,6 +1,7 @@
 package crow.ui
 
 import android.graphics.Path
+import crow.ui.node.addContinuousRect
 
 public typealias PlatformPath = Path
 

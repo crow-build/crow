@@ -181,13 +181,14 @@ class GlassEdgeTest {
                 .drawPaint(Paint().apply { this.shader = shader })
             val card = Bitmap.createBitmap(300, 200, Bitmap.Config.ARGB_8888)
             val path = Path().apply { addContinuousRect(0f, 0f, 300f, 200f, 60f) }
+            Canvas(card).drawColor(Color.BLACK)
             Canvas(card).drawPath(path, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE })
-            // Along each row, how far apart the two edges are.
-            for (y in 0 until 60) {
+            // Along each row, how far apart the two edges are. The rows above run along the edge,
+            // where a hair's difference is many pixels wide; the corner is symmetric.
+            for (y in 16 until 95) {
                 val a = (0 until 100).sumOf { 255 - glass.gray(it, y) } / 255f
                 val b = (0 until 100).sumOf { 255 - card.gray(it, y) } / 255f
-                val allowed = if (y < 4) 4f else 0.8f // the first rows run along the edge
-                assertEquals(b, a, allowed, "row $y")
+                assertEquals(b, a, 0.4f, "row $y")
             }
         }
     }

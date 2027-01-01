@@ -7,6 +7,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PathMeasure
+import crow.runtime.LayoutDirection
 import crow.runtime.Ui
 import crow.ui.Box
 import crow.ui.ContinuousCornerShape
@@ -201,9 +202,20 @@ class ContinuousCornersTest {
     private val ink = 0xFF204060.toInt()
     private val shape = ContinuousCornerShape(40.dp)
 
-    private fun draw(name: String, content: @Ui () -> Unit): Bitmap {
+    private fun draw(
+        name: String,
+        direction: LayoutDirection = LayoutDirection.Ltr,
+        content: @Ui () -> Unit,
+    ): Bitmap {
         val file = File("build/continuous-corners/$name.png").apply { parentFile?.mkdirs() }
-        headless(widthDp = 120, heightDp = 120, density = 1f, content = content).use { app ->
+        headless(
+                widthDp = 120,
+                heightDp = 120,
+                density = 1f,
+                layoutDirection = direction,
+                content = content,
+            )
+            .use { app ->
             app.settle()
             app.png(file)
         }
@@ -287,6 +299,19 @@ class ContinuousCornersTest {
             reference(stroke = 4f),
             draw("border") { Page { Box(Modifier.size(120.dp).border(4.dp, ink, shape)) {} } },
         )
+    }
+
+    @Test
+    fun readingRightToLeftMirrorsThemAndKeepsTheCurve() {
+        val one = ContinuousCornerShape(topStart = 40.dp)
+        fun box(name: String, direction: LayoutDirection) =
+            draw(name, direction) { Page { Box(Modifier.size(120.dp).background(ink, one)) {} } }
+        val ltr = box("ltr", LayoutDirection.Ltr)
+        val rtl = box("rtl", LayoutDirection.Rtl)
+        for (y in 0 until 120) for (x in 0 until 120) {
+            val off = Color.red(ltr.getPixel(x, y)) - Color.red(rtl.getPixel(119 - x, y))
+            assertTrue(abs(off) <= 24, "$off at $x, $y")
+        }
     }
 
     @Test
