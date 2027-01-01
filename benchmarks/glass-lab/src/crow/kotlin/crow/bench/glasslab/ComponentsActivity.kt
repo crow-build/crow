@@ -164,9 +164,10 @@ class ComponentsActivity : Activity() {
         }
         host.setContent {
             LensTheme(dark = dark, accent = if (dark) 0xFF0091FF.toInt() else 0xFF0088FF.toInt()) {
+                // The page color of `plain`, "#F2F2F2" for example.
                 val over = intent.getStringExtra("over")?.let(android.graphics.Color::parseColor)
-                Box(Modifier.fillMaxSize().background(over ?: Lens.colors.background)) {
-                    LocalContentColor(derived { Lens.colors.label }) { Page(page) }
+                Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
+                    LocalContentColor(derived { Lens.colors.label }) { Page(page, over) }
                 }
             }
         }
@@ -174,13 +175,13 @@ class ComponentsActivity : Activity() {
 }
 
 @Ui
-private fun Page(@Once page: String) {
+private fun Page(@Once page: String, @Once over: Int?) {
     when (page) {
         "buttons" -> Buttons()
         "controls" -> Controls()
         "list" -> Lists()
         "glass" -> Glass()
-        "plain" -> Plain()
+        "plain" -> Plain(over ?: Lens.colors.groupedBackground)
         "sheet" -> Sheets()
         "fields" -> Fields()
         "motion" -> MotionPage()
@@ -408,7 +409,7 @@ private fun Glass() {
 
 /** Glass over nothing at all: all there is to see are its own edges. */
 @Ui
-private fun Plain() {
+private fun Plain(@Once over: Int) {
     var tab by signal(0)
     LensScaffold(
         topBar = {
@@ -434,7 +435,7 @@ private fun Plain() {
         },
     ) {
         Column(
-            Modifier.fillMaxSize(),
+            Modifier.fillMaxSize().background(over),
             verticalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterVertically),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -442,7 +443,8 @@ private fun Plain() {
             Pill("Regular", chrome)
             Pill("Clear", GlassStyle.Clear)
             Box(Modifier.size(280.dp, 160.dp).glass(chrome, RoundedCornerShape(32.dp)))
-            Box(Modifier.size(280.dp, 120.dp).glass(LensGlass.Panel, RoundedCornerShape(32.dp)))
+            val panel = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
+            Box(Modifier.size(280.dp, 120.dp).glass(panel, RoundedCornerShape(32.dp)))
         }
     }
 }
