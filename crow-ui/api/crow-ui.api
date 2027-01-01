@@ -731,17 +731,23 @@ public final class crow/ui/CompositingStrategy : java/lang/Enum {
 	public static fun values ()[Lcrow/ui/CompositingStrategy;
 }
 
-public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTransition {
-	public fun <init> ()V
+public final class crow/ui/ContainerTransformNavTransition : crow/runtime/NavTransition, crow/ui/GestureNavTransition {
 	public fun <init> (Lcrow/motion/Spring;Ljava/lang/Object;IIFF)V
 	public synthetic fun <init> (Lcrow/motion/Spring;Ljava/lang/Object;IIFFILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public fun animate (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLkotlin/jvm/functions/Function0;)V
 	public fun animateDepth (Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
 	public fun bindDepth (Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public fun getDrivenBy ()Lcrow/ui/NavGesture;
+	public fun getSettlesBy ()Lcrow/ui/SettlePolicy;
 	public fun getVisibleDepth ()I
 	public fun reset (Lcrow/runtime/UiRegion;)V
 	public fun seek (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLcrow/runtime/BackEvent;)V
 	public fun seekDepth (Lcrow/runtime/UiRegion;FZLcrow/runtime/BackEvent;)V
+}
+
+public final class crow/ui/ContainerTransformTransitionKt {
+	public static final fun ZoomTransition (Ljava/lang/Object;Lcrow/motion/Spring;IIFLcrow/ui/NavGesture;Lcrow/ui/SettlePolicy;)Lcrow/runtime/NavTransition;
+	public static synthetic fun ZoomTransition$default (Ljava/lang/Object;Lcrow/motion/Spring;IIFLcrow/ui/NavGesture;Lcrow/ui/SettlePolicy;ILjava/lang/Object;)Lcrow/runtime/NavTransition;
 }
 
 public final class crow/ui/ContentDrawScope : crow/ui/DrawScope {
@@ -3224,12 +3230,14 @@ public final class crow/ui/SpanStyle {
 	public fun toString ()Ljava/lang/String;
 }
 
-public final class crow/ui/SpatialNavTransition : crow/runtime/NavTransition {
+public final class crow/ui/SpatialNavTransition : crow/runtime/NavTransition, crow/ui/GestureNavTransition {
 	public fun animate (Lcrow/runtime/UiRegion;Lcrow/runtime/ScreenChange;ZLkotlin/jvm/functions/Function0;)V
 	public fun animateDepth (Lcrow/runtime/UiRegion;FFZLkotlin/jvm/functions/Function0;)V
 	public fun bindDepth (Lcrow/runtime/UiRegion;Lkotlin/jvm/functions/Function1;)V
+	public fun getDrivenBy ()Lcrow/ui/NavGesture;
 	public final fun getGesture ()Lcrow/ui/NavGesture;
 	public final fun getSettle ()Lcrow/ui/SettlePolicy;
+	public fun getSettlesBy ()Lcrow/ui/SettlePolicy;
 	public final fun getSpring ()Lcrow/motion/Spring;
 	public fun getVisibleDepth ()I
 	public fun reset (Lcrow/runtime/UiRegion;)V

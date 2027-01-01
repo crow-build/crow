@@ -16,6 +16,8 @@ import crow.signals.onCleanup
 import crow.signals.renderEffect
 import crow.signals.untrack
 import crow.ui.node.LNode
+import crow.ui.node.NodeAnimations
+import crow.ui.node.NodeMotion
 import crow.ui.node.PlatformCanvas
 import crow.ui.node.PlatformHost
 import crow.ui.node.addNestedScrollConnection
@@ -200,7 +202,13 @@ internal constructor(
     private val displayCornersProvider: () -> DisplayCorners,
     private val pose: LayerScope.(TransitionPose) -> Unit,
     private val sharedFollowsDrag: Boolean = false,
-) : NavTransition {
+) : NavTransition, GestureNavTransition {
+
+    override val drivenBy: NavGesture
+        get() = gesture
+
+    override val settlesBy: SettlePolicy
+        get() = settle
 
     init {
         require(visibleDepth >= 1) { "visibleDepth must be >= 1, was $visibleDepth" }
@@ -1341,10 +1349,10 @@ public fun Modifier.interactiveNavGesture(
     transition: NavTransition?,
     backDispatcher: BackDispatcher? = untrack { LocalBack.current },
 ): Modifier {
-    val spatial = transition as? SpatialNavTransition ?: return this
-    val drag = spatial.gesture as? NavGesture.Drag ?: return this
+    val driven = transition as? GestureNavTransition ?: return this
+    val drag = driven.drivenBy as? NavGesture.Drag ?: return this
     if (backDispatcher == null) return this
-    return InteractiveNavGestureModifier(this, drag, spatial.settle, backDispatcher)
+    return InteractiveNavGestureModifier(this, drag, driven.settlesBy, backDispatcher)
 }
 
 internal class InteractiveNavGestureModifier(
@@ -1361,6 +1369,13 @@ internal class InteractiveNavGestureModifier(
         var startY = 0f
         var dragPx = 0f
         var lastVelPx = 0f
+        // Across the drag's axis the finger is only watched: a page can follow it both ways.
+        var crossStart = 0f
+        var crossNow = 0f
+        fun crossTouch(): Float {
+            val host = env.host ?: return Float.NaN
+            return if (horizontal) host.lastTouchY else host.lastTouchX
+        }
 
         fun directionSign(): Float {
             val rev = if (gesture.reverseDirection) -1f else 1f
@@ -1401,8 +1416,11 @@ internal class InteractiveNavGestureModifier(
             val span = spanPx()
             val p = (dragPx / span).coerceIn(0f, 1f)
             val sign = directionSign()
-            val curX = if (horizontal) startX + dragPx * sign else startX
-            val curY = if (horizontal) startY else startY + dragPx * sign
+            val touch = crossTouch()
+            if (!touch.isNaN()) crossNow = touch
+            val cross = crossNow - crossStart
+            val curX = startX + if (horizontal) dragPx * sign else cross
+            val curY = startY + if (horizontal) cross else dragPx * sign
             backDispatcher.gestureProgress(
                 BackEvent(
                     progress = p,
@@ -1416,6 +1434,27 @@ internal class InteractiveNavGestureModifier(
                     velocityY = if (horizontal) 0f else lastVelPx * sign,
                 )
             )
+        }
+
+        // A finger that only moves across the axis makes no drag deltas.
+        val watchCross =
+            object : NodeMotion {
+                override fun tick(frameNanos: Long, timeScale: Float): Boolean {
+                    if (!active) return false
+                    val touch = crossTouch()
+                    if (!touch.isNaN() && touch != crossNow) emitProgress()
+                    return true
+                }
+
+                override fun finish() = Unit
+            }
+
+        fun begin() {
+            active = true
+            val touch = crossTouch()
+            crossStart = if (touch.isNaN()) 0f else touch
+            crossNow = crossStart
+            NodeAnimations.add(watchCross)
         }
 
         fun finishGesture(releaseVelocityPx: Float) {
@@ -1453,7 +1492,7 @@ internal class InteractiveNavGestureModifier(
                                 if (signed <= 0f) {
                                     0f
                                 } else if (backDispatcher.startGesture()) {
-                                    active = true
+                                    begin()
                                     dragPx = signed.coerceAtLeast(0f)
                                     emitProgress()
                                     rawDelta
@@ -1520,9 +1559,11 @@ internal class InteractiveNavGestureModifier(
                         if (!active) {
                             if (signed <= 0f) return Offset.Zero
                             if (!backDispatcher.startGesture()) return Offset.Zero
-                            active = true
-                            startX = node.measuredWidth * 0.5f
-                            startY = node.measuredHeight * 0.5f
+                            begin()
+                            val touchX = env.host?.lastTouchX ?: Float.NaN
+                            val touchY = env.host?.lastTouchY ?: Float.NaN
+                            startX = if (touchX.isNaN()) node.measuredWidth * 0.5f else touchX
+                            startY = if (touchY.isNaN()) node.measuredHeight * 0.5f else touchY
                             dragPx = 0f
                         }
                         dragPx = (dragPx + signed).coerceAtLeast(0f)

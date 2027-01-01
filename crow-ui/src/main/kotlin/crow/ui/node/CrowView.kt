@@ -1424,8 +1424,12 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     internal var activePointerCount: Int = 0
         private set
 
-    private var lastTouchX: Float = Float.NaN
-    private var lastTouchY: Float = Float.NaN
+    /** Where the finger is, or last was; NaN before the first touch. */
+    internal var lastTouchX: Float = Float.NaN
+        private set
+
+    internal var lastTouchY: Float = Float.NaN
+        private set
 
     internal fun isNodeCurrentlyTouched(target: LNode): Boolean {
         if (activePointerCount <= 0) return false

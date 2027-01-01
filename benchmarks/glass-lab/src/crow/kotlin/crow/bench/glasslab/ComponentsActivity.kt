@@ -28,12 +28,15 @@ import crow.lens.SwitchRow
 import crow.lens.TabBar
 import crow.lens.TabItem
 import crow.lens.ToolbarButton
+import crow.runtime.BackStack
+import crow.runtime.NavHost
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.setValue
 import crow.signals.signal
+import crow.signals.untrack
 import crow.symbols.Symbols
 import crow.symbols.rounded.Add
 import crow.symbols.rounded.ContentCopy
@@ -56,9 +59,11 @@ import crow.ui.Box
 import crow.ui.Brush
 import crow.ui.CircleShape
 import crow.ui.Column
+import crow.ui.Dp
 import crow.ui.GlassStyle
 import crow.ui.Icon
 import crow.ui.LazyColumn
+import crow.ui.LazyVerticalGrid
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.PaddingValues
@@ -68,6 +73,7 @@ import crow.ui.ScrollState
 import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.Text
+import crow.ui.ZoomTransition
 import crow.ui.anchor
 import crow.ui.animateText
 import crow.ui.background
@@ -80,11 +86,13 @@ import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.glass
 import crow.ui.height
+import crow.ui.interactiveNavGesture
 import crow.ui.node.AndroidScheduler
 import crow.ui.node.CrowView
 import crow.ui.padding
 import crow.ui.setContent
 import crow.ui.sharedBounds
+import crow.ui.sharedElement
 import crow.ui.size
 import crow.ui.sp
 import crow.ui.statusBarsPadding
@@ -126,6 +134,7 @@ private fun Page(@Once page: String) {
         "fields" -> Fields()
         "motion" -> MotionPage()
         "morph" -> MorphPage()
+        "zoom" -> ZoomPage()
         else -> Tabs()
     }
 }
@@ -444,3 +453,53 @@ private fun MorphPage() {
 }
 
 private val art = Brush.linearGradient(listOf(hue(4, 0.9f, 0.95f), hue(7, 0.9f, 0.6f)))
+
+/** A grid of albums, each opening out of its own cover. */
+@Ui
+private fun ZoomPage() {
+    val stack = BackStack(-1)
+    val zoom = ZoomTransition(containerColor = untrack { Lens.colors.background })
+    Box(Modifier.fillMaxSize().interactiveNavGesture(zoom)) {
+        NavHost(stack, transition = zoom) { album ->
+            if (album < 0) {
+                LazyVerticalGrid(
+                    (0 until 24).toList(),
+                    columns = 2,
+                    modifier = Modifier.fillMaxSize().background(Lens.colors.background),
+                    horizontalSpacing = 12.dp,
+                    verticalSpacing = 12.dp,
+                    contentPadding = PaddingValues(16.dp, 80.dp),
+                ) { i ->
+                    Cover(
+                        i,
+                        24.dp,
+                        Modifier.clickable { stack.push(i) }.sharedElement("album-$i").height(190.dp),
+                    )
+                }
+            } else {
+                Column(
+                    Modifier.fillMaxSize()
+                        .background(Lens.colors.background)
+                        .verticalScroll()
+                        .padding(top = 90.dp)
+                ) {
+                    Cover(album, 24.dp, Modifier.sharedElement("album-$album").height(400.dp))
+                    Text("Album $album", modifier = Modifier.padding(16.dp), style = Lens.typography.largeTitle)
+                    repeat(30) { Text("Details about it, line $it", modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) }
+                }
+            }
+        }
+    }
+}
+
+@Ui
+private fun Cover(@Once i: Int, @Once corner: Dp, @Once modifier: Modifier) {
+    Box(
+        modifier
+            .fillMaxWidth()
+            .background(Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))), RoundedCornerShape(corner)),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Album $i", color = 0xFFFFFFFF.toInt(), style = Lens.typography.headline)
+    }
+}
