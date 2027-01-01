@@ -354,6 +354,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        if (PartialRepaint.on) viewTreeObserver.addOnPreDrawListener(partialFrame)
         if (Reactivity.scheduler === Scheduler.Manual) AndroidScheduler.install()
         glassRegistry?.windowStateChanged()
         ChoreographerFrameClock.install(
@@ -374,6 +375,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     }
 
     override fun onDetachedFromWindow() {
+        if (PartialRepaint.on) viewTreeObserver.removeOnPreDrawListener(partialFrame)
         glassRegistry?.windowStateChanged()
         pressed = null // cancels a pending press and releases a shown one
         removeCallbacks(longPress)
@@ -766,7 +768,47 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     override fun invalidate() {
         drawRequested = true
         if (!layersOnly) rootDirty = true
+        if (PartialRepaint.on && canRepaintPartly()) {
+            partlyPending = true
+            // A frame without marking this view changed: Android then repaints only the bounds of
+            // the RenderNodes that did change.
+            parent.onDescendantInvalidated(this, this)
+            return
+        }
+        viewInvalidated = true
         super.invalidate()
+    }
+
+    private var partlyPending = false
+    private var viewInvalidated = false
+    private var hadOverlays = false
+    private val partialFrame =
+        android.view.ViewTreeObserver.OnPreDrawListener {
+            val partly = partlyPending && !viewInvalidated
+            partlyPending = false // first: what this frame's work asks for is the next frame's
+            if (partly) {
+                prepareFrame(hw = true)
+                recordRoot()
+                semanticWindowInstance?.onPostDrawFrame()
+                runAfterDrawHooks()
+            }
+            true
+        }
+
+    private fun canRepaintPartly(): Boolean {
+        if (android.os.Build.VERSION.SDK_INT < 29) return false
+        val rl = rootLayer ?: return false
+        return hasDrawnOnce &&
+            isAttachedToWindow &&
+            isHardwareAccelerated &&
+            parent != null &&
+            childCount == 0 &&
+            overlays.isEmpty() &&
+            !hadOverlays &&
+            splashController == null &&
+            rl.hasDisplayList() &&
+            rl.width == width &&
+            rl.height == height
     }
 
     override fun postInvalidateOnAnimation() {
@@ -998,42 +1040,16 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             RenderWarmup.appIsDrawing = true
         }
         val hw = canvas.isHardwareAccelerated
-        // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
-        if (hw) recordDirtyLayers()
-        val hookCount = beforeDraw.size
-        if (hookCount > 0) {
-            if (hookSnapshot.size < hookCount) hookSnapshot = arrayOfNulls(hookCount)
-            for (i in 0 until hookCount) hookSnapshot[i] = beforeDraw[i]
-            try {
-                for (i in 0 until hookCount) hookSnapshot[i]?.invoke()
-            } finally {
-                hookSnapshot.fill(null, 0, hookCount)
-            }
-        }
-        drawRequested = false
-        animationInvalidated = false
-        if (hw) recordDirtyLayers()
+        viewInvalidated = false
+        hadOverlays = overlays.isNotEmpty() || splashController != null
+        prepareFrame(hw)
         val node = root
         if (
             android.os.Build.VERSION.SDK_INT >= 29 &&
                 canvas.isHardwareAccelerated &&
                 childCount == 0
         ) {
-            val rl = rootLayer ?: android.graphics.RenderNode("crow-root").also { rootLayer = it }
-            if (rootDirty || !rl.hasDisplayList() || rl.width != width || rl.height != height) {
-                rootDirty =
-                    false // before recording: a node asking for another frame meanwhile sets it
-                // again
-                activeMountProbe?.onRootLayerRecorded()
-                rl.setPosition(0, 0, width, height)
-                val recording = rl.beginRecording()
-                try {
-                    node?.draw(recording, 0f, 0f)
-                } finally {
-                    rl.endRecording()
-                }
-            }
-            canvas.drawRenderNode(rl)
+            canvas.drawRenderNode(recordRoot())
         } else {
             node?.draw(canvas, 0f, 0f)
         }
@@ -1050,6 +1066,42 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         splashController?.draw(canvas)
         semanticWindowInstance?.onPostDrawFrame()
         runAfterDrawHooks()
+    }
+
+    @android.annotation.TargetApi(29)
+    private fun recordRoot(): android.graphics.RenderNode {
+        val rl = rootLayer ?: android.graphics.RenderNode("crow-root").also { rootLayer = it }
+        if (rootDirty || !rl.hasDisplayList() || rl.width != width || rl.height != height) {
+            rootDirty =
+                false // before recording: a node asking for another frame meanwhile sets it again
+            activeMountProbe?.onRootLayerRecorded()
+            rl.setPosition(0, 0, width, height)
+            val recording = rl.beginRecording()
+            try {
+                root?.draw(recording, 0f, 0f)
+            } finally {
+                rl.endRecording()
+            }
+        }
+        return rl
+    }
+
+    private fun prepareFrame(hw: Boolean) {
+        // Glass sees fresh content. Hooks can add/remove hooks, or dirty more layers.
+        if (hw) recordDirtyLayers()
+        val hookCount = beforeDraw.size
+        if (hookCount > 0) {
+            if (hookSnapshot.size < hookCount) hookSnapshot = arrayOfNulls(hookCount)
+            for (i in 0 until hookCount) hookSnapshot[i] = beforeDraw[i]
+            try {
+                for (i in 0 until hookCount) hookSnapshot[i]?.invoke()
+            } finally {
+                hookSnapshot.fill(null, 0, hookCount)
+            }
+        }
+        drawRequested = false
+        animationInvalidated = false
+        if (hw) recordDirtyLayers()
     }
 
     // --- Input: clicks, drags and flings ----------------------------------------------------
