@@ -3,6 +3,7 @@ package crow.bench.glasslab
 import android.app.Activity
 import android.os.Build
 import android.os.Bundle
+import android.view.Choreographer
 import android.view.KeyEvent
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
 import android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
@@ -69,6 +70,7 @@ import crow.runtime.Ui
 import crow.signals.currentCoroutineScope
 import crow.signals.derived
 import crow.signals.getValue
+import crow.signals.onCleanup
 import crow.signals.setValue
 import crow.signals.signal
 import crow.signals.untrack
@@ -103,8 +105,10 @@ import crow.ui.LazyVerticalGrid
 import crow.ui.LocalContentColor
 import crow.ui.Modifier
 import crow.ui.PaddingValues
+import crow.ui.RoundedCornerShape
 import crow.ui.Row
 import crow.ui.ScrollState
+import crow.ui.Shape
 import crow.ui.SheetDetent
 import crow.ui.SheetState
 import crow.ui.Text
@@ -120,6 +124,7 @@ import crow.ui.enableEdgeToEdge
 import crow.ui.fillMaxSize
 import crow.ui.fillMaxWidth
 import crow.ui.glass
+import crow.ui.graphicsLayer
 import crow.ui.height
 import crow.ui.interactiveNavGesture
 import crow.ui.node.AndroidScheduler
@@ -183,6 +188,9 @@ private fun Page(@Once page: String, @Once over: Int?) {
         "glass" -> Glass()
         "plain" -> Plain(over ?: Lens.colors.groupedBackground)
         "sheet" -> Sheets()
+        "corners" -> Corners(ContinuousCornerShape(12.dp)) // instructions.sh
+        "corners-tight" -> Corners(ContinuousCornerShape(16.dp)) // almost pills: no straight sides
+        "corners-round" -> Corners(RoundedCornerShape(12.dp))
         "fields" -> Fields()
         "motion" -> MotionPage()
         "morph" -> MorphPage()
@@ -196,6 +204,31 @@ private fun Page(@Once page: String, @Once over: Int?) {
 
 private fun hue(i: Int, s: Float, v: Float) =
     android.graphics.Color.HSVToColor(floatArrayOf((i % 12) * 30f, s, v))
+
+/** What corners cost to draw: 150 tiles, none re-recorded, all drawn again in every frame. */
+@Ui
+private fun Corners(@Once shape: Shape) {
+    var shift by signal(0f)
+    val frames =
+        object : Choreographer.FrameCallback {
+            override fun doFrame(frameTimeNanos: Long) {
+                shift = (frameTimeNanos / 8_000_000L % 40).toFloat()
+                Choreographer.getInstance().postFrameCallback(this)
+            }
+        }
+    Choreographer.getInstance().postFrameCallback(frames)
+    onCleanup { Choreographer.getInstance().removeFrameCallback(frames) }
+    Column(
+        Modifier.fillMaxSize().padding(top = 60.dp).graphicsLayer { translationX = shift },
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        for (row in 0 until 15) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            for (i in row until row + 10) Box(Modifier.size(34.dp).background(tile(i), shape))
+        }
+    }
+}
+
+private fun tile(i: Int) = Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f)))
 
 @Ui
 private fun Tracks(@Once padding: PaddingValues) {
@@ -213,7 +246,7 @@ private fun Tracks(@Once padding: PaddingValues) {
             Box(
                 Modifier.size(72.dp)
                     .background(
-                        Brush.linearGradient(listOf(hue(i, 0.8f, 0.95f), hue(i + 4, 0.9f, 0.7f))),
+                        tile(i),
                         ContinuousCornerShape(12.dp),
                     )
             )

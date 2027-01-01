@@ -584,7 +584,11 @@ srv.close()
 
     // 2. `crow daemon status --json` includes `javaHome`.
     let status_out = run_cli(&["daemon", "status", "--json"]);
-    assert!(status_out.status.success());
+    assert!(
+        status_out.status.success(),
+        "status failed: {}",
+        String::from_utf8_lossy(&status_out.stdout)
+    );
     let status_json = json::parse(String::from_utf8_lossy(&status_out.stdout).trim()).unwrap();
     assert_eq!(
         status_json.get("javaHome").and_then(JsonValue::as_str),
@@ -604,6 +608,55 @@ srv.close()
 
     // Cleanly stop the restarted fake daemon before removing temp dir.
     let _ = run_cli(&["daemon", "stop"]);
+    let _ = fs::remove_dir_all(&dir);
+}
+
+/// A daemon too busy to answer in time is still running; `status` and `doctor` must not call it
+/// stopped.
+#[test]
+fn status_waits_for_a_live_daemon_that_is_slow_to_answer() {
+    let dir = temp_dir("slow-status");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let doc = JsonObjectBuilder::new()
+        .int_field("protocolVersion", i64::from(PROTOCOL_VERSION))
+        .str_field("transport", "tcp")
+        .str_field("endpoint", listener.local_addr().unwrap().to_string())
+        .str_field("token", &"e".repeat(64))
+        .int_field("pid", i64::from(std::process::id()))
+        .build();
+    fs::write(discovery::daemon_json_path(&dir), doc.to_json_string()).unwrap();
+
+    // Detached: with a probe that gives up after one try, nobody makes the second connection.
+    thread::spawn(move || {
+        let (_unanswered, _) = listener.accept().unwrap();
+        let (mut conn, _) = listener.accept().unwrap();
+        let _ = protocol::read_frame(&mut conn).unwrap();
+        let hello = Frame {
+            channel_kind: CHANNEL_HELLO,
+            stream_id: 0,
+            payload: PROTOCOL_VERSION.to_be_bytes().to_vec(),
+        };
+        protocol::write_frame(&mut conn, &hello).unwrap();
+        let req = protocol::read_frame(&mut conn).unwrap();
+        let parsed = json::parse(std::str::from_utf8(&req.payload).unwrap()).unwrap();
+        let resp = JsonObjectBuilder::new()
+            .str_field("jsonrpc", "2.0")
+            .int_field("id", parsed.get("id").and_then(JsonValue::as_i64).unwrap())
+            .field("result", JsonObjectBuilder::new().bool_field("ok", true).build())
+            .build();
+        let pong = Frame {
+            channel_kind: CHANNEL_RPC,
+            stream_id: req.stream_id,
+            payload: resp.to_json_string().into_bytes(),
+        };
+        protocol::write_frame(&mut conn, &pong).unwrap();
+    });
+
+    let status = daemon::probe_status(&dir);
+    assert!(
+        matches!(status, daemon::DaemonStatus::Running { .. }),
+        "got: {status:?}"
+    );
     let _ = fs::remove_dir_all(&dir);
 }
 

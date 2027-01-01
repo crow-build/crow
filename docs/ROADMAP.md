@@ -16,7 +16,6 @@ Open work only, in order. When an item is done, delete it here; the changelog, t
 - Glass: the slowest 1% of frames against HooshOne (14.3 ms against 14.0), and the runs where a late frame leaves the queue full (one in five here, [2026-12-27](benchmarks/glass-lab-sd695-2026-12-27/README.md)).
 - Motion on the phone ([2027-01-01](benchmarks/motion-sd695-2027-01-01/README.md)): menus still skip about three refreshes each and a sheet about two as it opens. Tab switches are nearly clean since glass is drawn again only when needed ([2027-01-01](benchmarks/glass-frames-sd695-2027-01-01/README.md)). Still to do:
   - **Compile glass shaders before they are needed.** After an install, the first menus compile about 20 shader variants each, about 12 ms apiece, on the render thread.
-- Dragging a sheet with continuous corners takes about 1 ms more per frame than with circular ones ([2027-01-01](benchmarks/continuous-corners-sd695-2027-01-01/README.md)). Find out which shape on the page costs it.
 - A blurred box grows outward with hard edges. It should fade out softly.
 - Bidirectional and letter-spaced text still build a native `MeasuredText`; plain left-to-right text no longer does.
 - More devices: a second gate phone (Pixel 6a), an Android Go phone (cold start), and Firebase Test Lab (needs the founder's Firebase project).

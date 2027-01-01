@@ -133,7 +133,8 @@ impl From<ProtocolError> for DaemonError {
 /// Fast-path probe of `crow-daemon` status (never spawns a JVM).
 ///
 /// Reads `<crow_home>/daemon.json`, checks PID liveness, connects to the advertised socket,
-/// completes the `HELLO` handshake, and calls `daemon/ping`.
+/// completes the `HELLO` handshake, and calls `daemon/ping`. A live daemon that is slow to answer
+/// (a busy machine) gets a second, longer chance, so it isn't reported as stopped.
 pub fn probe_status(crow_home: &Path) -> DaemonStatus {
     let json_path = discovery::daemon_json_path(crow_home);
     let info = match discovery::read_daemon_info(&json_path) {
@@ -156,8 +157,14 @@ pub fn probe_status(crow_home: &Path) -> DaemonStatus {
         };
     }
 
-    let start = Instant::now();
-    match connect_and_ping(&info) {
+    let mut start = Instant::now();
+    let mut ping = connect_and_ping(&info);
+    if matches!(&ping, Err(ProtocolError::Io(e)) if matches!(e.kind(), io::ErrorKind::TimedOut | io::ErrorKind::WouldBlock))
+    {
+        start = Instant::now();
+        ping = connect_and_ping_within(&info, SLOW_HELLO_RETRY_TIMEOUT);
+    }
+    match ping {
         Ok(_) => DaemonStatus::Running {
             info,
             ping_ms: start.elapsed().as_millis() as u64,
@@ -170,7 +177,14 @@ pub fn probe_status(crow_home: &Path) -> DaemonStatus {
 
 /// Connects to `info`, performs `HELLO`, and executes `daemon/ping`.
 pub fn connect_and_ping(info: &DaemonInfo) -> Result<DaemonStream, ProtocolError> {
-    let mut stream = transport::connect_and_handshake(info, CONTROL_TIMEOUT)?;
+    connect_and_ping_within(info, CONTROL_TIMEOUT)
+}
+
+fn connect_and_ping_within(
+    info: &DaemonInfo,
+    timeout: Duration,
+) -> Result<DaemonStream, ProtocolError> {
+    let mut stream = transport::connect_and_handshake(info, timeout)?;
     let outcome = protocol::call_rpc(
         &mut stream,
         0,
