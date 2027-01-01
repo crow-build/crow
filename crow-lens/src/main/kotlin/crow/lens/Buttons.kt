@@ -212,7 +212,7 @@ public object LensGlass {
             rim = 0x66FFFFFF,
             fresnel = 0.12f,
             outline = 0x4F000000,
-            innerShadow = GlassShadow(elevation = 14.dp, color = 0x06000000),
+            innerShadow = GlassShadow(elevation = 14.dp, color = 0x04000000),
             shadow = GlassShadow(color = 0x0D000000),
             interactive = true,
         )

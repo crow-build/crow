@@ -2592,12 +2592,14 @@ uniform float hairline;
 uniform float flatDepth; // nothing of the edge reaches further in
 uniform float2 light;
 
-half3 edgeOn(half3 c, half3 backdrop, float2 n, float deep) {
+// How far down the shape lies that the shade is cast in: the light comes from above.
+float2 shadeDrop() { return float2(0.0, innerReach * 0.6); }
+
+// `deep` is how far in from the edge, `below` how far in from the edge of the dropped shape.
+half3 edgeOn(half3 c, half3 backdrop, float2 n, float deep, float below) {
     float facing = rimFacing(n);
     if (innerShade.a > 0.0) {
-        // The light comes from above, so the shade reaches further in from the top than from the
-        // bottom. Right under the lit rim there is none yet.
-        float below = deep + n.y * innerReach * 0.6;
+        // Right under the lit rim there is none yet.
         float open = 1.0 - facing * (1.0 - smoothstep(0.0, innerReach * 0.5, deep));
         float shade = open * (1.0 - smoothstep(innerReach * 0.3, innerReach, below));
         c = mix(c, innerShade.rgb, innerShade.a * half(shade));
@@ -2682,7 +2684,9 @@ half4 main(float2 coord) {
     float glow = touch.z * exp(-dot(dt, dt) / (touchRadius * touchRadius));
     float edge = clamp(1.0 + sd / (rimWidth * 6.0), 0.0, 1.0);
     c = c + half3(glow * (0.14 + 0.45 * edge));
-    c = edgeOn(c, backdrop, normal, -sd);
+    float below = -sd;
+    if (innerShade.a > 0.0) below = -field(coord - shadeDrop(), center).z;
+    c = edgeOn(c, backdrop, normal, -sd, below);
     // Clamped before premultiplying: vibrancy can push saturated colors below 0, highlights above 1.
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);
@@ -2856,7 +2860,9 @@ half4 main(float2 coord) {
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
     c = mix(half3(lum), c, half(saturation));
     c = mix(c, tint.rgb, tint.a);
-    c = edgeOn(c, backdrop, normal, -sd);
+    float below = -sd;
+    if (innerShade.a > 0.0) below = -sdgShape(coord - shadeDrop(), rect, radii, corner).z;
+    c = edgeOn(c, backdrop, normal, -sd, below);
     c = clamp(c, half3(0.0), half3(1.0));
     return half4(c * a, a) * half(coverage);
 }

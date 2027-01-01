@@ -66,7 +66,7 @@ class GlassEdgeTest {
         set("fresnel", 0.12f)
         set("rimColor", 1f, 1f, 1f, 0.4f)
         set("outline", 0f, 0f, 0f, 0.31f)
-        set("innerShade", 0f, 0f, 0f, 0.024f)
+        set("innerShade", 0f, 0f, 0f, 0.016f)
         set("innerReach", 42f)
         set("rimWidth", 3f)
         set("hairline", 1.5f)
@@ -135,7 +135,7 @@ class GlassEdgeTest {
     fun theShadeIsFaintAndFallsFromTheTop() {
         val out = button(gray = 255)
         val top = out.gray(70, 4 + 30)
-        assertTrue(top in 246..250, "iOS: 249, here $top")
+        assertEquals(249f, top.toFloat(), 1f, "as on iOS")
         assertTrue(out.gray(70, 136 - 30) > top + 2, "less from the bottom")
         for (y in 12 until 130) {
             val step = abs(out.gray(70, y) - out.gray(70, y + 1))
