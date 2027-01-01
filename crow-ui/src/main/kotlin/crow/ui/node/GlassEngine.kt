@@ -534,7 +534,51 @@ internal class GlassSurface(
         private set
 
     /** Whether this frame moved the shapes (what the tone sampler cares about). */
-    private var moved = false
+    internal var moved = false
+        private set
+
+    /** What the backdrop covers in the root (left, top, right, bottom). */
+    internal val backdropRegion = FloatArray(4)
+
+    /** Where a change of this glass or its shadow shows: what it covers and covered last frame. */
+    internal val changedRegion = FloatArray(4)
+    private val coveredRegion = FloatArray(4)
+    private var covers = false
+
+    /**
+     * Updates the regions, between a frame's [prepare] and [render]; false while it isn't drawn.
+     */
+    fun updateRegions(): Boolean {
+        val covered = covers
+        coveredRegion.copyInto(changedRegion)
+        covers = active && positionInRoot(rootScratch)
+        if (!covers) return false
+        val r = backdropRegion
+        r[0] = rootScratch[0] - margin
+        r[1] = rootScratch[1] - margin
+        r[2] = rootScratch[0] + node.measuredWidth + margin
+        r[3] = rootScratch[1] + node.measuredHeight + margin
+        val reach = shadowReach()
+        for (k in 0 until 4) {
+            coveredRegion[k] = if (k < 2) r[k] - reach else r[k] + reach
+            val now = coveredRegion[k]
+            val was = if (covered) changedRegion[k] else now
+            changedRegion[k] = if (k < 2) min(was, now) else max(was, now)
+        }
+        return true
+    }
+
+    /**
+     * How far the shadow reaches past the margin, at most (see [GlassEffects.setShadowUniforms]).
+     */
+    private fun shadowReach(): Float {
+        val spec = style.shadow ?: return 0f
+        // Android 12 has the platform's shadow, which falls by where the glass is in the window.
+        if (Build.VERSION.SDK_INT < 33) return Float.POSITIVE_INFINITY
+        return max(1f, spec.elevation.value * density * 1.4f) +
+            spec.elevation.value * density * 0.4f
+    }
+
     private var ownChanged = false
 
     /** Whether the last rendered frame moved the shapes (the tone is read once they rest). */
@@ -547,14 +591,25 @@ internal class GlassSurface(
      * effect and the shadow if they changed. When every sibling drawn into the backdrop is already
      * a hardware layer and only layers updated ([structGen] unchanged and the surface did not
      * move), HWUI picks up the updated layer display lists by reference without re-recording the
-     * backdrop. Returns whether what's beneath or the shapes changed.
+     * backdrop. None of that if nothing that changed [isSeen] through this glass. Returns whether
+     * what's beneath or the shapes changed.
      */
-    fun render(generation: Long, structGen: Long = generation): Boolean {
+    fun render(
+        generation: Long,
+        structGen: Long = generation,
+        isSeen: Boolean = true,
+    ): Boolean {
         if (!active) return false
         val shapesMoved = moved
         moved = false
         shapesMovedLast = shapesMoved
-        if (frostOnly) return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
+        if (frostOnly) {
+            recordedGeneration = -1L // whatever changes meanwhile isn't followed
+            return shapesMoved // drawn as frost: no backdrop, effect or shadow to keep
+        }
+        if (!isSeen && recordedGeneration >= 0L) {
+            recordedGeneration = generation
+        }
         val w = node.measuredWidth
         val h = node.measuredHeight
         var contentChanged = false
@@ -621,6 +676,11 @@ internal class GlassSurface(
         }
         return false
     }
+
+    /** Whether something that changed before this frame shows through the glass. */
+    internal var isSeen = true
+
+    internal var isInOverlay = false
 
     /** Whether the surface took part in the last frame (visible, attached and inside its host). */
     internal val isActive: Boolean
@@ -1955,6 +2015,10 @@ internal class GlassRegistry(private val host: CrowView) {
     private val light = GlassLight(host.context) { host.invalidateEffects() }
     private var sampler: GlassToneSampler? = null
 
+    private val changes = GlassChanges(host)
+    private var unplaced = -1L
+    private var mainUnplaced = -1L
+
     /** The surface taking the touch in progress, for its swell and highlight. */
     private var touched: GlassSurface? = null
     private val local = IntArray(2)
@@ -1969,6 +2033,7 @@ internal class GlassRegistry(private val host: CrowView) {
             hooked = true
             host.beforeDraw += ::frame
             host.glassTouches = this
+            host.glassChanges = changes
             windowStateChanged()
             if (Build.VERSION.SDK_INT >= 33) GlassShaders.prewarm()
         }
@@ -1982,6 +2047,7 @@ internal class GlassRegistry(private val host: CrowView) {
             hooked = false
             host.beforeDraw -= ::frame
             host.glassTouches = null
+            host.glassChanges = null
             windowStateChanged()
             sampler?.destroy()
             sampler = null
@@ -2020,19 +2086,57 @@ internal class GlassRegistry(private val host: CrowView) {
         val mainStruct = host.mainStructureGeneration
         val allStruct = host.structureGeneration
         GlassSurface.replayGeneration = allGen
+        findSeen()
         var changed = false
         for (i in surfaces.indices) {
             val s = surfaces[i]
-            val inOverlay = s.node.isInOverlayLayer(host)
-            val gen = if (inOverlay) allGen else mainGen
-            val structGen = if (inOverlay) allStruct else mainStruct
-            if (s.render(gen, structGen)) changed = true
+            val gen = if (s.isInOverlay) allGen else mainGen
+            val structGen = if (s.isInOverlay) allStruct else mainStruct
+            if (s.render(gen, structGen, s.isSeen)) changed = true
         }
         if (moving) host.requestEffectsFrame() else lastNanos = 0L
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
         if (changed && surfaces.any { it.wantsTone() }) {
             val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }
             s?.frameChanged(surfaces, surfaces.any { it.isActive && it.shapesMovedLast })
+        }
+    }
+
+    /** Works out through which glass something that changed shows ([GlassSurface.isSeen]). */
+    internal fun findSeen() {
+        changes.begin()
+        val isAnywhere = host.unplacedGeneration != unplaced
+        val isAnywhereInMain = host.mainUnplacedGeneration != mainUnplaced
+        unplaced = host.unplacedGeneration
+        mainUnplaced = host.mainUnplacedGeneration
+        for (i in surfaces.indices) {
+            val s = surfaces[i]
+            s.isInOverlay = s.node.isInOverlayLayer(host)
+            val isDrawn = s.updateRegions()
+            s.isSeen =
+                !isDrawn ||
+                    (if (s.isInOverlay) isAnywhere else isAnywhereInMain) ||
+                    changes.reach(s.node, s.backdropRegion)
+        }
+        changes.end()
+        // Glass over glass follows it, and what is over that follows both.
+        var isSettled = false
+        while (!isSettled) {
+            isSettled = true
+            for (lower in surfaces) {
+                if (!lower.isActive || !(lower.isSeen || lower.moved)) continue
+                for (upper in surfaces) {
+                    if (
+                        upper.isSeen ||
+                            upper === lower ||
+                            !GlassChanges.overlap(lower.changedRegion, 0, upper.backdropRegion) ||
+                            !lower.node.isBeneath(upper.node)
+                    )
+                        continue
+                    upper.isSeen = true
+                    isSettled = false
+                }
+            }
         }
     }
 

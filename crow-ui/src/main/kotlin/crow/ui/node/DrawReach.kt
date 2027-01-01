@@ -300,6 +300,11 @@ internal class LayerReach {
     /** Drawn there under a transform that isn't known here: any move counts as straying. */
     @JvmField var isLoose = false
 
+    /** Where it was drawn in its parent's box at [seenAt] (see [GlassChanges]). */
+    @JvmField val seen = FloatArray(4)
+
+    @JvmField var seenAt = GlassChanges.NEVER
+
     /** Counted in the parent's [strays]. */
     @JvmField var isStray = false
 
@@ -595,13 +600,66 @@ internal fun LNode.layerMoved() {
 
 /** Where the layer, its blur and its shadow are drawn in the recording that draws it. */
 private fun LNode.drawnBounds(e: NodeExt, r: LayerReach, out: FloatArray) {
+    ownBounds(r, out)
+    throughLayer(e, r.x, r.y, out)
+}
+
+/** What this node's layer holds, around its box. */
+private fun LNode.ownBounds(r: LayerReach, out: FloatArray) {
     // Without the pixel to spare, or each layer around another would need one more.
-    var l = -max(0, r.left - LayerReach.SPARE).toFloat()
-    var t = -max(0, r.top - LayerReach.SPARE).toFloat()
-    var right = (measuredWidth + max(0, r.right - LayerReach.SPARE)).toFloat()
-    var b = (measuredHeight + max(0, r.bottom - LayerReach.SPARE)).toFloat()
-    var dx = r.x
-    var dy = r.y
+    out[0] = -max(0, r.left - LayerReach.SPARE).toFloat()
+    out[1] = -max(0, r.top - LayerReach.SPARE).toFloat()
+    out[2] = (measuredWidth + max(0, r.right - LayerReach.SPARE)).toFloat()
+    out[3] = (measuredHeight + max(0, r.bottom - LayerReach.SPARE)).toFloat()
+}
+
+/**
+ * Where this layer, its blur and its shadow are drawn in its parent's box, or false if nobody
+ * knows.
+ */
+internal fun LNode.boundsInParent(e: NodeExt, r: LayerReach, out: FloatArray): Boolean {
+    if (!r.isBounded(e)) return false
+    ownBounds(r, out)
+    return toParent(out)
+}
+
+/** Maps [bounds] from [node]'s box to the root's; false if something on the way is unknown. */
+internal fun mapToRoot(node: LNode?, bounds: FloatArray): Boolean {
+    var n = node ?: return false
+    while (true) {
+        // The app's own drawing around the content, or a stretched list, can put it anywhere.
+        if (n.extOrNull?.drawWithContent != null || n.isOverscrollStretched) return false
+        if (!n.toParent(bounds)) return false
+        n = n.parent ?: return n.host != null
+    }
+}
+
+private fun LNode.toParent(bounds: FloatArray): Boolean {
+    var px = x.toFloat()
+    var py = y.toFloat()
+    parent?.let {
+        if (it.offsetsChildrenX) px -= it.childScrollOffsetX
+        if (it.offsetsChildrenY) py -= it.scrollY
+    }
+    val e = extOrNull
+    if (e != null) throughLayer(e, px, py, bounds)
+    else {
+        bounds[0] += px
+        bounds[1] += py
+        bounds[2] += px
+        bounds[3] += py
+    }
+    return !(bounds[0] + bounds[1] + bounds[2] + bounds[3]).isNaN()
+}
+
+/** Maps [bounds] from this node's box to where its layer, drawn at ([x], [y]), puts them. */
+private fun LNode.throughLayer(e: NodeExt, x: Float, y: Float, bounds: FloatArray) {
+    var l = bounds[0]
+    var t = bounds[1]
+    var right = bounds[2]
+    var b = bounds[3]
+    var dx = x
+    var dy = y
     var spare = 0f // none when it's upright: a child flush with its parent's edge is inside it
     if (e.hasLayerProps) {
         dx += e.layerTx + e.boundsTx + e.placeDx
@@ -634,10 +692,10 @@ private fun LNode.drawnBounds(e: NodeExt, r: LayerReach, out: FloatArray) {
         dy += py
     }
     spare += spill(e)
-    out[0] = l + dx - spare
-    out[1] = t + dy - spare
-    out[2] = right + dx + spare
-    out[3] = b + dy + spare
+    bounds[0] = l + dx - spare
+    bounds[1] = t + dy - spare
+    bounds[2] = right + dx + spare
+    bounds[3] = b + dy + spare
 }
 
 private val boundsScratch = FloatArray(4)
