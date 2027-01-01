@@ -45,7 +45,8 @@ for s in "${ALL[@]}"; do
     # Asks every view to redraw, as a change of this developer option does.
     echo 'full() { for v in true false; do setprop debug.layout $v; service call activity 1599295570 >/dev/null; sleep 0.25; done; }'
     echo "mkdir -p /data/local/tmp/stale; cd /data/local/tmp/stale; rm -f *; front"
-    [ -n "$before" ] && echo "input $before; sleep 1.5"
+    # The clock counts frames, so a slower build needs longer until all is at rest.
+    [ -n "$before" ] && echo "input $before; sleep 4"
     echo "input keyevent 132; front; input $act; sleep 0.3"
     echo "i=0; while [ \$i -lt $STOPS ]; do i=\$((i+1)); input keyevent 131; sleep 0.4; still \$i-part.raw; full; screencap \$i-full.raw; done; echo ok"
   } | adb -s "$S" shell sh | grep -q ok || { echo "$s: the test app left the front, stopped" >&2; exit 1; }

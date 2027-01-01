@@ -25,7 +25,7 @@ The share comes from a separate traced run of the new build. Before, it was 100%
 ## What it does not do
 
 - **Skipped refreshes did not measurably change.** One recorded round per run is too few to see it: the same build differs by more between its two runs (menus 0.8 and 3.4 per action on the new build, 3.6 and 2.1 on the old).
-- **Tabs and sheets gain nothing** here, and tab switches have slightly more frames over 8 ms. This page first said that nearly the whole window moves. That was wrong: in a tab switch only the pill and the icons do, but the glass of both bars was drawn again for it on every frame, and Android repaints everything between the two. Fixed since.
+- **Tabs and sheets gain nothing** here, and tab switches have slightly more frames over 8 ms. This page first said that nearly the whole window moves. That was wrong: in a tab switch only the pill and the icons do, but the glass of both bars was drawn again for it on every frame, and Android repaints everything between the two. [Fixed since](../glass-frames-sd695-2027-01-01/README.md).
 - **Repainting almost everything costs more than repainting everything**: the GPU has to load the old picture first. With every layer clipped, tab switches went from 6.2 and 6.7 to 6.8 and 6.9 ms. So a layer over half the window is left as it was.
 - List flings and the zoom transition, measured to look for harm, showed none. The zoom's two new runs are 5.6 and 7.0 ms against 6.6 and 6.8, too far apart to claim a gain.
 
