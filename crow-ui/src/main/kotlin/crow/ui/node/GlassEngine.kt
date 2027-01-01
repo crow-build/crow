@@ -267,11 +267,9 @@ internal class GlassSurface(
 
     /**
      * The tones to sample around this surface: its own, or its members' (a member's region is its
-     * shape), each with its rectangle in the host's coordinates and the tint drawn over it.
+     * shape), each with its rectangle in the host's coordinates.
      */
-    inline fun forEachToneRect(
-        block: (crow.ui.GlassTone, Float, Float, Float, Float, Int) -> Unit
-    ) {
+    inline fun forEachToneRect(block: (crow.ui.GlassTone, Float, Float, Float, Float) -> Unit) {
         if (!positionInRoot(rootScratch)) return
         val x = rootScratch[0]
         val y = rootScratch[1]
@@ -283,7 +281,6 @@ internal class GlassSurface(
                 y + node.glassTop,
                 x + node.glassRight,
                 y + node.glassBottom,
-                style.tint,
             )
         }
         if (!isGroup) return
@@ -292,7 +289,7 @@ internal class GlassSurface(
             if (s.ghost) continue
             val l = x + s.x.value - margin
             val tp = y + s.y.value - margin
-            block(mt, l, tp, l + s.w.value, tp + s.h.value, style.tint)
+            block(mt, l, tp, l + s.w.value, tp + s.h.value)
         }
     }
 
@@ -1915,9 +1912,16 @@ internal object GlassEffects {
         )
     }
 
-    /** Vibrancy alone (Android 12, where there's no lens shader). */
+    /**
+     * Vibrancy alone (Android 12, where there's no lens shader). A matrix can't lift dark parts
+     * more than bright ones, so everything gets the lift of a middle gray.
+     */
     fun vibrancy(style: GlassStyle): RenderEffect {
         val s = ColorMatrix().apply { setSaturation(style.saturation) }
+        if (style.lift != 0f) {
+            val k = 1f + style.lift * 0.5f
+            s.postConcat(ColorMatrix().apply { setScale(k, k, k, 1f) })
+        }
         return RenderEffect.createColorFilterEffect(ColorMatrixColorFilter(s))
     }
 
@@ -2059,6 +2063,7 @@ internal object GlassEffects {
         rs.setFloatUniform("depth", style.depth)
         rs.setFloatUniform("dispersion", style.dispersion)
         rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("lift", style.lift)
         rs.setColorUniform("tint", style.tint)
         // What shows where nothing was drawn beneath: the style's frost, translucent.
         rs.setColorUniform(
@@ -2096,6 +2101,7 @@ internal object GlassEffects {
         )
         rs.setFloatUniform("depth", style.depth)
         rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("lift", style.lift)
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform(
             "frost",
@@ -2149,6 +2155,7 @@ internal object GlassEffects {
         rs.setFloatUniform("amount", style.refractionAmount.value * density)
         rs.setFloatUniform("dispersion", style.dispersion)
         rs.setFloatUniform("saturation", style.saturation)
+        rs.setFloatUniform("lift", style.lift)
         rs.setFloatUniform("fresnel", style.fresnel)
         rs.setColorUniform("tint", style.tint)
         rs.setColorUniform("rimColor", style.rim)
@@ -2632,6 +2639,7 @@ uniform float refractionAmount;
 uniform float depth;
 uniform float dispersion;
 uniform float saturation;
+uniform float lift;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 frost;
 uniform float3 touch;
@@ -2651,7 +2659,7 @@ half4 main(float2 coord) {
         half a = s.a + frost.a * (1.0 - s.a);
         half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
         half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
-        c = mix(half3(lum), c, half(saturation));
+        c = mix(half3(lum), c, half(saturation)) * half(1.0 + lift * (1.0 - lum));
         c = mix(c, tint.rgb, tint.a);
         c = clamp(c, half3(0.0), half3(1.0));
         return half4(c * a, a);
@@ -2682,7 +2690,7 @@ half4 main(float2 coord) {
     half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
     half3 backdrop = c;
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
-    c = mix(half3(lum), c, half(saturation));
+    c = mix(half3(lum), c, half(saturation)) * half(1.0 + lift * (1.0 - lum));
     c = mix(c, tint.rgb, tint.a);
     // The finger's highlight: a soft glow inside, brightest near the touch, stronger at the rim.
     float2 dt = coord - touch.xy;
@@ -2748,6 +2756,7 @@ uniform float band;
 uniform float amount;
 uniform float dispersion;
 uniform float saturation;
+uniform float lift;
 uniform float fresnel;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 rimColor;
@@ -2789,7 +2798,7 @@ half4 main(float2 coord) {
     half3 c = s.rgb / max(s.a, 0.0001);
     half3 backdrop = c;
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
-    c = mix(half3(lum), c, half(saturation));
+    c = mix(half3(lum), c, half(saturation)) * half(1.0 + lift * (1.0 - lum));
     c = mix(c, tint.rgb, tint.a);
     if (innerShade.a > 0.0) {
         // The light comes from above: the glass's own edge shades it from the top, softly.
@@ -2825,6 +2834,7 @@ uniform float refractionHeight;
 uniform float refractionAmount;
 uniform float depth;
 uniform float saturation;
+uniform float lift;
 layout(color) uniform half4 tint;
 layout(color) uniform half4 frost;
 
@@ -2839,7 +2849,7 @@ half4 main(float2 coord) {
         half a = s.a + frost.a * (1.0 - s.a);
         half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
         half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
-        c = mix(half3(lum), c, half(saturation));
+        c = mix(half3(lum), c, half(saturation)) * half(1.0 + lift * (1.0 - lum));
         c = mix(c, tint.rgb, tint.a);
         c = clamp(c, half3(0.0), half3(1.0));
         return half4(c * a, a);
@@ -2863,7 +2873,7 @@ half4 main(float2 coord) {
     half3 c = (s.rgb + frost.rgb * frost.a * (1.0 - s.a)) / max(a, 0.0001);
     half3 backdrop = c;
     half lum = dot(c, half3(0.2126, 0.7152, 0.0722));
-    c = mix(half3(lum), c, half(saturation));
+    c = mix(half3(lum), c, half(saturation)) * half(1.0 + lift * (1.0 - lum));
     c = mix(c, tint.rgb, tint.a);
     float below = -sd;
     if (innerShade.a > 0.0) below = -sdgShape(coord - shadeDrop(), rect, radii, corner).z;
@@ -2970,7 +2980,7 @@ internal class GlassToneSampler(
     private val loc = IntArray(2)
     private var pixels = IntArray(0) // the worker's scratch copy of the bitmap
 
-    /** One tone to measure: its ring in the scaled copy's pixels, and the glass's tint over it. */
+    /** One tone to measure: its ring in the scaled copy's pixels, and the glass over it. */
     private class Request(
         val tone: crow.ui.GlassTone,
         val l: Int,
@@ -2981,7 +2991,7 @@ internal class GlassToneSampler(
         val it: Int,
         val ir: Int,
         val ib: Int,
-        val tint: Int,
+        val style: GlassStyle,
     )
 
     // Samples what the last changed frame left, once the pacer allows (no redraw needed).
@@ -3040,7 +3050,7 @@ internal class GlassToneSampler(
         host.getLocationInWindow(loc)
         val ring = RING_DP * host.resources.displayMetrics.density
         val requests = ArrayList<Request>()
-        for (s in surfaces) s.forEachToneRect { tone, l, t, r, b, tint ->
+        for (s in surfaces) s.forEachToneRect { tone, l, t, r, b ->
             val x0 = loc[0] + l
             val y0 = loc[1] + t
             val x1 = loc[0] + r
@@ -3056,7 +3066,7 @@ internal class GlassToneSampler(
                     (y0 / SCALE).toInt(),
                     (x1 / SCALE).toInt(),
                     (y1 / SCALE).toInt(),
-                    tint,
+                    s.style,
                 )
         }
         if (requests.isEmpty()) return
@@ -3104,8 +3114,7 @@ internal class GlassToneSampler(
                 n++
             }
             val around = if (n > 0) sum / n else 0.5f
-            val a = (q.tint ushr 24) / 255f
-            values[i] = around * (1f - a) + luminance(q.tint) * a // the glass as it looks
+            values[i] = seenThrough(q.style, around)
         }
         main.post {
             if (destroyed) return@post
@@ -3119,10 +3128,6 @@ internal class GlassToneSampler(
         thread
             .quitSafely() // a copy in flight finishes on the worker first; its results are dropped
     }
-
-    private fun luminance(c: Int): Float =
-        (0.2126f * (c shr 16 and 0xFF) + 0.7152f * (c shr 8 and 0xFF) + 0.0722f * (c and 0xFF)) /
-            255f
 
     private companion object {
         const val SCALE = 8
@@ -3143,4 +3148,14 @@ internal class GlassToneSampler(
         fun create(host: CrowView): GlassToneSampler? =
             windowOf(host)?.let { GlassToneSampler(host, it) }
     }
+}
+
+private fun luminance(c: Int): Float =
+    (0.2126f * (c shr 16 and 0xFF) + 0.7152f * (c shr 8 and 0xFF) + 0.0722f * (c and 0xFF)) / 255f
+
+/** How light glass of [style] looks over a page of luminance [beneath] (both 0 to 1). */
+internal fun seenThrough(style: GlassStyle, beneath: Float): Float {
+    val a = (style.tint ushr 24) / 255f
+    val lifted = beneath * (1f + style.lift * (1f - beneath))
+    return (lifted * (1f - a) + luminance(style.tint) * a).coerceIn(0f, 1f)
 }

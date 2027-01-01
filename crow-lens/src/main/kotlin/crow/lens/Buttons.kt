@@ -217,9 +217,18 @@ public object LensGlass {
             interactive = true,
         )
 
-    /** [Chrome] for dark themes: smoked instead of milky, so white labels stay legible on it. */
+    /**
+     * [Chrome] for dark themes: smoked instead of milky, so white labels stay legible on it. Shows
+     * every gray and color beneath as iOS 27's dark toolbar buttons do.
+     */
     public val ChromeDark: GlassStyle =
-        Chrome.copy(tint = 0x6B696969, outline = 0, innerShadow = null)
+        Chrome.copy(
+            saturation = 1.38f,
+            tint = 0x64525252,
+            lift = 0.6f,
+            outline = 0,
+            innerShadow = null,
+        )
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle = Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
@@ -247,11 +256,15 @@ public object LensGlass {
             shadow = PanelShadow,
         )
 
-    /** [Panel] for dark themes: smoked glass with a dark fallback frost. */
+    /**
+     * [Panel] for dark themes, after iOS 27's popovers: smoked glass that stays darker than
+     * [ChromeDark] over bright pages, with a dark fallback frost.
+     */
     public val PanelDark: GlassStyle =
         Panel.copy(
-            saturation = 1.6f,
-            tint = 0xC71E1E20.toInt(),
+            saturation = 1.42f,
+            tint = 0xA0323232.toInt(),
+            lift = 1.48f,
             rim = 0x40FFFFFF,
             outline = 0x1FFFFFFF,
             innerShadow = null,

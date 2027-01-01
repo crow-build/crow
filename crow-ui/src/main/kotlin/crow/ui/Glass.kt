@@ -114,6 +114,13 @@ public data class GlassStyle(
      * [GlassShadow.elevation] is how far in it reaches. Android 13+.
      */
     val innerShadow: GlassShadow? = null,
+    /**
+     * Brightens what's beneath before [tint] goes over it: black by this much more (0.6 is 60 %),
+     * lighter parts by less and white not at all, every color keeping its hue. Smoked glass needs
+     * it to stay close to black over a black page and still let a picture through: a tint alone
+     * grays the black as much as it dims the picture. 0 for none.
+     */
+    val lift: Float = 0f,
 ) {
     /** Built-in [GlassStyle] presets. */
     public companion object {
