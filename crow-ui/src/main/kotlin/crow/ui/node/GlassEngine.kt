@@ -139,15 +139,37 @@ internal class GlassSurface(
     private var morphed = false
     private var morphX = 1f
     private var morphY = 1f
+    private var morphDx = 0f
+    private var morphDy = 0f
+    private var morphRadius = Float.NaN
     private var morphDirty = false
 
-    /** Scales the shape about its center; returns whether that needs a frame. */
-    fun morphTo(scaleX: Float, scaleY: Float): Boolean {
-        val changed = !morphed || morphX != scaleX || morphY != scaleY
+    /** Scales the shape about its center, then moves it; returns whether that needs a frame. */
+    fun morphTo(
+        scaleX: Float,
+        scaleY: Float,
+        dx: Float = 0f,
+        dy: Float = 0f,
+        radius: Float = Float.NaN,
+    ): Boolean {
+        val changed =
+            !morphed ||
+                morphX != scaleX ||
+                morphY != scaleY ||
+                morphDx != dx ||
+                morphDy != dy ||
+                morphRadius.toRawBits() != radius.toRawBits()
         morphed = true
         morphX = scaleX
         morphY = scaleY
-        if (changed) (if (drawnByGroup) group else this)?.morphDirty = true
+        morphDx = dx
+        morphDy = dy
+        morphRadius = radius
+        if (changed) {
+            (if (drawnByGroup) group else this)?.morphDirty = true
+            // Before Android 12 (and in software) the shape is drawn in the node's own recording.
+            if (Build.VERSION.SDK_INT < 31) node.invalidateDraw()
+        }
         return changed
     }
 
@@ -160,7 +182,10 @@ internal class GlassSurface(
     private fun morphRoom(): Int {
         if (!morphed) return 0
         val past =
-            max(node.measuredWidth * (morphX - 1f), node.measuredHeight * (morphY - 1f)) / 2f
+            max(
+                node.measuredWidth * (morphX - 1f) / 2f + abs(morphDx),
+                node.measuredHeight * (morphY - 1f) / 2f + abs(morphDy),
+            )
         val step = MORPH_STEP * density
         // One step from the start: most morphs stay within it.
         val room = (ceil(max(1f, past / step)) * step).toInt()
@@ -490,6 +515,8 @@ internal class GlassSurface(
             effectDirty = true
             shadowsDirty = true
             moved = true
+            // Android 12 draws the tint and the rim in the node's own recording.
+            if (Build.VERSION.SDK_INT < 33) node.invalidateDraw()
         }
         if (glowMoving) effectDirty = true
         return shapeMoving || glowMoving
@@ -659,6 +686,13 @@ internal class GlassSurface(
                 val mt = mn.glassTop.toFloat()
                 val bw = (mn.glassRight - mn.glassLeft).coerceAtLeast(0).toFloat()
                 val bh = (mn.glassBottom - mn.glassTop).coerceAtLeast(0).toFloat()
+                if (isConcealedWithin(mn, node)) {
+                    // Something else stands exactly where it was: it goes and comes back at once.
+                    if (s.placed) ownChanged = true
+                    s.setTarget(s.x.value, s.y.value, 0f, 0f, snap = true)
+                    s.placed = false // so it snaps to its place when it comes back
+                    continue
+                }
                 if (
                     bw <= 0f ||
                         bh <= 0f ||
@@ -691,6 +725,15 @@ internal class GlassSurface(
         return moving
     }
 
+    private fun isConcealedWithin(child: LNode, ancestor: LNode): Boolean {
+        var n: LNode? = child
+        while (n != null && n !== ancestor) {
+            if (n.isConcealed) return true
+            n = n.parent
+        }
+        return false
+    }
+
     /**
      * [child]'s top-left in [ancestor]'s coordinates, as drawn (offsets, layer translations,
      * scrolls).
@@ -719,7 +762,7 @@ internal class GlassSurface(
      */
     private fun resolveRadii(s: Shape, w: Float, h: Float, out: FloatArray) {
         val max = min(w, h) / 2f
-        val k = if (style.continuousCorners) 1.18f else 1f
+        val k = if (style.continuousCorners) CONTINUOUS_RADIUS else 1f
         when (s) {
             Shape.Rectangle -> out.fill(0f)
             Shape.Circle -> out.fill(max)
@@ -976,12 +1019,13 @@ internal class GlassSurface(
             val s = own ?: return
             val outline = Outline()
             path.reset()
+            val r = swelled(s)
             path.addRoundRect(
-                s.x.value,
-                s.y.value,
-                s.x.value + s.w.value,
-                s.y.value + s.h.value,
-                cornerArray(s.radii),
+                r[0],
+                r[1],
+                r[0] + r[2],
+                r[1] + r[3],
+                cornerArray(drawnRadii(s, r[2], r[3])),
                 Path.Direction.CW,
             )
             outline.setPath(path)
@@ -1053,7 +1097,7 @@ internal class GlassSurface(
             0,
             ceil(w).toInt(),
             ceil(h).toInt(),
-            s.radii.max().coerceAtMost(min(w, h) / 2f),
+            drawnRadii(s, w, h).max(),
         )
         sh.setOutline(outline)
         sh.setElevation(spec.elevation.value * density)
@@ -1085,8 +1129,8 @@ internal class GlassSurface(
         if (source.morphed) {
             val nw = w * source.morphX
             val nh = h * source.morphY
-            x += (w - nw) / 2f
-            y += (h - nh) / 2f
+            x += (w - nw) / 2f + source.morphDx
+            y += (h - nh) / 2f + source.morphDy
             w = nw
             h = nh
         } else if (s === pressed || (pressed == null && own === s && press.value > 0.001f)) {
@@ -1109,6 +1153,43 @@ internal class GlassSurface(
     }
 
     private val swellScratch = FloatArray(4)
+
+    /**
+     * [s]'s corner radii as drawn at [w] by [h] ([swelled]), clamped to that size so a shrinking
+     * ghost stays round as it vanishes; a fully rounded shape (circle, capsule) stays fully rounded
+     * as it swells and stretches, or the shader would draw it as a squircle (a rounded square). The
+     * returned array is shared: read it before the next call.
+     */
+    fun drawnRadii(s: GlassShape, w: Float, h: Float): FloatArray {
+        val out = radiiScratch
+        val half = min(w, h) / 2f
+        val own = (s.member ?: this).morphRadius
+        if (!own.isNaN()) {
+            val k = if (style.continuousCorners) CONTINUOUS_RADIUS else 1f
+            out.fill(min(max(0f, own) * k, half))
+            return out
+        }
+        val fullHalf = min(s.w.value, s.h.value) / 2f
+        for (j in 0 until 4) out[j] =
+            if (s.radii[j] >= fullHalf - 0.5f) half else min(s.radii[j], half)
+        return out
+    }
+
+    private val radiiScratch = FloatArray(4)
+
+    /** The radius (px) of the shape's roundest corner, as the app asked for it. */
+    val cornerRadius: Float
+        get() {
+            val half =
+                min(node.glassRight - node.glassLeft, node.glassBottom - node.glassTop)
+                    .coerceAtLeast(0) / 2f
+            return when (val s = shape) {
+                Shape.Rectangle -> 0f
+                Shape.Circle -> half
+                is Shape.Rounded ->
+                    min(max(max(s.topStart, s.topEnd), max(s.bottomStart, s.bottomEnd)) * density, half)
+            }
+        }
 
     // --- Drawing -----------------------------------------------------------------------------
 
@@ -1141,7 +1222,20 @@ internal class GlassSurface(
             if (bw > 0f && bh > 0f) {
                 val r = FloatArray(4)
                 resolveRadii(shape, bw, bh, r)
-                drawTintAndRim(canvas, ox + ml, oy + mt, bw, bh, r, opaqueTint = true)
+                // No frames of its own here: the shape is where the app's morph says.
+                val w2 = bw * morphX
+                val h2 = bh * morphY
+                if (!morphRadius.isNaN()) r.fill(max(0f, morphRadius))
+                for (i in r.indices) r[i] = min(r[i], min(w2, h2) / 2f)
+                drawTintAndRim(
+                    canvas,
+                    ox + ml + (bw - w2) / 2f + morphDx,
+                    oy + mt + (bh - h2) / 2f + morphDy,
+                    w2,
+                    h2,
+                    r,
+                    opaqueTint = true,
+                )
             }
         }
     }
@@ -1170,7 +1264,16 @@ internal class GlassSurface(
         canvas.restore()
         if (Build.VERSION.SDK_INT < 33) {
             val s = own ?: return
-            drawTintAndRim(canvas, ox, oy, w.toFloat(), h.toFloat(), s.radii, opaqueTint = false)
+            val r = swelled(s)
+            drawTintAndRim(
+                canvas,
+                ox + r[0] - margin,
+                oy + r[1] - margin,
+                r[2],
+                r[3],
+                drawnRadii(s, r[2], r[3]),
+                opaqueTint = false,
+            )
         }
     }
 
@@ -1250,7 +1353,7 @@ internal class GlassSurface(
                 t,
                 l + r[2],
                 t + r[3],
-                cornerArray(s.radii, clampTo = min(r[2], r[3]) / 2f),
+                cornerArray(drawnRadii(s, r[2], r[3])),
                 Path.Direction.CW,
             )
             canvas.drawPath(path, paint)
@@ -1328,13 +1431,9 @@ internal class GlassSurface(
 
     private val corners = FloatArray(8)
 
-    private fun cornerArray(
-        r: FloatArray,
-        inset: Float = 0f,
-        clampTo: Float = Float.MAX_VALUE,
-    ): FloatArray {
+    private fun cornerArray(r: FloatArray, inset: Float = 0f): FloatArray {
         for (i in 0 until 4) {
-            val v = min(max(0f, r[i] + inset), clampTo)
+            val v = max(0f, r[i] + inset)
             corners[i * 2] = v
             corners[i * 2 + 1] = v
         }
@@ -1402,6 +1501,9 @@ internal class GlassSurface(
 
         private const val HAZE_SCALE = 0.125f
         private const val MORPH_STEP = 6f
+
+        /** Continuous corners need a little more radius to look as round as circular ones. */
+        private const val CONTINUOUS_RADIUS = 1.18f
 
         const val EDGE_NONE = 0
         const val EDGE_TOP = 1
@@ -1495,13 +1597,7 @@ internal object GlassEffects {
             rects[n * 4 + 1] = r[1] - shift
             rects[n * 4 + 2] = r[2]
             rects[n * 4 + 3] = r[3]
-            // Radii are clamped to the shape as drawn, so a shrinking ghost stays round as it
-            // vanishes; a fully rounded shape (circle, capsule) stays fully rounded as it swells
-            // and stretches, or the shader would draw it as a squircle (a rounded square).
-            val drawnHalf = min(r[2], r[3]) / 2f
-            val fullHalf = min(s.w.value, s.h.value) / 2f
-            for (j in 0 until 4) radii[n * 4 + j] =
-                if (s.radii[j] >= fullHalf - 0.5f) drawnHalf else min(s.radii[j], drawnHalf)
+            surface.drawnRadii(s, r[2], r[3]).copyInto(radii, n * 4)
             n++
         }
         return n
@@ -1524,7 +1620,15 @@ internal object GlassEffects {
         val m = surface.margin.toFloat() - shift
         val a = surface.arrow
         if (surface.hasArrow) {
-            rs.setFloatUniform("arrowA", a[0] + m, a[1] + m, a[2] + m, a[3] + m)
+            // Its sides go on into the body, as deep as the arrow is tall: ended on the body's edge,
+            // the base would be an edge of its own there, with a rim across the joint.
+            rs.setFloatUniform(
+                "arrowA",
+                2f * a[0] - a[4] + m,
+                2f * a[1] - a[5] + m,
+                2f * a[2] - a[4] + m,
+                2f * a[3] - a[5] + m,
+            )
             rs.setFloatUniform("arrowB", a[4] + m, a[5] + m, a[6], 1f)
         } else {
             rs.setFloatUniform("arrowB", 0f, 0f, 0f, 0f)

@@ -953,6 +953,21 @@ internal class NodeExt {
             layerExtra().layerClipBottom = value
         }
 
+    var layerClipRadius: Float
+        get() = layerExt?.extra?.layerClipRadius ?: 0f
+        set(value) {
+            if (value == 0f && layerExt?.extra == null) return
+            layerExtra().layerClipRadius = value
+        }
+
+    /** See [LNode.isConcealed]. */
+    var concealed: Boolean
+        get() = layerExt?.extra?.concealed ?: false
+        set(value) {
+            if (!value && layerExt?.extra == null) return
+            layerExtra().concealed = value
+        }
+
     // --- Layout (margins, arrangement, spacing, child align, layoutChain, intrinsics) -------
 
     var marginLeft: Int
@@ -1720,6 +1735,8 @@ internal class NodeLayerExtra {
     var layerClipTop: Int = 0
     var layerClipRight: Int = 0
     var layerClipBottom: Int = 0
+    var layerClipRadius: Float = 0f
+    var concealed: Boolean = false
 }
 
 internal class NodeInputExt {

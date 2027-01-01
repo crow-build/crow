@@ -1,6 +1,10 @@
 package crow.ui.node
 
+import crow.ui.Box
+import crow.ui.CircleShape
+import crow.ui.GlassGroup
 import crow.ui.GlassStyle
+import crow.ui.Modifier
 import crow.ui.Shape
 import crow.ui.dp
 import crow.ui.fillMaxWidth
@@ -21,6 +25,12 @@ import org.robolectric.RobolectricTestRunner
  */
 @RunWith(RobolectricTestRunner::class)
 class GlassShapesTest {
+    private fun groupIn(node: LNode): GlassSurface? {
+        node.glassSurface?.takeIf { it.isGroup }?.let { return it }
+        for (i in 0 until node.childCount) groupIn(node.child(i))?.let { return it }
+        return null
+    }
+
     @Test
     fun aSpringSettlesExactlyOnItsTargetAndStopsAskingForFrames() {
         val s = GlassSpring(0f)
@@ -46,6 +56,31 @@ class GlassShapesTest {
         s.target = 50f
         repeat(40) { s.step(0.05f) } // 20 fps
         assertEquals(50f, s.value, 0.5f)
+    }
+
+    @Test
+    fun aConcealedMemberLeavesItsGroupAtOnceAndComesBackWhole() {
+        headless(widthDp = 200, heightDp = 100, density = 1f) {
+                GlassGroup(Modifier.fillMaxWidth()) {
+                    Box(Modifier.size(40.dp).glass(GlassStyle.Regular, CircleShape)) {}
+                }
+            }
+            .use { app ->
+                app.settle()
+                val group = checkNotNull(groupIn(app.root))
+                val member = group.shapes.single().member ?: error("the group has one member")
+                repeat(3) { group.prepare(1f / 60f, 0f) }
+                assertEquals(40f, group.shapes.single().w.value)
+
+                member.node.isConcealed = true
+                group.prepare(1f / 60f, 0f)
+                assertEquals(0f, group.shapes.single().w.value, "gone in the same frame")
+                assertFalse(group.prepare(1f / 60f, 0f), "and asking for no more frames")
+
+                member.node.isConcealed = false
+                group.prepare(1f / 60f, 0f)
+                assertEquals(40f, group.shapes.single().w.value, "whole, not growing from nothing")
+            }
     }
 
     @Test

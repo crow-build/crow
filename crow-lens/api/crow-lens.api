@@ -293,11 +293,11 @@ public final class crow/lens/OverlaysKt {
 	public static synthetic fun AlertDialog$default (ZLkotlin/jvm/functions/Function0;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;Lkotlin/jvm/functions/Function0;Ljava/lang/String;ZLcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun Balloon-Zzr-CC0 (Lcrow/ui/BalloonState;Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;ZLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun Balloon-Zzr-CC0$default (Lcrow/ui/BalloonState;Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;ZLkotlin/time/Duration;Lkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun Menu (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun Menu$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun Menu (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;ZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun Menu$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupAlignment;ZLkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun MenuDivider (Lcrow/runtime/UiScope;)V
-	public static final fun MenuItem (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun MenuItem$default (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun MenuItem (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLjava/lang/Boolean;Lcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;)V
+	public static synthetic fun MenuItem$default (Ljava/lang/String;Lkotlin/jvm/functions/Function0;Lcrow/ui/Symbol;ZLcrow/ui/Modifier;ZLjava/lang/Boolean;Lcrow/style/Interaction;Lcrow/signals/Prop;Lcrow/signals/BooleanProp;Lcrow/signals/BooleanProp;Lcrow/signals/Prop;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 }
 
 public final class crow/lens/PopoverKt {

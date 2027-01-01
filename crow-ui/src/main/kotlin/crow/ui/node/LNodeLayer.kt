@@ -105,7 +105,23 @@ internal val LNode.hasLayerScale: Boolean
             } ?: false
 
 internal val LNode.isLayerInvisible: Boolean
-    get() = extOrNull?.takeIf { it.hasLayerProps }?.let { it.layerAlpha <= 0.001f } ?: false
+    get() {
+        val e = extOrNull ?: return false
+        return e.concealed || (e.hasLayerProps && e.layerAlpha <= 0.001f)
+    }
+
+/**
+ * Not drawn, though everything else about the node goes on as before: its place in the layout, its
+ * focus and semantics. An overlay that takes its anchor's place ([crow.ui.OverlayPlacement]) sets it
+ * on the anchor meanwhile; unlike a layer alpha of 0, it leaves the app's own alpha alone.
+ */
+internal var LNode.isConcealed: Boolean
+    get() = extOrNull?.concealed ?: false
+    set(value) {
+        if (isConcealed == value) return
+        ext().concealed = value
+        invalidateEnclosing(this)
+    }
 
 /**
  * The placement offset (px) this node is drawn *and hit-tested* at, on top of where layout put it

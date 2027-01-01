@@ -625,10 +625,12 @@ public final class crow/ui/ChangeOriginKt {
 
 public final class crow/ui/ClipInsetsScope {
 	public final fun getBottom ()F
+	public final fun getCornerRadius ()F
 	public final fun getLeft ()F
 	public final fun getRight ()F
 	public final fun getTop ()F
 	public final fun setBottom (F)V
+	public final fun setCornerRadius (F)V
 	public final fun setLeft (F)V
 	public final fun setRight (F)V
 	public final fun setTop (F)V
@@ -1152,10 +1154,10 @@ public final class crow/ui/GlassKt {
 	public static final fun GlassGroup-JGSq3Lc (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;)V
 	public static synthetic fun GlassGroup-JGSq3Lc$default (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static synthetic fun GlassGroup-JGSq3Lc$default (Lkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;FLkotlin/jvm/functions/Function1;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;)Lcrow/ui/Modifier;
-	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
-	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static final fun balloonGlass (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
+	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lcrow/ui/GlassStyle;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
+	public static synthetic fun balloonGlass$default (Lcrow/ui/Modifier;Lcrow/ui/BalloonScope;Lkotlin/jvm/functions/Function0;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;ILjava/lang/Object;)Lcrow/ui/Modifier;
 	public static final fun getLocalSurfaceTone ()Lcrow/signals/Context;
 	public static final fun glass (Lcrow/ui/Modifier;Lcrow/ui/GlassStyle;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
 	public static final fun glass (Lcrow/ui/Modifier;Lkotlin/jvm/functions/Function0;Lcrow/ui/Shape;Ljava/lang/Object;Lcrow/ui/GlassTone;Lkotlin/jvm/functions/Function1;)Lcrow/ui/Modifier;
@@ -1166,10 +1168,16 @@ public final class crow/ui/GlassKt {
 }
 
 public final class crow/ui/GlassMorphScope {
+	public final fun getCornerRadius ()F
 	public final fun getScaleX ()F
 	public final fun getScaleY ()F
+	public final fun getTranslationX ()F
+	public final fun getTranslationY ()F
+	public final fun setCornerRadius (F)V
 	public final fun setScaleX (F)V
 	public final fun setScaleY (F)V
+	public final fun setTranslationX (F)V
+	public final fun setTranslationY (F)V
 }
 
 public final class crow/ui/GlassRefraction : java/lang/Enum {
@@ -2026,12 +2034,14 @@ public abstract class crow/ui/OverlayPlacement {
 }
 
 public final class crow/ui/OverlayPlacement$Anchored : crow/ui/OverlayPlacement {
-	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZILkotlin/jvm/internal/DefaultConstructorMarker;)V
-	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZLkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZFZILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public synthetic fun <init> (Lcrow/ui/AnchorRef;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FZFZLkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getAlignment ()Lcrow/ui/PopupAlignment;
 	public final fun getAnchor ()Lcrow/ui/AnchorRef;
+	public final fun getCoversAnchor ()Z
 	public final fun getDismissWhenAnchorHidden ()Z
 	public final fun getGap-r2nrmko ()F
+	public final fun getMargin-r2nrmko ()F
 	public final fun getSide ()Lcrow/ui/PopupSide;
 }
 
@@ -2041,13 +2051,15 @@ public final class crow/ui/OverlayPlacement$Window : crow/ui/OverlayPlacement {
 
 public final class crow/ui/OverlayProperties {
 	public fun <init> ()V
-	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;)V
-	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;Lcrow/motion/Spring;Lcrow/motion/Spring;)V
+	public synthetic fun <init> (ZZZZZLcrow/ui/FocusPolicy;Ljava/lang/String;ZLcrow/ui/OverlayTier;Lcrow/ui/PaneKind;Lcrow/motion/Spring;Lcrow/motion/Spring;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun getCancelTouchesOnOpen ()Z
 	public final fun getConsumeOutsideTaps ()Z
 	public final fun getDismissOnBack ()Z
 	public final fun getDismissOnEscape ()Z
 	public final fun getDismissOnOutsideTap ()Z
+	public final fun getEnter ()Lcrow/motion/Spring;
+	public final fun getExit ()Lcrow/motion/Spring;
 	public final fun getFocusPolicy ()Lcrow/ui/FocusPolicy;
 	public final fun getModal ()Z
 	public final fun getPaneKind ()Lcrow/ui/PaneKind;
@@ -2087,8 +2099,8 @@ public final class crow/ui/OverlaysKt {
 	public static synthetic fun DimScrim$default (ILcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun Overlay (ZLkotlin/jvm/functions/Function0;Lcrow/ui/OverlayProperties;Lcrow/ui/OverlayPlacement;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
 	public static synthetic fun Overlay$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/OverlayProperties;Lcrow/ui/OverlayPlacement;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
-	public static final fun PopupBase-9PBI09E (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun PopupBase-9PBI09E$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PopupBase-joDkrHs (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZFZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PopupBase-joDkrHs$default (ZLcrow/ui/AnchorRef;Lkotlin/jvm/functions/Function0;Lcrow/ui/PopupSide;Lcrow/ui/PopupAlignment;FLcrow/ui/OverlayProperties;ZFZLkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun anchor (Lcrow/ui/Modifier;Lcrow/ui/AnchorRef;)Lcrow/ui/Modifier;
 	public static final fun consumeTouches (Lcrow/ui/Modifier;)Lcrow/ui/Modifier;
 	public static final fun getLocalOverlay ()Lcrow/signals/Context;
@@ -2304,18 +2316,24 @@ public final class crow/ui/ReorderableState {
 }
 
 public final class crow/ui/ResolvedPlacement {
-	public fun <init> (IILcrow/ui/PopupSide;FFII)V
-	public synthetic fun <init> (IILcrow/ui/PopupSide;FFIIILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (IILcrow/ui/PopupSide;FFIIIIF)V
+	public synthetic fun <init> (IILcrow/ui/PopupSide;FFIIIIFILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun component1 ()I
+	public final fun component10 ()F
 	public final fun component2 ()I
 	public final fun component3 ()Lcrow/ui/PopupSide;
 	public final fun component4 ()F
 	public final fun component5 ()F
 	public final fun component6 ()I
 	public final fun component7 ()I
-	public final fun copy (IILcrow/ui/PopupSide;FFII)Lcrow/ui/ResolvedPlacement;
-	public static synthetic fun copy$default (Lcrow/ui/ResolvedPlacement;IILcrow/ui/PopupSide;FFIIILjava/lang/Object;)Lcrow/ui/ResolvedPlacement;
+	public final fun component8 ()I
+	public final fun component9 ()I
+	public final fun copy (IILcrow/ui/PopupSide;FFIIIIF)Lcrow/ui/ResolvedPlacement;
+	public static synthetic fun copy$default (Lcrow/ui/ResolvedPlacement;IILcrow/ui/PopupSide;FFIIIIFILjava/lang/Object;)Lcrow/ui/ResolvedPlacement;
 	public fun equals (Ljava/lang/Object;)Z
+	public final fun getAnchorHeight ()I
+	public final fun getAnchorRadius ()F
+	public final fun getAnchorWidth ()I
 	public final fun getAnchorX ()I
 	public final fun getAnchorY ()I
 	public final fun getOriginX ()F
@@ -4086,6 +4104,8 @@ public class crow/ui/node/LNode : crow/signals/IntBindable {
 	public final fun setInert (Z)V
 	public final fun setLayerBlur (F)V
 	public final fun setLayerClip (IIII)V
+	public final fun setLayerClip (IIIIF)V
+	public static synthetic fun setLayerClip$default (Lcrow/ui/node/LNode;IIIIFILjava/lang/Object;)V
 	public final fun setLayerProperties (FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;)V
 	public static synthetic fun setLayerProperties$default (Lcrow/ui/node/LNode;FFFFFFFFFFFFFFFFIFFFLcrow/ui/CompositingStrategy;ILjava/lang/Object;)V
 	public final fun setOnLongClick (Lkotlin/jvm/functions/Function0;)V

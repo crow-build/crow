@@ -50,31 +50,67 @@ public class ClipInsetsScope internal constructor() {
 
     /** Pixels clipped from the bottom edge. */
     public var bottom: Float = 0f
+
+    /**
+     * Radius (px) of the clipped area's corners, clamped to half its shorter side: a panel revealed
+     * from a round button. It takes the place of the corners of the same node's
+     * [Modifier.graphicsLayer]; hit testing keeps to the rectangle.
+     */
+    public var cornerRadius: Float = 0f
+
+    private var lastLeft = 0f
+    private var lastTop = 0f
+    private var lastRight = 0f
+    private var lastBottom = 0f
+    private var lastRadius = 0f
+    private var version = 0
+
+    /** Runs [block] from no clip; returns a number that differs whenever the result does. */
+    internal fun evaluate(block: ClipInsetsScope.() -> Unit): Int {
+        left = 0f
+        top = 0f
+        right = 0f
+        bottom = 0f
+        cornerRadius = 0f
+        block()
+        left = side(left)
+        top = side(top)
+        right = side(right)
+        bottom = side(bottom)
+        cornerRadius = if (cornerRadius > 0f) cornerRadius else 0f // NaN too
+        if (
+            left != lastLeft ||
+                top != lastTop ||
+                right != lastRight ||
+                bottom != lastBottom ||
+                cornerRadius != lastRadius
+        ) {
+            lastLeft = left
+            lastTop = top
+            lastRight = right
+            lastBottom = bottom
+            lastRadius = cornerRadius
+            version = (version + 1) and 0x7F // small, so boxing it allocates nothing
+        }
+        return version
+    }
+
+    /** A whole, non-negative number of pixels. */
+    private fun side(v: Float): Float = if (v > 0f) v.roundToInt().coerceAtMost(0xFFFF).toFloat() else 0f
 }
 
 internal class ClipInsetsModifier(outer: Modifier, private val block: ClipInsetsScope.() -> Unit) :
     Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         val scope = ClipInsetsScope()
-        crow.signals.renderEffect({
-            scope.left = 0f
-            scope.top = 0f
-            scope.right = 0f
-            scope.bottom = 0f
-            scope.block()
-            packInsets(
-                scope.left.roundToInt(),
-                scope.top.roundToInt(),
-                scope.right.roundToInt(),
-                scope.bottom.roundToInt(),
-            )
-        }) { packed, prev ->
-            if (packed != prev)
+        crow.signals.renderEffect({ scope.evaluate(block) }) { version, prev ->
+            if (version != prev)
                 node.setLayerClip(
-                    insetAt(packed, 0),
-                    insetAt(packed, 1),
-                    insetAt(packed, 2),
-                    insetAt(packed, 3),
+                    scope.left.roundToInt(),
+                    scope.top.roundToInt(),
+                    scope.right.roundToInt(),
+                    scope.bottom.roundToInt(),
+                    scope.cornerRadius,
                 )
         }
     }
@@ -94,14 +130,3 @@ internal class ClipInsetsModifier(outer: Modifier, private val block: ClipInsets
  */
 public fun Modifier.clipInsets(block: ClipInsetsScope.() -> Unit): Modifier =
     ClipInsetsModifier(this, block)
-
-// Four non-negative sides in one Long (16 bits each, clamped), so the effect compares one value.
-private fun packInsets(left: Int, top: Int, right: Int, bottom: Int): Long =
-    clampSide(left) or
-        (clampSide(top) shl 16) or
-        (clampSide(right) shl 32) or
-        (clampSide(bottom) shl 48)
-
-private fun clampSide(v: Int): Long = v.coerceIn(0, 0xFFFF).toLong()
-
-private fun insetAt(packed: Long, index: Int): Int = ((packed ushr (16 * index)) and 0xFFFF).toInt()

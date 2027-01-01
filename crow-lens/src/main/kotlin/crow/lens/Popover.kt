@@ -8,8 +8,6 @@ import crow.signals.contextOf
 import crow.signals.derived
 import crow.signals.getValue
 import crow.signals.renderEffect
-import crow.signals.setValue
-import crow.signals.signal
 import crow.signals.untrack
 import crow.ui.AnchorRef
 import crow.ui.BalloonArrow
@@ -23,17 +21,16 @@ import crow.ui.LocalContentColor
 import crow.ui.LocalOverlay
 import crow.ui.Modifier
 import crow.ui.OverlayProperties
+import crow.ui.OverlayTier
 import crow.ui.PaneKind
 import crow.ui.PopupAlignment
 import crow.ui.PopupBase
 import crow.ui.PopupSide
 import crow.ui.RoundedCornerShape
 import crow.ui.balloonGlass
-import crow.ui.clip
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.glass
-import crow.ui.graphicsLayer
-import crow.ui.onSizeChanged
 import crow.ui.padding
 import crow.ui.widthIn
 
@@ -69,13 +66,16 @@ public fun Popover(
     @Once arrow: Boolean = true,
     @Once content: @Ui () -> Unit,
 ) {
-    val shape = RoundedCornerShape(LensRadius.xxl)
+    val density = displayDensity()
+    val colors = Lens.colors
+    val material = { if (colors.dark) LensGlass.PanelDark else LensGlass.Panel }
     if (arrow) {
         val balloonState = BalloonState(visible = untrack { open })
         renderEffect({ open }) { isOpen, _ ->
             if (isOpen) balloonState.show() else balloonState.dismiss()
         }
-        val colors = Lens.colors
+        // Made with each balloon, before its surface and content, which share it.
+        var morph: PanelMorph? = null
         BalloonBase(
             state = balloonState,
             anchor = anchor,
@@ -85,56 +85,21 @@ public fun Popover(
             cornerRadius = LensRadius.xxl,
             gap = gap,
             onDismissRequest = onDismissRequest,
-            properties =
-                OverlayProperties(
-                    modal = false,
-                    consumeOutsideTaps = true,
-                    tier = crow.ui.OverlayTier.BalloonOrTooltip,
-                    paneKind = PaneKind.Popup,
-                ),
-            surface = { scope ->
-                Modifier.balloonGlass(
-                    scope,
-                    { if (colors.dark) LensGlass.PanelDark else LensGlass.Panel },
-                )
-            },
+            properties = popoverProperties(OverlayTier.BalloonOrTooltip),
             transition = { scope ->
-                val overlay = LocalOverlay.current
-                Modifier.graphicsLayer {
-                    val p = (overlay?.progress?.value ?: 1f).coerceIn(0f, 1f)
-                    val g = scope.geometry.value
-                    val s = if (p >= 0.99f) 1f else 0.85f + 0.15f * p
-                    scale = s
-                    // Keep the arrow tip fixed while scaling around the balloon's center.
-                    if (g != null && s != 1f) {
-                        val tipX =
-                            when (g.side) {
-                                PopupSide.Above,
-                                PopupSide.Below -> g.arrowCenter
-                                PopupSide.Start -> g.width
-                                PopupSide.End -> 0f
-                            }
-                        val tipY =
-                            when (g.side) {
-                                PopupSide.Above -> g.height
-                                PopupSide.Below -> 0f
-                                PopupSide.Start,
-                                PopupSide.End -> g.arrowCenter
-                            }
-                        translationX = (tipX - g.width / 2f) * (1f - s)
-                        translationY = (tipY - g.height / 2f) * (1f - s)
-                    }
-                    alpha = p
-                }
+                PanelMorph(
+                        LocalOverlay.current,
+                        density,
+                        LensRadius.xxl,
+                        covers = false,
+                        arrow = scope.geometry,
+                    )
+                    .also { morph = it }
+                    .appearing()
             },
+            surface = { scope -> Modifier.balloonGlass(scope, material, morph = morph?.glass) },
         ) {
-            Column(Modifier.widthIn(max = 320.dp).then(modifier).clip(shape).padding(16.dp)) {
-                LocalPopoverGeometry(geometry) {
-                    LocalContentColor(derived { colors.label }) {
-                        content()
-                    }
-                }
-            }
+            LocalPopoverGeometry(geometry) { PopoverPanel(morph, modifier, content) }
         }
     } else {
         PopupBase(
@@ -144,47 +109,46 @@ public fun Popover(
             side = side,
             alignment = alignment,
             gap = gap,
-            transition = {
-                Modifier
-            }, // Draws its own motion from the overlay's progress below, so no default transition
-            // stacks on it.
+            margin = 12.dp,
+            properties = popoverProperties(OverlayTier.SheetOrDialog),
+            transition = { Modifier }, // the panel's own glass is what moves
         ) {
-            val overlay = LocalOverlay.current
-            var panelWidth by signal(0)
-            var panelHeight by signal(0)
-
-            Box(Modifier.padding(horizontal = 12.dp)) {
-                Column(
-                    Modifier.widthIn(max = 320.dp)
-                        .then(modifier)
-                        .onSizeChanged { w, h ->
-                            panelWidth = w
-                            panelHeight = h
-                        }
-                        .graphicsLayer {
-                            val p = (overlay?.progress?.value ?: 1f).coerceIn(0f, 1f)
-                            val placed = overlay?.placement?.value
-                            val originX = placed?.originX ?: 0.5f
-                            val originY = placed?.originY ?: 0f
-                            val s = if (p >= 0.99f) 1f else 0.85f + 0.15f * p
-                            scale = s
-                            // Shift center-scaled coordinates so the point at (originX, originY)
-                            // stays fixed.
-                            translationX = (originX - 0.5f) * panelWidth * (1f - s)
-                            translationY = (originY - 0.5f) * panelHeight * (1f - s)
-                            alpha = p
-                        }
-                        .glass(
-                            { if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel },
-                            shape,
-                        )
-                        .padding(16.dp)
-                ) {
-                    LocalContentColor(derived { Lens.colors.label }) {
-                        content()
-                    }
-                }
+            val morph = PanelMorph(LocalOverlay.current, density, LensRadius.xxl, covers = false)
+            Box(
+                morph
+                    .appearing()
+                    .glass(material, RoundedCornerShape(LensRadius.xxl), morph = morph.glass)
+            ) {
+                PopoverPanel(morph, modifier, content)
             }
         }
     }
 }
+
+@Ui
+private fun PopoverPanel(
+    @Once morph: PanelMorph?,
+    @Once modifier: Modifier,
+    @Once content: @Ui () -> Unit,
+) {
+    val colors = Lens.colors
+    Box(morph?.clipped() ?: Modifier) {
+        Column(
+            (morph?.focusing() ?: Modifier).widthIn(max = 320.dp).then(modifier).padding(16.dp)
+        ) {
+            LocalContentColor(derived { colors.label }) {
+                content()
+            }
+        }
+    }
+}
+
+private fun popoverProperties(tier: OverlayTier): OverlayProperties =
+    OverlayProperties(
+        modal = false,
+        consumeOutsideTaps = true,
+        tier = tier,
+        paneKind = PaneKind.Popup,
+        enter = PanelEnter,
+        exit = PanelExit,
+    )

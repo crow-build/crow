@@ -239,6 +239,61 @@ public class GlassMorphScope internal constructor() {
 
     /** Vertical scale of the shape about its center. */
     public var scaleY: Float = 1f
+
+    /** How far right (px) the scaled shape is drawn from its place. */
+    public var translationX: Float = 0f
+
+    /** How far down (px) the scaled shape is drawn from its place. */
+    public var translationY: Float = 0f
+
+    /**
+     * Radius (px) of all four corners as drawn, at most half the drawn shape's shorter side; `NaN`
+     * keeps the shape's own corners. A shape growing out of another one goes from that one's corners
+     * to its own with it.
+     */
+    public var cornerRadius: Float = Float.NaN
+
+    private var lastScaleX = 1f
+    private var lastScaleY = 1f
+    private var lastX = 0f
+    private var lastY = 0f
+    private var lastRadius = Float.NaN
+    private var version = 0
+
+    /** Runs [block] from the shape at rest; returns a number that differs whenever the result does. */
+    internal fun evaluate(block: GlassMorphScope.() -> Unit): Int {
+        scaleX = 1f
+        scaleY = 1f
+        translationX = 0f
+        translationY = 0f
+        cornerRadius = Float.NaN
+        block()
+        if (
+            scaleX != lastScaleX ||
+                scaleY != lastScaleY ||
+                translationX != lastX ||
+                translationY != lastY ||
+                // Bits, so that NaN equals NaN.
+                cornerRadius.toRawBits() != lastRadius.toRawBits()
+        ) {
+            lastScaleX = scaleX
+            lastScaleY = scaleY
+            lastX = translationX
+            lastY = translationY
+            lastRadius = cornerRadius
+            version = (version + 1) and 0x7F // small, so boxing it allocates nothing
+        }
+        return version
+    }
+}
+
+/** Follows [morph], if there is one, for as long as the calling owner lives. */
+private fun bindGlassMorph(node: LNode, env: UiEnv, morph: (GlassMorphScope.() -> Unit)?) {
+    if (morph == null) return
+    val scope = GlassMorphScope()
+    renderEffect({ scope.evaluate(morph) }) { version, prev ->
+        if (version != prev) morphPlatformGlass(node, env, scope)
+    }
 }
 
 internal class GlassModifier(
@@ -257,24 +312,7 @@ internal class GlassModifier(
         val initialStyle = styleProvider?.let { untrack(it) } ?: style
         val detach = attachPlatformGlass(node, env, initialStyle, shape, id, tone, group)
         bindGlassToneThemeSync(env, tone)
-        if (morph != null) {
-            val scope = GlassMorphScope()
-            // Both scales in one value, so either changing applies once.
-            renderEffect({
-                scope.scaleX = 1f
-                scope.scaleY = 1f
-                morph.invoke(scope)
-                (scope.scaleX.toRawBits().toLong() shl 32) or
-                    (scope.scaleY.toRawBits().toLong() and 0xFFFFFFFFL)
-            }) { bits, _ ->
-                morphPlatformGlass(
-                    node,
-                    env,
-                    Float.fromBits((bits ushr 32).toInt()),
-                    Float.fromBits(bits.toInt()),
-                )
-            }
-        }
+        bindGlassMorph(node, env, morph)
         if (styleProvider != null) {
             renderEffect(styleProvider) { next, prev ->
                 if (prev != null) {
@@ -317,9 +355,9 @@ internal class GlassModifier(
  * Glass with no blur, like a lens, shows other glass beneath it as it is; blurred glass shows it as
  * a frosted fill.
  *
- * A [morph] block scales the shape about its center with no layout, tracked like a `graphicsLayer`
- * block: a control that swells while held drives it from its own animation, and scales what's on the
- * glass by the same amount. It replaces how [GlassStyle.interactive] glass answers touch: no swell, no
+ * A [morph] block scales the shape about its center, moves it and rounds its corners with no layout,
+ * tracked like a `graphicsLayer` block: a control that swells while held drives it from its own
+ * animation, and scales what's on the glass by the same amount; a menu grows out of its button. It replaces how [GlassStyle.interactive] glass answers touch: no swell, no
  * pull, no glow. (Scaling the node itself with `graphicsLayer` would turn the glass to frost.)
  */
 public fun Modifier.glass(
@@ -350,11 +388,13 @@ internal class BalloonGlassModifier(
     private val style: GlassStyle,
     private val styleProvider: (() -> GlassStyle)?,
     private val tone: GlassTone?,
+    private val morph: (GlassMorphScope.() -> Unit)?,
 ) : Modifier(outer) {
     override fun applySelf(node: LNode, env: UiEnv) {
         val initialStyle = styleProvider?.let { untrack(it) } ?: style
         val detach = attachPlatformBalloonGlass(node, env, scope, initialStyle, tone)
         bindGlassToneThemeSync(env, tone)
+        bindGlassMorph(node, env, morph)
         if (styleProvider != null) {
             renderEffect(styleProvider) { next, prev ->
                 if (prev != null) {
@@ -376,13 +416,16 @@ internal class BalloonGlassModifier(
 /**
  * Makes a balloon (on [BalloonBase]) Liquid Glass: its body and its arrow are one glass shape, so
  * the arrow refracts, catches the rim light and casts the shadow with the body, and slides along
- * the edge as the balloon shifts. Put it on the balloon's content box.
+ * the edge as the balloon shifts. Put it on the balloon's content box. A [morph] block scales, moves
+ * and rounds the body ([GlassMorphScope]); the arrow stays where it points, so a body that grows out
+ * of it has to keep touching it.
  */
 public fun Modifier.balloonGlass(
     scope: BalloonScope,
     style: GlassStyle = GlassStyle.Regular,
     tone: GlassTone? = null,
-): Modifier = BalloonGlassModifier(this, scope, style, null, tone)
+    morph: (GlassMorphScope.() -> Unit)? = null,
+): Modifier = BalloonGlassModifier(this, scope, style, null, tone, morph)
 
 /**
  * Reactive overload of [Modifier.balloonGlass] that updates the balloon's glass appearance in place
@@ -392,7 +435,8 @@ public fun Modifier.balloonGlass(
     scope: BalloonScope,
     style: () -> GlassStyle,
     tone: GlassTone? = null,
-): Modifier = BalloonGlassModifier(this, scope, GlassStyle.Regular, style, tone)
+    morph: (GlassMorphScope.() -> Unit)? = null,
+): Modifier = BalloonGlassModifier(this, scope, GlassStyle.Regular, style, tone, morph)
 
 /**
  * Which edge of a bar content scrolls under—the edge where [Modifier.scrollEdgeEffect] is

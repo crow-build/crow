@@ -208,26 +208,33 @@ public object LensGlass {
 
     /** Tactile interactive controls: pill actions, sliding indicators, and steppers. */
     public val Control: GlassStyle =
-        GlassStyle.Regular.copy(
-            interactive = true,
-            refractionHeight = 14.dp,
-            refractionAmount = 22.dp,
-        )
-
-    /** Light-mode frosted overlays (menus, popovers, dialogs, toasts) tuned to Zinc-100. */
-    public val Panel: GlassStyle =
-        GlassStyle.Frosted.copy(blur = 24.dp, tint = 0xCCF4F4F5.toInt(), rim = 0x45FFFFFF)
+        Chrome.copy(refractionHeight = 14.dp, refractionAmount = 22.dp)
 
     /**
-     * Dark-mode frosted overlays tuned to Zinc-900 with a subtle specular rim and dark fallback
-     * frost.
+     * Light-mode frosted overlays (menus, popovers, dialogs, toasts): close to white with the colors
+     * beneath glowing through, a hairline edge and a wide, faint shadow, after iOS 27's menus.
      */
-    public val PanelDark: GlassStyle =
+    public val Panel: GlassStyle =
         GlassStyle.Frosted.copy(
-            blur = 24.dp,
-            tint = 0xCC18181B.toInt(),
-            rim = 0x33FFFFFF,
-            fallback = 0xEB18181B.toInt(),
+            blur = 22.dp,
+            diffusion = 0.5f,
+            refractionHeight = 16.dp,
+            refractionAmount = 20.dp,
+            saturation = 1.9f,
+            tint = 0xC4FFFFFF.toInt(),
+            rim = 0x80FFFFFF.toInt(),
+            outline = 0x38000000,
+            shadow = PanelShadow,
+        )
+
+    /** [Panel] for dark themes: smoked glass with a dark fallback frost. */
+    public val PanelDark: GlassStyle =
+        Panel.copy(
+            saturation = 1.6f,
+            tint = 0xC71E1E20.toInt(),
+            rim = 0x40FFFFFF,
+            outline = 0x1FFFFFFF,
+            fallback = 0xEB1E1E20.toInt(),
         )
 
     /** Clear refractive tactile lens used while dragging thumbs or selection pills. */
@@ -236,11 +243,14 @@ public object LensGlass {
     /** Glass tinted with [accent] for prominent floating actions. */
     public fun prominent(accent: Int): GlassStyle =
         Control.copy(
-            tint = (accent and 0x00FFFFFF) or 0xC8000000.toInt(),
-            saturation = 1.4f,
+            tint = (accent and 0x00FFFFFF) or 0xEB000000.toInt(),
+            outline = 0,
             fallback = (accent and 0x00FFFFFF) or 0xEB000000.toInt(),
         )
 }
+
+/** Panels float higher than controls: their shadow spreads further and is fainter for it. */
+private val PanelShadow = GlassShadow(elevation = 30.dp, color = 0x5C000000)
 
 /** Adapts software-rendering / pre-Android-12 frost [GlassStyle.fallback] to match dark mode. */
 internal fun GlassStyle.forTheme(dark: Boolean): GlassStyle =

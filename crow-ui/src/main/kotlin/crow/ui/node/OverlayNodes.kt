@@ -65,6 +65,57 @@ internal class OverlayEntryNode : LNode(BOX) {
 }
 
 /**
+ * Draws the anchor an overlay stands in for ([isConcealed]) over that overlay, so an icon fades into
+ * the menu its button became. Its glass isn't drawn: the overlay's own glass starts in its shape.
+ */
+internal class AnchorGhostNode(private val anchor: () -> LNode?) : LNode(BOX) {
+    /** Takes the anchor's size, so its layer is no bigger than what it shows. */
+    fun fit() {
+        val a = anchor()
+        width = a?.measuredWidth ?: 0
+        height = a?.measuredHeight ?: 0
+    }
+
+    override fun drawContent(canvas: PlatformCanvas, ox: Float, oy: Float) {
+        anchor()?.platformDrawSelf(canvas, ox, oy)
+    }
+}
+
+/** The radius (px) of this node's roundest corner as drawn: its glass, clip or background. */
+internal fun LNode.drawnCornerRadius(): Float {
+    var n = this
+    // A plain box around the one thing drawn (a button's layout) looks as round as that thing.
+    while (true) {
+        val glass = n.glassSurface
+        if (glass != null) return glass.cornerRadius
+        n.fillVisualCornerRadiiPx(
+            Float.NaN,
+            (n.measuredWidth - n.marginLeft - n.marginRight).toFloat(),
+            (n.measuredHeight - n.marginTop - n.marginBottom).toFloat(),
+            radiiScratch,
+        )
+        val r = radiiScratch.max()
+        if (r > 0f || n.background != 0) return r
+        val only = n.singleShownChild() ?: return 0f
+        if (only.measuredWidth != n.measuredWidth || only.measuredHeight != n.measuredHeight) return 0f
+        n = only
+    }
+}
+
+private val radiiScratch = FloatArray(8)
+
+private fun LNode.singleShownChild(): LNode? {
+    var only: LNode? = null
+    for (i in 0 until childCount) {
+        val c = child(i)
+        if (c.isAnchor || c.isHidden || c.isDormant) continue
+        if (only != null) return null
+        only = c
+    }
+    return only
+}
+
+/**
  * The full-window layer under an overlay's content that takes taps outside it (to dismiss it, or
  * just to keep them from the content below) and holds its scrim. Decorative for accessibility: its
  * subtree is never exposed (dismissal is back, as for platform dialogs).

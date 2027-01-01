@@ -1,5 +1,6 @@
 package crow.lens
 
+import crow.motion.Spring
 import crow.runtime.Once
 import crow.runtime.Ui
 import crow.signals.Context
@@ -12,7 +13,10 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.style.Interaction
 import crow.style.style
+import crow.symbols.Symbols
+import crow.symbols.rounded.Check
 import crow.ui.Alignment
+import crow.ui.Arrangement
 import crow.ui.AnchorRef
 import crow.ui.BalloonBase
 import crow.ui.BalloonState
@@ -42,29 +46,37 @@ import crow.ui.TypeaheadState
 import crow.ui.background
 import crow.ui.balloonBackground
 import crow.ui.balloonGlass
-import crow.ui.clip
+import crow.ui.displayDensity
 import crow.ui.dp
 import crow.ui.fillMaxWidth
 import crow.ui.glass
 import crow.ui.graphicsLayer
 import crow.ui.height
-import crow.ui.onSizeChanged
+import crow.ui.heightIn
 import crow.ui.padding
 import crow.ui.rovingFocus
 import crow.ui.rovingItem
+import crow.ui.semantics
 import crow.ui.verticalScroll
 import crow.ui.weight
 import crow.ui.width
 import crow.ui.widthIn
+import kotlin.time.Duration.Companion.milliseconds
+
+private fun chromeGlass() = if (Lens.colors.dark) LensGlass.ChromeDark else LensGlass.Chrome
 
 private fun panelGlass() = if (Lens.colors.dark) LensGlass.PanelDark else LensGlass.Panel
 
 private val LocalLensMenuRoving: Context<RovingFocusState<Any>?> = contextOf(null)
 
 /**
- * Floating frosted Liquid Glass menu anchored to [anchor], sized to its items and dismissed by
- * outside taps, back, or Escape. Place [MenuItem]s and [MenuDivider]s inside [content]; more than
- * the screen has room for scroll.
+ * Floating frosted Liquid Glass menu, sized to its items and dismissed by outside taps, back, or
+ * Escape. Place [MenuItem]s and [MenuDivider]s inside [content]; more than the screen has room for
+ * scroll.
+ *
+ * The button [anchor] is on becomes the menu: its glass opens into the panel in its place, and the
+ * panel closes back into it. Pass `coversAnchor = false` for a menu about something that should stay
+ * in sight, such as the message it was opened on: it then opens beside [anchor].
  */
 @Ui
 public fun Menu(
@@ -72,22 +84,28 @@ public fun Menu(
     @Once anchor: AnchorRef,
     @Once onDismissRequest: () -> Unit,
     @Once alignment: PopupAlignment = PopupAlignment.End,
+    @Once coversAnchor: Boolean = true,
     @Once content: @Ui () -> Unit,
 ) {
+    val density = displayDensity()
     PopupBase(
         open,
         anchor,
         onDismissRequest,
         alignment = alignment,
         gap = 8.dp,
+        margin = 12.dp,
+        coversAnchor = coversAnchor,
         properties =
             OverlayProperties(
                 modal = false,
                 consumeOutsideTaps = true,
                 paneTitle = "Menu",
                 paneKind = PaneKind.Menu,
+                enter = PanelEnter,
+                exit = PanelExit,
             ),
-        transition = { overlay -> menuTransition(overlay) },
+        transition = { Modifier }, // the panel's own glass is what moves
     ) {
         val roving =
             RovingFocusState<Any>(
@@ -103,28 +121,44 @@ public fun Menu(
                 if (fromKb) roving.focusFirst(fromKeyboard = true)
             }
         }
-        // Inset from screen edges and clamped to comfortable tactile menu widths.
-        Box(Modifier.padding(horizontal = 12.dp)) {
-            LocalLensMenuRoving(roving) {
-                Column(
-                    Modifier.widthIn(min = 220.dp, max = 280.dp)
-                        .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
-                        .clip(RoundedCornerShape(LensRadius.xxl))
-                        .rovingFocus(roving)
-                        .verticalScroll(ScrollState())
-                        .padding(horizontal = 6.dp, vertical = 6.dp)
-                ) {
-                    content()
+        val morph = PanelMorph(overlay, density, LensRadius.xxl, coversAnchor)
+        LocalLensMenuRoving(roving) {
+            Box(
+                morph
+                    .appearing()
+                    .widthIn(min = 250.dp, max = 300.dp)
+                    .glass(
+                        { morph.material(panelGlass(), chromeGlass()) },
+                        RoundedCornerShape(LensRadius.xxl),
+                        morph = morph.glass,
+                    )
+            ) {
+                Box(morph.clipped()) {
+                    Column(
+                        morph
+                            .focusing()
+                            .rovingFocus(roving)
+                            .verticalScroll(ScrollState())
+                            .padding(horizontal = MenuInset, vertical = 10.dp)
+                    ) {
+                        content()
+                    }
                 }
             }
         }
     }
 }
 
+/** How far a menu's rows sit from its edges. */
+private val MenuInset = 8.dp
+
 /**
- * A row in a [Menu]: [label], an optional trailing [icon], red when [destructive], built on core's
+ * A row in a [Menu]: an optional leading [icon], [label], red when [destructive], built on core's
  * unstyled [ButtonBase] for press/focus indication, disabled alpha (`0.38f`, dimming both regular
  * and destructive labels), and TalkBack disabled semantics.
+ *
+ * [selected] makes it one of a set of choices: it keeps room for a leading check mark, shown while
+ * it is `true`, and says so to accessibility. `null`, the default, is a plain action.
  */
 @Ui
 public fun MenuItem(
@@ -134,11 +168,12 @@ public fun MenuItem(
     destructive: Boolean = false,
     @Once modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selected: Boolean? = null,
     @Once interaction: Interaction = Interaction(),
 ) {
     val itemStyle = style {
-        shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, 6.dp)))
-        padding(horizontal = 12.dp, vertical = 12.dp)
+        shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, MenuInset)))
+        padding(horizontal = 16.dp, vertical = 11.dp)
         contentColor { if (destructive) Lens.colors.red else Lens.colors.label }
         hovered { background { Lens.colors.tertiaryFill } }
         focused { background { Lens.colors.tertiaryFill } }
@@ -157,16 +192,26 @@ public fun MenuItem(
         } else {
             modifier.fillMaxWidth()
         }
+    val isChosen = { selected == true } // `selected` inside semantics {} is the node's own
     ButtonBase(
         onClick = onClick,
-        modifier = itemModifier,
+        modifier =
+            if (untrack { selected } == null) itemModifier
+            else itemModifier.semantics { selected(isChosen) },
         style = itemStyle,
         enabled = enabled,
         interaction = interaction,
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            if (selected != null) {
+                Box(Modifier.width(34.dp)) {
+                    if (selected == true) Icon(Symbols.Rounded.Check, size = 22.dp)
+                }
+            }
+            if (icon != null) {
+                Box(Modifier.width(40.dp)) { Icon(icon, size = 22.dp) }
+            }
             Text(label, style = Lens.typography.body, modifier = Modifier.weight(1f))
-            if (icon != null) Icon(icon, size = 22.dp)
         }
     }
 }
@@ -176,16 +221,15 @@ public fun MenuItem(
 public fun MenuDivider() {
     Box(
         Modifier.fillMaxWidth()
-            .padding(vertical = 4.dp)
+            .padding(horizontal = 16.dp, vertical = 8.dp)
             .height(0.5f.dp)
             .background(Lens.colors.separator)
     )
 }
 
 /**
- * Centered frosted Liquid Glass alert dialog with a [title], [message], and up to two action
- * buttons ([confirm] and optional [dismiss], with [confirm] styled [ButtonVariant.Destructive] when
- * [destructive] is `true`). Built on core's [DialogBase].
+ * Centered frosted Liquid Glass alert: a [title] and [message] over up to two equal buttons,
+ * [dismiss] and [confirm], whose label turns red when [destructive]. Built on core's [DialogBase].
  */
 @Ui
 public fun AlertDialog(
@@ -205,51 +249,97 @@ public fun AlertDialog(
             OverlayProperties(
                 paneTitle = crow.signals.untrack { title }.ifBlank { "Dialog" },
                 paneKind = PaneKind.Dialog,
+                enter = AlertEnter,
+                exit = AlertExit,
             ),
-        transition = { overlay -> alertTransition(overlay) },
+        // Only the fade is a layer's: glass under a scaled layer would draw as frost.
+        transition = { overlay ->
+            Modifier.graphicsLayer { alpha = overlay.progress.value.coerceIn(0f, 1f) }
+        },
     ) {
-        Column(
-            Modifier.width(300.dp)
-                .glass({ panelGlass() }, RoundedCornerShape(LensRadius.xxl))
-                .padding(top = 22.dp)
+        val overlay = LocalOverlay.current
+        val settle = { if (overlay == null) 1f else alertScale(overlay) }
+        Box(
+            Modifier.width(320.dp)
+                .glass(
+                    { panelGlass() },
+                    RoundedCornerShape(LensRadius.xxl),
+                    morph = {
+                        scaleX = settle()
+                        scaleY = settle()
+                    },
+                )
         ) {
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                contentAlignment = Alignment.Center,
+            Column(
+                Modifier.graphicsLayer { scale = settle() }.padding(AlertInset),
+                verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
-                Text(title, style = Lens.typography.headline)
-            }
-            Box(
-                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                LocalContentColor(derived { Lens.colors.secondaryLabel }) {
-                    Text(message, style = Lens.typography.footnote)
-                }
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (dismiss != null) {
-                    Button(
-                        onClick = onDismissRequest,
-                        modifier = Modifier.weight(1f).padding(end = 6.dp),
-                        variant = ButtonVariant.Secondary,
-                    ) {
-                        Text(dismiss)
+                Column(
+                    Modifier.fillMaxWidth().padding(start = 12.dp, top = 10.dp, end = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(title, style = Lens.typography.headline, modifier = Modifier.semantics { heading() })
+                    LocalContentColor(derived { Lens.colors.secondaryLabel }) {
+                        Text(message, style = Lens.typography.subheadline)
                     }
                 }
-                Button(
-                    onClick = onConfirm,
-                    modifier = Modifier.weight(1f),
-                    variant = if (destructive) ButtonVariant.Destructive else ButtonVariant.Default,
+                Row(
+                    Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(confirm)
+                    if (dismiss != null) {
+                        AlertButton(dismiss, onClick = onDismissRequest, Modifier.weight(1f))
+                    }
+                    AlertButton(
+                        confirm,
+                        onClick = onConfirm,
+                        Modifier.weight(1f),
+                        destructive = destructive,
+                    )
                 }
             }
         }
     }
+}
+
+@Ui
+private fun AlertButton(
+    label: String,
+    @Once onClick: () -> Unit,
+    @Once modifier: Modifier,
+    @Once destructive: Boolean = false,
+) {
+    ButtonBase(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 48.dp),
+        style =
+            style {
+                shape(RoundedCornerShape(LensRadius.concentric(LensRadius.xxl, AlertInset)))
+                padding(horizontal = 12.dp, vertical = 8.dp)
+                background { Lens.colors.secondaryFill }
+                contentColor { if (destructive) Lens.colors.red else Lens.colors.label }
+                hovered { background { Lens.colors.fill } }
+                focusVisible { background { Lens.colors.fill } }
+                pressed { background { Lens.colors.fill } }
+            },
+    ) {
+        Text(label, style = Lens.typography.headline, maxLines = 1)
+    }
+}
+
+/** How far an alert's buttons sit from its edges. */
+private val AlertInset = 16.dp
+
+private val AlertEnter = Spring(380.milliseconds, bounce = 0.15f)
+
+private val AlertExit = Spring(240.milliseconds)
+
+/** After iOS: an alert settles in from a slightly larger size, and leaves with a hint of it. */
+private fun alertScale(overlay: OverlayScope): Float {
+    val p = overlay.progress.value
+    return if (overlay.phase.value == OverlayPhase.Exiting) 1f + 0.03f * (1f - p)
+    else 1f + 0.1f * (1f - p)
 }
 
 /**
@@ -298,35 +388,4 @@ public fun Balloon(
             }
         }
     }
-}
-
-/**
- * Lens's menu motion: grows out of its anchor (scale 0.85 to 1 about the anchor-facing edge) and
- * fades, and shrinks back into it on dismiss. At rest the scale is exactly 1, so the glass panel
- * isn't drawn scaled (glass under a scaled layer reads as frost).
- */
-private fun menuTransition(overlay: OverlayScope): Modifier {
-    var width by signal(0)
-    var height by signal(0)
-    return Modifier.onSizeChanged { w, h ->
-            width = w
-            height = h
-        }
-        .graphicsLayer {
-            val p = overlay.progress.value.coerceIn(0f, 1f)
-            val placed = overlay.placement.value
-            val s = if (p >= 0.99f) 1f else 0.85f + 0.15f * p
-            scale = s
-            // The layer scales about its centre: shift so the anchor-facing point stays put.
-            translationX = ((placed?.originX ?: 0.5f) - 0.5f) * width * (1f - s)
-            translationY = ((placed?.originY ?: 0f) - 0.5f) * height * (1f - s)
-            alpha = p
-        }
-}
-
-/** Lens's alert motion, after iOS: settles in from a slightly larger size, and only fades out. */
-private fun alertTransition(overlay: OverlayScope): Modifier = Modifier.graphicsLayer {
-    val p = overlay.progress.value.coerceIn(0f, 1f)
-    alpha = p
-    scale = if (p >= 0.99f || overlay.phase.value == OverlayPhase.Exiting) 1f else 1.08f - 0.08f * p
 }

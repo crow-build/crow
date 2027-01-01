@@ -17,6 +17,7 @@ import crow.ui.Box
 import crow.ui.CircleShape
 import crow.ui.GlassStyle
 import crow.ui.Modifier
+import crow.ui.RoundedCornerShape
 import crow.ui.background
 import crow.ui.dp
 import crow.ui.drawThroughGlass
@@ -98,6 +99,59 @@ class GlassLensTest {
                 app.settle()
                 app.glass().record(1L)
                 assertEquals(0, through)
+            }
+    }
+
+    @Test
+    fun aMorphMovesTheShapeAndGivesItsCornersItsOwnRadius() {
+        var out by signal(false)
+        headless(widthDp = 200, heightDp = 200, density = 1f) {
+                Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.size(10.dp))
+                    Box(
+                        Modifier.size(100.dp, 50.dp)
+                            .glass(
+                                GlassStyle.Regular.copy(continuousCorners = false),
+                                RoundedCornerShape(8.dp),
+                                morph = {
+                                    if (out) {
+                                        scaleX = 0.4f
+                                        translationX = 20f
+                                        translationY = 60f
+                                        cornerRadius = 100f
+                                    }
+                                },
+                            )
+                    )
+                }
+            }
+            .use { app ->
+                app.settle()
+                val glass = app.glass()
+                glass.prepare(1f / 60f, 0f)
+                val shape = glass.shapes.single()
+                val before = glass.swelled(shape).copyOf()
+                assertEquals(8f, glass.drawnRadii(shape, before[2], before[3])[0])
+
+                val margin = glass.margin
+                out = true
+                app.settle()
+                glass.prepare(1f / 60f, 0f)
+                val moved = glass.margin - margin // the padding the shape's place is measured from
+                val after = glass.swelled(shape)
+                assertEquals(40f, after[2], 0.01f)
+                assertEquals(before[0] + 30f + 20f + moved, after[0], 0.01f, "about its center, then moved")
+                assertEquals(before[1] + 60f + moved, after[1], 0.01f)
+                assertEquals(20f, glass.drawnRadii(shape, 40f, 50f)[2], "at most half the drawn shape")
+                assertTrue(
+                    after[1] + after[3] <= 50f + 2 * glass.margin,
+                    "the layer has room for where it went",
+                )
+
+                out = false
+                app.settle()
+                glass.prepare(1f / 60f, 0f)
+                assertEquals(8f, glass.drawnRadii(shape, 100f, 50f)[0], "its own corners again")
             }
     }
 

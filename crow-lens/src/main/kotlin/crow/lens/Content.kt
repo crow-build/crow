@@ -7,7 +7,6 @@ import crow.signals.signal
 import crow.signals.untrack
 import crow.style.Interaction
 import crow.symbols.Symbols
-import crow.symbols.rounded.Check
 import crow.symbols.rounded.ChevronRight
 import crow.symbols.rounded.UnfoldMore
 import crow.ui.Alignment
@@ -311,8 +310,7 @@ public fun SelectRow(
                     open.value = false
                     onSelect(index)
                 },
-                icon = if (current) Symbols.Rounded.Check else null,
-                modifier = Modifier.semantics { this.selected = current },
+                selected = current,
             )
         }
     }

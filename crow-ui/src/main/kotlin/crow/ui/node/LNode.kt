@@ -1599,17 +1599,20 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
     /**
      * Clips this node's drawing and hit testing to its bounds minus these insets (px), in its own
      * coordinates (`Modifier.clipInsets`): a collapsing bar cut at its visible height. All zero
-     * removes the clip. A RenderNode property, like [setPlacementOffset].
+     * removes the clip. A RenderNode property, like [setPlacementOffset]. [radius] (px) rounds the
+     * corners of what is left, for drawing only.
      */
-    public fun setLayerClip(left: Int, top: Int, right: Int, bottom: Int) {
+    @JvmOverloads
+    public fun setLayerClip(left: Int, top: Int, right: Int, bottom: Int, radius: Float = 0f) {
         val e = ext()
-        val on = left != 0 || top != 0 || right != 0 || bottom != 0
+        val on = left != 0 || top != 0 || right != 0 || bottom != 0 || radius > 0f
         if (
             e.hasLayerClip == on &&
                 e.layerClipLeft == left &&
                 e.layerClipTop == top &&
                 e.layerClipRight == right &&
-                e.layerClipBottom == bottom
+                e.layerClipBottom == bottom &&
+                e.layerClipRadius == radius
         )
             return
         e.hasLayerClip = on
@@ -1617,6 +1620,7 @@ public open class LNode(@JvmField public val kind: Int) : IntBindable {
         e.layerClipTop = top
         e.layerClipRight = right
         e.layerClipBottom = bottom
+        e.layerClipRadius = radius
         layerGeometryChanged(e)
     }
 

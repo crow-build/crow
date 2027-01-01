@@ -24,11 +24,13 @@ import crow.signals.root
 import crow.signals.runWithOwner
 import crow.signals.signal
 import crow.signals.untrack
+import crow.ui.node.AnchorGhostNode
 import crow.ui.node.LNode
 import crow.ui.node.OverlayCatcherNode
 import crow.ui.node.OverlayEntryNode
 import crow.ui.node.PlatformHost
 import crow.ui.node.addSemanticsActions
+import crow.ui.node.drawnCornerRadius
 import crow.ui.node.expanded
 import crow.ui.node.hasPopup
 import crow.ui.node.hostAccessibilityFocusedNode
@@ -42,6 +44,7 @@ import crow.ui.node.hostOnOverlayOpened
 import crow.ui.node.hostOverlayLayerRoot
 import crow.ui.node.hostRequestAccessibilityFocus
 import crow.ui.node.hostTouchDownListener
+import crow.ui.node.isConcealed
 import crow.ui.node.setClickHandler
 import crow.ui.node.visibleBoundsInRoot
 
@@ -141,6 +144,9 @@ public enum class PaneKind {
  *   [OverlayTier.SheetOrDialog].
  * @param paneKind Structural kind of this overlay pane (`Dialog`, `Sheet`, `Popup`, `Menu`), or
  *   `null` for generic overlays.
+ * @param enter Spring that carries [OverlayScope.progress] to 1 as the overlay opens. A bouncy one
+ *   takes it past 1 on the way.
+ * @param exit Spring that carries it back to 0; the overlay unmounts when it settles.
  */
 public class OverlayProperties(
     public val modal: Boolean = true,
@@ -153,6 +159,8 @@ public class OverlayProperties(
     public val cancelTouchesOnOpen: Boolean = modal,
     public val tier: OverlayTier = OverlayTier.SheetOrDialog,
     public val paneKind: PaneKind? = null,
+    public val enter: Spring = Spring.Default,
+    public val exit: Spring = Spring.Default,
 ) {
     internal fun withDefaultPaneKind(defaultKind: PaneKind): OverlayProperties =
         if (paneKind != null) this
@@ -168,6 +176,8 @@ public class OverlayProperties(
                 cancelTouchesOnOpen = cancelTouchesOnOpen,
                 tier = tier,
                 paneKind = defaultKind,
+                enter = enter,
+                exit = exit,
             )
 }
 
@@ -213,6 +223,9 @@ public enum class PopupAlignment {
  *   animations).
  * @param anchorX Horizontal center of the anchor in window px (used by directional arrows).
  * @param anchorY Vertical center of the anchor in window px (used by directional arrows).
+ * @param anchorWidth Width of the anchor in px (where an overlay growing out of it starts).
+ * @param anchorHeight Height of the anchor in px.
+ * @param anchorRadius Radius in px of the anchor's roundest corner as drawn.
  */
 public data class ResolvedPlacement(
     val x: Int,
@@ -222,6 +235,9 @@ public data class ResolvedPlacement(
     val originY: Float,
     val anchorX: Int = 0,
     val anchorY: Int = 0,
+    val anchorWidth: Int = 0,
+    val anchorHeight: Int = 0,
+    val anchorRadius: Float = 0f,
 )
 
 /** Positioning strategy for an [Overlay]. */
@@ -240,6 +256,13 @@ public sealed class OverlayPlacement {
      * @param gap Distance in dp between the anchor edge and the overlay.
      * @param dismissWhenAnchorHidden Whether to invoke `onDismissRequest` when the anchor is
      *   scrolled out of view or hidden.
+     * @param margin Distance in dp the overlay keeps from the edges of the safe area.
+     * @param coversAnchor Whether the overlay takes the anchor's place instead of sitting beside it,
+     *   as a menu that grows out of its button does: it covers the anchor, growing toward [side]
+     *   from the anchor's far edge ([gap] is ignored), and the anchor isn't drawn while the overlay
+     *   is mounted. The anchor's own drawing (its icon or label, not its glass) lies over the
+     *   overlay instead, fading out as [OverlayScope.progress] leaves 0 and back in as it returns.
+     *   Start the content from the anchor's rectangle in [ResolvedPlacement].
      */
     public class Anchored(
         public val anchor: AnchorRef,
@@ -247,6 +270,8 @@ public sealed class OverlayPlacement {
         public val alignment: PopupAlignment = PopupAlignment.Start,
         public val gap: Dp = 0.dp,
         public val dismissWhenAnchorHidden: Boolean = true,
+        public val margin: Dp = 0.dp,
+        public val coversAnchor: Boolean = false,
     ) : OverlayPlacement()
 }
 
@@ -479,7 +504,8 @@ public fun DialogBase(
  *
  * [transition] animates [content] in and out from the [OverlayScope]'s `progress` and `placement`
  * (a design system's scale from the anchor); by default it fades and slides 6 dp out of the anchor,
- * like [BalloonBase].
+ * like [BalloonBase]. [margin] keeps it off the edges of the safe area, and [coversAnchor] puts it in
+ * the anchor's place instead of beside it ([OverlayPlacement.Anchored]).
  */
 @Ui
 public fun PopupBase(
@@ -493,6 +519,8 @@ public fun PopupBase(
     properties: OverlayProperties =
         OverlayProperties(modal = false, consumeOutsideTaps = true, paneKind = PaneKind.Popup),
     @Once dismissWhenAnchorHidden: Boolean = true,
+    @Once margin: Dp = 0.dp,
+    @Once coversAnchor: Boolean = false,
     @Once transition: ((OverlayScope) -> Modifier)? = null,
     @Once content: @Ui () -> Unit,
 ) {
@@ -517,7 +545,15 @@ public fun PopupBase(
         open,
         onDismissRequest,
         resolvedProperties,
-        OverlayPlacement.Anchored(anchor, side, alignment, gap, dismissWhenAnchorHidden),
+        OverlayPlacement.Anchored(
+            anchor,
+            side,
+            alignment,
+            gap,
+            dismissWhenAnchorHidden,
+            margin,
+            coversAnchor,
+        ),
         scrim = null,
     ) {
         val overlay = LocalOverlay.current
@@ -781,7 +817,7 @@ internal class OverlayEntry(
         openedFromKeyboard = fromKeyboard
         if (!wasMounted) mount()
         phase.value = OverlayPhase.Entering
-        transition.animateTo(1f, Spring.Default) { finished ->
+        transition.animateTo(1f, properties.enter) { finished ->
             if (finished && !closing) phase.value = OverlayPhase.Open
         }
         host.opened(this)
@@ -801,7 +837,7 @@ internal class OverlayEntry(
             // settles
             return
         }
-        transition.animateTo(0f, Spring.Default) { finished -> if (finished && closing) unmount() }
+        transition.animateTo(0f, properties.exit) { finished -> if (finished && closing) unmount() }
     }
 
     private fun mount() {
@@ -832,6 +868,7 @@ internal class OverlayEntry(
         }
         n.append(container)
         contentNode = container
+        if (anchored != null && anchored.coversAnchor) coverAnchor(anchored.anchor, n)
         backLayer.order = ((properties.tier.ordinal.toLong() + 1L) shl 48) or host.nextOrder()
         host.add(this)
         owner =
@@ -843,6 +880,7 @@ internal class OverlayEntry(
                     LocalOverlay(scope) {
                         LocalBackLayer(backLayer) {
                             registerBack()
+                            ghost?.let { fadeGhost(it) }
                             if (properties.dismissOnBack || properties.dismissOnOutsideTap) {
                                 n.addSemanticsActions(
                                     listOf(
@@ -906,6 +944,8 @@ internal class OverlayEntry(
         releasing = false
         // The owner may already be disposed (it is a child of the opener's, disposed first).
         o?.dispose()
+        concealed = null
+        ghost = null
         host.remove(this, n)
         transition.snapTo(0f)
         backProgress.snapTo(0f)
@@ -926,8 +966,45 @@ internal class OverlayEntry(
 
     private val anchorBounds = IntArray(4)
 
+    /** The anchor this overlay is standing in for: not drawn until the overlay has left. */
+    private var concealed: LNode? = null
+        set(value) {
+            if (field === value) return
+            field?.isConcealed = false
+            value?.isConcealed = true
+            field = value
+        }
+
+    /** Draws the concealed anchor over the content while the two trade places. */
+    private var ghost: AnchorGhostNode? = null
+
+    private fun coverAnchor(anchor: AnchorRef, into: LNode) {
+        exitAnimated = true // the anchor comes back at the end of the exit, never at its start
+        concealed = anchor.node
+        val g = AnchorGhostNode { concealed }
+        g.fit()
+        ghost = g
+        into.append(g)
+    }
+
+    /** Fades the ghost with the transition; called in the overlay's own owner. */
+    private fun fadeGhost(g: AnchorGhostNode) {
+        val blur = host.env.density * GHOST_BLUR
+        renderEffect({ (transition.value / GHOST_FADE).coerceIn(0f, 1f) }) { t, _ ->
+            g.setLayerProperties(alpha = 1f - t)
+            g.setLayerBlur(if (t < 1f) t * blur else 0f)
+        }
+    }
+
     private fun place(anchored: OverlayPlacement.Anchored, content: LNode, out: IntArray) {
         val anchorNode = anchored.anchor.node
+        if (content is AnchorGhostNode) {
+            // Placed after the content, which has just read where the anchor is.
+            out[0] = anchorBounds[0] - (anchorNode?.marginLeft ?: 0)
+            out[1] = anchorBounds[1] - (anchorNode?.marginTop ?: 0)
+            return
+        }
+        if (anchored.coversAnchor && anchorNode != null) concealed = anchorNode
         if (anchorNode == null || !anchorNode.visibleBoundsInRoot(anchorBounds)) {
             if (anchored.dismissWhenAnchorHidden && !dismissRequested && !closing) {
                 // Once per hiding; the caller's state changes in the next flush (never one run from
@@ -946,7 +1023,17 @@ internal class OverlayEntry(
         val safe = WindowInsetsType.SafeDrawing
         val windowW = host.root.measuredWidth
         val windowH = host.root.measuredHeight
-        val r =
+        val margin = env.px(anchored.margin)
+        val anchorW = anchorBounds[2] - anchorBounds[0]
+        val anchorH = anchorBounds[3] - anchorBounds[1]
+        val vertical = anchored.side == PopupSide.Below || anchored.side == PopupSide.Above
+        val gap =
+            when {
+                !anchored.coversAnchor -> env.px(anchored.gap)
+                vertical -> -anchorH
+                else -> -anchorW
+            }
+        val placed =
             placePopup(
                 anchorBounds[0],
                 anchorBounds[1],
@@ -954,20 +1041,32 @@ internal class OverlayEntry(
                 anchorBounds[3],
                 content.measuredWidth,
                 content.measuredHeight,
-                untrack { insets.left(safe) },
-                untrack { insets.top(safe) },
-                windowW - untrack { insets.right(safe) },
-                windowH - untrack { insets.bottom(safe) },
+                untrack { insets.left(safe) } + margin,
+                untrack { insets.top(safe) } + margin,
+                windowW - untrack { insets.right(safe) } - margin,
+                windowH - untrack { insets.bottom(safe) } - margin,
                 anchored.side,
                 anchored.alignment,
-                env.px(anchored.gap),
+                gap,
                 rtl = anchorNode.effectiveRtl(),
+            )
+        val r =
+            placed.copy(
+                anchorWidth = anchorW,
+                anchorHeight = anchorH,
+                anchorRadius = anchorNode.drawnCornerRadius(),
             )
         out[0] = r.x
         out[1] = r.y
         if (resolved.peek() != r) resolved.value = r
     }
 }
+
+/** How much of an overlay's opening its anchor's own drawing takes to fade out over it. */
+private const val GHOST_FADE = 0.14f
+
+/** How blurred (dp) it is by then. */
+private const val GHOST_BLUR = 6f
 
 /**
  * A host's overlay stack: the layer above the content (kept as the root's last child), the entries

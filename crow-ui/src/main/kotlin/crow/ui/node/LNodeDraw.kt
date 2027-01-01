@@ -140,6 +140,34 @@ private fun LNode.overscrollCrossFraction(crossRootPos: Float): Float {
 
 // --- RenderNode layers & Android Canvas drawing ---------------------------------------------
 
+/** The corner radius (px) of [node]'s layer clip as drawn: at most half the clip's shorter side. */
+private fun NodeExt.clipRadiusFor(node: LNode): Float {
+    if (!hasLayerClip || layerClipRadius <= 0f) return 0f
+    val w = node.measuredWidth - layerClipLeft - layerClipRight
+    val h = node.measuredHeight - layerClipTop - layerClipBottom
+    return min(layerClipRadius, min(w, h) / 2f).coerceAtLeast(0f)
+}
+
+/** Clips [canvas] to this layer clip of [node], drawn at ([ox], [oy]). */
+private fun NodeExt.clipCanvas(canvas: Canvas, node: LNode, ox: Float, oy: Float) {
+    if (!hasLayerClip) return
+    val l = ox + layerClipLeft
+    val t = oy + layerClipTop
+    val r = ox + node.measuredWidth - layerClipRight
+    val b = oy + node.measuredHeight - layerClipBottom
+    val radius = clipRadiusFor(node)
+    if (radius <= 0f) {
+        canvas.clipRect(l, t, r, b)
+    } else {
+        val path = scratchClipPath
+        path.reset()
+        path.addRoundRect(l, t, r, b, radius, radius, android.graphics.Path.Direction.CW)
+        canvas.clipPath(path)
+    }
+}
+
+private val scratchClipPath = android.graphics.Path()
+
 @TargetApi(29)
 internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     if (!e.hasLayerProps) return
@@ -171,7 +199,14 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
 
     val totalElevation = e.elevation + e.layerShadowElevation
     l.setElevation(totalElevation)
-    if (e.hasLayerCorners && measuredWidth > 0 && measuredHeight > 0) {
+    val clipRadius = e.clipRadiusFor(this)
+    if (clipRadius > 0f) {
+        val outline = scratchOutline
+        outline.setEmpty()
+        outline.setRoundRect(scratchClipRect, clipRadius)
+        l.setOutline(outline)
+        l.setClipToOutline(true)
+    } else if (e.hasLayerCorners && measuredWidth > 0 && measuredHeight > 0) {
         val rtl = effectiveRtl()
         val tl = if (rtl) e.layerCornerTopEnd else e.layerCornerTopStart
         val tr = if (rtl) e.layerCornerTopStart else e.layerCornerTopEnd
@@ -329,7 +364,7 @@ private fun LNode.recordLayer(l: RenderNode) {
  * only clipping containers, chunks and layers save.
  */
 internal fun LNode.draw(canvas: Canvas, ox: Float, oy: Float) {
-    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced) return
+    if (has(LNode.F_HIDDEN) || has(LNode.F_DORMANT) || isUnplaced || isConcealed) return
     set(LNode.F_DRAWN, true)
     // Replayed into a glass backdrop with glass inside: drawn here, never through (or into)
     // its layer, so the frost standing in for that glass stays in the backdrop.
@@ -417,13 +452,7 @@ private fun LNode.drawTransformed(canvas: Canvas, ox: Float, oy: Float, e: NodeE
     if (e.layerAlpha <= 0f) return
     val saved = canvas.save()
     canvas.translate(e.layerTx + e.boundsTx + e.placeDx, e.layerTy + e.boundsTy + e.placeDy)
-    if (e.hasLayerClip)
-        canvas.clipRect(
-            ox + e.layerClipLeft,
-            oy + e.layerClipTop,
-            ox + measuredWidth - e.layerClipRight,
-            oy + measuredHeight - e.layerClipBottom,
-        )
+    e.clipCanvas(canvas, this, ox, oy)
     val pivotX = ox + measuredWidth * e.layerPivotX
     val pivotY = oy + measuredHeight * e.layerPivotY
     canvas.scale(e.layerScaleX, e.layerScaleY, pivotX, pivotY)
@@ -510,13 +539,7 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
     if (e.layerScrimAlpha > 0f && e.layerAlpha > 0f) {
         val scrimSaved = canvas.save()
         canvas.translate(e.layerTx + e.boundsTx + e.placeDx, e.layerTy + e.boundsTy + e.placeDy)
-        if (e.hasLayerClip)
-            canvas.clipRect(
-                e.layerClipLeft.toFloat(),
-                e.layerClipTop.toFloat(),
-                (measuredWidth - e.layerClipRight).toFloat(),
-                (measuredHeight - e.layerClipBottom).toFloat(),
-            )
+        e.clipCanvas(canvas, this, 0f, 0f)
         val px = measuredWidth * e.layerPivotX
         val py = measuredHeight * e.layerPivotY
         canvas.scale(e.layerScaleX, e.layerScaleY, px, py)
