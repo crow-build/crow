@@ -164,7 +164,8 @@ class ComponentsActivity : Activity() {
         }
         host.setContent {
             LensTheme(dark = dark, accent = if (dark) 0xFF0091FF.toInt() else 0xFF0088FF.toInt()) {
-                Box(Modifier.fillMaxSize().background(Lens.colors.background)) {
+                val over = intent.getStringExtra("over")?.let(android.graphics.Color::parseColor)
+                Box(Modifier.fillMaxSize().background(over ?: Lens.colors.background)) {
                     LocalContentColor(derived { Lens.colors.label }) { Page(page) }
                 }
             }
@@ -179,6 +180,7 @@ private fun Page(@Once page: String) {
         "controls" -> Controls()
         "list" -> Lists()
         "glass" -> Glass()
+        "plain" -> Plain()
         "sheet" -> Sheets()
         "fields" -> Fields()
         "motion" -> MotionPage()
@@ -400,6 +402,47 @@ private fun Glass() {
             ) {
                 Icon(Symbols.Rounded.Add, size = 24.dp, tint = Lens.colors.accent)
             }
+        }
+    }
+}
+
+/** Glass over nothing at all: all there is to see are its own edges. */
+@Ui
+private fun Plain() {
+    var tab by signal(0)
+    LensScaffold(
+        topBar = {
+            NavigationBar(
+                "",
+                trailing = {
+                    ToolbarButton(onClick = {}) { Icon(Symbols.Rounded.Add, size = 26.dp) }
+                    ToolbarButton(onClick = {}) { Icon(Symbols.Rounded.MoreHoriz, size = 26.dp) }
+                },
+            )
+        },
+        bottomBar = {
+            TabBar(
+                listOf(
+                    TabItem("Home", Symbols.Rounded.Home),
+                    TabItem("Library", Symbols.Rounded.MusicNote),
+                    TabItem("Profile", Symbols.Rounded.Person),
+                ),
+                tab,
+                onSelect = { tab = it },
+                action = { Icon(Symbols.Rounded.Search, size = 28.dp) },
+            )
+        },
+    ) {
+        Column(
+            Modifier.fillMaxSize(),
+            verticalArrangement = Arrangement.spacedBy(40.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            val chrome = Lens.glass.chrome
+            Pill("Regular", chrome)
+            Pill("Clear", GlassStyle.Clear)
+            Box(Modifier.size(280.dp, 160.dp).glass(chrome, RoundedCornerShape(32.dp)))
+            Box(Modifier.size(280.dp, 120.dp).glass(LensGlass.Panel, RoundedCornerShape(32.dp)))
         }
     }
 }

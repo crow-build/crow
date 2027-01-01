@@ -94,9 +94,10 @@ public data class GlassStyle(
     /** Which way the edge bends what's beneath. */
     val refraction: GlassRefraction = GlassRefraction.Inward,
     /**
-     * A hairline at the very edge (ARGB) that sets the glass off from what it lies on: all around
-     * [GlassRefraction.Outward] glass; around other glass strongest at the sides, where [rim]
-     * doesn't light the edge. Android 13+.
+     * A hairline at the very edge (ARGB) that sets the glass off from what it lies on; over a plain
+     * background it is nearly all there is to see. Even all around [GlassRefraction.Outward] glass;
+     * around other glass its alpha is what the upright sides get, and the top and bottom, which
+     * [rim] lights, get 0.3 of it. Android 13+.
      */
     val outline: Int = 0,
     /**
@@ -108,9 +109,9 @@ public data class GlassStyle(
     /** How far [diffusion] scatters the light. */
     val diffusionRadius: Dp = 20.dp,
     /**
-     * The shade the glass's own top edge casts into it, or `null` for none: it makes a clear lens
-     * look as thick as it bends. [GlassShadow.elevation] is how far in it reaches.
-     * [GlassRefraction.Outward] glass only, Android 13+.
+     * The shade the glass's own edge casts into it, most from the top, or `null` for none: it makes
+     * a clear lens look as thick as it bends, and gives glass over a plain background some depth.
+     * [GlassShadow.elevation] is how far in it reaches. Android 13+.
      */
     val innerShadow: GlassShadow? = null,
 ) {
@@ -121,7 +122,14 @@ public data class GlassStyle(
 
         /** The clear look: nearly no blur, a strong lens, for media-rich backgrounds. */
         public val Clear: GlassStyle =
-            GlassStyle(blur = 0.5f.dp, saturation = 1.1f, tint = 0x00000000, fresnel = 0.2f)
+            GlassStyle(
+                blur = 0.5f.dp,
+                saturation = 1.1f,
+                tint = 0x00000000,
+                fresnel = 0.2f,
+                outline = 0x4F000000,
+                shadow = null,
+            )
 
         /** A frosted material: heavy blur, a gentle lens, more tint (sheets, panels). */
         public val Frosted: GlassStyle =
