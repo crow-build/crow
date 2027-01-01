@@ -1979,9 +1979,7 @@ internal class GlassRegistry(private val host: CrowView) {
             val structGen = if (inOverlay) allStruct else mainStruct
             if (s.render(gen, structGen)) changed = true
         }
-        if (!moving) lastNanos = 0L
-        else if (PartialRepaint.on) host.postOnAnimation { host.invalidateEffects() }
-        else host.postInvalidateOnAnimation()
+        if (moving) host.postInvalidateOnAnimation() else lastNanos = 0L
         // Sampled only when what's beneath (or the glass) moved: not for the light or a highlight.
         if (changed && surfaces.any { it.wantsTone() }) {
             val s = sampler ?: GlassToneSampler.Factory.create(host)?.also { sampler = it }

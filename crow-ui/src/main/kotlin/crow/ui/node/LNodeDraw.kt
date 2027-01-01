@@ -183,11 +183,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
             measuredWidth - e.layerClipRight,
             measuredHeight - e.layerClipBottom,
         )
-        if (PartialRepaint.on) {
-            r.offset(PartialRepaint.pad, PartialRepaint.pad)
-            l.setClipRect(r)
-            r.offset(-PartialRepaint.pad, -PartialRepaint.pad)
-        } else l.setClipRect(r) // copied by the RenderNode
+        l.setClipRect(r) // copied by the RenderNode
     } else {
         l.setClipRect(null)
     }
@@ -198,8 +194,8 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
     l.setRotationY(e.layerRotationY)
     val density = hostOf(this)?.resources?.displayMetrics?.density ?: e.drawDensity
     l.setCameraDistance(e.layerCameraDistance * 160f * density)
-    l.setPivotX(measuredWidth * e.layerPivotX + PartialRepaint.pad)
-    l.setPivotY(measuredHeight * e.layerPivotY + PartialRepaint.pad)
+    l.setPivotX(measuredWidth * e.layerPivotX)
+    l.setPivotY(measuredHeight * e.layerPivotY)
 
     val totalElevation = e.elevation + e.layerShadowElevation
     l.setElevation(totalElevation)
@@ -208,7 +204,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
         val outline = scratchOutline
         outline.setEmpty()
         outline.setRoundRect(scratchClipRect, clipRadius)
-        l.setOutline(outline.padded())
+        l.setOutline(outline)
         l.setClipToOutline(true)
     } else if (e.hasLayerCorners && measuredWidth > 0 && measuredHeight > 0) {
         val rtl = effectiveRtl()
@@ -242,7 +238,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT >= 30) outline.setPath(path) else outline.setConvexPath(path)
         }
-        l.setOutline(outline.padded())
+        l.setOutline(outline)
         l.setClipToOutline(true)
     } else if (
         e.layerShadowElevation > 0f && e.elevation <= 0f && measuredWidth > 0 && measuredHeight > 0
@@ -250,7 +246,7 @@ internal fun LNode.applyLayerPropertiesAndroid(l: RenderNode, e: NodeExt) {
         val outline = scratchOutline
         outline.setEmpty()
         outline.setRect(0, 0, measuredWidth, measuredHeight)
-        l.setOutline(outline.padded())
+        l.setOutline(outline)
         l.setClipToOutline(false)
     } else if (e.elevation > 0f) {
         l.setClipToOutline(false)
@@ -320,7 +316,7 @@ private fun LNode.applyStaticElevationOutline(l: RenderNode, e: NodeExt) {
         }
         else -> outline.setRect(ml.toInt(), mt.toInt(), mr.toInt(), mb.toInt())
     }
-    l.setOutline(outline.padded())
+    l.setOutline(outline)
 }
 
 /** Re-records this node's layer if it is dirty and active. Called by the host before drawing. */
@@ -338,8 +334,7 @@ internal fun LNode.recordLayerIfDirty() {
 private fun LNode.recordLayer(l: RenderNode) {
     set(LNode.F_LAYER_DIRTY, false)
     activeMountProbe?.onLayerRecorded(this)
-    val pad = PartialRepaint.pad
-    l.setPosition(-pad, -pad, measuredWidth + pad, measuredHeight + pad)
+    l.setPosition(0, 0, measuredWidth, measuredHeight)
     // Property setters update the live RenderNode immediately. Only a new recording needs
     // to reapply size-dependent pivots, clipping and outlines, even when its parent stays clean.
     val e = ext()
@@ -350,7 +345,6 @@ private fun LNode.recordLayer(l: RenderNode) {
         if (e.elevation > 0f) applyStaticElevationOutline(l, e)
     }
     val c = l.beginRecording()
-    if (pad > 0) c.translate(pad.toFloat(), pad.toFloat())
     val replaying = GlassSurface.pauseReplay()
     val prevClipActive = scrollClipActive
     scrollClipActive = false
@@ -513,7 +507,7 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
             ?: RenderNode("crow-layer").also {
                 // Drawn the same with or without a layer: a node's drawing (a stroke on its edge, a
                 // glow) isn't cut at its bounds just because it got promoted to a layer.
-                it.setClipToBounds(PartialRepaint.on)
+                it.setClipToBounds(false)
                 e.layer = it
                 set(LNode.F_LAYER_DIRTY, true)
             }
@@ -522,8 +516,8 @@ private fun LNode.drawLayer(canvas: Canvas, ox: Float, oy: Float) {
     if (
         has(LNode.F_LAYER_DIRTY) ||
             !l.hasDisplayList() ||
-            l.width != measuredWidth + 2 * PartialRepaint.pad ||
-            l.height != measuredHeight + 2 * PartialRepaint.pad
+            l.width != measuredWidth ||
+            l.height != measuredHeight
     )
         recordLayer(l)
     canvas.save()
@@ -1489,8 +1483,4 @@ private fun LNode.drawChunked(canvas: Canvas, list: ArrayList<LNode>, ox: Float,
         canvas.drawRenderNode(node)
         canvas.restore()
     }
-}
-
-private fun android.graphics.Outline.padded(): android.graphics.Outline = apply {
-    if (PartialRepaint.on) offset(PartialRepaint.pad, PartialRepaint.pad)
 }
