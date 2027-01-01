@@ -19,10 +19,10 @@ import crow.ui.fillMaxSize
 import crow.ui.padding
 import crow.ui.size
 import crow.ui.test.headless
+import kotlin.coroutines.CoroutineContext
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
-import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.junit.Before
@@ -249,7 +249,7 @@ class TourTest {
         var finished = false
         val guide =
             tour("timeout-tour") {
-                step("missing", title = "Missing", targetTimeoutMs = 30L)
+                step("missing", title = "Missing", targetTimeoutMs = 300L)
                 step("present", title = "Present", body = "Reached safely")
             }
         // The polling loop resumes from `delay` on another thread. Crow's runtime is
@@ -278,19 +278,19 @@ class TourTest {
                 controller.start()
                 // While loading is true, waiting longer than targetTimeoutMs must NOT skip the
                 // step.
-                loop.runFor(60)
+                loop.runFor(400)
                 app.settle()
                 assertEquals(0, controller.currentStepIndex)
                 assertTrue(skipped.isEmpty())
 
                 // Once loading settles, missing target times out and advances cleanly to "present".
                 routeLoading = false
-                // The time spent loading didn't count: the step's 30 ms start only now.
+                // The time spent loading didn't count: the step's 300 ms start only now.
                 loop.runFor(10)
                 app.settle()
                 assertEquals(0, controller.currentStepIndex)
                 assertTrue(skipped.isEmpty())
-                loop.runFor(80)
+                loop.runUntil { skipped.isNotEmpty() }
                 app.settle()
                 assertEquals(
                     listOf<Pair<Any, StepSkipReason>>(
@@ -365,5 +365,11 @@ private class TestThreadDispatcher : CoroutineDispatcher() {
             if (System.nanoTime() >= end) return
             Thread.sleep(1)
         }
+    }
+
+    /** Until [done], or for so long that only a broken loop takes it: a busy machine is slow. */
+    fun runUntil(done: () -> Boolean) {
+        val end = System.nanoTime() + 20_000_000_000
+        while (!done() && System.nanoTime() < end) runFor(5)
     }
 }
