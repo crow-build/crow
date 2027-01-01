@@ -192,7 +192,7 @@ public fun TabBar(
                             // The pill, fading as it lifts into the lens.
                             Box(
                                 Modifier.fillMaxWidth().height(TabBarHeight.dp).drawBehind {
-                                    val fill = if (Lens.colors.dark) 0x4D000000 else 0x14000000
+                                    val fill = if (Lens.colors.dark) 0x4D000000 else 0x21000000
                                     val shown = if (GlidingLens.SeesThrough) 1f - lens.lift else 1f
                                     if (shown <= 0f) return@drawBehind
                                     val color = GlidingLens.fade(fill, shown.coerceAtMost(1f))
