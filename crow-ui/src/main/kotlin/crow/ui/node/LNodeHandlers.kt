@@ -185,7 +185,9 @@ internal inline fun <R> LNode.invokeHandler(crossinline block: () -> R): R {
 }
 
 /** X coordinate of the most recent tap or long-press in this node's box coordinates. */
-/** The selection of the text in this node, when it can be selected ([crow.ui.SelectionContainer]). */
+/**
+ * The selection of the text in this node, when it can be selected ([crow.ui.SelectionContainer]).
+ */
 internal var LNode.textSelection: TextSelectionController?
     get() = extOrNull?.textSelection
     set(value) {
@@ -417,6 +419,8 @@ internal class DragHandler(
      * evaluated untracked on gesture hit-test.
      */
     val enabledProvider: (() -> Boolean)? = null,
+    /** Gets what neither [onDelta] nor anything around the node took of a drag step. */
+    val onLeftover: ((Float) -> Unit)? = null,
     /**
      * Mounting owner captured so drag callbacks resolve contexts such as `router()` or theme
      * locals.

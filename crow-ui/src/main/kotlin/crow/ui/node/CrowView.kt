@@ -564,8 +564,12 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         set(value) {
             if (field === value) return
             releasePress()
+            pressLeft = false
             field = value
         }
+
+    /** Whether the finger is off the [pressed] node: letting go there is no click. */
+    private var pressLeft = false
 
     /** The node currently shown pressed (see LNode.setOnPressedChanged). */
     private var pressShown: LNode? = null
@@ -590,6 +594,28 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         pressShown = null
         shown.notifyPressed(false)
         flush()
+    }
+
+    /** The press shows while the finger is on its node and comes back with it. */
+    private fun followPress(root: LNode, x: Float, y: Float) {
+        val target = pressed ?: return
+        val left = !isOver(root, target, x, y)
+        if (left == pressLeft) return
+        pressLeft = left
+        if (left) releasePress() else showPressed(target)
+    }
+
+    /** Whether ([x], [y]) is on [target], or beside it by no more than the touch slop. */
+    private fun isOver(root: LNode, target: LNode, x: Float, y: Float): Boolean {
+        if (root.hitTest(x.toInt(), y.toInt()) === target) return true
+        val at = nodeBoxOffset(target, x, y)
+        val right = (target.measuredWidth - 1).coerceAtLeast(0).toFloat()
+        val bottom = (target.measuredHeight - 1).coerceAtLeast(0).toFloat()
+        val dx = at.x - at.x.coerceIn(0f, right)
+        val dy = at.y - at.y.coerceIn(0f, bottom)
+        if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) return false
+        // Unless something else covers it by now.
+        return root.hitTest((x - dx).toInt(), (y - dy).toInt()) === target
     }
 
     /**
@@ -642,6 +668,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
     /** Nodes whose own layer must be re-recorded before the next draw. */
     internal var dirtyLayers: ArrayList<LNode> = ArrayList()
         private set
+
     private var spareDirtyLayers = ArrayList<LNode>()
 
     /** Root node of the window's overlay layer (set by OverlayHost), above the main screen tree. */
@@ -664,8 +691,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     /**
      * Counts structural or non-layer draw changes (layout or inline redraws, not layer-only
-     * updates). Glass backdrops whose recorded siblings are all hardware layers need not
-     * re-record when only referenced layers updated.
+     * updates). Glass backdrops whose recorded siblings are all hardware layers need not re-record
+     * when only referenced layers updated.
      */
     internal var structureGeneration: Long = 0L
         private set
@@ -828,7 +855,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             )
         }
         // Optional worker-thread pre-shaping when ParallelShaper.workers > 0; by default shaping
-        // runs inline during measureContent to avoid an extra tree walk and Minikin lock contention.
+        // runs inline during measureContent to avoid an extra tree walk and Minikin lock
+        // contention.
         if (ParallelShaper.workers > 0) {
             val toShape = shapeBatch ?: ArrayList<TextNode>().also { shapeBatch = it }
             node.collectTextToShape(toShape, w, node.effectiveRtl())
@@ -995,7 +1023,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             if (rootDirty || !rl.hasDisplayList() || rl.width != width || rl.height != height) {
                 rootDirty =
                     false // before recording: a node asking for another frame meanwhile sets it
-                          // again
+                // again
                 activeMountProbe?.onRootLayerRecorded()
                 rl.setPosition(0, 0, width, height)
                 val recording = rl.beginRecording()
@@ -1242,7 +1270,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             return
         }
         val target = pressed
-        if (target != null && node.hitTest(ex.toInt(), ey.toInt()) === target && target.isEnabled) {
+        if (target != null && target.isEnabled && isOver(node, target, ex, ey)) {
             val boxPos = nodeBoxOffset(target, ex, ey)
             target.setLastPointerLocal(boxPos.x, boxPos.y)
             showPressed(target) // a tap shorter than the tap timeout still shows a press
@@ -1288,7 +1316,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             if (isHidden || isInert || isDormant) return null
             if (this is OverlayEntryNode) return takeIf { paneKind == crow.ui.PaneKind.Menu }
             val list = children ?: return null
-            for (i in list.indices.reversed()) list[i].search()?.let { return it }
+            for (i in list.indices.reversed()) list[i].search()?.let {
+                return it
+            }
             return null
         }
         return root?.search()
@@ -1361,8 +1391,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
 
     /**
      * A press held on a button that opens a menu opens it without waiting for the finger to lift.
-     * The release would click anyway, so a hold only makes it sooner; a button with a long click
-     * of its own keeps it.
+     * The release would click anyway, so a hold only makes it sooner; a button with a long click of
+     * its own keeps it.
      */
     private val holdOpensMenu = Runnable {
         val target = pressed ?: return@Runnable
@@ -2067,6 +2097,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                 verticalScrollTarget == null &&
                                 drag2DTarget == null
                         ) {
+                            followPress(node, ex, ey)
                             return pressed != null || glassTouches?.holding == true
                         }
                         val target2D = drag2DTarget
@@ -2126,10 +2157,13 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                                     }
                                     flush()
                                 }
+                            } else if (pressed != null) {
+                                // Nothing moves that way: a press stays one while the finger is on
+                                // it, and the other axis can still take over.
+                                followPress(node, ex, ey)
+                                return true
                             } else {
-                                // Locked to an axis with no scrollable or draggable: cancel tap and
-                                // stop watching.
-                                pressed = null
+                                // Nothing moves that way and nothing is pressed: stop watching.
                                 longPressTarget = null
                                 downField = null
                                 horizontalScrollTarget = null
@@ -2143,7 +2177,10 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                             verticalScrollTarget == null &&
                             drag2DTarget == null
                     ) {
+                        followPress(node, ex, ey)
                         return pressed != null
+                    } else {
+                        followPress(node, ex, ey)
                     }
                 }
                 if (dragging) {
@@ -2894,6 +2931,15 @@ public open class CrowView(context: Context) : ViewGroup(context) {
             node = node.parent
         }
 
+        // 4. What nobody wanted: something elastic at its end gives to it.
+        val leftover = axisOf(runningAvail, horizontal)
+        val stretch = drag.onLeftover
+        if (leftover != 0f && stretch != null) {
+            withChangeOrigin(ChangeOrigin.Person) {
+                drag.invoke { stretch(if (drag.reverseDirection) -leftover else leftover) }
+            }
+        }
+
         flush()
     }
 
@@ -3367,8 +3413,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                             if (event.isShiftPressed) select(sel.start, moved)
                             else
                                 select(
-                                    if (sel.collapsed) moved
-                                    else if (forward) sel.max else sel.min
+                                    if (sel.collapsed) moved else if (forward) sel.max else sel.min
                                 )
                         }
                     }
@@ -3382,7 +3427,9 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                 }
                 event.keyCode == KeyEvent.KEYCODE_MOVE_END -> {
                     withChangeOrigin(ChangeOrigin.Person) {
-                        state.edit { select(if (event.isShiftPressed) sel.start else length, length) }
+                        state.edit {
+                            select(if (event.isShiftPressed) sel.start else length, length)
+                        }
                     }
                     true
                 }
@@ -3395,7 +3442,8 @@ public open class CrowView(context: Context) : ViewGroup(context) {
                     if (field.singleLine) {
                         imeActionWithOrigin(
                             field,
-                            field.imeOptions and android.view.inputmethod.EditorInfo.IME_MASK_ACTION,
+                            field.imeOptions and
+                                android.view.inputmethod.EditorInfo.IME_MASK_ACTION,
                             ChangeOrigin.Person,
                         )
                     } else {
@@ -3430,8 +3478,7 @@ public open class CrowView(context: Context) : ViewGroup(context) {
         val sel = state.selection
         val selected = state.text.substring(sel.min, sel.max)
         when (id) {
-            android.R.id.selectAll ->
-                withChangeOrigin(origin) { state.edit { select(0, length) } }
+            android.R.id.selectAll -> withChangeOrigin(origin) { state.edit { select(0, length) } }
             android.R.id.copy -> {
                 if (field.isPassword) return false
                 if (selected.isNotEmpty())

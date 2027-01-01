@@ -312,14 +312,15 @@ public final class crow/ui/AnchorRef {
 public final class crow/ui/AnchoredDraggableState : crow/ui/DraggableState {
 	public static final field Companion Lcrow/ui/AnchoredDraggableState$Companion;
 	public static final field DEFAULT_VELOCITY_THRESHOLD_PX F
-	public fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;)V
-	public synthetic fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;Lkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
+	public fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;ZLkotlin/jvm/functions/Function1;)V
+	public synthetic fun <init> (Ljava/lang/Object;Lcrow/ui/DraggableAnchors;Lkotlin/jvm/functions/Function1;Lkotlin/jvm/functions/Function0;Lcrow/motion/Spring;ZLkotlin/jvm/functions/Function1;ILkotlin/jvm/internal/DefaultConstructorMarker;)V
 	public final fun animateTo (Ljava/lang/Object;FLcrow/motion/Spring;)V
 	public static synthetic fun animateTo$default (Lcrow/ui/AnchoredDraggableState;Ljava/lang/Object;FLcrow/motion/Spring;ILjava/lang/Object;)V
 	public fun dispatchRawDelta (F)F
 	public final fun getAnchors ()Lcrow/ui/DraggableAnchors;
 	public final fun getConfirmValueChange ()Lkotlin/jvm/functions/Function1;
 	public final fun getCurrentValue ()Ljava/lang/Object;
+	public final fun getElastic ()Z
 	public final fun getOffset ()F
 	public final fun getPositionalThreshold ()Lkotlin/jvm/functions/Function1;
 	public final fun getSettledValue ()Ljava/lang/Object;
@@ -2283,8 +2284,8 @@ public final class crow/ui/PopupSide : java/lang/Enum {
 }
 
 public final class crow/ui/PullToRefreshKt {
-	public static final fun PullToRefreshBase-9PBI09E (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
-	public static synthetic fun PullToRefreshBase-9PBI09E$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;Lkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
+	public static final fun PullToRefreshBase-7JTi81g (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;)V
+	public static synthetic fun PullToRefreshBase-7JTi81g$default (ZLkotlin/jvm/functions/Function0;Lcrow/ui/Modifier;Lcrow/ui/PullToRefreshState;Lcrow/ui/Alignment;FFLcrow/motion/Spring;ZLkotlin/jvm/functions/Function3;Lkotlin/jvm/functions/Function1;Lcrow/signals/BooleanProp;Lcrow/runtime/UiScope;ILjava/lang/Object;)V
 	public static final fun getDefaultPullToRefreshSpring ()Lcrow/motion/Spring;
 }
 

@@ -46,6 +46,7 @@ public class SwipeToDismissState(
             positionalThreshold = positionalThreshold,
             velocityThreshold = velocityThreshold,
             spring = spring,
+            elastic = true,
             confirmValueChange = confirmValueChange,
         )
 
