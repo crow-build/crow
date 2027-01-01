@@ -1,7 +1,6 @@
 package crow.raven.conversation
 
 import crow.lens.Lens
-import crow.lens.LensGlass
 import crow.raven.chrome.ComposerGlassShape
 import crow.runtime.For
 import crow.runtime.Once
@@ -29,8 +28,8 @@ import crow.ui.KeyboardOptions
 import crow.ui.Modifier
 import crow.ui.RoundedCornerShape
 import crow.ui.Row
-import crow.ui.Text
 import crow.ui.SymbolStyle
+import crow.ui.Text
 import crow.ui.TextField
 import crow.ui.VerticalScroll
 import crow.ui.background
@@ -218,23 +217,21 @@ internal fun ChatComposerBar(
             ButtonBase(
                 onClick = { if (showStop.peek()) onStop() else onSend() },
                 modifier =
-                    Modifier.size(40.dp)
-                        .minimumTouchTarget()
-                        .semantics { contentDescription { if (showStop.value) "Stop" else "Send" } }
-                        .glass(
-                            style = {
-                                when {
-                                    showStop.value -> LensGlass.prominent(Lens.colors.foreground)
-                                    canSend.value -> LensGlass.prominent(Lens.colors.accent)
-                                    else -> Lens.glass.control.copy(interactive = false)
-                                }
-                            },
-                            shape = CircleShape,
-                        ),
+                    Modifier.size(40.dp).minimumTouchTarget().semantics {
+                        contentDescription { if (showStop.value) "Stop" else "Send" }
+                    },
                 style =
                     style {
                         shape(CircleShape)
-                        disabled { alpha(0.45f) }
+                        // Flat: the bar around it is the glass, and glass on glass turns muddy.
+                        background {
+                            when {
+                                showStop.value -> Lens.colors.foreground
+                                canSend.value -> Lens.colors.accent
+                                else -> Lens.colors.tertiaryFill
+                            }
+                        }
+                        pressed { scale(0.92f) }
                     },
                 enabled = showStop.value || canSend.value,
             ) {
@@ -280,25 +277,24 @@ private fun MicButton(@Once dictation: ComposerDictation, @Once onClick: () -> U
                     val pulse = 1f + 0.18f * dictation.level.value
                     scaleX = pulse
                     scaleY = pulse
-                }
-                .glass(
-                    style = {
-                        if (listening.value) LensGlass.prominent(Lens.colors.accent)
-                        else Lens.glass.control.copy(interactive = false)
-                    },
-                    shape = CircleShape,
-                ),
+                },
         style =
             style {
                 shape(CircleShape)
+                background { if (listening.value) Lens.colors.accent else 0 }
+                pressed {
+                    background {
+                        if (listening.value) Lens.colors.accent else Lens.colors.tertiaryFill
+                    }
+                }
                 disabled { alpha(0.45f) }
             },
         enabled = !transcribing.value,
     ) {
         Icon(
             symbol = if (listening.value) Symbols.Rounded.Stop else Symbols.Rounded.Mic,
-            size = 20.dp,
-            tint = if (listening.value) Lens.colors.onAccent else Lens.colors.label,
+            size = 22.dp,
+            tint = if (listening.value) Lens.colors.onAccent else Lens.colors.mutedForeground,
             contentDescription = null,
         )
     }
