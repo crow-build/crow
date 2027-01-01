@@ -2511,7 +2511,8 @@ internal class TonePacer {
     /** When the next copy may be made, as things stand at [now]. */
     fun due(now: Long): Long {
         val still = lastChange + STILL
-        val latest = if (now - lastMove <= STILL) movingSince + MOVING_MAX else changingSince + INTERVAL
+        val latest =
+            if (now - lastMove <= STILL) movingSince + MOVING_MAX else changingSince + INTERVAL
         return maxOf(minOf(still, latest), lastSample + INTERVAL)
     }
 
